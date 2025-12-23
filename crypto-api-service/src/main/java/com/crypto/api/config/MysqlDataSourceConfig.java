@@ -12,8 +12,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.lang.NonNull;
 
 import javax.sql.DataSource;
+import java.util.Objects;
 
 /**
  * MySQL数据源配置
@@ -72,7 +74,8 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlSqlSessionFactory")
     @Primary
-    public SqlSessionFactory mysqlSqlSessionFactory(DataSource mysqlDataSource) throws Exception {
+    @NonNull
+    public SqlSessionFactory mysqlSqlSessionFactory(@NonNull DataSource mysqlDataSource) throws Exception {
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(mysqlDataSource);
         factory.setMapperLocations(new PathMatchingResourcePatternResolver()
@@ -80,14 +83,14 @@ public class MysqlDataSourceConfig {
         factory.setTypeAliasesPackage("com.crypto.common.entity,com.crypto.api.entity");
 
         // MyBatis配置
-        com.baomidou.mybatisplus.core.MybatisConfiguration configuration =
-                new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        com.baomidou.mybatisplus.core.MybatisConfiguration configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setCacheEnabled(false);
         factory.setConfiguration(configuration);
 
         log.info("MySQL SqlSessionFactory configured with MyBatis Plus");
-        return factory.getObject();
+        SqlSessionFactory sqlSessionFactory = factory.getObject();
+        return Objects.requireNonNull(sqlSessionFactory, "SqlSessionFactory creation failed");
     }
 
     /**

@@ -41,12 +41,12 @@ public class ClickHouseRepository {
      * @return K线数据列表
      */
     public List<KlineData> queryKlineData(String symbol, String interval,
-                                          LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
+            LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT symbol, interval, open_time, close_time, open, high, low, close, ")
-           .append("volume, quote_volume, trades, insert_time ")
-           .append("FROM kline_data ")
-           .append("WHERE symbol = ? AND interval = ? ");
+                .append("volume, quote_volume, trades, insert_time ")
+                .append("FROM kline_data ")
+                .append("WHERE symbol = ? AND interval = ? ");
 
         if (startTime != null) {
             sql.append("AND open_time >= ? ");
@@ -64,13 +64,13 @@ public class ClickHouseRepository {
         try {
             Object[] params;
             if (startTime != null && endTime != null && limit != null) {
-                params = new Object[]{symbol, interval, startTime, endTime, limit};
+                params = new Object[] { symbol, interval, startTime, endTime, limit };
             } else if (startTime != null && endTime != null) {
-                params = new Object[]{symbol, interval, startTime, endTime};
+                params = new Object[] { symbol, interval, startTime, endTime };
             } else if (limit != null) {
-                params = new Object[]{symbol, interval, limit};
+                params = new Object[] { symbol, interval, limit };
             } else {
-                params = new Object[]{symbol, interval};
+                params = new Object[] { symbol, interval };
             }
 
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
@@ -92,10 +92,10 @@ public class ClickHouseRepository {
      */
     public KlineData queryLatestKline(String symbol, String interval) {
         String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
-                     "volume, quote_volume, trades, insert_time " +
-                     "FROM kline_data " +
-                     "WHERE symbol = ? AND interval = ? " +
-                     "ORDER BY open_time DESC LIMIT 1";
+                "volume, quote_volume, trades, insert_time " +
+                "FROM kline_data " +
+                "WHERE symbol = ? AND interval = ? " +
+                "ORDER BY open_time DESC LIMIT 1";
 
         try {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
@@ -118,14 +118,14 @@ public class ClickHouseRepository {
     public java.util.Map<String, Object> query24hStatistics(String symbol) {
         // 先获取最新数据的时间点，然后基于该时间计算24小时统计
         String sql = "SELECT " +
-                     "max(high) as high_24h, " +
-                     "min(low) as low_24h, " +
-                     "sum(volume) as volume_24h, " +
-                     "sum(quote_volume) as quote_volume_24h, " +
-                     "count(*) as kline_count " +
-                     "FROM kline_data " +
-                     "WHERE symbol = ? AND interval = '1h' " +
-                     "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1h')";
+                "max(high) as high_24h, " +
+                "min(low) as low_24h, " +
+                "sum(volume) as volume_24h, " +
+                "sum(quote_volume) as quote_volume_24h, " +
+                "count(*) as kline_count " +
+                "FROM kline_data " +
+                "WHERE symbol = ? AND interval = '1h' " +
+                "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1h')";
 
         try {
             return clickHouseJdbcTemplate.queryForMap(sql, symbol, symbol);
@@ -144,7 +144,8 @@ public class ClickHouseRepository {
         String sql = "SELECT DISTINCT symbol FROM kline_data ORDER BY symbol";
 
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, String.class);
+            List<String> result = clickHouseJdbcTemplate.queryForList(sql, String.class);
+            return result != null ? result : List.of();
         } catch (Exception e) {
             log.error("Failed to query symbol list from ClickHouse: {}", e.getMessage(), e);
             return List.of();
@@ -160,7 +161,8 @@ public class ClickHouseRepository {
         String sql = "SELECT COUNT(*) FROM kline_data";
 
         try {
-            return clickHouseJdbcTemplate.queryForObject(sql, Long.class);
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
+            return count != null ? count : 0L;
         } catch (Exception e) {
             log.error("Failed to count kline data from ClickHouse: {}", e.getMessage(), e);
             return 0L;
@@ -177,7 +179,8 @@ public class ClickHouseRepository {
         String sql = "SELECT COUNT(*) FROM kline_data WHERE symbol = ?";
 
         try {
-            return clickHouseJdbcTemplate.queryForObject(sql, Long.class, symbol);
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, symbol);
+            return count != null ? count : 0L;
         } catch (Exception e) {
             log.error("Failed to count kline by symbol from ClickHouse: {}", e.getMessage(), e);
             return 0L;

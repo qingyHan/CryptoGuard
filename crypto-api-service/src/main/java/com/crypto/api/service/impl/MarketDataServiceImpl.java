@@ -22,6 +22,8 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.Arrays;
+import org.springframework.lang.NonNull;
+import org.springframework.lang.Nullable;
 
 /**
  * 市场数据服务实现类
@@ -38,14 +40,15 @@ public class MarketDataServiceImpl implements MarketDataService {
     private final RedisTemplate<String, Object> redisTemplate;
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
-                                 SymbolConfigMapper symbolConfigMapper,
-                                 RedisTemplate<String, Object> redisTemplate) {
+            SymbolConfigMapper symbolConfigMapper,
+            RedisTemplate<String, Object> redisTemplate) {
         this.clickHouseRepository = clickHouseRepository;
         this.symbolConfigMapper = symbolConfigMapper;
         this.redisTemplate = redisTemplate;
     }
 
     @Override
+    @Nullable
     public MarketDataDTO.PriceData getRealtimePrice(String symbol) {
         // 尝试从Redis缓存获取
         String cacheKey = RedisKeys.buildPriceKey(symbol);
@@ -53,7 +56,8 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         if (cached != null) {
             log.debug("Price data found in cache for {}", symbol);
-            return JSON.parseObject(JSON.toJSONString(cached), MarketDataDTO.PriceData.class);
+            String jsonStr = JSON.toJSONString(cached);
+            return JSON.parseObject(jsonStr, MarketDataDTO.PriceData.class);
         }
 
         // 缓存未命中,从ClickHouse查询最新K线
@@ -98,8 +102,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 request.getInterval(),
                 request.getStartTime(),
                 request.getEndTime(),
-                limit
-        );
+                limit);
 
         // 转换为DTO
         List<MarketDataDTO.KlineData> klineList = klineDataList.stream()
@@ -218,13 +221,13 @@ public class MarketDataServiceImpl implements MarketDataService {
     public MarketDataDTO get24hMarketData(String symbol) {
         // 获取24小时统计数据
         Map<String, Object> stats = clickHouseRepository.query24hStatistics(symbol);
-        
+
         // 如果ClickHouse无数据，返回null以触发fallback逻辑
         if (stats == null || stats.isEmpty()) {
             log.warn("No kline data found for {}", symbol);
             return null;
         }
-        
+
         // 获取实时价格
         MarketDataDTO.PriceData priceData = getRealtimePrice(symbol);
         if (priceData == null) {
@@ -298,7 +301,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .symbol(config.getSymbol())
                 .baseAsset(config.getBaseCurrency())
                 .quoteAsset(config.getQuoteCurrency())
-                .status("TRADING")  // 默认状态
+                .status("TRADING") // 默认状态
                 .enabled(config.getIsActive())
                 .lastPrice(priceData != null ? priceData.getPrice() : null)
                 .change24h(priceData != null ? priceData.getChangePercent() : null)
@@ -310,8 +313,8 @@ public class MarketDataServiceImpl implements MarketDataService {
      * 转换SymbolConfig为SymbolInfo(带价格和统计数据)
      */
     private MarketDataDTO.SymbolInfo convertToSymbolInfoWithPrice(SymbolConfig config,
-                                                                   MarketDataDTO.PriceData priceData,
-                                                                   Map<String, Object> stats) {
+            MarketDataDTO.PriceData priceData,
+            Map<String, Object> stats) {
         return MarketDataDTO.SymbolInfo.builder()
                 .symbol(config.getSymbol())
                 .baseAsset(config.getBaseCurrency())
@@ -332,23 +335,26 @@ public class MarketDataServiceImpl implements MarketDataService {
         // 如果没有启用的交易对，使用默认的4个交易对
         if (symbolInfos.isEmpty()) {
             symbolInfos = Arrays.asList(
-                MarketDataDTO.SymbolInfo.builder().symbol("BTCUSDT").baseAsset("BTC").quoteAsset("USDT").enabled(true).build(),
-                MarketDataDTO.SymbolInfo.builder().symbol("ETHUSDT").baseAsset("ETH").quoteAsset("USDT").enabled(true).build(),
-                MarketDataDTO.SymbolInfo.builder().symbol("BNBUSDT").baseAsset("BNB").quoteAsset("USDT").enabled(true).build(),
-                MarketDataDTO.SymbolInfo.builder().symbol("SOLUSDT").baseAsset("SOL").quoteAsset("USDT").enabled(true).build()
-            );
+                    MarketDataDTO.SymbolInfo.builder().symbol("BTCUSDT").baseAsset("BTC").quoteAsset("USDT")
+                            .enabled(true).build(),
+                    MarketDataDTO.SymbolInfo.builder().symbol("ETHUSDT").baseAsset("ETH").quoteAsset("USDT")
+                            .enabled(true).build(),
+                    MarketDataDTO.SymbolInfo.builder().symbol("BNBUSDT").baseAsset("BNB").quoteAsset("USDT")
+                            .enabled(true).build(),
+                    MarketDataDTO.SymbolInfo.builder().symbol("SOLUSDT").baseAsset("SOL").quoteAsset("USDT")
+                            .enabled(true).build());
         }
 
         for (MarketDataDTO.SymbolInfo symbolInfo : symbolInfos) {
             try {
-            // 从ClickHouse获取24h数据
-            MarketDataDTO marketData = get24hMarketData(symbolInfo.getSymbol());
-            
+                // 从ClickHouse获取24h数据
+                MarketDataDTO marketData = get24hMarketData(symbolInfo.getSymbol());
+
                 // 如果ClickHouse没有数据，尝试从OKX API获取
                 if (marketData == null) {
                     marketData = fetchFromOkxApi(symbolInfo.getSymbol());
                 }
-                
+
                 // 如果还是没有数据，创建默认数据占位符
                 if (marketData == null) {
                     log.warn("No data available for {}, creating placeholder", symbolInfo.getSymbol());
@@ -363,7 +369,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                             .timestamp(LocalDateTime.now())
                             .build();
                 }
-                
+
                 // 添加数据（包括占位符）
                 marketDataList.add(marketData);
             } catch (Exception e) {
@@ -384,7 +390,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         return marketDataList;
     }
-    
+
     /**
      * 从OKX API获取实时价格数据（作为fallback）
      */
@@ -392,14 +398,15 @@ public class MarketDataServiceImpl implements MarketDataService {
         try {
             // 转换symbol格式: BTCUSDT -> BTC-USDT
             String instId = symbol.replace("USDT", "-USDT");
-            
+
             // 尝试从Redis缓存获取OKX数据
             String cacheKey = "okx:ticker:" + instId;
             try {
                 Object cached = redisTemplate.opsForValue().get(cacheKey);
                 if (cached != null) {
                     MarketDataDTO cachedData = JSON.parseObject(JSON.toJSONString(cached), MarketDataDTO.class);
-                    if (cachedData != null && cachedData.getPrice() != null && cachedData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
+                    if (cachedData != null && cachedData.getPrice() != null
+                            && cachedData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
                         log.debug("Using cached OKX data for {}", symbol);
                         return cachedData;
                     }
@@ -407,53 +414,52 @@ public class MarketDataServiceImpl implements MarketDataService {
             } catch (Exception e) {
                 log.warn("Failed to get cached OKX data for {}: {}", symbol, e.getMessage());
             }
-            
+
             // 调用OKX REST API（带超时配置）
-            org.springframework.http.client.SimpleClientHttpRequestFactory factory = 
-                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+            org.springframework.http.client.SimpleClientHttpRequestFactory factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
             factory.setConnectTimeout(5000);
             factory.setReadTimeout(10000);
-            
+
             RestTemplate restTemplate = new RestTemplate(factory);
             String url = "https://www.okx.com/api/v5/market/ticker?instId=" + instId;
-            
+
             String response = restTemplate.getForObject(url, String.class);
             if (response == null || response.isEmpty()) {
                 log.warn("OKX API returned null or empty for {}", instId);
                 return null;
             }
-            
+
             JSONObject jsonResponse = JSON.parseObject(response);
             if (jsonResponse == null) {
                 log.warn("OKX API response parse failed for {}", instId);
                 return null;
             }
-            
+
             String code = jsonResponse.getString("code");
             if (!"0".equals(code)) {
                 log.warn("OKX API error for {}: code={}, msg={}", instId, code, jsonResponse.getString("msg"));
                 return null;
             }
-            
+
             JSONArray dataArray = jsonResponse.getJSONArray("data");
             if (dataArray == null || dataArray.isEmpty()) {
                 log.warn("OKX API returned empty data array for {}", instId);
                 return null;
             }
-            
+
             JSONObject ticker = dataArray.getJSONObject(0);
             if (ticker == null) {
                 log.warn("OKX API ticker object is null for {}", instId);
                 return null;
             }
-            
+
             BigDecimal lastPrice = new BigDecimal(ticker.getString("last"));
             BigDecimal open24h = new BigDecimal(ticker.getString("open24h"));
             BigDecimal high24h = new BigDecimal(ticker.getString("high24h"));
             BigDecimal low24h = new BigDecimal(ticker.getString("low24h"));
             BigDecimal vol24h = new BigDecimal(ticker.getString("vol24h"));
             BigDecimal volCcy24h = new BigDecimal(ticker.getString("volCcy24h"));
-            
+
             // 计算24h涨跌幅
             BigDecimal change24h = BigDecimal.ZERO;
             if (open24h.compareTo(BigDecimal.ZERO) > 0) {
@@ -461,7 +467,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .divide(open24h, 4, RoundingMode.HALF_UP)
                         .multiply(new BigDecimal("100"));
             }
-            
+
             MarketDataDTO marketData = MarketDataDTO.builder()
                     .symbol(symbol)
                     .price(lastPrice)
@@ -472,19 +478,19 @@ public class MarketDataServiceImpl implements MarketDataService {
                     .quoteVolume24h(volCcy24h)
                     .timestamp(LocalDateTime.now())
                     .build();
-            
+
             // 缓存30秒
             try {
                 redisTemplate.opsForValue().set(cacheKey, marketData, 30, TimeUnit.SECONDS);
             } catch (Exception e) {
                 log.warn("Failed to cache OKX data: {}", e.getMessage());
             }
-            
-            log.debug("Fetched {} data from OKX API: price={}, change={}%", 
+
+            log.debug("Fetched {} data from OKX API: price={}, change={}%",
                     symbol, lastPrice, change24h);
-            
+
             return marketData;
-            
+
         } catch (org.springframework.web.client.ResourceAccessException e) {
             log.warn("OKX API connection timeout for {}: {}", symbol, e.getMessage());
             return null;

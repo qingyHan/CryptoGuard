@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.lang.NonNull;
 
 import javax.sql.DataSource;
 
@@ -79,10 +80,11 @@ public class ClickHouseConfig {
      *
      * @return JdbcTemplate实例
      */
-    // @SuppressWarnings("null")
     @Bean(name = "clickHouseJdbcTemplate")
+    @NonNull
     public JdbcTemplate clickHouseJdbcTemplate() {
-        JdbcTemplate jdbcTemplate = new JdbcTemplate(clickHouseDataSource());
+        DataSource dataSource = clickHouseDataSource();
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         jdbcTemplate.setQueryTimeout(300); // 查询超时5分钟
 
         log.info("ClickHouse JdbcTemplate configured");

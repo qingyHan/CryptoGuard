@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * 4. 维护连接状态，实现自动重连机制
  * 5. 统计消息处理量并更新到Redis供监控使用
  * 
- * 数据流向：OKX交易所 → WebSocket连接 → TradeEvent对象 → JSON序列化 → Kafka (crypto-trades主题) → Flink流处理作业
+ * 数据流向：OKX交易所 → WebSocket连接 → TradeEvent对象 → JSON序列化 → Kafka (crypto-trades主题)
+ * → Flink流处理作业
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -57,9 +58,9 @@ public class DataCollectorService {
      */
     private long lastStatsUpdateTime = System.currentTimeMillis();
 
-    public DataCollectorService(OkxApiProperties okxApiProperties, 
-                                KafkaTemplate<String, String> kafkaTemplate,
-                                RedisTemplate<String, Object> redisTemplate) {
+    public DataCollectorService(OkxApiProperties okxApiProperties,
+            KafkaTemplate<String, String> kafkaTemplate,
+            RedisTemplate<String, Object> redisTemplate) {
         this.okxApiProperties = okxApiProperties;
         this.kafkaTemplate = kafkaTemplate;
         this.redisTemplate = redisTemplate;
@@ -119,7 +120,10 @@ public class DataCollectorService {
 
         // 如果存在但已关闭，先清理
         if (existingClient != null) {
-            try { existingClient.close(); } catch (Exception e) { /* ignore */ }
+            try {
+                existingClient.close();
+            } catch (Exception e) {
+                /* ignore */ }
             clientMap.remove(symbol);
         }
 
@@ -132,8 +136,7 @@ public class DataCollectorService {
         OkxWebSocketClient client = new OkxWebSocketClient(
                 uri,
                 symbol,
-                this::handleTradeEvent
-        );
+                this::handleTradeEvent);
 
         try {
             client.connectBlocking(); // 使用阻塞连接以确保立即知道状态
@@ -151,15 +154,17 @@ public class DataCollectorService {
     /**
      * 处理交易事件 - 核心数据转发逻辑
      * 
-     * <p>当WebSocket接收到OKX推送的交易数据时，会调用此方法。
+     * <p>
+     * 当WebSocket接收到OKX推送的交易数据时，会调用此方法。
      * 
-     * <p><b>处理流程：</b>
+     * <p>
+     * <b>处理流程：</b>
      * <ol>
-     *   <li>将TradeEvent对象序列化为JSON字符串</li>
-     *   <li>使用交易对符号作为Kafka消息的key，确保同一交易对的消息有序</li>
-     *   <li>异步发送到Kafka主题：{@link com.crypto.common.constants.KafkaTopics#CRYPTO_TRADES}</li>
-     *   <li>更新消息计数器（用于统计和监控）</li>
-     *   <li>每100条消息或每5秒更新一次Redis监控统计</li>
+     * <li>将TradeEvent对象序列化为JSON字符串</li>
+     * <li>使用交易对符号作为Kafka消息的key，确保同一交易对的消息有序</li>
+     * <li>异步发送到Kafka主题：{@link com.crypto.common.constants.KafkaTopics#CRYPTO_TRADES}</li>
+     * <li>更新消息计数器（用于统计和监控）</li>
+     * <li>每100条消息或每5秒更新一次Redis监控统计</li>
      * </ol>
      * 
      * @param tradeEvent 从OKX交易所接收到的交易事件，包含价格、数量、时间等信息
@@ -168,35 +173,41 @@ public class DataCollectorService {
         try {
             // 转换为JSON
             String json = JsonUtil.toJson(tradeEvent);
-            if (json == null) {
+            if (json == null || json.isEmpty()) {
                 log.warn("Failed to serialize trade event: {}", tradeEvent);
                 return;
             }
 
+            String symbol = tradeEvent.getSymbol();
+            if (symbol == null || symbol.isEmpty()) {
+                log.warn("Trade event has null symbol: {}", tradeEvent);
+                return;
+            }
+
             // 发送到Kafka
-            var future = kafkaTemplate.send(KafkaTopics.CRYPTO_TRADES, tradeEvent.getSymbol(), json);
+            var future = kafkaTemplate.send(KafkaTopics.CRYPTO_TRADES, symbol, json);
             future.whenComplete((result, ex) -> {
-                        if (ex != null) {
-                            log.error("Failed to send message to Kafka: {}", ex.getMessage());
-                        } else {
-                            long count = messageCount.incrementAndGet();
-                            long now = System.currentTimeMillis();
-                            
-                            // 更新监控统计（每100条或每5秒更新一次）
-                            if (count % 100 == 0 || (now - lastStatsUpdateTime) > 5000) {
-                                try {
-                                    updateKafkaMonitoringStats(count, now);
-                                    lastStatsUpdateTime = now;
-                                } catch (Exception e) {
-                                    log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
-                                }
-                            }
-                            
-                            if (count % 1000 == 0) {
-                                log.info("Sent {} messages to Kafka", count);
-                            }
+                if (ex != null) {
+                    log.error("Failed to send message to Kafka: {}", ex.getMessage());
+                } else {
+                    long count = messageCount.incrementAndGet();
+                    long now = System.currentTimeMillis();
+
+                    // 更新监控统计（每100条或每5秒更新一次）
+                    if (count % 100 == 0 || (now - lastStatsUpdateTime) > 5000) {
+                        try {
+                            updateKafkaMonitoringStats(count, now);
+                            lastStatsUpdateTime = now;
+                        } catch (Exception e) {
+                            log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
                         }
-                    });
+                    }
+
+                    if (count % 1000 == 0) {
+                        log.info("Sent {} messages to Kafka", count);
+                    }
+                }
+            });
 
             if (log.isDebugEnabled()) {
                 log.debug("Trade Event: {} - Price: {}, Quantity: {}, Amount: {}",
@@ -308,14 +319,14 @@ public class DataCollectorService {
             if (timeElapsed > 0) {
                 messagesPerSecond = 100.0 * 1000.0 / timeElapsed; // 每100条消息的速率
             }
-            
+
             // 更新Redis监控统计
             redisTemplate.opsForValue().set("monitor:kafka:messages_received", totalCount);
             redisTemplate.opsForValue().set("monitor:kafka:messages_per_second", messagesPerSecond);
             redisTemplate.opsForValue().set("monitor:kafka:last_message_time", currentTime);
             redisTemplate.opsForValue().set("monitor:kafka:status", "RUNNING");
-            
-            log.debug("Updated Kafka monitoring stats: total={}, rate={}/s", 
+
+            log.debug("Updated Kafka monitoring stats: total={}, rate={}/s",
                     totalCount, String.format("%.2f", messagesPerSecond));
         } catch (Exception e) {
             log.warn("Failed to update Kafka monitoring stats: {}", e.getMessage());
