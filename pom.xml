@@ -64,7 +64,7 @@
         <junit.version>5.11.3</junit.version>
 
         <!-- Plugins -->
-        <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+        <maven-compiler-plugin.version>3.11.0</maven-compiler-plugin.version>
         <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
     </properties>
 
@@ -228,6 +228,13 @@
                         <target>${java.version}</target>
                         <encoding>${project.build.sourceEncoding}</encoding>
                         <parameters>true</parameters>
+                        <annotationProcessorPaths>
+                            <path>
+                                <groupId>org.projectlombok</groupId>
+                                <artifactId>lombok</artifactId>
+                                <version>${lombok.version}</version>
+                            </path>
+                        </annotationProcessorPaths>
                     </configuration>
                 </plugin>
 
@@ -245,7 +252,7 @@
             </plugins>
         </pluginManagement>
     </build>
-    <!-- 仓库 - Maven Central优先（用于Flink 2.0等新版本） -->
+    <!-- 仓库 - Maven Central优先（用于Flink 2.0等新版本）-->
     <repositories>
         <repository>
             <id>central</id>

@@ -153,7 +153,7 @@ services:
   # ========================================
   # Flink Job 自动提交器 (Flink 2.0 + Java 21 官方镜像)
   # 注意:此容器用于一次性提交作业后退出,不需要持续运行
-  # 如果作业提交失败,可以手动重启: docker-compose restart flink-job-submitter
+  # 作业提交失败,可手动重启: docker-compose restart flink-job-submitter
   # ========================================
   flink-job-submitter:
     image: flink:2.0.0-scala_2.12-java21
@@ -178,7 +178,7 @@ services:
           --redis.host redis \
           --redis.port 6379 \
           --parallelism 4 &&
-        echo "[Flink Job Submitter] ✅ Flink作业提交成功!" &&
+        echo "[Flink Job Submitter] **Flink作业提交成功!" &&
         echo "[Flink Job Submitter] 作业已在JobManager和TaskManager上运行" &&
         echo "[Flink Job Submitter] 可在 http://localhost:18081 查看作业状态" &&
         echo "[Flink Job Submitter] 本容器任务完成,将在30秒后退出..." &&

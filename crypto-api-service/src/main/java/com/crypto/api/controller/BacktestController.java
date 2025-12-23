@@ -1,5 +1,7 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.service.BacktestService;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
@@ -33,7 +35,7 @@ public class BacktestController {
     private final JdbcTemplate clickHouseJdbcTemplate;
 
     public BacktestController(BacktestService backtestService,
-                            JdbcTemplate clickHouseJdbcTemplate) {
+            JdbcTemplate clickHouseJdbcTemplate) {
         this.backtestService = backtestService;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
@@ -42,13 +44,13 @@ public class BacktestController {
      * 执行MACD策略回测
      */
     @PostMapping("/macd")
-    public Map<String, Object> runMACDBacktest(@RequestBody BacktestService.BacktestParams params) {
+    public Map<String, Object> runMACDBacktest(@RequestBody BacktestParams params) {
         Map<String, Object> response = new HashMap<>();
-        
+
         try {
             // 从ClickHouse查询历史K线数据
             List<KlineData> klines = loadHistoricalKlines(params);
-            
+
             if (klines.isEmpty()) {
                 response.put("success", false);
                 response.put("message", "No historical data found for the specified period");
@@ -56,8 +58,8 @@ public class BacktestController {
             }
 
             // 执行回测
-            BacktestService.BacktestResult result = backtestService.runMACDBacktest(klines, params);
-            
+            BacktestResult result = backtestService.runMACDBacktest(klines, params);
+
             response.put("success", true);
             response.put("result", result);
             response.put("dataPoints", klines.size());
@@ -75,20 +77,20 @@ public class BacktestController {
      * 执行RSI策略回测
      */
     @PostMapping("/rsi")
-    public Map<String, Object> runRSIBacktest(@RequestBody BacktestService.BacktestParams params) {
+    public Map<String, Object> runRSIBacktest(@RequestBody BacktestParams params) {
         Map<String, Object> response = new HashMap<>();
-        
+
         try {
             List<KlineData> klines = loadHistoricalKlines(params);
-            
+
             if (klines.isEmpty()) {
                 response.put("success", false);
                 response.put("message", "No historical data found for the specified period");
                 return response;
             }
 
-            BacktestService.BacktestResult result = backtestService.runRSIBacktest(klines, params);
-            
+            BacktestResult result = backtestService.runRSIBacktest(klines, params);
+
             response.put("success", true);
             response.put("result", result);
             response.put("dataPoints", klines.size());
@@ -108,17 +110,16 @@ public class BacktestController {
     @GetMapping("/strategies")
     public Map<String, Object> getAvailableStrategies() {
         Map<String, Object> response = new HashMap<>();
-        
+
         response.put("strategies", List.of(
-                Map.of("id", "macd", "name", "MACD Cross Strategy", 
-                       "description", "基于MACD金叉死叉的交易策略"),
+                Map.of("id", "macd", "name", "MACD Cross Strategy",
+                        "description", "基于MACD金叉死叉的交易策略"),
                 Map.of("id", "rsi", "name", "RSI Oversold/Overbought Strategy",
-                       "description", "基于RSI超买超卖的交易策略"),
+                        "description", "基于RSI超买超卖的交易策略"),
                 Map.of("id", "bollinger", "name", "Bollinger Bands Strategy",
-                       "description", "基于布林带突破的交易策略(开发中)"),
+                        "description", "基于布林带突破的交易策略(开发中)"),
                 Map.of("id", "kdj", "name", "KDJ Strategy",
-                       "description", "基于KDJ指标的交易策略(开发中)")
-        ));
+                        "description", "基于KDJ指标的交易策略(开发中)")));
 
         return response;
     }
@@ -128,7 +129,7 @@ public class BacktestController {
      * 只映射KlineData实体类中存在的字段
      */
     @SuppressWarnings("deprecation")
-    private List<KlineData> loadHistoricalKlines(BacktestService.BacktestParams params) {
+    private List<KlineData> loadHistoricalKlines(BacktestParams params) {
         String sql = "SELECT " +
                 "symbol, `interval`, window_time, open, high, low, close, volume, " +
                 "quote_volume, now() as insert_time " +
@@ -140,7 +141,7 @@ public class BacktestController {
 
         return clickHouseJdbcTemplate.query(
                 sql,
-                new Object[]{
+                new Object[] {
                         params.getSymbol(),
                         new Timestamp(params.getStartTime()),
                         new Timestamp(params.getEndTime())
@@ -149,30 +150,29 @@ public class BacktestController {
                     KlineData kline = new KlineData();
                     kline.setSymbol(rs.getString("symbol"));
                     kline.setInterval(rs.getString("interval"));
-                    
+
                     // 使用openTime而不是windowTime
                     Timestamp windowTime = rs.getTimestamp("window_time");
                     LocalDateTime openTime = windowTime.toLocalDateTime();
                     kline.setOpenTime(openTime);
-                    
+
                     // 假设closeTime = openTime + interval (简化处理)
                     kline.setCloseTime(openTime); // 实际可以根据interval计算
-                    
+
                     kline.setOpen(rs.getBigDecimal("open"));
                     kline.setHigh(rs.getBigDecimal("high"));
                     kline.setLow(rs.getBigDecimal("low"));
                     kline.setClose(rs.getBigDecimal("close"));
                     kline.setVolume(rs.getBigDecimal("volume"));
                     kline.setQuoteVolume(rs.getBigDecimal("quote_volume"));
-                    
+
                     // trades字段设置为默认值
                     kline.setTrades(0);
-                    
+
                     // insertTime
                     kline.setInsertTime(rs.getTimestamp("insert_time").toLocalDateTime());
-                    
+
                     return kline;
-                }
-        );
+                });
     }
 }

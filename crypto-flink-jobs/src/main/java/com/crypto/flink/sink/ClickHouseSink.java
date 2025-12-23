@@ -36,15 +36,16 @@ public class ClickHouseSink implements Sink<KlineData> {
     private static final long BATCH_INTERVAL_MS = 1000;
 
     private final String clickhouseUrl;
+    private final String password;
 
-    public ClickHouseSink(String clickhouseUrl) {
+    public ClickHouseSink(String clickhouseUrl, String password) {
         this.clickhouseUrl = clickhouseUrl;
+        this.password = password;
     }
 
-    @SuppressWarnings("deprecation")
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
-        return new ClickHouseSinkWriter(clickhouseUrl);
+        return new ClickHouseSinkWriter(clickhouseUrl, password);
     }
 
     /**
@@ -53,13 +54,15 @@ public class ClickHouseSink implements Sink<KlineData> {
     private static class ClickHouseSinkWriter implements SinkWriter<KlineData> {
 
         private final String clickhouseUrl;
+        private final String password;
         private Connection connection;
         private PreparedStatement preparedStatement;
         private List<KlineData> buffer;
         private long lastFlushTime;
 
-        public ClickHouseSinkWriter(String clickhouseUrl) {
+        public ClickHouseSinkWriter(String clickhouseUrl, String password) {
             this.clickhouseUrl = clickhouseUrl;
+            this.password = password;
             this.buffer = new ArrayList<>(BATCH_SIZE);
             this.lastFlushTime = System.currentTimeMillis();
 
@@ -84,10 +87,15 @@ public class ClickHouseSink implements Sink<KlineData> {
             Properties properties = new Properties();
             properties.setProperty("user", "default");
 
-            // properties.setProperty("password", "123456");
-            String password = System.getProperty("clickhouse.password", "");
-            if (!password.isEmpty()) {
+            // 使用构造函数传入的password
+            if (password != null && !password.isEmpty()) {
                 properties.setProperty("password", password);
+            }
+
+            try {
+                Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
+            } catch (ClassNotFoundException e) {
+                throw new SQLException("ClickHouse JDBC Driver not found", e);
             }
 
             connection = DriverManager.getConnection(clickhouseUrl, properties);

@@ -133,12 +133,24 @@ public class DataFlowMonitorController {
                     List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
 
                     if (jobs != null && !jobs.isEmpty()) {
-                        Map<String, Object> firstJob = jobs.get(0);
-                        String jobState = (String) firstJob.get("state");
-                        jobName = (String) firstJob.getOrDefault("name", "Kline Aggregation Job");
-                        duration = ((Number) firstJob.getOrDefault("duration", 0)).longValue();
+                        // 遍历查找正在运行的作业
+                        Map<String, Object> targetJob = jobs.get(0); // 默认取第一个
 
-                        Map<String, Object> tasks = (Map<String, Object>) firstJob.get("tasks");
+                        log.info("Found {} Flink jobs", jobs.size());
+                        for (Map<String, Object> job : jobs) {
+                            String state = (String) job.get("state");
+                            log.info("Checking job: name={}, state={}", job.get("name"), state);
+                            if ("RUNNING".equalsIgnoreCase(state)) {
+                                targetJob = job;
+                                break;
+                            }
+                        }
+
+                        String jobState = (String) targetJob.get("state");
+                        jobName = (String) targetJob.getOrDefault("name", "Kline Aggregation Job");
+                        duration = ((Number) targetJob.getOrDefault("duration", 0)).longValue();
+
+                        Map<String, Object> tasks = (Map<String, Object>) targetJob.get("tasks");
                         if (tasks != null) {
                             runningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
                         }

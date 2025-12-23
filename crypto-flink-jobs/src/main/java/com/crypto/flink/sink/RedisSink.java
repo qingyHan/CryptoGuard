@@ -51,7 +51,6 @@ public class RedisSink implements Sink<KlineData> {
         this.redisPort = redisPort;
     }
 
-    @SuppressWarnings("deprecation")
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
         return new RedisSinkWriter(redisHost, redisPort);

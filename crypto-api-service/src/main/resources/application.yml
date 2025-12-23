@@ -120,10 +120,10 @@ mybatis-plus:
 # 日志配置
 logging:
   level:
-    root: INFO
+    root: DEBUG
     "[com.crypto]": DEBUG
     "[com.crypto.api.repository]": DEBUG
-    "[org.springframework.kafka]": INFO
+    "[org.springframework.kafka]": DEBUG
     "[org.springframework.messaging]": DEBUG
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{50} - %msg%n"
@@ -155,4 +155,24 @@ app-config:
 security-config:
   jwt:
     secret: ${JWT_SECRET:crypto-analysis-platform-secret-key-2025}
-    expiration: ${JWT_EXPIRATION:86400000}  # 24小时(毫秒)
+    expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
+
+# Actuator监控端点配置
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when_authorized
+    prometheus:
+      enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}

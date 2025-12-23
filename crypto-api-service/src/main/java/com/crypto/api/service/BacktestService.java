@@ -1,7 +1,11 @@
 package com.crypto.api.service;
 
+import com.crypto.api.dto.MACDResult;
+import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.dto.Trade;
+import com.crypto.api.dto.EquityPoint;
+import com.crypto.api.dto.BacktestParams;
 import com.crypto.common.entity.KlineData;
-import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -20,74 +24,6 @@ import java.util.*;
 @Slf4j
 @Service
 public class BacktestService {
-
-    /**
-     * MACD计算结果
-     */
-    @Data
-    public static class MACDResult {
-        private double macd;           // MACD值
-        private double signal;         // Signal线
-        private double histogram;      // 柱状图
-        private String signalType;     // 信号类型: BUY, SELL, HOLD
-    }
-
-    /**
-     * 回测结果
-     */
-    @Data
-    public static class BacktestResult {
-        private String strategyName;          // 策略名称
-        private double totalReturn;            // 总收益率(%)
-        private double annualizedReturn;       // 年化收益率(%)
-        private double maxDrawdown;            // 最大回撤(%)
-        private double sharpeRatio;            // 夏普比率
-        private int totalTrades;               // 总交易次数
-        private int winningTrades;             // 盈利交易次数
-        private int losingTrades;              // 亏损交易次数
-        private double winRate;                // 胜率(%)
-        private double avgProfit;              // 平均盈利(%)
-        private double avgLoss;                // 平均亏损(%)
-        private List<Trade> trades;            // 交易记录
-        private List<EquityPoint> equityCurve; // 资金曲线
-    }
-
-    /**
-     * 交易记录
-     */
-    @Data
-    public static class Trade {
-        private long timestamp;
-        private String type;          // BUY/SELL
-        private BigDecimal price;
-        private BigDecimal quantity;
-        private BigDecimal profit;    // 此交易的盈亏
-        private String signal;        // 交易信号
-    }
-
-    /**
-     * 资金曲线点
-     */
-    @Data
-    public static class EquityPoint {
-        private long timestamp;
-        private BigDecimal equity;    // 总资产
-        private BigDecimal cash;      // 现金
-        private BigDecimal position;  // 持仓价值
-    }
-
-    /**
-     * 回测参数
-     */
-    @Data
-    public static class BacktestParams {
-        private String symbol;              // 交易对
-        private long startTime;             // 开始时间
-        private long endTime;               // 结束时间
-        private BigDecimal initialCash;     // 初始资金
-        private String strategyType;        // 策略类型
-        private Map<String, Object> strategyParams; // 策略参数
-    }
 
     /**
      * 计算简化版MACD指标
@@ -155,7 +91,7 @@ public class BacktestService {
         }
 
         double multiplier = 2.0 / (period + 1);
-        
+
         // 初始EMA使用SMA
         double ema = klines.subList(0, period).stream()
                 .mapToDouble(k -> k.getClose().doubleValue())
@@ -178,10 +114,10 @@ public class BacktestService {
         if (values.isEmpty()) {
             return 0.0;
         }
-        
+
         int actualPeriod = Math.min(period, values.size());
         double multiplier = 2.0 / (actualPeriod + 1);
-        
+
         double ema = values.subList(0, actualPeriod).stream()
                 .mapToDouble(Double::doubleValue)
                 .average()
@@ -223,7 +159,7 @@ public class BacktestService {
         BigDecimal avgGain = gains.stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        
+
         BigDecimal avgLoss = losses.stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
@@ -236,9 +172,7 @@ public class BacktestService {
         BigDecimal rs = avgGain.divide(avgLoss, 8, RoundingMode.HALF_UP);
         BigDecimal rsi = BigDecimal.valueOf(100).subtract(
                 BigDecimal.valueOf(100).divide(
-                        BigDecimal.ONE.add(rs), 8, RoundingMode.HALF_UP
-                )
-        );
+                        BigDecimal.ONE.add(rs), 8, RoundingMode.HALF_UP));
 
         return rsi.doubleValue();
     }
@@ -259,31 +193,32 @@ public class BacktestService {
         BigDecimal cash = params.getInitialCash();
         BigDecimal position = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;
-        
+
         String previousSignal = "HOLD";
         List<BigDecimal> returns = new ArrayList<>();
 
         for (int i = 34; i < klines.size(); i++) {
             List<KlineData> window = klines.subList(0, i + 1);
             MACDResult macd = calculateSimplifiedMACD(window);
-            
+
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            
+
             // 生成交易信号
             String signal = macd.getSignalType();
-            
+
             // 记录资金曲线
             BigDecimal positionValue = position.multiply(currentPrice);
             BigDecimal totalEquity = cash.add(positionValue);
-            
+
             EquityPoint equityPoint = new EquityPoint();
-            equityPoint.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+            equityPoint
+                    .setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
             equityPoint.setEquity(totalEquity);
             equityPoint.setCash(cash);
             equityPoint.setPosition(positionValue);
             result.getEquityCurve().add(equityPoint);
-            
+
             // 执行交易逻辑
             if (signal.equals("BUY") && !previousSignal.equals("BUY") && cash.compareTo(BigDecimal.ZERO) > 0) {
                 // 买入信号
@@ -291,51 +226,53 @@ public class BacktestService {
                 quantity = buyAmount.divide(currentPrice, 8, RoundingMode.HALF_UP);
                 position = position.add(quantity);
                 cash = cash.subtract(buyAmount);
-                
+
                 Trade trade = new Trade();
-                trade.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+                trade.setTimestamp(
+                        currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("BUY");
                 trade.setPrice(currentPrice);
                 trade.setQuantity(quantity);
                 trade.setSignal("MACD BUY");
                 result.getTrades().add(trade);
-                
+
                 log.debug("BUY: price={}, quantity={}, cash={}", currentPrice, quantity, cash);
-                
-            } else if (signal.equals("SELL") && !previousSignal.equals("SELL") && position.compareTo(BigDecimal.ZERO) > 0) {
+
+            } else if (signal.equals("SELL") && !previousSignal.equals("SELL")
+                    && position.compareTo(BigDecimal.ZERO) > 0) {
                 // 卖出信号
                 BigDecimal sellValue = position.multiply(currentPrice);
-                
+
                 // 计算盈亏
                 BigDecimal profit = sellValue.subtract(
                         result.getTrades().stream()
                                 .filter(t -> t.getType().equals("BUY"))
                                 .map(t -> t.getPrice().multiply(t.getQuantity()))
-                                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                );
-                
+                                .reduce(BigDecimal.ZERO, BigDecimal::add));
+
                 cash = cash.add(sellValue);
                 position = BigDecimal.ZERO;
-                
+
                 Trade trade = new Trade();
-                trade.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+                trade.setTimestamp(
+                        currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("SELL");
                 trade.setPrice(currentPrice);
                 trade.setQuantity(quantity);
                 trade.setProfit(profit);
                 trade.setSignal("MACD SELL");
                 result.getTrades().add(trade);
-                
+
                 // 计算收益率
                 BigDecimal returnRate = profit.divide(params.getInitialCash(), 8, RoundingMode.HALF_UP);
                 returns.add(returnRate);
-                
-                log.debug("SELL: price={}, quantity={}, profit={}, cash={}", 
+
+                log.debug("SELL: price={}, quantity={}, profit={}, cash={}",
                         currentPrice, quantity, profit, cash);
-                
+
                 quantity = BigDecimal.ZERO;
             }
-            
+
             previousSignal = signal;
         }
 
@@ -372,27 +309,28 @@ public class BacktestService {
         BigDecimal cash = params.getInitialCash();
         BigDecimal position = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;
-        
+
         List<BigDecimal> returns = new ArrayList<>();
 
         for (int i = 15; i < klines.size(); i++) {
             List<KlineData> window = klines.subList(0, i + 1);
             double rsi = calculateSimplifiedRSI(window, 14);
-            
+
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            
+
             // 记录资金曲线
             BigDecimal positionValue = position.multiply(currentPrice);
             BigDecimal totalEquity = cash.add(positionValue);
-            
+
             EquityPoint equityPoint = new EquityPoint();
-            equityPoint.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+            equityPoint
+                    .setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
             equityPoint.setEquity(totalEquity);
             equityPoint.setCash(cash);
             equityPoint.setPosition(positionValue);
             result.getEquityCurve().add(equityPoint);
-            
+
             // RSI交易逻辑
             if (rsi < oversoldThreshold && position.compareTo(BigDecimal.ZERO) == 0) {
                 // 超卖,买入
@@ -400,15 +338,16 @@ public class BacktestService {
                 quantity = buyAmount.divide(currentPrice, 8, RoundingMode.HALF_UP);
                 position = position.add(quantity);
                 cash = cash.subtract(buyAmount);
-                
+
                 Trade trade = new Trade();
-                trade.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+                trade.setTimestamp(
+                        currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("BUY");
                 trade.setPrice(currentPrice);
                 trade.setQuantity(quantity);
                 trade.setSignal("RSI OVERSOLD (" + String.format("%.2f", rsi) + ")");
                 result.getTrades().add(trade);
-                
+
             } else if (rsi > overboughtThreshold && position.compareTo(BigDecimal.ZERO) > 0) {
                 // 超买,卖出
                 BigDecimal sellValue = position.multiply(currentPrice);
@@ -416,23 +355,24 @@ public class BacktestService {
                         .filter(t -> t.getType().equals("BUY"))
                         .map(t -> t.getPrice().multiply(t.getQuantity()))
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
-                
+
                 BigDecimal profit = sellValue.subtract(buyValue);
                 cash = cash.add(sellValue);
                 position = BigDecimal.ZERO;
-                
+
                 Trade trade = new Trade();
-                trade.setTimestamp(currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+                trade.setTimestamp(
+                        currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("SELL");
                 trade.setPrice(currentPrice);
                 trade.setQuantity(quantity);
                 trade.setProfit(profit);
                 trade.setSignal("RSI OVERBOUGHT (" + String.format("%.2f", rsi) + ")");
                 result.getTrades().add(trade);
-                
+
                 BigDecimal returnRate = profit.divide(params.getInitialCash(), 8, RoundingMode.HALF_UP);
                 returns.add(returnRate);
-                
+
                 quantity = BigDecimal.ZERO;
             }
         }
@@ -452,8 +392,8 @@ public class BacktestService {
     /**
      * 计算回测指标
      */
-    private void calculateBacktestMetrics(BacktestResult result, BigDecimal initialCash, 
-                                         BigDecimal finalCash, List<BigDecimal> returns) {
+    private void calculateBacktestMetrics(BacktestResult result, BigDecimal initialCash,
+            BigDecimal finalCash, List<BigDecimal> returns) {
         // 总收益率
         BigDecimal totalReturn = finalCash.subtract(initialCash)
                 .divide(initialCash, 8, RoundingMode.HALF_UP)
@@ -466,12 +406,14 @@ public class BacktestService {
 
         // 盈亏统计
         long winCount = result.getTrades().stream()
-                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
+                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
+                        && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
                 .count();
         long lossCount = result.getTrades().stream()
-                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
+                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
+                        && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
                 .count();
-        
+
         result.setWinningTrades((int) winCount);
         result.setLosingTrades((int) lossCount);
         result.setWinRate(sellCount > 0 ? (double) winCount / sellCount * 100 : 0.0);
@@ -479,19 +421,21 @@ public class BacktestService {
         // 平均盈亏
         if (!returns.isEmpty()) {
             double avgProfit = result.getTrades().stream()
-                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
+                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
+                            && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
                     .mapToDouble(t -> t.getProfit().divide(initialCash, 8, RoundingMode.HALF_UP)
                             .multiply(BigDecimal.valueOf(100)).doubleValue())
                     .average()
                     .orElse(0.0);
-            
+
             double avgLoss = result.getTrades().stream()
-                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
+                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
+                            && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
                     .mapToDouble(t -> t.getProfit().divide(initialCash, 8, RoundingMode.HALF_UP)
                             .multiply(BigDecimal.valueOf(100)).doubleValue())
                     .average()
                     .orElse(0.0);
-            
+
             result.setAvgProfit(avgProfit);
             result.setAvgLoss(Math.abs(avgLoss));
         }
@@ -499,15 +443,15 @@ public class BacktestService {
         // 最大回撤
         BigDecimal maxEquity = initialCash;
         BigDecimal maxDrawdown = BigDecimal.ZERO;
-        
+
         for (EquityPoint point : result.getEquityCurve()) {
             if (point.getEquity().compareTo(maxEquity) > 0) {
                 maxEquity = point.getEquity();
             }
-            
+
             BigDecimal drawdown = maxEquity.subtract(point.getEquity())
                     .divide(maxEquity, 8, RoundingMode.HALF_UP);
-            
+
             if (drawdown.compareTo(maxDrawdown) > 0) {
                 maxDrawdown = drawdown;
             }
@@ -520,12 +464,12 @@ public class BacktestService {
                     .mapToDouble(BigDecimal::doubleValue)
                     .average()
                     .orElse(0.0);
-            
+
             double stdDev = Math.sqrt(returns.stream()
                     .mapToDouble(r -> Math.pow(r.doubleValue() - avgReturn, 2))
                     .average()
                     .orElse(0.0));
-            
+
             result.setSharpeRatio(stdDev > 0 ? avgReturn / stdDev : 0.0);
         } else {
             result.setSharpeRatio(0.0);
