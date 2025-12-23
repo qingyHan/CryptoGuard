@@ -29,10 +29,10 @@
         <!-- Spring Boot -->
         <spring-boot.version>3.5.8</spring-boot.version>
 
-        <!-- Apache Flink -->
-        <flink.version>1.19.1</flink.version>
+        <!-- Apache Flink 2.0 - 官方支持Java 21 -->
+        <flink.version>2.0.0</flink.version>
         <scala.binary.version>2.12</scala.binary.version>
-        <flink-connector.version>3.1.0-1.18</flink-connector.version>
+        <flink-connector.version>3.3.0-2.0</flink-connector.version>
 
         <!-- Apache Kafka -->
         <kafka.version>3.9.0</kafka.version>
@@ -245,11 +245,11 @@
             </plugins>
         </pluginManagement>
     </build>
-    <!-- 仓库 -->
+    <!-- 仓库 - Maven Central优先（用于Flink 2.0等新版本） -->
     <repositories>
         <repository>
-            <id>aliyun</id>
-            <url>https://maven.aliyun.com/repository/public</url>
+            <id>central</id>
+            <url>https://repo.maven.apache.org/maven2</url>
             <layout>default</layout>
             <releases>
                 <enabled>true</enabled>
@@ -259,8 +259,8 @@
             </snapshots>
         </repository>
         <repository>
-            <id>central</id>
-            <url>https://repo.maven.apache.org/maven2</url>
+            <id>aliyun</id>
+            <url>https://maven.aliyun.com/repository/public</url>
             <layout>default</layout>
             <releases>
                 <enabled>true</enabled>

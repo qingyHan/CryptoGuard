@@ -25,7 +25,7 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 0"]
+      test: [ "CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 0" ]
       interval: 20s
       timeout: 10s
       retries: 3
@@ -47,13 +47,11 @@ services:
       - mysql-data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d
     command: >
-      --default-authentication-plugin=mysql_native_password
-      --character-set-server=utf8mb4
-      --collation-server=utf8mb4_unicode_ci
+      --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456"]
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456" ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -78,7 +76,7 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8123/ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -97,24 +95,21 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 5s
       retries: 5
 
   # ========================================
-  # Flink JobManager (JDK 21, Flink 1.19)
+  # Flink JobManager (Flink 2.0 + Java 21 官方镜像)
   # ========================================
   flink-jobmanager:
-    build:
-      context: ./docker/flink
-      dockerfile: Dockerfile
+    image: flink:2.0.0-scala_2.12-java21
     container_name: crypto-flink-jobmanager
     ports:
       - "18081:8081"
     command: jobmanager
     environment:
-      - FLINK_ENV_JAVA_OPTS=--add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
@@ -137,16 +132,13 @@ services:
         condition: service_healthy
 
   # ========================================
-  # Flink TaskManager (JDK 21, Flink 1.19)
+  # Flink TaskManager (Flink 2.0 + Java 21 官方镜像)
   # ========================================
   flink-taskmanager:
-    build:
-      context: ./docker/flink
-      dockerfile: Dockerfile
+    image: flink:2.0.0-scala_2.12-java21
     container_name: crypto-flink-taskmanager
     command: taskmanager
     environment:
-      - FLINK_ENV_JAVA_OPTS=--add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED
       - |
         FLINK_PROPERTIES=
         jobmanager.rpc.address: flink-jobmanager
@@ -159,14 +151,12 @@ services:
       - flink-jobmanager
 
   # ========================================
-  # Flink Job 自动提交器
+  # Flink Job 自动提交器 (Flink 2.0 + Java 21 官方镜像)
   # 注意:此容器用于一次性提交作业后退出,不需要持续运行
   # 如果作业提交失败,可以手动重启: docker-compose restart flink-job-submitter
   # ========================================
   flink-job-submitter:
-    build:
-      context: ./docker/flink
-      dockerfile: Dockerfile
+    image: flink:2.0.0-scala_2.12-java21
     container_name: crypto-flink-job-submitter
     command: |
       bash -c '
@@ -231,7 +221,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "pgrep", "-f", "java.*crypto-collector"]
+      test: [ "CMD", "pgrep", "-f", "java.*crypto-collector" ]
       interval: 30s
       timeout: 3s
       retries: 3
@@ -278,7 +268,7 @@ services:
       kafka:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health" ]
       interval: 30s
       timeout: 3s
       retries: 5
@@ -304,7 +294,7 @@ services:
       - crypto-api
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80"]
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:80" ]
       interval: 10s
       timeout: 3s
       retries: 3

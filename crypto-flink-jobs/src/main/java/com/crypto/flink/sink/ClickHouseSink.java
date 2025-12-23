@@ -4,6 +4,7 @@ import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
+import org.apache.flink.api.connector.sink2.WriterInitContext;
 
 import java.io.IOException;
 import java.sql.*;
@@ -42,7 +43,7 @@ public class ClickHouseSink implements Sink<KlineData> {
 
     @SuppressWarnings("deprecation")
     @Override
-    public SinkWriter<KlineData> createWriter(InitContext context) throws IOException {
+    public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
         return new ClickHouseSinkWriter(clickhouseUrl);
     }
 

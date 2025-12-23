@@ -17,8 +17,8 @@ import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.FlatMapFunction;
 import org.apache.flink.api.common.functions.MapFunction;
 import org.apache.flink.api.common.functions.RichMapFunction;
-import org.apache.flink.api.java.utils.ParameterTool;
-import org.apache.flink.configuration.Configuration;
+import org.apache.flink.util.ParameterTool;
+import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.util.Collector;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
@@ -45,8 +45,8 @@ import java.util.Map;
  * 6. 数据存储：将K线数据写入ClickHouse（持久化）和Redis（实时缓存）
  * 
  * 数据流处理流程：
- * Kafka (crypto-trades) → TradeEvent流 → 过滤无效数据 → 按交易对分组 → 
- * 1分钟滚动窗口聚合 → KlineData对象 → 实时分析（趋势、波动率、技术指标） → 
+ * Kafka (crypto-trades) → TradeEvent流 → 过滤无效数据 → 按交易对分组 →
+ * 1分钟滚动窗口聚合 → KlineData对象 → 实时分析（趋势、波动率、技术指标） →
  * 智能预警生成 → ClickHouse + Redis存储
  * 
  * 窗口类型说明：
@@ -69,20 +69,20 @@ public class KlineAggregationJob {
     public static void main(String[] args) throws Exception {
         // 解析命令行参数
         final ParameterTool params = ParameterTool.fromArgs(args);
-        
+
         // 获取配置，优先级：命令行参数 > 系统属性 > 默认值
-        String kafkaServers = params.get("kafka.bootstrap.servers", 
-            System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
-        String clickhouseUrl = params.get("clickhouse.url", 
-            System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data"));
-        String redisHost = params.get("redis.host", 
-            System.getProperty("redis.host", "redis"));
-        int redisPort = params.getInt("redis.port", 
-            Integer.parseInt(System.getProperty("redis.port", "6379")));
+        String kafkaServers = params.get("kafka.bootstrap.servers",
+                System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
+        String clickhouseUrl = params.get("clickhouse.url",
+                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data"));
+        String redisHost = params.get("redis.host",
+                System.getProperty("redis.host", "redis"));
+        int redisPort = params.getInt("redis.port",
+                Integer.parseInt(System.getProperty("redis.port", "6379")));
 
         // 创建执行环境
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        
+
         // 将参数注册为全局配置，方便在Function中获取
         env.getConfig().setGlobalJobParameters(params);
 
@@ -93,7 +93,7 @@ public class KlineAggregationJob {
         // 如果需要启用Checkpoint，请确保flink-checkpoints目录有正确的权限
         // env.enableCheckpointing(30000L);
         // env.getCheckpointConfig().setMinPauseBetweenCheckpoints(15000L);
-        // env.getCheckpointConfig().setCheckpointTimeout(60000L); 
+        // env.getCheckpointConfig().setCheckpointTimeout(60000L);
 
         // 创建Kafka Source
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
@@ -121,9 +121,9 @@ public class KlineAggregationJob {
         // keyBy确保相同交易对的数据分配到同一个算子实例处理，保证聚合的正确性
         // TumblingEventTimeWindows：滚动窗口，每个窗口互不重叠，窗口结束时触发聚合
         DataStream<KlineData> klineStream = validTradeStream
-                .keyBy(TradeEvent::getSymbol)  // 按交易对分组（如：BTCUSDT、ETHUSDT）
-                .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))  // 1分钟滚动窗口
-                .aggregate(new TradeToKlineAggregateFunction());  // 聚合函数：计算OHLCV
+                .keyBy(TradeEvent::getSymbol) // 按交易对分组（如：BTCUSDT、ETHUSDT）
+                .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1))) // 1分钟滚动窗口
+                .aggregate(new TradeToKlineAggregateFunction()); // 聚合函数：计算OHLCV
 
         // 设置interval字段
         DataStream<KlineData> enrichedKlineStream = klineStream
@@ -135,45 +135,44 @@ public class KlineAggregationJob {
 
         // ============ 增强功能：实时数据分析与智能预警 ============
         // 这部分是系统的增强功能，对聚合后的K线数据进行深度分析
-        
+
         // 应用实时分析器（趋势、异常、技术指标）
         // RealTimeAnalyzer会分析：价格趋势、波动率、RSI指标、支撑压力位等
         DataStream<AnalysisResult> analysisStream = enrichedKlineStream
                 .keyBy(KlineData::getSymbol)
                 .map(new RichMapFunction<KlineData, AnalysisResult>() {
                     private transient Map<String, RealTimeAnalyzer> analyzers;
-                    
+
                     @Override
-                    public void open(Configuration parameters) {
+                    public void open(OpenContext openContext) {
                         analyzers = new HashMap<>();
                     }
-                    
+
                     @Override
                     public AnalysisResult map(KlineData klineData) {
                         String symbol = klineData.getSymbol();
                         RealTimeAnalyzer analyzer = analyzers.computeIfAbsent(
-                            symbol, k -> new RealTimeAnalyzer(symbol)
-                        );
+                                symbol, k -> new RealTimeAnalyzer(symbol));
                         return analyzer.analyze(klineData);
                     }
                 })
                 .name("Real-Time Analysis");
-        
+
         // 打印分析报告
         analysisStream
                 .map(AnalysisResult::generateReport)
                 .print("Analysis Report");
-        
+
         // 生成智能预警
         DataStream<Alert> alertStream = analysisStream
                 .map(new RichMapFunction<AnalysisResult, List<Alert>>() {
                     private transient EnhancedAlertEngine alertEngine;
-                    
+
                     @Override
-                    public void open(Configuration parameters) {
+                    public void open(OpenContext openContext) {
                         alertEngine = new EnhancedAlertEngine();
                     }
-                    
+
                     @Override
                     public List<Alert> map(AnalysisResult analysis) {
                         return alertEngine.analyzeAndAlert(analysis);
@@ -193,14 +192,14 @@ public class KlineAggregationJob {
         // 打印预警信息
         alertStream
                 .map(alert -> String.format("[%s] %s - %s: %s (评分: %d, 置信度: %.2f)",
-                    alert.getTimestamp(),
-                    alert.getSeverity().getLabel(),
-                    alert.getSymbol(),
-                    alert.getMessage(),
-                    alert.getScore(),
-                    alert.getConfidence()))
+                        alert.getTimestamp(),
+                        alert.getSeverity().getLabel(),
+                        alert.getSymbol(),
+                        alert.getMessage(),
+                        alert.getScore(),
+                        alert.getConfidence()))
                 .print("Smart Alert");
-        
+
         // ============ 数据存储（原有功能） ============
 
         // Sink到ClickHouse (Flink 2.0 API)

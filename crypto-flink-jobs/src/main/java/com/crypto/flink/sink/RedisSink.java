@@ -6,6 +6,7 @@ import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
+import org.apache.flink.api.connector.sink2.WriterInitContext;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
@@ -52,7 +53,7 @@ public class RedisSink implements Sink<KlineData> {
 
     @SuppressWarnings("deprecation")
     @Override
-    public SinkWriter<KlineData> createWriter(InitContext context) throws IOException {
+    public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
         return new RedisSinkWriter(redisHost, redisPort);
     }
 
@@ -93,7 +94,7 @@ public class RedisSink implements Sink<KlineData> {
 
             log.info("Redis connection pool established with pipeline mode (size={}, interval={}ms): {}:{}",
                     BATCH_SIZE, BATCH_INTERVAL_MS, redisHost, redisPort);
-            
+
             // 初始化监控统计
             try (Jedis jedis = jedisPool.getResource()) {
                 long now = System.currentTimeMillis();
@@ -105,7 +106,7 @@ public class RedisSink implements Sink<KlineData> {
             } catch (Exception e) {
                 log.warn("Failed to initialize monitoring stats: {}", e.getMessage());
             }
-            
+
             // 启动心跳线程，定期更新监控状态（即使没有数据）
             heartbeatThread = new Thread(() -> {
                 while (!Thread.currentThread().isInterrupted()) {
@@ -114,7 +115,7 @@ public class RedisSink implements Sink<KlineData> {
                         try (Jedis jedis = jedisPool.getResource()) {
                             long now = System.currentTimeMillis();
                             jedis.set("monitor:flink:last_update", String.valueOf(now));
-                            
+
                             // 如果长时间没有数据，更新状态为等待数据
                             long timeSinceLastData = now - lastStatsUpdateTime;
                             if (timeSinceLastData > 60000 && totalProcessed == 0) {
@@ -194,14 +195,14 @@ public class RedisSink implements Sink<KlineData> {
                 // 更新监控统计数据
                 long currentTime = System.currentTimeMillis();
                 totalProcessed += count;
-                
+
                 // 计算实际处理速率（基于时间间隔）
                 long timeElapsed = currentTime - lastStatsUpdateTime;
                 double recordsPerSecond = 0.0;
                 if (timeElapsed > 0) {
                     recordsPerSecond = (count * 1000.0) / timeElapsed;
                 }
-                
+
                 // 更新Redis监控统计
                 pipeline.set("monitor:flink:last_update", String.valueOf(currentTime));
                 pipeline.set("monitor:flink:records_processed", String.valueOf(totalProcessed));
@@ -213,7 +214,7 @@ public class RedisSink implements Sink<KlineData> {
                 lastStatsUpdateTime = currentTime;
 
                 if (count > 0) {
-                    log.debug("Pipeline flushed {} kline records to Redis, rate: {}/s, total: {}", 
+                    log.debug("Pipeline flushed {} kline records to Redis, rate: {}/s, total: {}",
                             count, String.format("%.2f", recordsPerSecond), totalProcessed);
                 }
 
@@ -250,12 +251,12 @@ public class RedisSink implements Sink<KlineData> {
                     jedis.setex(priceKey, PRICE_TTL_SECONDS, priceValue);
 
                     successCount++;
-                    
+
                     // 更新监控统计
                     totalProcessed++;
                     jedis.set("monitor:flink:last_update", String.valueOf(currentTime));
                     jedis.set("monitor:flink:records_processed", String.valueOf(totalProcessed));
-                    
+
                     // 计算速率
                     long timeElapsed = currentTime - lastStatsUpdateTime;
                     if (timeElapsed > 1000) { // 每秒更新一次速率
@@ -286,7 +287,7 @@ public class RedisSink implements Sink<KlineData> {
                     log.warn("Interrupted while waiting for heartbeat thread to stop");
                 }
             }
-            
+
             // 最后更新一次监控状态
             try (Jedis jedis = jedisPool.getResource()) {
                 jedis.set("monitor:flink:status", "STOPPED");
@@ -294,7 +295,7 @@ public class RedisSink implements Sink<KlineData> {
             } catch (Exception e) {
                 log.warn("Failed to update final status: {}", e.getMessage());
             }
-            
+
             flush();
 
             if (jedisPool != null && !jedisPool.isClosed()) {
