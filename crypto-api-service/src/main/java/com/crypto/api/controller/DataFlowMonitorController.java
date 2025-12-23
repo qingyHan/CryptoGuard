@@ -110,7 +110,7 @@ public class DataFlowMonitorController {
      * @return Flink作业统计信息，包含状态、任务数、运行时长等
      */
     @GetMapping("/flink/jobs")
-    @SuppressWarnings({ "unchecked", "rawtypes", "null" })
+    @SuppressWarnings({ "unchecked", "rawtypes" })
     public Map<String, Object> getFlinkJobStats() {
         Map<String, Object> stats = new HashMap<>();
 
