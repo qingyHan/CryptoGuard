@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 @RestController
 @RequestMapping("/api/monitor")
 @CrossOrigin(origins = "*")
+@SuppressWarnings("null")
 public class DataFlowMonitorController {
 
     private final RedisTemplate<String, Object> redisTemplate;
@@ -43,7 +44,7 @@ public class DataFlowMonitorController {
     @GetMapping("/kafka/stats")
     public Map<String, Object> getKafkaStats() {
         Map<String, Object> stats = new HashMap<>();
-        
+
         try {
             // 从Redis获取Kafka统计信息
             Object messagesReceived = redisTemplate.opsForValue().get("monitor:kafka:messages_received");
@@ -52,12 +53,18 @@ public class DataFlowMonitorController {
             Object consumerLag = redisTemplate.opsForValue().get("monitor:kafka:consumer_lag");
 
             // 转换数据类型
-            long received = messagesReceived != null ? 
-                (messagesReceived instanceof Number ? ((Number) messagesReceived).longValue() : Long.parseLong(messagesReceived.toString())) : 0L;
-            double mps = messagesPerSecond != null ? 
-                (messagesPerSecond instanceof Number ? ((Number) messagesPerSecond).doubleValue() : Double.parseDouble(messagesPerSecond.toString())) : 0.0;
-            long lag = consumerLag != null ? 
-                (consumerLag instanceof Number ? ((Number) consumerLag).longValue() : Long.parseLong(consumerLag.toString())) : 0L;
+            long received = messagesReceived != null
+                    ? (messagesReceived instanceof Number ? ((Number) messagesReceived).longValue()
+                            : Long.parseLong(messagesReceived.toString()))
+                    : 0L;
+            double mps = messagesPerSecond != null
+                    ? (messagesPerSecond instanceof Number ? ((Number) messagesPerSecond).doubleValue()
+                            : Double.parseDouble(messagesPerSecond.toString()))
+                    : 0.0;
+            long lag = consumerLag != null
+                    ? (consumerLag instanceof Number ? ((Number) consumerLag).longValue()
+                            : Long.parseLong(consumerLag.toString()))
+                    : 0L;
 
             stats.put("messagesReceived", received);
             stats.put("messagesPerSecond", mps);
@@ -106,36 +113,36 @@ public class DataFlowMonitorController {
     @SuppressWarnings({ "unchecked", "rawtypes", "null" })
     public Map<String, Object> getFlinkJobStats() {
         Map<String, Object> stats = new HashMap<>();
-        
+
         try {
             // 直接从Flink REST API获取真实作业状态
             RestTemplate restTemplate = new RestTemplate();
             String flinkUrl = "http://flink-jobmanager:8081/jobs/overview";
-            
+
             String status = "STARTING";
             long processed = 0L;
             double rps = 0.0;
             int runningTasks = 0;
             String jobName = "Kline Aggregation Job";
             long duration = 0L;
-            
+
             try {
                 ResponseEntity<Map> response = restTemplate.getForEntity(flinkUrl, Map.class);
                 if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                     Map<String, Object> body = response.getBody();
                     List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
-                    
+
                     if (jobs != null && !jobs.isEmpty()) {
                         Map<String, Object> firstJob = jobs.get(0);
                         String jobState = (String) firstJob.get("state");
                         jobName = (String) firstJob.getOrDefault("name", "Kline Aggregation Job");
                         duration = ((Number) firstJob.getOrDefault("duration", 0)).longValue();
-                        
+
                         Map<String, Object> tasks = (Map<String, Object>) firstJob.get("tasks");
                         if (tasks != null) {
                             runningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
                         }
-                        
+
                         // 直接使用Flink返回的状态
                         if ("RUNNING".equalsIgnoreCase(jobState)) {
                             status = "RUNNING";
@@ -152,7 +159,7 @@ public class DataFlowMonitorController {
                 log.warn("无法连接Flink REST API: {}", flinkEx.getMessage());
                 status = "DISCONNECTED";
             }
-            
+
             stats.put("recordsProcessed", processed);
             stats.put("recordsPerSecond", rps);
             stats.put("checkpointCount", 0L);
@@ -160,7 +167,7 @@ public class DataFlowMonitorController {
             stats.put("parallelism", 4);
             stats.put("status", status);
             stats.put("runningTasks", runningTasks);
-            
+
             // 作业列表
             List<Map<String, Object>> jobList = new ArrayList<>();
             Map<String, Object> job1 = new HashMap<>();
@@ -173,7 +180,7 @@ public class DataFlowMonitorController {
             job1.put("totalProcessed", processed);
             job1.put("runningTasks", runningTasks);
             jobList.add(job1);
-            
+
             stats.put("jobs", jobList);
 
         } catch (Exception e) {
@@ -187,9 +194,10 @@ public class DataFlowMonitorController {
 
         return stats;
     }
-    
+
     private String formatDuration(long millis) {
-        if (millis <= 0) return "0s";
+        if (millis <= 0)
+            return "0s";
         long seconds = millis / 1000;
         long minutes = seconds / 60;
         long hours = minutes / 60;
@@ -200,7 +208,7 @@ public class DataFlowMonitorController {
         }
         return seconds + "s";
     }
-    
+
     /**
      * 检查Flink是否可用
      */
@@ -227,7 +235,7 @@ public class DataFlowMonitorController {
     @GetMapping("/clickhouse/stats")
     public Map<String, Object> getClickHouseStats() {
         Map<String, Object> stats = new HashMap<>();
-        
+
         try {
             // 从Redis获取ClickHouse统计
             Object recordsWritten = redisTemplate.opsForValue().get("monitor:clickhouse:records_written");
@@ -257,7 +265,7 @@ public class DataFlowMonitorController {
     @GetMapping("/redis/stats")
     public Map<String, Object> getRedisStats() {
         Map<String, Object> stats = new HashMap<>();
-        
+
         try {
             // 从Redis获取缓存统计
             Object cacheHits = redisTemplate.opsForValue().get("monitor:redis:cache_hits");
@@ -270,7 +278,7 @@ public class DataFlowMonitorController {
             stats.put("keysCount", keysCount != null ? keysCount : 0L);
             stats.put("memoryUsed", memoryUsed != null ? memoryUsed : "0 MB");
             stats.put("status", "RUNNING");
-            
+
             // 计算命中率
             long hits = cacheHits != null ? ((Number) cacheHits).longValue() : 0L;
             long misses = cacheMisses != null ? ((Number) cacheMisses).longValue() : 0L;
@@ -292,24 +300,24 @@ public class DataFlowMonitorController {
     @GetMapping("/overview")
     public Map<String, Object> getDataFlowOverview() {
         Map<String, Object> overview = new HashMap<>();
-        
+
         try {
             Map<String, Object> kafkaStats = getKafkaStats();
             Map<String, Object> flinkStats = getFlinkJobStats();
             Map<String, Object> clickhouseStats = getClickHouseStats();
             Map<String, Object> redisStats = getRedisStats();
-            
+
             overview.put("kafka", kafkaStats);
             overview.put("flink", flinkStats);
             overview.put("clickhouse", clickhouseStats);
             overview.put("redis", redisStats);
             overview.put("timestamp", System.currentTimeMillis());
-            
+
             // 判断整体状态
             String kafkaStatus = (String) kafkaStats.getOrDefault("status", "STARTING");
             String flinkStatus = (String) flinkStats.getOrDefault("status", "STARTING");
             String clickhouseStatus = (String) clickhouseStats.getOrDefault("status", "STARTING");
-            
+
             if ("RUNNING".equals(kafkaStatus) && "RUNNING".equals(flinkStatus) && "RUNNING".equals(clickhouseStatus)) {
                 overview.put("status", "HEALTHY");
             } else if ("ERROR".equals(kafkaStatus) || "ERROR".equals(flinkStatus) || "ERROR".equals(clickhouseStatus)) {
@@ -322,7 +330,7 @@ public class DataFlowMonitorController {
             log.error("Error getting data flow overview: {}", e.getMessage(), e);
             overview.put("status", "ERROR");
             overview.put("error", e.getMessage());
-            
+
             // 即使出错也返回基本结构
             overview.put("kafka", new HashMap<>());
             overview.put("flink", new HashMap<>());
@@ -339,27 +347,27 @@ public class DataFlowMonitorController {
     @GetMapping("/throughput")
     public Map<String, Object> getThroughputData() {
         Map<String, Object> data = new HashMap<>();
-        
+
         try {
             // 从Redis获取最近60秒的吞吐量数据
             List<Map<String, Object>> throughputHistory = new ArrayList<>();
-            
+
             long now = System.currentTimeMillis();
             for (int i = 59; i >= 0; i--) {
                 long timestamp = now - (i * 1000);
                 String key = "monitor:throughput:" + (timestamp / 1000);
-                
+
                 Object value = redisTemplate.opsForValue().get(key);
-                
+
                 Map<String, Object> point = new HashMap<>();
                 point.put("timestamp", timestamp);
                 point.put("value", value != null ? value : 0.0);
                 throughputHistory.add(point);
             }
-            
+
             data.put("history", throughputHistory);
-            data.put("current", throughputHistory.isEmpty() ? 0.0 : 
-                    throughputHistory.get(throughputHistory.size() - 1).get("value"));
+            data.put("current", throughputHistory.isEmpty() ? 0.0
+                    : throughputHistory.get(throughputHistory.size() - 1).get("value"));
 
         } catch (Exception e) {
             log.error("Error getting throughput data: {}", e.getMessage(), e);
@@ -376,18 +384,18 @@ public class DataFlowMonitorController {
     @SuppressWarnings("unchecked")
     public Map<String, Object> updateMonitorStats(@RequestBody Map<String, Object> stats) {
         Map<String, Object> result = new HashMap<>();
-        
+
         try {
             // 更新各组件统计数据到Redis
             String component = (String) stats.get("component");
             Map<String, Object> metrics = (Map<String, Object>) stats.get("metrics");
-            
+
             if (component != null && metrics != null) {
                 for (Map.Entry<String, Object> entry : metrics.entrySet()) {
                     String key = "monitor:" + component + ":" + entry.getKey();
                     redisTemplate.opsForValue().set(key, entry.getValue(), 5, TimeUnit.MINUTES);
                 }
-                
+
                 result.put("success", true);
                 result.put("message", "Metrics updated successfully");
             } else {

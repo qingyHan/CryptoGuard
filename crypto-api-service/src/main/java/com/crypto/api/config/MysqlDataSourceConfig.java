@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.lang.NonNull;
 
 import javax.sql.DataSource;
 import java.util.Objects;
@@ -27,6 +26,7 @@ import java.util.Objects;
 @Slf4j
 @Configuration
 @MapperScan(basePackages = "com.crypto.api.repository", sqlSessionFactoryRef = "mysqlSqlSessionFactory")
+@SuppressWarnings("null")
 public class MysqlDataSourceConfig {
 
     @Value("${spring.datasource.url}")

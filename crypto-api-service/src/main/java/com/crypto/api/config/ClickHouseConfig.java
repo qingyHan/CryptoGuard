@@ -8,7 +8,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.lang.NonNull;
 
 import javax.sql.DataSource;
 
@@ -23,6 +22,7 @@ import javax.sql.DataSource;
 @Slf4j
 @Configuration
 @ConfigurationProperties(prefix = "clickhouse-config")
+@SuppressWarnings("null")
 public class ClickHouseConfig {
 
     private String url = "jdbc:clickhouse://localhost:8123/crypto_db";

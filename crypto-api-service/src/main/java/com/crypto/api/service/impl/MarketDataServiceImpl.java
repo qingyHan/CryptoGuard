@@ -22,8 +22,6 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.Arrays;
-import org.springframework.lang.NonNull;
-import org.springframework.lang.Nullable;
 
 /**
  * 市场数据服务实现类
@@ -33,6 +31,7 @@ import org.springframework.lang.Nullable;
  */
 @Slf4j
 @Service
+@SuppressWarnings("null")
 public class MarketDataServiceImpl implements MarketDataService {
 
     private final ClickHouseRepository clickHouseRepository;

@@ -22,6 +22,7 @@ import java.util.List;
  */
 @Slf4j
 @Repository
+@SuppressWarnings("null")
 public class ClickHouseRepository {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
