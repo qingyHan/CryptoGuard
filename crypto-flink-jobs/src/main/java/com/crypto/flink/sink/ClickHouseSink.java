@@ -1,0 +1,240 @@
+package com.crypto.flink.sink;
+
+import com.crypto.common.entity.KlineData;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.flink.api.connector.sink2.Sink;
+import org.apache.flink.api.connector.sink2.SinkWriter;
+
+import java.io.IOException;
+import java.sql.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+
+/**
+ * ClickHouse Sink (Flink 2.0 API)
+ * 将K线数据批量写入ClickHouse，提升性能
+ *
+ * 优化点：
+ * 1. 批量插入（BATCH_SIZE=100）
+ * 2. 定时flush机制（1秒）
+ * 3. PreparedStatement复用
+ * 4. 事务控制
+ * 5. 异常降级策略
+ *
+ * @author Crypto Analysis Platform
+ * @since 2.0.0
+ */
+@Slf4j
+public class ClickHouseSink implements Sink<KlineData> {
+
+    private static final long serialVersionUID = 1L;
+
+    // 批量插入配置
+    private static final int BATCH_SIZE = 100;
+    private static final long BATCH_INTERVAL_MS = 1000;
+
+    private final String clickhouseUrl;
+
+    public ClickHouseSink(String clickhouseUrl) {
+        this.clickhouseUrl = clickhouseUrl;
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public SinkWriter<KlineData> createWriter(InitContext context) throws IOException {
+        return new ClickHouseSinkWriter(clickhouseUrl);
+    }
+
+    /**
+     * ClickHouse SinkWriter
+     */
+    private static class ClickHouseSinkWriter implements SinkWriter<KlineData> {
+
+        private final String clickhouseUrl;
+        private Connection connection;
+        private PreparedStatement preparedStatement;
+        private List<KlineData> buffer;
+        private long lastFlushTime;
+
+        public ClickHouseSinkWriter(String clickhouseUrl) {
+            this.clickhouseUrl = clickhouseUrl;
+            this.buffer = new ArrayList<>(BATCH_SIZE);
+            this.lastFlushTime = System.currentTimeMillis();
+
+            try {
+                establishConnection();
+                log.info("ClickHouse connection established with batch mode (size={}, interval={}ms): {}",
+                        BATCH_SIZE, BATCH_INTERVAL_MS, clickhouseUrl);
+            } catch (SQLException e) {
+                log.error("Failed to establish ClickHouse connection", e);
+                throw new RuntimeException(e);
+            }
+        }
+
+        /**
+         * 建立ClickHouse连接
+         */
+        private void establishConnection() throws SQLException {
+            if (connection != null && !connection.isClosed()) {
+                return;
+            }
+
+            Properties properties = new Properties();
+            properties.setProperty("user", "default");
+
+            // properties.setProperty("password", "123456");
+            String password = System.getProperty("clickhouse.password", "");
+            if (!password.isEmpty()) {
+                properties.setProperty("password", password);
+            }
+
+            connection = DriverManager.getConnection(clickhouseUrl, properties);
+            connection.setAutoCommit(false);
+
+            String insertSql = "INSERT INTO kline_data " +
+                    "(symbol, interval, open_time, close_time, open, high, low, close, volume, quote_volume, trades) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            preparedStatement = connection.prepareStatement(insertSql);
+
+            log.info("ClickHouse connection re-established");
+        }
+
+        @Override
+        public void write(KlineData klineData, Context context) throws IOException {
+            if (klineData == null || !klineData.isValid()) {
+                log.warn("Invalid kline data, skipping");
+                return;
+            }
+
+            buffer.add(klineData);
+
+            long currentTime = System.currentTimeMillis();
+            boolean sizeExceeded = buffer.size() >= BATCH_SIZE;
+            boolean timeExceeded = (currentTime - lastFlushTime) >= BATCH_INTERVAL_MS;
+
+            if (sizeExceeded || timeExceeded) {
+                try {
+                    flush();
+                    lastFlushTime = currentTime;
+                } catch (Exception e) {
+                    throw new IOException("Failed to flush data to ClickHouse", e);
+                }
+            }
+        }
+
+        @Override
+        public void flush(boolean endOfInput) throws IOException {
+            try {
+                flush();
+            } catch (Exception e) {
+                throw new IOException("Failed to flush data to ClickHouse", e);
+            }
+        }
+
+        /**
+         * 批量flush数据到ClickHouse
+         */
+        private void flush() {
+            if (buffer.isEmpty()) {
+                return;
+            }
+
+            try {
+                establishConnection();
+
+                int count = 0;
+                for (KlineData klineData : buffer) {
+                    preparedStatement.setString(1, klineData.getSymbol());
+                    preparedStatement.setString(2, klineData.getInterval());
+                    preparedStatement.setTimestamp(3, Timestamp.valueOf(klineData.getOpenTime()));
+                    preparedStatement.setTimestamp(4, Timestamp.valueOf(klineData.getCloseTime()));
+                    preparedStatement.setBigDecimal(5, klineData.getOpen());
+                    preparedStatement.setBigDecimal(6, klineData.getHigh());
+                    preparedStatement.setBigDecimal(7, klineData.getLow());
+                    preparedStatement.setBigDecimal(8, klineData.getClose());
+                    preparedStatement.setBigDecimal(9, klineData.getVolume());
+                    preparedStatement.setBigDecimal(10, klineData.getQuoteVolume());
+                    preparedStatement.setInt(11, klineData.getTrades());
+
+                    preparedStatement.addBatch();
+                    count++;
+                }
+
+                int[] results = preparedStatement.executeBatch();
+                connection.commit();
+
+                log.info("Batch inserted {} kline records to ClickHouse (total: {})",
+                        count, results.length);
+
+                buffer.clear();
+
+            } catch (Exception e) {
+                log.error("Error batch inserting kline data to ClickHouse: {}", e.getMessage(), e);
+
+                try {
+                    connection.rollback();
+                } catch (Exception rollbackEx) {
+                    log.error("Error rolling back transaction: {}", rollbackEx.getMessage());
+                }
+
+                fallbackInsert();
+            }
+        }
+
+        /**
+         * 降级策略：逐条插入
+         */
+        private void fallbackInsert() {
+            log.warn("Falling back to single-row insert mode");
+            int successCount = 0;
+            int failureCount = 0;
+
+            for (KlineData klineData : buffer) {
+                try {
+                    preparedStatement.setString(1, klineData.getSymbol());
+                    preparedStatement.setString(2, klineData.getInterval());
+                    preparedStatement.setTimestamp(3, Timestamp.valueOf(klineData.getOpenTime()));
+                    preparedStatement.setTimestamp(4, Timestamp.valueOf(klineData.getCloseTime()));
+                    preparedStatement.setBigDecimal(5, klineData.getOpen());
+                    preparedStatement.setBigDecimal(6, klineData.getHigh());
+                    preparedStatement.setBigDecimal(7, klineData.getLow());
+                    preparedStatement.setBigDecimal(8, klineData.getClose());
+                    preparedStatement.setBigDecimal(9, klineData.getVolume());
+                    preparedStatement.setBigDecimal(10, klineData.getQuoteVolume());
+                    preparedStatement.setInt(11, klineData.getTrades());
+
+                    preparedStatement.executeUpdate();
+                    connection.commit();
+                    successCount++;
+
+                } catch (Exception e) {
+                    log.error("Error inserting single kline data: {} - {}",
+                            klineData.getSymbol(), e.getMessage());
+                    failureCount++;
+                    try {
+                        connection.rollback();
+                    } catch (Exception rollbackEx) {
+                        log.error("Error rolling back: {}", rollbackEx.getMessage());
+                    }
+                }
+            }
+
+            log.info("Fallback insert completed: success={}, failure={}", successCount, failureCount);
+            buffer.clear();
+        }
+
+        @Override
+        public void close() throws Exception {
+            flush();
+
+            if (preparedStatement != null) {
+                preparedStatement.close();
+            }
+            if (connection != null) {
+                connection.close();
+            }
+            log.info("ClickHouse connection closed");
+        }
+    }
+}
