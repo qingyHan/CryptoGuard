@@ -10,22 +10,26 @@ services:
       - "29092:29092"
     environment:
       KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_PROCESS_ROLES: "broker,controller"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
-      KAFKA_LISTENERS: 'PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://0.0.0.0:9092'
-      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:19092'
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:29093"
+      KAFKA_LISTENERS: "PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://0.0.0.0:9092"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:19092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
+      KAFKA_LOG_DIRS: "/tmp/kraft-combined-logs"
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_LOG_RETENTION_HOURS: 168
-      CLUSTER_ID: 'MkQkSjI5ZjBN'
+      CLUSTER_ID: "MkQkSjI5ZjBN"
     networks:
       - crypto-network
     healthcheck:
-      test: [ "CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 0" ]
+      test:
+        [
+          "CMD-SHELL",
+          "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 0",
+        ]
       interval: 20s
       timeout: 10s
       retries: 3
@@ -51,7 +55,17 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456" ]
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "localhost",
+          "-u",
+          "root",
+          "-p123456",
+        ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -76,7 +90,7 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8123/ping" ]
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -95,7 +109,7 @@ services:
     networks:
       - crypto-network
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -119,6 +133,13 @@ services:
         parallelism.default: 4
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+        reservations:
+          memory: 1024M
     networks:
       - crypto-network
     depends_on:
@@ -145,6 +166,13 @@ services:
         taskmanager.numberOfTaskSlots: 8
         taskmanager.memory.process.size: 2048m
         parallelism.default: 4
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 3072M
+        reservations:
+          memory: 2048M
     networks:
       - crypto-network
     depends_on:
@@ -221,7 +249,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "pgrep", "-f", "java.*crypto-collector" ]
+      test: ["CMD", "pgrep", "-f", "java.*crypto-collector"]
       interval: 30s
       timeout: 3s
       retries: 3
@@ -268,7 +296,14 @@ services:
       kafka:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health" ]
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "--spider",
+          "http://localhost:8080/actuator/health",
+        ]
       interval: 30s
       timeout: 3s
       retries: 5
@@ -294,7 +329,7 @@ services:
       - crypto-api
     restart: unless-stopped
     healthcheck:
-      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:80" ]
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80"]
       interval: 10s
       timeout: 3s
       retries: 3

@@ -91,7 +91,7 @@ public class RedisSink implements Sink<KlineData> {
             lastFlushTime = System.currentTimeMillis();
             lastStatsUpdateTime = System.currentTimeMillis();
 
-            log.info("Redis connection pool established with pipeline mode (size={}, interval={}ms): {}:{}",
+            log.info("Redis连接池已建立，管道模式 (批次大小={}, 间隔={}ms): {}:{}",
                     BATCH_SIZE, BATCH_INTERVAL_MS, redisHost, redisPort);
 
             // 初始化监控统计
@@ -101,9 +101,9 @@ public class RedisSink implements Sink<KlineData> {
                 jedis.set("monitor:flink:records_processed", "0");
                 jedis.set("monitor:flink:records_per_second", "0.0");
                 jedis.set("monitor:flink:status", "RUNNING");
-                log.info("Flink monitoring stats initialized in Redis");
+                log.info("Flink监控统计已在Redis中初始化");
             } catch (Exception e) {
-                log.warn("Failed to initialize monitoring stats: {}", e.getMessage());
+                log.warn("初始化监控统计失败: {}", e.getMessage());
             }
 
             // 启动心跳线程，定期更新监控状态（即使没有数据）
@@ -124,25 +124,25 @@ public class RedisSink implements Sink<KlineData> {
                                 jedis.set("monitor:flink:status", "RUNNING");
                             }
                         } catch (Exception e) {
-                            log.warn("Heartbeat update failed: {}", e.getMessage());
+                            log.warn("心跳更新失败: {}", e.getMessage());
                         }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         break;
                     } catch (Exception e) {
-                        log.error("Heartbeat thread error: {}", e.getMessage());
+                        log.error("心跳线程错误: {}", e.getMessage());
                     }
                 }
             }, "Flink-Monitor-Heartbeat");
             heartbeatThread.setDaemon(true);
             heartbeatThread.start();
-            log.info("Flink monitoring heartbeat thread started");
+            log.info("Flink监控心跳线程已启动");
         }
 
         @Override
         public void write(KlineData klineData, Context context) throws IOException {
             if (klineData == null || !klineData.isValid()) {
-                log.warn("Invalid kline data, skipping");
+                log.warn("无效的K线数据，已跳过");
                 return;
             }
 
@@ -213,14 +213,14 @@ public class RedisSink implements Sink<KlineData> {
                 lastStatsUpdateTime = currentTime;
 
                 if (count > 0) {
-                    log.debug("Pipeline flushed {} kline records to Redis, rate: {}/s, total: {}",
+                    log.debug("管道刷新 {} 条K线记录到Redis, 速率: {}/s, 总计: {}",
                             count, String.format("%.2f", recordsPerSecond), totalProcessed);
                 }
 
                 buffer.clear();
 
             } catch (Exception e) {
-                log.error("Error flushing kline data to Redis: {}", e.getMessage(), e);
+                log.error("刷新K线数据到Redis失败: {}", e.getMessage(), e);
                 fallbackInsert();
             }
         }
@@ -229,7 +229,7 @@ public class RedisSink implements Sink<KlineData> {
          * 降级策略：逐条插入
          */
         private void fallbackInsert() {
-            log.warn("Falling back to single-operation mode");
+            log.warn("降级为单操作模式");
             int successCount = 0;
             int failureCount = 0;
             long currentTime = System.currentTimeMillis();
@@ -265,13 +265,13 @@ public class RedisSink implements Sink<KlineData> {
                     }
 
                 } catch (Exception e) {
-                    log.error("Error storing single kline data to Redis: {} - {}",
+                    log.error("单条K线数据存储到Redis失败: {} - {}",
                             klineData.getSymbol(), e.getMessage());
                     failureCount++;
                 }
             }
 
-            log.info("Fallback insert completed: success={}, failure={}", successCount, failureCount);
+            log.info("降级插入完成: 成功={}, 失败={}", successCount, failureCount);
             buffer.clear();
         }
 
@@ -283,7 +283,7 @@ public class RedisSink implements Sink<KlineData> {
                 try {
                     heartbeatThread.join(2000);
                 } catch (InterruptedException e) {
-                    log.warn("Interrupted while waiting for heartbeat thread to stop");
+                    log.warn("等待心跳线程停止时被中断");
                 }
             }
 
@@ -292,7 +292,7 @@ public class RedisSink implements Sink<KlineData> {
                 jedis.set("monitor:flink:status", "STOPPED");
                 jedis.set("monitor:flink:last_update", String.valueOf(System.currentTimeMillis()));
             } catch (Exception e) {
-                log.warn("Failed to update final status: {}", e.getMessage());
+                log.warn("更新最终状态失败: {}", e.getMessage());
             }
 
             flush();
@@ -300,7 +300,7 @@ public class RedisSink implements Sink<KlineData> {
             if (jedisPool != null && !jedisPool.isClosed()) {
                 jedisPool.close();
             }
-            log.info("Redis connection pool closed");
+            log.info("Redis连接池已关闭");
         }
     }
 }

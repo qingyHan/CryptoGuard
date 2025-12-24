@@ -28,14 +28,17 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @RestController
 @RequestMapping("/api/monitor")
-@CrossOrigin(origins = "*")
+@CrossOrigin(origins = { "http://localhost:3000", "http://127.0.0.1:3000" })
 @SuppressWarnings("null")
 public class DataFlowMonitorController {
 
     private final RedisTemplate<String, Object> redisTemplate;
+    private final RestTemplate flinkRestTemplate;
 
-    public DataFlowMonitorController(RedisTemplate<String, Object> redisTemplate) {
+    public DataFlowMonitorController(RedisTemplate<String, Object> redisTemplate,
+            @org.springframework.beans.factory.annotation.Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate) {
         this.redisTemplate = redisTemplate;
+        this.flinkRestTemplate = flinkRestTemplate;
     }
 
     /**
@@ -115,8 +118,7 @@ public class DataFlowMonitorController {
         Map<String, Object> stats = new HashMap<>();
 
         try {
-            // 直接从Flink REST API获取真实作业状态
-            RestTemplate restTemplate = new RestTemplate();
+            // 使用注入的RestTemplate（避免每次创建新实例）
             String flinkUrl = "http://flink-jobmanager:8081/jobs/overview";
 
             String status = "STARTING";
@@ -127,7 +129,7 @@ public class DataFlowMonitorController {
             long duration = 0L;
 
             try {
-                ResponseEntity<Map> response = restTemplate.getForEntity(flinkUrl, Map.class);
+                ResponseEntity<Map> response = flinkRestTemplate.getForEntity(flinkUrl, Map.class);
                 if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                     Map<String, Object> body = response.getBody();
                     List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");

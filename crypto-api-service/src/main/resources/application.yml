@@ -117,14 +117,14 @@ mybatis-plus:
     cache-enabled: false
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
-# 日志配置
+# 日志配置 (生产环境使用INFO级别)
 logging:
   level:
-    root: DEBUG
-    "[com.crypto]": DEBUG
+    root: INFO
+    "[com.crypto]": INFO
     "[com.crypto.api.repository]": DEBUG
-    "[org.springframework.kafka]": DEBUG
-    "[org.springframework.messaging]": DEBUG
+    "[org.springframework.kafka]": WARN
+    "[org.springframework.messaging]": WARN
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{50} - %msg%n"
     file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{50} - %msg%n"

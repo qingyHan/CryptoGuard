@@ -91,11 +91,20 @@ public class KlineAggregationJob {
                 // 设置并行度 - 默认4，可通过参数调整
                 env.setParallelism(params.getInt("parallelism", 4));
 
-                // 注意: 在Docker环境中暂时禁用Checkpoint，避免目录创建失败
-                // 如果需要启用Checkpoint，请确保flink-checkpoints目录有正确的权限
-                // env.enableCheckpointing(30000L);
-                // env.getCheckpointConfig().setMinPauseBetweenCheckpoints(15000L);
-                // env.getCheckpointConfig().setCheckpointTimeout(60000L);
+                // ========== Checkpoint配置 (容错机制) ==========
+                // 启用Checkpoint，间隔30秒
+                env.enableCheckpointing(30000L);
+
+                // Checkpoint配置
+                var checkpointConfig = env.getCheckpointConfig();
+                // 两次Checkpoint之间最小暂停时间
+                checkpointConfig.setMinPauseBetweenCheckpoints(15000L);
+                // Checkpoint超时时间
+                checkpointConfig.setCheckpointTimeout(60000L);
+                // 同时进行的Checkpoint数量
+                checkpointConfig.setMaxConcurrentCheckpoints(1);
+
+                log.info("Flink Checkpoint已启用: 间隔=30s, 超时=60s");
 
                 // 创建Kafka Source
                 KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()

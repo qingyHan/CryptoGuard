@@ -68,11 +68,11 @@ public class ClickHouseSink implements Sink<KlineData> {
 
             try {
                 establishConnection();
-                log.info("ClickHouse connection established with batch mode (size={}, interval={}ms): {}",
+                log.info("ClickHouse连接已建立，批量模式 (批次大小={}, 间隔={}ms): {}",
                         BATCH_SIZE, BATCH_INTERVAL_MS, clickhouseUrl);
             } catch (SQLException e) {
-                log.error("Failed to establish ClickHouse connection", e);
-                throw new RuntimeException(e);
+                log.error("建立ClickHouse连接失败", e);
+                throw new RuntimeException("ClickHouse连接初始化失败", e);
             }
         }
 
@@ -95,7 +95,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             try {
                 Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
             } catch (ClassNotFoundException e) {
-                throw new SQLException("ClickHouse JDBC Driver not found", e);
+                throw new SQLException("ClickHouse JDBC驱动未找到", e);
             }
 
             connection = DriverManager.getConnection(clickhouseUrl, properties);
@@ -106,13 +106,13 @@ public class ClickHouseSink implements Sink<KlineData> {
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             preparedStatement = connection.prepareStatement(insertSql);
 
-            log.info("ClickHouse connection re-established");
+            log.info("ClickHouse连接已重新建立");
         }
 
         @Override
         public void write(KlineData klineData, Context context) throws IOException {
             if (klineData == null || !klineData.isValid()) {
-                log.warn("Invalid kline data, skipping");
+                log.warn("无效的K线数据，已跳过");
                 return;
             }
 
@@ -127,7 +127,7 @@ public class ClickHouseSink implements Sink<KlineData> {
                     flush();
                     lastFlushTime = currentTime;
                 } catch (Exception e) {
-                    throw new IOException("Failed to flush data to ClickHouse", e);
+                    throw new IOException("刷新数据到ClickHouse失败", e);
                 }
             }
         }
@@ -137,7 +137,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             try {
                 flush();
             } catch (Exception e) {
-                throw new IOException("Failed to flush data to ClickHouse", e);
+                throw new IOException("刷新数据到ClickHouse失败", e);
             }
         }
 
@@ -173,18 +173,18 @@ public class ClickHouseSink implements Sink<KlineData> {
                 int[] results = preparedStatement.executeBatch();
                 connection.commit();
 
-                log.info("Batch inserted {} kline records to ClickHouse (total: {})",
+                log.info("批量插入 {} 条K线记录到ClickHouse (实际: {})",
                         count, results.length);
 
                 buffer.clear();
 
             } catch (Exception e) {
-                log.error("Error batch inserting kline data to ClickHouse: {}", e.getMessage(), e);
+                log.error("批量插入K线数据到ClickHouse失败: {}", e.getMessage(), e);
 
                 try {
                     connection.rollback();
                 } catch (Exception rollbackEx) {
-                    log.error("Error rolling back transaction: {}", rollbackEx.getMessage());
+                    log.error("事务回滚失败: {}", rollbackEx.getMessage());
                 }
 
                 fallbackInsert();
@@ -195,7 +195,7 @@ public class ClickHouseSink implements Sink<KlineData> {
          * 降级策略：逐条插入
          */
         private void fallbackInsert() {
-            log.warn("Falling back to single-row insert mode");
+            log.warn("降级为单条插入模式");
             int successCount = 0;
             int failureCount = 0;
 
@@ -218,18 +218,18 @@ public class ClickHouseSink implements Sink<KlineData> {
                     successCount++;
 
                 } catch (Exception e) {
-                    log.error("Error inserting single kline data: {} - {}",
+                    log.error("单条K线数据插入失败: {} - {}",
                             klineData.getSymbol(), e.getMessage());
                     failureCount++;
                     try {
                         connection.rollback();
                     } catch (Exception rollbackEx) {
-                        log.error("Error rolling back: {}", rollbackEx.getMessage());
+                        log.error("事务回滚失败: {}", rollbackEx.getMessage());
                     }
                 }
             }
 
-            log.info("Fallback insert completed: success={}, failure={}", successCount, failureCount);
+            log.info("降级插入完成: 成功={}, 失败={}", successCount, failureCount);
             buffer.clear();
         }
 
@@ -243,7 +243,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             if (connection != null) {
                 connection.close();
             }
-            log.info("ClickHouse connection closed");
+            log.info("ClickHouse连接已关闭");
         }
     }
 }
