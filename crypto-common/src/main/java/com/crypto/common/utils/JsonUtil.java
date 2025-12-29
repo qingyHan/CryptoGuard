@@ -21,20 +21,21 @@ import java.util.Map;
  */
 @Slf4j
 public final class JsonUtil {
-
+    // ObjectMapper单例，线程安全
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+    // 静态代码块，初始化ObjectMapper
     static {
-        // 注册Java 8时间模块
+        // 注册Java 8时间模块（支持 LocalDateTime 等新时间类）
         OBJECT_MAPPER.registerModule(new JavaTimeModule());
 
         // 配置序列化特性
-        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        OBJECT_MAPPER.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
+        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS); // 禁用日期时间序列化为时间戳
+        OBJECT_MAPPER.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS); // 禁用空Bean序列化，遇到空对象不报错
 
         // 配置反序列化特性
-        OBJECT_MAPPER.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-        OBJECT_MAPPER.enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT);
+        OBJECT_MAPPER.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES); // 禁用未知属性反序列化，遇到未知字段不报错
+        OBJECT_MAPPER.enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT); // 空字符串反序列化为空对象
     }
 
     private JsonUtil() {
@@ -131,7 +132,7 @@ public final class JsonUtil {
         }
         try {
             return OBJECT_MAPPER.readValue(json,
-                OBJECT_MAPPER.getTypeFactory().constructCollectionType(List.class, clazz));
+                    OBJECT_MAPPER.getTypeFactory().constructCollectionType(List.class, clazz));
         } catch (JsonProcessingException e) {
             log.error("JSON to List failed: {}", e.getMessage(), e);
             return Collections.emptyList();
@@ -149,7 +150,8 @@ public final class JsonUtil {
             return Collections.emptyMap();
         }
         try {
-            return OBJECT_MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {});
+            return OBJECT_MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
         } catch (JsonProcessingException e) {
             log.error("JSON to Map failed: {}", e.getMessage(), e);
             return Collections.emptyMap();
@@ -157,7 +159,7 @@ public final class JsonUtil {
     }
 
     /**
-     * 对象转��(通过JSON中转)
+     * 对象转目标对象(通过JSON中转)
      *
      * @param obj   源对象
      * @param clazz 目标类

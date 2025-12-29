@@ -6,6 +6,7 @@ package com.crypto.common.exception;
  * @author Crypto Analysis Platform
  * @since 1.0.0
  */
+
 public class CryptoException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;

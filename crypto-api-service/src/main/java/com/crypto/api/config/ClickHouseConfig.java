@@ -42,7 +42,6 @@ public class ClickHouseConfig {
 
     /**
      * 配置ClickHouse数据源
-     * <p>
      * 使用HikariCP作为连接池
      *
      * @return ClickHouse DataSource

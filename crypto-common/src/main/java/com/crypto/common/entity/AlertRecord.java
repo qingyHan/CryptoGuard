@@ -53,7 +53,7 @@ import java.util.Map;
  * - metadata：扩展信息（JSON格式），可存储额外数据
  * - isRead：是否已读，用于前端标记用户是否已查看
  * 
- * 数据流向：Flink作业/策略监控服务 → 生成AlertRecord → 保存到MySQL → 
+ * 数据流向：Flink作业/策略监控服务 → 生成AlertRecord → 保存到MySQL →
  * WebSocket推送给前端 → 前端展示在预警列表中
  *
  * @author Crypto Analysis Platform
@@ -119,7 +119,7 @@ public class AlertRecord implements Serializable {
      * 元数据(JSON格式)
      */
     @TableField(typeHandler = JacksonTypeHandler.class)
-    private Map<String, Object> metadata;
+    private Map<String, Object> metadata;// 在Java中是Map<String, Object>类型，在数据库中是JSON字符串
 
     /**
      * 关联的策略ID（可为空，非策略触发的预警为空）
@@ -148,7 +148,6 @@ public class AlertRecord implements Serializable {
      * 格式: alert-{timestamp}-{random}
      */
     public static String generateAlertId() {
-        return "alert-" + System.currentTimeMillis() + "-" +
-               (int)(Math.random() * 10000);
+        return "alert-" + System.currentTimeMillis() + "-" + (int) (Math.random() * 10000);
     }
 }

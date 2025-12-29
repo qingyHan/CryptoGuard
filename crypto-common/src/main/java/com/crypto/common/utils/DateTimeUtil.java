@@ -14,11 +14,9 @@ import java.util.Date;
  */
 public final class DateTimeUtil {
 
-    private static final DateTimeFormatter DATETIME_FORMATTER =
-        DateTimeFormatter.ofPattern(SystemConstants.DATETIME_FORMAT);
-
-    private static final DateTimeFormatter DATE_FORMATTER =
-        DateTimeFormatter.ofPattern(SystemConstants.DATE_FORMAT);
+    private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter
+            .ofPattern(SystemConstants.DATETIME_FORMAT);
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern(SystemConstants.DATE_FORMAT);
 
     private DateTimeUtil() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");

@@ -8,7 +8,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * API服务启动类 - Spring Boot应用主入口
  * 
- * 这是系统的API服务模块的启动类，负责启动Spring Boot应用并初始化所有组件。
+ * 系统的API服务模块的启动类，负责启动Spring Boot应用并初始化所有组件。
  * 
  * 主要功能：
  * - 应用启动：启动Spring Boot应用，加载所有配置和Bean
@@ -29,7 +29,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * - com.crypto.common：公共模块的所有类（Entity、Utils、Constants等）
  * 
  * 关键注解说明：
- * - @SpringBootApplication：Spring Boot主注解，包含@Configuration、@EnableAutoConfiguration、@ComponentScan
+ * - @SpringBootApplication：Spring
+ * Boot主注解，包含@Configuration、@EnableAutoConfiguration、@ComponentScan
  * - @EnableScheduling：启用Spring的定时任务功能，支持@Scheduled注解
  *
  * @author Crypto Analysis Platform
@@ -38,8 +39,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @Slf4j
 @EnableScheduling
 @SpringBootApplication(scanBasePackages = {
-    "com.crypto.api",
-    "com.crypto.common"
+        "com.crypto.api",
+        "com.crypto.common"
 })
 public class ApiApplication {
 

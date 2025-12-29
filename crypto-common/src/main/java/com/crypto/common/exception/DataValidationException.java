@@ -11,10 +11,10 @@ public class DataValidationException extends CryptoException {
     private static final long serialVersionUID = 1L;
 
     public DataValidationException(String message) {
-        super("DATA_VALIDATION_ERROR", message);
+        super("DATA_VALIDATION_ERROR", message); // 使用父类的构造方法
     }
 
     public DataValidationException(String message, Throwable cause) {
-        super("DATA_VALIDATION_ERROR", message, cause);
+        super("DATA_VALIDATION_ERROR", message, cause); // 使用父类的构造方法
     }
 }

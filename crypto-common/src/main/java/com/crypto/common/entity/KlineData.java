@@ -30,7 +30,7 @@ import java.time.LocalDateTime;
  * - Low（最低价）：时间窗口内的最低成交价格
  * - Close（收盘价）：时间窗口内的最后一笔成交价格
  * - Volume（成交量）：时间窗口内成交的币数量总和
- * - QuoteVolume（成交额）：时间窗口内成交的USDT金额总和
+ * - QuoteVolume（成交额）：时间窗口内成交的金额总和
  * - Trades（成交笔数）：时间窗口内的成交次数
  * 
  * 时间周期（interval）：
@@ -119,20 +119,22 @@ public class KlineData implements Serializable {
 
     /**
      * 计算涨跌幅百分比
-     * @return 涨跌幅 (close - open) / open * 100
+     * 
+     * @return (收盘价 - 开盘价) / 开盘价 × 100%
      */
     public BigDecimal calculateChangePercent() {
         if (open == null || close == null || open.compareTo(BigDecimal.ZERO) == 0) {
             return BigDecimal.ZERO;
         }
         return close.subtract(open)
-                .divide(open, 6, RoundingMode.HALF_UP)
+                .divide(open, 6, RoundingMode.HALF_UP)// 保留6位小数，四舍五入
                 .multiply(new BigDecimal("100"));
     }
 
     /**
      * 计算振幅百分比
-     * @return 振幅 (high - low) / open * 100
+     * 
+     * @return (最高价 - 最低价) / 开盘价 × 100%
      */
     public BigDecimal calculateAmplitude() {
         if (open == null || high == null || low == null || open.compareTo(BigDecimal.ZERO) == 0) {
@@ -145,6 +147,7 @@ public class KlineData implements Serializable {
 
     /**
      * 判断是否为阳线
+     * 
      * @return true-阳线, false-阴线或平
      */
     public boolean isBullish() {
@@ -153,6 +156,7 @@ public class KlineData implements Serializable {
 
     /**
      * 验证数据完整性
+     * 
      * @return true-有效, false-无效
      */
     public boolean isValid() {

@@ -12,7 +12,7 @@ import lombok.Getter;
 public enum AlertType {
 
     /**
-     * 价格突��
+     * 价格突涨
      */
     PRICE_SPIKE("PRICE_SPIKE", "价格突涨"),
 

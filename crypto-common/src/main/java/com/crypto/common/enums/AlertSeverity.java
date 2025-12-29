@@ -55,6 +55,7 @@ public enum AlertSeverity {
 
     /**
      * 根据变化百分比判断严重程度
+     * 
      * @param changePercent 变化百分比(绝对值)
      * @return 严重程度
      */
@@ -73,15 +74,16 @@ public enum AlertSeverity {
 
     /**
      * 根据巨鲸交易金额判断严重程度
-     * @param tradeAmountUsd 交易金额(美元)
+     * 
+     * @param tradeAmountUsd 交易金额
      * @return 严重程度
      */
     public static AlertSeverity fromWhaleTradeAmount(double tradeAmountUsd) {
-        if (tradeAmountUsd >= 10_000_000) {  // 1000万美元以上
+        if (tradeAmountUsd >= 10_000_000) { // 1000万美元以上
             return CRITICAL;
-        } else if (tradeAmountUsd >= 5_000_000) {  // 500万美元以上
+        } else if (tradeAmountUsd >= 5_000_000) { // 500万美元以上
             return HIGH;
-        } else if (tradeAmountUsd >= 2_000_000) {  // 200万美元以上
+        } else if (tradeAmountUsd >= 2_000_000) { // 200万美元以上
             return MEDIUM;
         } else {
             return LOW;
@@ -90,15 +92,16 @@ public enum AlertSeverity {
 
     /**
      * 根据交易量倍数判断严重程度
+     * 
      * @param volumeMultiplier 交易量倍数(相对于均值)
      * @return 严重程度
      */
     public static AlertSeverity fromVolumeMultiplier(double volumeMultiplier) {
-        if (volumeMultiplier >= 10.0) {  // 10倍以上
+        if (volumeMultiplier >= 10.0) { // 10倍以上
             return CRITICAL;
-        } else if (volumeMultiplier >= 5.0) {  // 5倍以上
+        } else if (volumeMultiplier >= 5.0) { // 5倍以上
             return HIGH;
-        } else if (volumeMultiplier >= 3.0) {  // 3倍以上
+        } else if (volumeMultiplier >= 3.0) { // 3倍以上
             return MEDIUM;
         } else {
             return LOW;

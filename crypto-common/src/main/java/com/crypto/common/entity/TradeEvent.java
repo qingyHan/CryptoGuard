@@ -5,7 +5,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-
 import java.io.Serializable;
 import java.math.BigDecimal;
 
@@ -15,8 +14,8 @@ import java.math.BigDecimal;
  * 本类代表从交易所WebSocket接收到的单笔成交数据，是系统数据流的基础单元。
  * 
  * 数据来源：
- * - 主要来源：OKX交易所的WebSocket交易频道（trades channel）
- * - 备用来源：Binance WebSocket（代码中保留支持，但当前主要使用OKX）
+ * - OKX交易所的WebSocket交易频道（trades channel）
+ * - Binance WebSocket
  * 
  * 数据流向：交易所WebSocket → TradeEvent对象 → Kafka (crypto-trades主题) → Flink作业处理
  * 
@@ -104,23 +103,25 @@ public class TradeEvent implements Serializable {
 
     /**
      * 计算成交金额
+     * 
      * @return 成交金额(价格 * 数量)
      */
     public BigDecimal calculateAmount() {
         if (price == null || quantity == null) {
-            return BigDecimal.ZERO;
+            return BigDecimal.ZERO;// 防止空指针异常
         }
         return price.multiply(quantity);
     }
 
     /**
      * 验证数据有效性
+     * 
      * @return true-有效, false-无效
      */
     public boolean isValid() {
-        return symbol != null && !symbol.isEmpty()
-                && price != null && price.compareTo(BigDecimal.ZERO) > 0
-                && quantity != null && quantity.compareTo(BigDecimal.ZERO) > 0
-                && eventTime != null && eventTime > 0;
+        return symbol != null && !symbol.isEmpty() // 交易对不能为空
+                && price != null && price.compareTo(BigDecimal.ZERO) > 0 // 价格必须大于0
+                && quantity != null && quantity.compareTo(BigDecimal.ZERO) > 0 // 数量必须大于0
+                && eventTime != null && eventTime > 0; // 时间戳必须有效
     }
 }

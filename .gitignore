@@ -60,3 +60,6 @@ Thumbs.db
 *.tmp
 *.temp
 *.bak
+
+# document
+document/
