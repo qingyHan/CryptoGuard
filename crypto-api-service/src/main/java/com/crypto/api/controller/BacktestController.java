@@ -23,7 +23,7 @@ import java.util.Map;
  * 提供交易策略的历史数据回测功能
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 @RestController

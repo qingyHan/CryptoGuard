@@ -20,7 +20,7 @@ import java.util.List;
  * 6. OBV (能量潮指标)
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 public class TechnicalIndicators {
@@ -32,10 +32,10 @@ public class TechnicalIndicators {
      * MACD指标计算结果
      */
     public static class MACDResult {
-        public BigDecimal dif;        // 差离值(快线 - 慢线)
-        public BigDecimal dea;        // 信号线(DIF的移动平均)
-        public BigDecimal macd;       // MACD柱(DIF - DEA) * 2
-        public String signal;         // 买卖信号: BUY/SELL/HOLD
+        public BigDecimal dif; // 差离值(快线 - 慢线)
+        public BigDecimal dea; // 信号线(DIF的移动平均)
+        public BigDecimal macd; // MACD柱(DIF - DEA) * 2
+        public String signal; // 买卖信号: BUY/SELL/HOLD
 
         public MACDResult(BigDecimal dif, BigDecimal dea, BigDecimal macd, String signal) {
             this.dif = dif;
@@ -49,14 +49,14 @@ public class TechnicalIndicators {
      * 布林带计算结果
      */
     public static class BollingerBandsResult {
-        public BigDecimal upper;      // 上轨
-        public BigDecimal middle;     // 中轨(MA)
-        public BigDecimal lower;      // 下轨
-        public double bandwidth;      // 带宽百分比
-        public String position;       // 价格位置: ABOVE/IN/BELOW
+        public BigDecimal upper; // 上轨
+        public BigDecimal middle; // 中轨(MA)
+        public BigDecimal lower; // 下轨
+        public double bandwidth; // 带宽百分比
+        public String position; // 价格位置: ABOVE/IN/BELOW
 
         public BollingerBandsResult(BigDecimal upper, BigDecimal middle, BigDecimal lower,
-                                   double bandwidth, String position) {
+                double bandwidth, String position) {
             this.upper = upper;
             this.middle = middle;
             this.lower = lower;
@@ -69,10 +69,10 @@ public class TechnicalIndicators {
      * KDJ指标计算结果
      */
     public static class KDJResult {
-        public double k;              // K值(0-100)
-        public double d;              // D值(K的移动平均)
-        public double j;              // J值(3K - 2D)
-        public String signal;         // 信号: OVERBOUGHT/OVERSOLD/NEUTRAL
+        public double k; // K值(0-100)
+        public double d; // D值(K的移动平均)
+        public double j; // J值(3K - 2D)
+        public String signal; // 信号: OVERBOUGHT/OVERSOLD/NEUTRAL
 
         public KDJResult(double k, double d, double j, String signal) {
             this.k = k;
@@ -115,7 +115,7 @@ public class TechnicalIndicators {
         // 生成信号
         String signal = "HOLD";
         if (dif.compareTo(dea) > 0 && macd.compareTo(BigDecimal.ZERO) > 0) {
-            signal = "BUY";  // 金叉 + MACD柱为正
+            signal = "BUY"; // 金叉 + MACD柱为正
         } else if (dif.compareTo(dea) < 0 && macd.compareTo(BigDecimal.ZERO) < 0) {
             signal = "SELL"; // 死叉 + MACD柱为负
         }
@@ -126,25 +126,24 @@ public class TechnicalIndicators {
     /**
      * 计算布林带
      *
-     * @param klines K线数据列表(至少20条)
-     * @param period 周期(默认20)
-     * @param stdDev 标准差倍数(默认2)
+     * @param klines       K线数据列表(至少20条)
+     * @param period       周期(默认20)
+     * @param stdDev       标准差倍数(默认2)
      * @param currentPrice 当前价格
      * @return 布林带计算结果
      */
     public static BollingerBandsResult calculateBollingerBands(List<KlineData> klines,
-                                                               int period,
-                                                               double stdDev,
-                                                               BigDecimal currentPrice) {
+            int period,
+            double stdDev,
+            BigDecimal currentPrice) {
         if (klines == null || klines.size() < period) {
             return new BollingerBandsResult(BigDecimal.ZERO, BigDecimal.ZERO,
-                                           BigDecimal.ZERO, 0, "IN");
+                    BigDecimal.ZERO, 0, "IN");
         }
 
         // 计算中轨(MA)
         List<KlineData> recentKlines = klines.subList(
-            Math.max(0, klines.size() - period), klines.size()
-        );
+                Math.max(0, klines.size() - period), klines.size());
         BigDecimal middle = calculateMA(recentKlines, period);
 
         // 计算标准差
@@ -163,9 +162,9 @@ public class TechnicalIndicators {
 
         // 计算带宽百分比
         double bandwidth = upper.subtract(lower)
-            .divide(middle, SCALE, ROUNDING)
-            .multiply(BigDecimal.valueOf(100))
-            .doubleValue();
+                .divide(middle, SCALE, ROUNDING)
+                .multiply(BigDecimal.valueOf(100))
+                .doubleValue();
 
         // 判断价格位置
         String position = "IN";
@@ -191,8 +190,7 @@ public class TechnicalIndicators {
         }
 
         List<KlineData> recentKlines = klines.subList(
-            Math.max(0, klines.size() - period), klines.size()
-        );
+                Math.max(0, klines.size() - period), klines.size());
 
         // 计算RSV (未成熟随机值)
         BigDecimal currentClose = klines.get(klines.size() - 1).getClose();
@@ -212,9 +210,9 @@ public class TechnicalIndicators {
         BigDecimal range = highestHigh.subtract(lowestLow);
         if (range.compareTo(BigDecimal.ZERO) > 0) {
             rsv = currentClose.subtract(lowestLow)
-                .divide(range, SCALE, ROUNDING)
-                .multiply(BigDecimal.valueOf(100))
-                .doubleValue();
+                    .divide(range, SCALE, ROUNDING)
+                    .multiply(BigDecimal.valueOf(100))
+                    .doubleValue();
         }
 
         // K = 2/3 × 前K + 1/3 × RSV (简化计算)
@@ -231,7 +229,7 @@ public class TechnicalIndicators {
         if (k > 80 && d > 80) {
             signal = "OVERBOUGHT"; // 超买
         } else if (k < 20 && d < 20) {
-            signal = "OVERSOLD";   // 超卖
+            signal = "OVERSOLD"; // 超卖
         }
 
         return new KDJResult(k, d, j, signal);
@@ -254,9 +252,9 @@ public class TechnicalIndicators {
         for (KlineData kline : klines) {
             // 典型价格 = (高 + 低 + 收) / 3
             BigDecimal typicalPrice = kline.getHigh()
-                .add(kline.getLow())
-                .add(kline.getClose())
-                .divide(BigDecimal.valueOf(3), SCALE, ROUNDING);
+                    .add(kline.getLow())
+                    .add(kline.getClose())
+                    .divide(BigDecimal.valueOf(3), SCALE, ROUNDING);
 
             BigDecimal volume = kline.getVolume();
             sumPriceVolume = sumPriceVolume.add(typicalPrice.multiply(volume));
@@ -372,7 +370,7 @@ public class TechnicalIndicators {
             // EMA = 价格 × 乘数 + 前EMA × (1 - 乘数)
             BigDecimal price = prices.get(i);
             ema = price.multiply(multiplier)
-                .add(ema.multiply(BigDecimal.ONE.subtract(multiplier)));
+                    .add(ema.multiply(BigDecimal.ONE.subtract(multiplier)));
         }
 
         return ema.setScale(SCALE, ROUNDING);
@@ -408,7 +406,7 @@ public class TechnicalIndicators {
      */
     public static double calculateRSI(List<KlineData> klines, int period) {
         if (klines == null || klines.size() < period + 1) {
-            return 50.0;  // 默认中性值
+            return 50.0; // 默认中性值
         }
 
         BigDecimal gainSum = BigDecimal.ZERO;
@@ -446,15 +444,15 @@ public class TechnicalIndicators {
      * 增强的布林带结果(包含更多指标)
      */
     public static class EnhancedBollingerBandsResult extends BollingerBandsResult {
-        public double percentB;       // %B指标 (价格在带内的位置百分比)
-        public BigDecimal bandwidth;  // 带宽 (上轨-下轨)
+        public double percentB; // %B指标 (价格在带内的位置百分比)
+        public BigDecimal bandwidth; // 带宽 (上轨-下轨)
         public double bandwidthPercent; // 带宽百分比 (相对于中轨)
-        public String squeeze;        // 挤压状态: SQUEEZE/EXPANSION/NORMAL
+        public String squeeze; // 挤压状态: SQUEEZE/EXPANSION/NORMAL
 
         public EnhancedBollingerBandsResult(BigDecimal upper, BigDecimal middle, BigDecimal lower,
-                                           double bandwidth, String position, double percentB,
-                                           BigDecimal bandwidthValue, double bandwidthPercent,
-                                           String squeeze) {
+                double bandwidth, String position, double percentB,
+                BigDecimal bandwidthValue, double bandwidthPercent,
+                String squeeze) {
             super(upper, middle, lower, bandwidth, position);
             this.percentB = percentB;
             this.bandwidth = bandwidthValue;
@@ -467,8 +465,8 @@ public class TechnicalIndicators {
      * 计算增强的布林带指标
      * 包含 %B, 带宽百分比, 挤压检测等
      *
-     * @param klines K线数据列表
-     * @param period 周期(通常20)
+     * @param klines     K线数据列表
+     * @param period     周期(通常20)
      * @param multiplier 标准差倍数(通常2.0)
      * @return 增强的布林带计算结果
      */
@@ -478,8 +476,7 @@ public class TechnicalIndicators {
         if (klines == null || klines.size() < period) {
             return new EnhancedBollingerBandsResult(
                     BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-                    0.0, "IN", 0.5, BigDecimal.ZERO, 0.0, "NORMAL"
-            );
+                    0.0, "IN", 0.5, BigDecimal.ZERO, 0.0, "NORMAL");
         }
 
         // 计算中轨(SMA)
@@ -544,8 +541,7 @@ public class TechnicalIndicators {
 
         return new EnhancedBollingerBandsResult(
                 upper, middle, lower, bandwidthPercent, position,
-                percentB, bandWidth, bandwidthPercent, squeeze
-        );
+                percentB, bandWidth, bandwidthPercent, squeeze);
     }
 
     /**
@@ -578,4 +574,3 @@ public class TechnicalIndicators {
         }
     }
 }
-

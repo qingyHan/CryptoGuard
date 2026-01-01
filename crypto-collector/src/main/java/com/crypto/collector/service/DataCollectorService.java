@@ -21,16 +21,18 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 数据采集服务 - 系统数据入口
- * 
+ * <p>
  * 本服务是系统的数据采集层，负责：
- * 1. 管理多个交易对的OKX WebSocket连接（BTC、ETH、BNB、SOL等）
- * 2. 实时接收交易所推送的交易数据
- * 3. 将交易数据转换为标准格式并发送到Kafka消息队列
- * 4. 维护连接状态，实现自动重连机制
- * 5. 统计消息处理量并更新到Redis供监控使用
- * 
- * 数据流向：OKX交易所 → WebSocket连接 → TradeEvent对象 → JSON序列化 → Kafka (crypto-trades主题)
- * → Flink流处理作业
+ * <ul>
+ * <li>管理多个交易对的OKX WebSocket连接（BTC、ETH、BNB、SOL等）</li>
+ * <li>实时接收交易所推送的交易数据</li>
+ * <li>将交易数据转换为标准格式并发送到Kafka消息队列</li>
+ * <li>维护连接状态，实现自动重连机制</li>
+ * <li>统计消息处理量并更新到Redis供监控使用</li>
+ * </ul>
+ * <p>
+ * 数据流向：OKX交易所 → WebSocket连接 → TradeEvent对象 → JSON序列化 → 
+ * Kafka (crypto-trades主题) → Flink流处理作业
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -45,16 +47,22 @@ public class DataCollectorService {
 
     /**
      * WebSocket客户端映射
+     * <p>
+     * Key: 交易对符号（如BTC-USDT），Value: WebSocket客户端实例
      */
     private final Map<String, OkxWebSocketClient> clientMap = new ConcurrentHashMap<>();
 
     /**
      * 消息计数器
+     * <p>
+     * 统计已发送到Kafka的消息总数，使用原子操作保证线程安全
      */
     private final AtomicLong messageCount = new AtomicLong(0);
 
     /**
      * 上次统计更新时间
+     * <p>
+     * 用于计算消息速率，避免频繁更新Redis
      */
     private long lastStatsUpdateTime = System.currentTimeMillis();
 
@@ -68,11 +76,14 @@ public class DataCollectorService {
 
     /**
      * 初始化WebSocket连接
+     * <p>
      * 服务启动时自动执行，主要流程：
-     * 1. 从配置中读取需要监控的交易对列表（如：BTC-USDT, ETH-USDT）
-     * 2. 为每个交易对创建WebSocket客户端并建立连接
-     * 3. 初始化Redis中的Kafka监控统计数据
-     * 4. 启动监控线程，定期检查连接状态并自动重连
+     * <ol>
+     * <li>从配置中读取需要监控的交易对列表（如：BTC-USDT, ETH-USDT）</li>
+     * <li>为每个交易对创建WebSocket客户端并建立连接</li>
+     * <li>初始化Redis中的Kafka监控统计数据</li>
+     * <li>启动监控线程，定期检查连接状态并自动重连</li>
+     * </ol>
      */
     @PostConstruct
     public void init() {

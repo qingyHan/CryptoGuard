@@ -16,7 +16,7 @@ import java.util.List;
  * 提供交易对的CRUD操作
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Service
 @Slf4j
@@ -31,7 +31,7 @@ public class SymbolConfigService {
     public List<SymbolConfig> getAllActiveSymbols() {
         LambdaQueryWrapper<SymbolConfig> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(SymbolConfig::getIsActive, true)
-               .orderByAsc(SymbolConfig::getSymbol);
+                .orderByAsc(SymbolConfig::getSymbol);
         return symbolConfigMapper.selectList(wrapper);
     }
 
@@ -155,8 +155,8 @@ public class SymbolConfigService {
     public List<SymbolConfig> getCollectableSymbols() {
         LambdaQueryWrapper<SymbolConfig> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(SymbolConfig::getIsActive, true)
-               .eq(SymbolConfig::getCollectEnabled, true)
-               .orderByAsc(SymbolConfig::getSymbol);
+                .eq(SymbolConfig::getCollectEnabled, true)
+                .orderByAsc(SymbolConfig::getSymbol);
         return symbolConfigMapper.selectList(wrapper);
     }
 }

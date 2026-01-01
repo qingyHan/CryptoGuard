@@ -1,66 +1,57 @@
 package com.crypto.api.dto;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Map;
 
 /**
- * 回测参数
+ * 回测参数 DTO
+ * <p>
+ * 用于策略回测的参数封装
+ *
+ * @author Crypto Analysis Platform
+ * @since 1.0.0
  */
-public class BacktestParams {
-    private String symbol; // 交易对
-    private long startTime; // 开始时间
-    private long endTime; // 结束时间
-    private BigDecimal initialCash; // 初始资金
-    private String strategyType; // 策略类型
-    private Map<String, Object> strategyParams; // 策略参数
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class BacktestParams implements Serializable {
 
-    // Getters
-    public String getSymbol() {
-        return symbol;
-    }
+    private static final long serialVersionUID = 1L;
 
-    public long getStartTime() {
-        return startTime;
-    }
+    /**
+     * 交易对符号
+     */
+    private String symbol;
 
-    public long getEndTime() {
-        return endTime;
-    }
+    /**
+     * 开始时间(时间戳，毫秒)
+     */
+    private long startTime;
 
-    public BigDecimal getInitialCash() {
-        return initialCash;
-    }
+    /**
+     * 结束时间(时间戳，毫秒)
+     */
+    private long endTime;
 
-    public String getStrategyType() {
-        return strategyType;
-    }
+    /**
+     * 初始资金
+     */
+    private BigDecimal initialCash;
 
-    public Map<String, Object> getStrategyParams() {
-        return strategyParams;
-    }
+    /**
+     * 策略类型: MACD, RSI, 等
+     */
+    private String strategyType;
 
-    // Setters
-    public void setSymbol(String symbol) {
-        this.symbol = symbol;
-    }
-
-    public void setStartTime(long startTime) {
-        this.startTime = startTime;
-    }
-
-    public void setEndTime(long endTime) {
-        this.endTime = endTime;
-    }
-
-    public void setInitialCash(BigDecimal initialCash) {
-        this.initialCash = initialCash;
-    }
-
-    public void setStrategyType(String strategyType) {
-        this.strategyType = strategyType;
-    }
-
-    public void setStrategyParams(Map<String, Object> strategyParams) {
-        this.strategyParams = strategyParams;
-    }
+    /**
+     * 策略参数(JSON格式)
+     */
+    private Map<String, Object> strategyParams;
 }

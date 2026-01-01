@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 
 /**
  * 交易对配置实体类
+ * <p>
  * 用于存储监控的交易对配置信息
  *
  * @author Crypto Analysis Platform

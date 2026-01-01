@@ -9,8 +9,10 @@ import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
 /**
- * WebSocket STOMP配置
- * 用于实时预警推送
+ * WebSocket STOMP配置。
+ *
+ * <p>
+ * 用于实时预警推送。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -22,10 +24,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     /**
      * 配置消息代理
-     * <p>
-     * - /topic: 用于广播消息(一对多)
-     * - /queue: 用于点对点消息(一对一)
-     * - /app: 客户端发送消息的目标前缀
+     * 
+     * <ul>
+     * <li>/topic: 用于广播消息(一对多)
+     * <li>/queue: 用于点对点消息(一对一)
+     * <li>/app: 客户端发送消息的目标前缀
+     * </ul>
      *
      * @param registry 消息代理注册器
      */
@@ -40,7 +44,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         // 设置用户目标前缀,用于点对点消息
         registry.setUserDestinationPrefix("/user");
 
-        log.info("WebSocket message broker configured: /topic, /queue, /app");
+        log.info("WebSocket消息代理配置完成：/topic、/queue、/app");
     }
 
     /**
@@ -58,6 +62,6 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .setAllowedOriginPatterns("*")
                 .withSockJS();
 
-        log.info("STOMP endpoint registered: /ws with SockJS support");
+        log.info("STOMP端点注册完成：/ws（支持SockJS）");
     }
 }

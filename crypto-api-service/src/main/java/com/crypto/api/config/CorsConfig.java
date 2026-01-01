@@ -20,6 +20,7 @@ public class CorsConfig {
 
     /**
      * 配置CORS过滤器
+     *
      * <p>
      * 允许所有域名、所有方法、所有请求头进行跨域访问
      *
@@ -33,7 +34,7 @@ public class CorsConfig {
         // 允许凭证
         config.setAllowCredentials(true);
 
-        // 允许所有域名(生产环境应限制具体域名)
+        // 允许所有域名（未做限制!）
         config.addAllowedOriginPattern("*");
 
         // 允许所有请求头
@@ -52,7 +53,7 @@ public class CorsConfig {
         // 对所有路径应用CORS配置
         source.registerCorsConfiguration("/**", config);
 
-        log.info("CORS filter configured with allowed origins: *");
+        log.info("CORS过滤器配置完成（允许所有来源：*）");
         return new CorsFilter(source);
     }
 }

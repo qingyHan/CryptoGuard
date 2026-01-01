@@ -19,17 +19,33 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 数据流监控Controller
- * 提供Kafka、Flink、ClickHouse等组件的实时监控数据
+ * 数据流监控控制器
+ * <p>
+ * 提供Kafka、Flink、ClickHouse、Redis等组件的实时监控数据，是系统运维监控的核心接口。
+ * <p>
+ * 主要功能：
+ * <ul>
+ * <li>Kafka监控：消息消费统计、消费延迟、吞吐量等</li>
+ * <li>Flink监控：作业状态、任务数量、处理速度等</li>
+ * <li>ClickHouse监控：写入统计、表大小、写入速度等</li>
+ * <li>Redis监控：缓存命中率、内存使用、键数量等</li>
+ * <li>数据流概览：整体系统健康状态</li>
+ * <li>实时吞吐量：最近60秒的吞吐量数据</li>
+ * </ul>
+ * <p>
+ * 数据来源：
+ * <ul>
+ * <li>Kafka/Flink/ClickHouse/Redis统计：从Redis缓存获取（由各组件定期更新）</li>
+ * <li>Flink作业状态：直接从Flink JobManager REST API获取（实时状态）</li>
+ * </ul>
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/monitor")
 @CrossOrigin(origins = { "http://localhost:3000", "http://127.0.0.1:3000" })
-@SuppressWarnings("null")
 public class DataFlowMonitorController {
 
     private final RedisTemplate<String, Object> redisTemplate;
@@ -43,6 +59,14 @@ public class DataFlowMonitorController {
 
     /**
      * 获取Kafka消费统计
+     * <p>
+     * 获取Kafka消息消费的统计信息，包括消息接收数量、每秒消息数、消费延迟等。
+     * <p>
+     * 数据来源：从Redis缓存获取，由Kafka消费者定期更新。
+     * <p>
+     * 示例请求：{@code GET /api/monitor/kafka/stats}
+     *
+     * @return Kafka统计信息Map，包含消息接收数、每秒消息数、消费延迟、状态等
      */
     @GetMapping("/kafka/stats")
     public Map<String, Object> getKafkaStats() {
@@ -55,7 +79,7 @@ public class DataFlowMonitorController {
             Object lastMessageTime = redisTemplate.opsForValue().get("monitor:kafka:last_message_time");
             Object consumerLag = redisTemplate.opsForValue().get("monitor:kafka:consumer_lag");
 
-            // 转换数据类型
+            // 转换数据类型（处理Redis返回的Object类型）
             long received = messagesReceived != null
                     ? (messagesReceived instanceof Number ? ((Number) messagesReceived).longValue()
                             : Long.parseLong(messagesReceived.toString()))
@@ -78,7 +102,7 @@ public class DataFlowMonitorController {
             stats.put("topics", Arrays.asList("crypto-trades", "crypto-alerts"));
 
         } catch (Exception e) {
-            log.error("Error getting Kafka stats: {}", e.getMessage(), e);
+            log.error("获取Kafka统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
             stats.put("messagesReceived", 0L);
             stats.put("messagesPerSecond", 0.0);
@@ -130,18 +154,18 @@ public class DataFlowMonitorController {
 
             try {
                 ResponseEntity<Map> response = flinkRestTemplate.getForEntity(flinkUrl, Map.class);
-                if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                    Map<String, Object> body = response.getBody();
+                Map<String, Object> body = response.getBody();
+                if (response.getStatusCode().is2xxSuccessful() && body != null) {
                     List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
 
                     if (jobs != null && !jobs.isEmpty()) {
                         // 遍历查找正在运行的作业
                         Map<String, Object> targetJob = jobs.get(0); // 默认取第一个
 
-                        log.info("Found {} Flink jobs", jobs.size());
+                        log.info("找到{}个Flink作业", jobs.size());
                         for (Map<String, Object> job : jobs) {
                             String state = (String) job.get("state");
-                            log.info("Checking job: name={}, state={}", job.get("name"), state);
+                            log.info("检查作业：名称={}，状态={}", job.get("name"), state);
                             if ("RUNNING".equalsIgnoreCase(state)) {
                                 targetJob = job;
                                 break;
@@ -198,7 +222,7 @@ public class DataFlowMonitorController {
             stats.put("jobs", jobList);
 
         } catch (Exception e) {
-            log.error("Error getting Flink job stats: {}", e.getMessage(), e);
+            log.error("获取Flink作业统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
             stats.put("recordsProcessed", 0L);
             stats.put("recordsPerSecond", 0.0);
@@ -225,6 +249,12 @@ public class DataFlowMonitorController {
 
     /**
      * 检查Flink是否可用
+     * <p>
+     * 通过检查Redis中Flink的最后更新时间来判断Flink是否正在运行。
+     * <p>
+     * 判断逻辑：如果最近2分钟内有更新，认为Flink正在运行。
+     *
+     * @return true表示Flink可用，false表示不可用
      */
     @SuppressWarnings("unused")
     private boolean checkFlinkAvailability() {
@@ -238,13 +268,21 @@ public class DataFlowMonitorController {
             }
             return false;
         } catch (Exception e) {
-            log.warn("Error checking Flink availability: {}", e.getMessage());
+            log.warn("检查Flink可用性失败：{}", e.getMessage());
             return false;
         }
     }
 
     /**
      * 获取ClickHouse写入统计
+     * <p>
+     * 获取ClickHouse数据库的写入统计信息，包括写入记录数、每秒写入数、表大小等。
+     * <p>
+     * 数据来源：从Redis缓存获取，由Flink作业定期更新。
+     * <p>
+     * 示例请求：{@code GET /api/monitor/clickhouse/stats}
+     *
+     * @return ClickHouse统计信息Map，包含写入记录数、写入速度、表大小、状态等
      */
     @GetMapping("/clickhouse/stats")
     public Map<String, Object> getClickHouseStats() {
@@ -265,7 +303,7 @@ public class DataFlowMonitorController {
             stats.put("tables", Arrays.asList("kline_data", "alert_records", "trade_details"));
 
         } catch (Exception e) {
-            log.error("Error getting ClickHouse stats: {}", e.getMessage(), e);
+            log.error("获取ClickHouse统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
             stats.put("error", e.getMessage());
         }
@@ -275,6 +313,14 @@ public class DataFlowMonitorController {
 
     /**
      * 获取Redis缓存统计
+     * <p>
+     * 获取Redis缓存的统计信息，包括缓存命中率、内存使用、键数量等。
+     * <p>
+     * 数据来源：从Redis缓存获取，由系统定期更新。
+     * <p>
+     * 示例请求：{@code GET /api/monitor/redis/stats}
+     *
+     * @return Redis统计信息Map，包含缓存命中数、未命中数、键数量、内存使用、命中率等
      */
     @GetMapping("/redis/stats")
     public Map<String, Object> getRedisStats() {
@@ -293,14 +339,14 @@ public class DataFlowMonitorController {
             stats.put("memoryUsed", memoryUsed != null ? memoryUsed : "0 MB");
             stats.put("status", "RUNNING");
 
-            // 计算命中率
+            // 计算缓存命中率（命中数 / (命中数 + 未命中数) * 100%）
             long hits = cacheHits != null ? ((Number) cacheHits).longValue() : 0L;
             long misses = cacheMisses != null ? ((Number) cacheMisses).longValue() : 0L;
             double hitRate = (hits + misses) > 0 ? (double) hits / (hits + misses) * 100 : 0.0;
             stats.put("hitRate", String.format("%.2f%%", hitRate));
 
         } catch (Exception e) {
-            log.error("Error getting Redis stats: {}", e.getMessage(), e);
+            log.error("获取Redis统计信息失败：{}", e.getMessage(), e);
             stats.put("status", "ERROR");
             stats.put("error", e.getMessage());
         }
@@ -310,6 +356,19 @@ public class DataFlowMonitorController {
 
     /**
      * 获取完整的数据流监控概览
+     * <p>
+     * 获取所有组件的监控数据，并判断整体系统健康状态。
+     * <p>
+     * 健康状态判断：
+     * <ul>
+     * <li>HEALTHY：所有组件状态为RUNNING</li>
+     * <li>ERROR：任一组件状态为ERROR</li>
+     * <li>STARTING：其他情况</li>
+     * </ul>
+     * <p>
+     * 示例请求：{@code GET /api/monitor/overview}
+     *
+     * @return 数据流概览Map，包含Kafka、Flink、ClickHouse、Redis的统计信息和整体状态
      */
     @GetMapping("/overview")
     public Map<String, Object> getDataFlowOverview() {
@@ -327,7 +386,7 @@ public class DataFlowMonitorController {
             overview.put("redis", redisStats);
             overview.put("timestamp", System.currentTimeMillis());
 
-            // 判断整体状态
+            // 判断整体系统健康状态
             String kafkaStatus = (String) kafkaStats.getOrDefault("status", "STARTING");
             String flinkStatus = (String) flinkStats.getOrDefault("status", "STARTING");
             String clickhouseStatus = (String) clickhouseStats.getOrDefault("status", "STARTING");
@@ -341,7 +400,7 @@ public class DataFlowMonitorController {
             }
 
         } catch (Exception e) {
-            log.error("Error getting data flow overview: {}", e.getMessage(), e);
+            log.error("获取数据流概览失败：{}", e.getMessage(), e);
             overview.put("status", "ERROR");
             overview.put("error", e.getMessage());
 
@@ -356,20 +415,28 @@ public class DataFlowMonitorController {
     }
 
     /**
-     * 获取实时吞吐量数据(最近60秒)
+     * 获取实时吞吐量数据
+     * <p>
+     * 获取最近60秒的吞吐量历史数据，用于前端绘制实时吞吐量图表。
+     * <p>
+     * 数据来源：从Redis缓存获取，键格式为monitor:throughput:{timestamp}。
+     * <p>
+     * 示例请求：{@code GET /api/monitor/throughput}
+     *
+     * @return 吞吐量数据Map，包含历史数据数组和当前值
      */
     @GetMapping("/throughput")
     public Map<String, Object> getThroughputData() {
         Map<String, Object> data = new HashMap<>();
 
         try {
-            // 从Redis获取最近60秒的吞吐量数据
+            // 从Redis获取最近60秒的吞吐量数据（每秒一个数据点）
             List<Map<String, Object>> throughputHistory = new ArrayList<>();
 
             long now = System.currentTimeMillis();
             for (int i = 59; i >= 0; i--) {
                 long timestamp = now - (i * 1000);
-                String key = "monitor:throughput:" + (timestamp / 1000);
+                String key = "monitor:throughput:" + (timestamp / 1000); // 使用秒级时间戳作为键
 
                 Object value = redisTemplate.opsForValue().get(key);
 
@@ -384,7 +451,7 @@ public class DataFlowMonitorController {
                     : throughputHistory.get(throughputHistory.size() - 1).get("value"));
 
         } catch (Exception e) {
-            log.error("Error getting throughput data: {}", e.getMessage(), e);
+            log.error("获取吞吐量数据失败：{}", e.getMessage(), e);
             data.put("error", e.getMessage());
         }
 
@@ -392,7 +459,25 @@ public class DataFlowMonitorController {
     }
 
     /**
-     * 更新监控统计(由Flink作业调用)
+     * 更新监控统计
+     * <p>
+     * 由Flink作业或其他组件调用，用于更新各组件的监控统计数据到Redis。
+     * <p>
+     * 请求体格式：
+     * <pre>
+     * {
+     *   "component": "kafka|flink|clickhouse|redis",
+     *   "metrics": {
+     *     "key1": "value1",
+     *     "key2": "value2"
+     *   }
+     * }
+     * </pre>
+     * <p>
+     * 示例请求：{@code POST /api/monitor/update}
+     *
+     * @param stats 监控统计数据，包含组件名称和指标Map
+     * @return 更新结果，包含是否成功和消息
      */
     @PostMapping("/update")
     @SuppressWarnings("unchecked")
@@ -400,7 +485,7 @@ public class DataFlowMonitorController {
         Map<String, Object> result = new HashMap<>();
 
         try {
-            // 更新各组件统计数据到Redis
+            // 更新各组件统计数据到Redis（设置5分钟过期时间）
             String component = (String) stats.get("component");
             Map<String, Object> metrics = (Map<String, Object>) stats.get("metrics");
 
@@ -411,14 +496,14 @@ public class DataFlowMonitorController {
                 }
 
                 result.put("success", true);
-                result.put("message", "Metrics updated successfully");
+                result.put("message", "监控统计信息更新成功");
             } else {
                 result.put("success", false);
-                result.put("message", "Invalid stats format");
+                result.put("message", "统计信息格式无效");
             }
 
         } catch (Exception e) {
-            log.error("Error updating monitor stats: {}", e.getMessage(), e);
+            log.error("更新监控统计信息失败：{}", e.getMessage(), e);
             result.put("success", false);
             result.put("error", e.getMessage());
         }
@@ -428,6 +513,12 @@ public class DataFlowMonitorController {
 
     /**
      * 获取系统运行时间
+     * <p>
+     * 计算系统从启动到现在的运行时间。
+     * <p>
+     * 数据来源：从Redis获取系统启动时间戳，与当前时间计算差值。
+     *
+     * @return 系统运行时间字符串，格式：Xh Ym（如：2h 30m）
      */
     @SuppressWarnings("unused")
     private String getUptime() {
@@ -437,6 +528,7 @@ public class DataFlowMonitorController {
             return "Unknown";
         }
 
+        // 计算运行时间（当前时间 - 启动时间）
         long uptime = System.currentTimeMillis() - ((Number) startTime).longValue();
         long hours = TimeUnit.MILLISECONDS.toHours(uptime);
         long minutes = TimeUnit.MILLISECONDS.toMinutes(uptime) % 60;

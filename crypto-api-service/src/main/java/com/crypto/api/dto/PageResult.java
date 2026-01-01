@@ -10,6 +10,7 @@ import java.util.List;
 
 /**
  * 分页结果对象
+ * <p>
  * 用于封装分页查询的结果数据
  *
  * @param <T> 数据类型

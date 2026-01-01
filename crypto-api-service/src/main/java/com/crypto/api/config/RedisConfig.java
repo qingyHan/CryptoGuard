@@ -19,7 +19,8 @@ import org.springframework.lang.NonNull;
 
 /**
  * Redis配置类
- * 配置RedisTemplate和序列化方式
+ * <p>
+ * 配置RedisTemplate和序列化方式，支持JSON序列化和Java 8时间类型
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -32,8 +33,11 @@ public class RedisConfig {
     /**
      * 配置RedisTemplate
      * <p>
-     * 使用Jackson2JsonRedisSerializer进行序列化
-     * Key使用String序列化,Value使用JSON序列化
+     * 序列化
+     * <p>
+     * Key序列化：String序列化，所有Key都以字符串形式存储
+     * <p>
+     * Value序列化：Jackson2JsonRedisSerializer，支持复杂Java对象的JSON序列化
      *
      * @param connectionFactory Redis连接工厂
      * @return RedisTemplate实例
@@ -44,41 +48,44 @@ public class RedisConfig {
         RedisTemplate<String, Object> template = new RedisTemplate<>();
         template.setConnectionFactory(connectionFactory);
 
-        // 配置ObjectMapper
+        // 配置ObjectMapper，支持Java 8时间类型
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
-        objectMapper.activateDefaultTyping(
-                LaissezFaireSubTypeValidator.instance,
+        objectMapper.activateDefaultTyping(LaissezFaireSubTypeValidator.instance,
                 ObjectMapper.DefaultTyping.NON_FINAL);
 
-        // 注册JavaTimeModule以支持Java 8时间类型
+        // 注册JavaTimeModule以支持Java 8时间类型（LocalDateTime等）
         objectMapper.registerModule(new JavaTimeModule());
+        // 禁用时间戳序列化，使用 ISO-8601 字符串（如：2025-01-01T12:00:00）
         objectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        // 创建Jackson2JsonRedisSerializer
-        Jackson2JsonRedisSerializer<Object> jackson2JsonRedisSerializer = new Jackson2JsonRedisSerializer<>(
-                objectMapper, Object.class);
+        // 创建Jackson2JsonRedisSerializer用于Value序列化
+        Jackson2JsonRedisSerializer<Object> jackson2JsonRedisSerializer = 
+                new Jackson2JsonRedisSerializer<>(objectMapper, Object.class);
 
-        // String序列化器
+        // 创建String序列化器用于Key序列化
         StringRedisSerializer stringRedisSerializer = new StringRedisSerializer();
 
-        // 设置key的序列化方式
+        // 设置Key的序列化方式（String）
         template.setKeySerializer(stringRedisSerializer);
         template.setHashKeySerializer(stringRedisSerializer);
 
-        // 设置value的序列化方式
+        // 设置Value的序列化方式（JSON）
         template.setValueSerializer(jackson2JsonRedisSerializer);
         template.setHashValueSerializer(jackson2JsonRedisSerializer);
 
         template.afterPropertiesSet();
 
-        log.info("RedisTemplate configured with Jackson2JsonRedisSerializer");
+        log.info("RedisTemplate配置完成（使用Jackson2JsonRedisSerializer）");
         return template;
     }
 
     /**
      * 配置Redis消息监听器容器
-     * 用于订阅Redis发布的消息并实时推送到WebSocket
+     * <p>
+     * 用于订阅Redis发布的消息并实时推送到WebSocket。
+     * <p>
+     * 支持Redis的发布/订阅功能，实现消息的实时转发。
      *
      * @param connectionFactory Redis连接工厂
      * @return RedisMessageListenerContainer实例
@@ -90,7 +97,7 @@ public class RedisConfig {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
 
-        log.info("RedisMessageListenerContainer configured for real-time message forwarding");
+        log.info("RedisMessageListenerContainer配置完成（用于实时消息转发）");
         return container;
     }
 

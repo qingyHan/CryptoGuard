@@ -14,7 +14,18 @@ import java.util.Map;
 
 /**
  * 策略管理API控制器
- * 提供策略配置的增删改查接口
+ * <p>
+ * 提供策略配置的增删改查接口，是前端策略管理功能的主要数据源。
+ * <p>
+ * 主要功能：
+ * <ul>
+ * <li>策略查询：分页查询、按类型查询、按交易对查询</li>
+ * <li>策略管理：创建、更新、删除、启用/禁用策略</li>
+ * <li>策略验证：验证策略配置的有效性</li>
+ * <li>策略统计：按类型统计、启用数量统计</li>
+ * </ul>
+ * <p>
+ * 数据来源：从MySQL数据库的strategy_config表读取策略配置数据。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -33,11 +44,20 @@ public class StrategyController {
     /**
      * 查询策略列表
      * <p>
-     * GET /api/strategies?current=1&size=20
-     * 如果不提供分页参数,返回所有策略(用于前端下拉列表)
+     * 支持分页查询和全量查询两种模式：
+     * <ul>
+     * <li>提供分页参数：返回分页结果，用于列表页面</li>
+     * <li>不提供分页参数：返回所有策略，用于下拉列表等场景</li>
+     * </ul>
+     * <p>
+     * 示例请求：
+     * <ul>
+     * <li>{@code GET /api/strategies?current=1&size=20} - 分页查询</li>
+     * <li>{@code GET /api/strategies} - 返回所有策略</li>
+     * </ul>
      *
-     * @param current 当前页码(可选)
-     * @param size    每页大小(可选)
+     * @param current 当前页码，可选，默认1
+     * @param size    每页大小，可选，默认20
      * @return 策略列表或分页结果
      */
     @GetMapping
@@ -45,9 +65,9 @@ public class StrategyController {
             @RequestParam(required = false) Long current,
             @RequestParam(required = false) Long size) {
 
-        log.debug("Query strategies, current: {}, size: {}", current, size);
+        log.debug("查询策略列表：当前页={}，每页大小={}", current, size);
 
-        // 如果没有分页参数,返回所有策略(兼容前端)
+        // 如果没有分页参数，返回所有策略（兼容前端下拉列表等场景）
         if (current == null && size == null) {
             List<StrategyConfig> allStrategies = strategyService.queryStrategies(1L, 1000L).getRecords();
             return ApiResponse.success(allStrategies);
@@ -55,9 +75,8 @@ public class StrategyController {
 
         // 返回分页结果
         PageResult<StrategyConfig> result = strategyService.queryStrategies(
-            current != null ? current : 1L,
-            size != null ? size : 20L
-        );
+                current != null ? current : 1L,
+                size != null ? size : 20L);
 
         return ApiResponse.success(result);
     }
@@ -65,14 +84,16 @@ public class StrategyController {
     /**
      * 根据ID获取策略详情
      * <p>
-     * GET /api/strategies/{id}
+     * 根据策略ID获取完整的策略配置信息。
+     * <p>
+     * 示例请求：{@code GET /api/strategies/123}
      *
-     * @param id 策略ID
-     * @return 策略详情
+     * @param id 策略ID，路径参数
+     * @return 策略详情对象，如果不存在返回404
      */
     @GetMapping("/{id}")
     public ApiResponse<StrategyConfig> getStrategyById(@PathVariable Long id) {
-        log.debug("Get strategy by id: {}", id);
+        log.debug("根据ID获取策略详情：id={}", id);
 
         StrategyConfig strategy = strategyService.getStrategyById(id);
 
@@ -86,14 +107,16 @@ public class StrategyController {
     /**
      * 根据类型查询策略
      * <p>
-     * GET /api/strategies/type/{strategyType}
+     * 查询指定类型的所有策略，如PRICE_SPIKE、PRICE_DROP等。
+     * <p>
+     * 示例请求：{@code GET /api/strategies/type/PRICE_SPIKE}
      *
-     * @param strategyType 策略类型
-     * @return 策略列表
+     * @param strategyType 策略类型，路径参数，如"PRICE_SPIKE"、"PRICE_DROP"
+     * @return 策略列表，包含该类型的所有策略
      */
     @GetMapping("/type/{strategyType}")
     public ApiResponse<List<StrategyConfig>> getStrategiesByType(@PathVariable String strategyType) {
-        log.debug("Get strategies by type: {}", strategyType);
+        log.debug("根据类型查询策略：类型={}", strategyType);
 
         List<StrategyConfig> strategies = strategyService.getStrategiesByType(strategyType);
 
@@ -103,13 +126,15 @@ public class StrategyController {
     /**
      * 查询所有启用的策略
      * <p>
-     * GET /api/strategies/enabled
+     * 获取所有启用状态为true的策略列表，用于Flink作业读取策略配置。
+     * <p>
+     * 示例请求：{@code GET /api/strategies/enabled}
      *
-     * @return 启用的策略列表
+     * @return 启用的策略列表，包含所有启用状态的策略配置
      */
     @GetMapping("/enabled")
     public ApiResponse<List<StrategyConfig>> getAllEnabledStrategies() {
-        log.debug("Get all enabled strategies");
+        log.debug("获取所有启用的策略");
 
         List<StrategyConfig> strategies = strategyService.getAllEnabledStrategies();
 
@@ -119,20 +144,24 @@ public class StrategyController {
     /**
      * 创建策略
      * <p>
-     * POST /api/strategies
+     * 创建新的策略配置，策略创建后默认状态为启用。
+     * <p>
+     * 示例请求：{@code POST /api/strategies}
+     * <p>
+     * 请求体：策略DTO对象，包含策略名称、类型、参数等
      *
-     * @param strategyDTO 策略DTO
-     * @return 创建的策略
+     * @param strategyDTO 策略DTO对象，包含策略配置信息
+     * @return 创建的策略对象
      */
     @PostMapping
     public ApiResponse<StrategyConfig> createStrategy(@RequestBody StrategyDTO strategyDTO) {
-        log.info("Create strategy: name={}, type={}", strategyDTO.getStrategyName(), strategyDTO.getStrategyType());
+        log.info("创建策略：名称={}，类型={}", strategyDTO.getStrategyName(), strategyDTO.getStrategyType());
 
         try {
             StrategyConfig strategy = strategyService.createStrategy(strategyDTO);
             return ApiResponse.success("Strategy created successfully", strategy);
         } catch (Exception e) {
-            log.error("Failed to create strategy: {}", e.getMessage(), e);
+            log.error("创建策略失败：{}", e.getMessage(), e);
             return ApiResponse.error("Failed to create strategy: " + e.getMessage());
         }
     }
@@ -140,24 +169,28 @@ public class StrategyController {
     /**
      * 更新策略
      * <p>
-     * PUT /api/strategies/{id}
+     * 更新指定策略的配置信息，包括策略名称、参数、启用状态等。
+     * <p>
+     * 示例请求：{@code PUT /api/strategies/123}
+     * <p>
+     * 请求体：策略DTO对象，包含要更新的配置信息
      *
-     * @param id          策略ID
-     * @param strategyDTO 策略DTO
-     * @return 更新的策略
+     * @param id          策略ID，路径参数
+     * @param strategyDTO 策略DTO对象，包含要更新的配置信息
+     * @return 更新后的策略对象
      */
     @PutMapping("/{id}")
     public ApiResponse<StrategyConfig> updateStrategy(
             @PathVariable Long id,
             @RequestBody StrategyDTO strategyDTO) {
 
-        log.info("Update strategy: id={}, name={}", id, strategyDTO.getStrategyName());
+        log.info("更新策略：id={}，名称={}", id, strategyDTO.getStrategyName());
 
         try {
             StrategyConfig strategy = strategyService.updateStrategy(id, strategyDTO);
             return ApiResponse.success("Strategy updated successfully", strategy);
         } catch (Exception e) {
-            log.error("Failed to update strategy: {}", e.getMessage(), e);
+            log.error("更新策略失败：{}", e.getMessage(), e);
             return ApiResponse.error("Failed to update strategy: " + e.getMessage());
         }
     }
@@ -165,14 +198,16 @@ public class StrategyController {
     /**
      * 删除策略
      * <p>
-     * DELETE /api/strategies/{id}
+     * 根据策略ID删除策略配置，删除操作不可恢复。
+     * <p>
+     * 示例请求：{@code DELETE /api/strategies/123}
      *
-     * @param id 策略ID
-     * @return 操作结果
+     * @param id 策略ID，路径参数
+     * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @DeleteMapping("/{id}")
     public ApiResponse<Void> deleteStrategy(@PathVariable Long id) {
-        log.info("Delete strategy: id={}", id);
+        log.info("删除策略：id={}", id);
 
         if (id == null || id <= 0) {
             return ApiResponse.badRequest("Invalid strategy id");
@@ -190,18 +225,20 @@ public class StrategyController {
     /**
      * 启用/禁用策略
      * <p>
-     * PUT /api/strategies/{id}/toggle
+     * 切换策略的启用状态，禁用的策略不会被Flink作业读取和执行。
+     * <p>
+     * 示例请求：{@code PUT /api/strategies/123/toggle?enabled=false}
      *
-     * @param id      策略ID
-     * @param enabled 启用状态(true-启用, false-禁用)
-     * @return 操作结果
+     * @param id      策略ID，路径参数
+     * @param enabled 启用状态，请求参数，true表示启用，false表示禁用
+     * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @PutMapping("/{id}/toggle")
     public ApiResponse<Void> toggleStrategyEnabled(
             @PathVariable Long id,
             @RequestParam Boolean enabled) {
 
-        log.info("Toggle strategy: id={}, enabled={}", id, enabled);
+        log.info("切换策略启用状态：id={}，启用={}", id, enabled);
 
         if (id == null || id <= 0 || enabled == null) {
             return ApiResponse.badRequest("Invalid parameters");
@@ -220,14 +257,16 @@ public class StrategyController {
     /**
      * 根据交易对查询相关策略
      * <p>
-     * GET /api/strategies/symbol/{symbol}
+     * 查询指定交易对相关的所有策略配置。
+     * <p>
+     * 示例请求：{@code GET /api/strategies/symbol/BTCUSDT}
      *
-     * @param symbol 交易对符号
-     * @return 策略列表
+     * @param symbol 交易对符号，路径参数，如"BTCUSDT"
+     * @return 策略列表，包含该交易对相关的所有策略
      */
     @GetMapping("/symbol/{symbol}")
     public ApiResponse<List<StrategyConfig>> getStrategiesBySymbol(@PathVariable String symbol) {
-        log.debug("Get strategies by symbol: {}", symbol);
+        log.debug("根据交易对查询策略：交易对={}", symbol);
 
         List<StrategyConfig> strategies = strategyService.getStrategiesBySymbol(symbol);
 
@@ -237,17 +276,19 @@ public class StrategyController {
     /**
      * 获取策略统计信息
      * <p>
-     * GET /api/strategies/statistics
+     * 统计策略配置的整体情况，包括按类型统计、启用数量、总数量等。
+     * <p>
+     * 示例请求：{@code GET /api/strategies/statistics}
      *
-     * @return 统计信息
+     * @return 统计信息Map，包含按类型统计、启用数量、总数量等
      */
     @GetMapping("/statistics")
     public ApiResponse<Map<String, Object>> getStatistics() {
-        log.debug("Get strategy statistics");
+        log.debug("获取策略统计信息");
 
         Map<String, Object> statistics = new HashMap<>();
 
-        // 按类型统计
+        // 按策略类型统计（PRICE_SPIKE、PRICE_DROP等）
         List<Map<String, Object>> typeStats = strategyService.countByType();
         statistics.put("byType", typeStats);
 
@@ -265,14 +306,18 @@ public class StrategyController {
     /**
      * 验证策略配置
      * <p>
-     * POST /api/strategies/validate
+     * 验证策略配置的有效性，包括参数格式、数值范围、必填字段等。
+     * <p>
+     * 示例请求：{@code POST /api/strategies/validate}
+     * <p>
+     * 请求体：策略DTO对象，包含要验证的策略配置
      *
-     * @param strategyDTO 策略DTO
-     * @return 验证结果
+     * @param strategyDTO 策略DTO对象，包含要验证的策略配置
+     * @return 验证结果，包含验证是否通过的信息
      */
     @PostMapping("/validate")
     public ApiResponse<Map<String, Object>> validateStrategy(@RequestBody StrategyDTO strategyDTO) {
-        log.debug("Validate strategy: name={}", strategyDTO.getStrategyName());
+        log.debug("验证策略配置：名称={}", strategyDTO.getStrategyName());
 
         boolean valid = strategyService.validateStrategy(strategyDTO);
 

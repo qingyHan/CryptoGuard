@@ -17,8 +17,10 @@ import java.io.IOException;
 import java.util.Collections;
 
 /**
- * JWT 认证过滤器
- * 拦截请求,验证JWT令牌,设置用户认证信息
+ * JWT认证过滤器
+ * <p>
+ * 拦截HTTP请求，验证JWT令牌，设置用户认证信息到Spring Security上下文。
+ * 继承OncePerRequestFilter确保每个请求只被过滤一次。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -47,7 +49,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String role = jwtTokenProvider.getRoleFromToken(token);
 
                 if (username != null) {
-                    // 创建认证令牌
+                    // 创建用户权限
                     SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + (role != null ? role : "USER"));
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                             username,
@@ -57,21 +59,23 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     authentication.setDetails(request.getRemoteAddr());
 
                     SecurityContextHolder.getContext().setAuthentication(authentication);
-                    log.debug("JWT authentication set for user: {}", username);
+                    log.debug("JWT认证成功：用户={}", username);
                 }
             }
         } catch (Exception e) {
-            log.error("JWT authentication failed: {}", e.getMessage());
+            log.error("JWT认证失败：{}", e.getMessage());
         }
 
         filterChain.doFilter(request, response);
     }
 
     /**
-     * 从请求中提取JWT令牌
+     * 从HTTP请求头中提取JWT令牌
+     * <p>
+     * 从Authorization请求头中提取Bearer令牌，格式：Bearer {token}
      *
-     * @param request HTTP请求
-     * @return JWT令牌
+     * @param request HTTP请求对象
+     * @return JWT令牌字符串，如果未找到则返回null
      */
     private String extractTokenFromRequest(HttpServletRequest request) {
         String authorizationHeader = request.getHeader(AUTHORIZATION_HEADER);

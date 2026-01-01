@@ -1,129 +1,94 @@
 package com.crypto.api.dto;
 
-import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.List;
 
 /**
- * 回测结果
+ * 回测结果 DTO
+ * <p>
+ * 用于策略回测结果的传输和展示
+ *
+ * @author Crypto Analysis Platform
+ * @since 1.0.0
  */
-public class BacktestResult {
-    private String strategyName; // 策略名称
-    private double totalReturn; // 总收益率(%)
-    private double annualizedReturn; // 年化收益率(%)
-    private double maxDrawdown; // 最大回撤(%)
-    private double sharpeRatio; // 夏普比率
-    private int totalTrades; // 总交易次数
-    private int winningTrades; // 盈利交易次数
-    private int losingTrades; // 亏损交易次数
-    private double winRate; // 胜率(%)
-    private double avgProfit; // 平均盈利(%)
-    private double avgLoss; // 平均亏损(%)
-    private List<Trade> trades = new ArrayList<>(); // 交易记录
-    private List<EquityPoint> equityCurve = new ArrayList<>(); // 资金曲线
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class BacktestResult implements Serializable {
 
-    // Getters
-    public String getStrategyName() {
-        return strategyName;
-    }
+    private static final long serialVersionUID = 1L;
 
-    public double getTotalReturn() {
-        return totalReturn;
-    }
+    /**
+     * 策略名称
+     */
+    private String strategyName;
 
-    public double getAnnualizedReturn() {
-        return annualizedReturn;
-    }
+    /**
+     * 总收益率(%)
+     */
+    private double totalReturn;
 
-    public double getMaxDrawdown() {
-        return maxDrawdown;
-    }
+    /**
+     * 年化收益率(%)
+     */
+    private double annualizedReturn;
 
-    public double getSharpeRatio() {
-        return sharpeRatio;
-    }
+    /**
+     * 最大回撤(%)
+     */
+    private double maxDrawdown;
 
-    public int getTotalTrades() {
-        return totalTrades;
-    }
+    /**
+     * 夏普比率
+     */
+    private double sharpeRatio;
 
-    public int getWinningTrades() {
-        return winningTrades;
-    }
+    /**
+     * 总交易次数
+     */
+    private int totalTrades;
 
-    public int getLosingTrades() {
-        return losingTrades;
-    }
+    /**
+     * 盈利交易次数
+     */
+    private int winningTrades;
 
-    public double getWinRate() {
-        return winRate;
-    }
+    /**
+     * 亏损交易次数
+     */
+    private int losingTrades;
 
-    public double getAvgProfit() {
-        return avgProfit;
-    }
+    /**
+     * 胜率(%)
+     */
+    private double winRate;
 
-    public double getAvgLoss() {
-        return avgLoss;
-    }
+    /**
+     * 平均盈利(%)
+     */
+    private double avgProfit;
 
-    public List<Trade> getTrades() {
-        return trades;
-    }
+    /**
+     * 平均亏损(%)
+     */
+    private double avgLoss;
 
-    public List<EquityPoint> getEquityCurve() {
-        return equityCurve;
-    }
+    /**
+     * 交易记录列表
+     */
+    @Builder.Default
+    private List<Trade> trades = new ArrayList<>();
 
-    // Setters
-    public void setStrategyName(String strategyName) {
-        this.strategyName = strategyName;
-    }
-
-    public void setTotalReturn(double totalReturn) {
-        this.totalReturn = totalReturn;
-    }
-
-    public void setAnnualizedReturn(double annualizedReturn) {
-        this.annualizedReturn = annualizedReturn;
-    }
-
-    public void setMaxDrawdown(double maxDrawdown) {
-        this.maxDrawdown = maxDrawdown;
-    }
-
-    public void setSharpeRatio(double sharpeRatio) {
-        this.sharpeRatio = sharpeRatio;
-    }
-
-    public void setTotalTrades(int totalTrades) {
-        this.totalTrades = totalTrades;
-    }
-
-    public void setWinningTrades(int winningTrades) {
-        this.winningTrades = winningTrades;
-    }
-
-    public void setLosingTrades(int losingTrades) {
-        this.losingTrades = losingTrades;
-    }
-
-    public void setWinRate(double winRate) {
-        this.winRate = winRate;
-    }
-
-    public void setAvgProfit(double avgProfit) {
-        this.avgProfit = avgProfit;
-    }
-
-    public void setAvgLoss(double avgLoss) {
-        this.avgLoss = avgLoss;
-    }
-
-    public void setTrades(List<Trade> trades) {
-        this.trades = trades;
-    }
-
-    public void setEquityCurve(List<EquityPoint> equityCurve) {
-        this.equityCurve = equityCurve;
-    }
+    /**
+     * 资金曲线数据点列表
+     */
+    @Builder.Default
+    private List<EquityPoint> equityCurve = new ArrayList<>();
 }

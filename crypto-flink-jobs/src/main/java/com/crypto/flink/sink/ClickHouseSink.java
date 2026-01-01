@@ -24,7 +24,7 @@ import java.util.Properties;
  * 5. 异常降级策略
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 public class ClickHouseSink implements Sink<KlineData> {

@@ -22,7 +22,7 @@ public class SecurityConfigProperties {
      */
     @Data
     public static class JwtConfig {
-        private String secret = "crypto-analysis-platform-secret-key-2025";
+        private String secret = "crypto-analysis-platform-secret-key-2026";
         private long expiration = 86400000L;  // 24小时(毫秒)
     }
 }

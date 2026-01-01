@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 5. 智能降噪：过滤误报
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 public class EnhancedAlertEngine {

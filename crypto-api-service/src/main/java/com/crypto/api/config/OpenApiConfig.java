@@ -13,22 +13,32 @@ import java.util.List;
 
 /**
  * OpenAPI (Swagger) 配置
- * 
+ * <p>
+ * 配置OpenAPI文档，包括标题、版本、描述、联系人、许可证等
+ *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Configuration
 public class OpenApiConfig {
 
-    @Value("${server.port:8081}")
+    @Value("${server.port:8080}")
     private int serverPort;
 
+    /**
+     * 配置OpenAPI文档
+     * <p>
+     * 设置API文档的基本信息，包括标题、版本、描述、联系方式和许可证，
+     * 同时配置服务器地址，支持本地开发环境和生产环境
+     *
+     * @return OpenAPI配置对象
+     */
     @Bean
     public OpenAPI customOpenAPI() {
         return new OpenAPI()
                 .info(new Info()
                         .title("加密货币实时预警系统 API")
-                        .version("2.0.0")
+                        .version("1.0.0")
                         .description("""
                                 # 功能概述
 

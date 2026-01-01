@@ -19,10 +19,11 @@ import java.util.Map;
 
 /**
  * Redis消息监听器
+ * <p>
  * 监听Redis发布的消息并通过WebSocket推送给前端
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 @Component
@@ -36,6 +37,11 @@ public class RedisMessageListener implements MessageListener {
     private static final String KLINE_CHANNEL = "crypto:kline";
     private static final String PRICE_CHANNEL = "crypto:price";
 
+    /**
+     * 构造函数
+     * @param listenerContainer 订阅Redis频道容器
+     * @param webSocketPushService WebSocket推送服务
+     */
     public RedisMessageListener(
             RedisMessageListenerContainer listenerContainer,
             WebSocketPushService webSocketPushService) {
@@ -50,14 +56,14 @@ public class RedisMessageListener implements MessageListener {
     public void init() {
         // 订阅预警频道
         listenerContainer.addMessageListener(this, new ChannelTopic(ALERT_CHANNEL));
-        
+
         // 订阅K线数据频道
         listenerContainer.addMessageListener(this, new ChannelTopic(KLINE_CHANNEL));
-        
+
         // 订阅价格更新频道
         listenerContainer.addMessageListener(this, new ChannelTopic(PRICE_CHANNEL));
 
-        log.info("Redis message listener initialized, subscribed to channels: {}, {}, {}",
+        log.info("Redis消息监听器初始化完成，已订阅频道: {}, {}, {}",
                 ALERT_CHANNEL, KLINE_CHANNEL, PRICE_CHANNEL);
     }
 
@@ -67,10 +73,10 @@ public class RedisMessageListener implements MessageListener {
     @Override
     public void onMessage(@NonNull Message message, @Nullable byte[] pattern) {
         try {
-            String channel = new String(message.getChannel());
-            String body = new String(message.getBody());
+            String channel = new String(message.getChannel(), java.nio.charset.StandardCharsets.UTF_8);
+            String body = new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
 
-            log.debug("Received Redis message from channel: {}", channel);
+            log.debug("收到Redis消息，频道: {}", channel);
 
             switch (channel) {
                 case ALERT_CHANNEL:
@@ -83,11 +89,11 @@ public class RedisMessageListener implements MessageListener {
                     handlePriceMessage(body);
                     break;
                 default:
-                    log.warn("Received message from unknown channel: {}", channel);
+                    log.warn("收到未知频道的消息: {}", channel);
             }
 
         } catch (Exception e) {
-            log.error("Error processing Redis message: {}", e.getMessage(), e);
+            log.error("处理Redis消息失败: {}", e.getMessage(), e);
         }
     }
 
@@ -100,16 +106,16 @@ public class RedisMessageListener implements MessageListener {
             if (alert != null) {
                 // 推送到所有订阅预警的客户端
                 webSocketPushService.pushAlert(alert);
-                
+
                 // 同时推送到该交易对的专属主题
                 if (alert.getSymbol() != null) {
                     webSocketPushService.pushAlertToSymbol(alert.getSymbol(), alert);
                 }
-                
-                log.debug("Forwarded alert to WebSocket: {}", alert.getSymbol());
+
+                log.debug("预警消息已转发到WebSocket: {}", alert.getSymbol());
             }
         } catch (Exception e) {
-            log.error("Error handling alert message: {}", e.getMessage(), e);
+            log.error("处理预警消息失败: {}", e.getMessage(), e);
         }
     }
 
@@ -123,13 +129,12 @@ public class RedisMessageListener implements MessageListener {
                 // 推送到对应交易对的K线主题
                 webSocketPushService.pushPriceUpdate(
                         klineData.getSymbol(),
-                        klineData
-                );
-                
-                log.trace("Forwarded kline data to WebSocket: {}", klineData.getSymbol());
+                        klineData);
+
+                log.trace("K线数据已转发到WebSocket: {}", klineData.getSymbol());
             }
         } catch (Exception e) {
-            log.error("Error handling kline message: {}", e.getMessage(), e);
+            log.error("处理K线数据消息失败: {}", e.getMessage(), e);
         }
     }
 
@@ -140,20 +145,20 @@ public class RedisMessageListener implements MessageListener {
         try {
             @SuppressWarnings("unchecked")
             Map<String, Object> priceData = JsonUtil.fromJson(message, HashMap.class);
-            
+
             if (priceData != null && priceData.containsKey("symbol")) {
                 String symbol = (String) priceData.get("symbol");
-                
+
                 // 推送到对应交易对的价格主题
                 webSocketPushService.pushPriceUpdate(symbol, priceData);
-                
+
                 // 同时推送到市场统计主题
                 webSocketPushService.pushMarketStats(priceData);
-                
-                log.trace("Forwarded price update to WebSocket: {}", symbol);
+
+                log.trace("价格更新已转发到WebSocket: {}", symbol);
             }
         } catch (Exception e) {
-            log.error("Error handling price message: {}", e.getMessage(), e);
+            log.error("处理价格更新消息失败: {}", e.getMessage(), e);
         }
     }
 }

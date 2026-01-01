@@ -2,7 +2,6 @@ package com.crypto.api.config;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.micrometer.common.lang.NonNull;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -13,6 +12,7 @@ import javax.sql.DataSource;
 
 /**
  * ClickHouse数据源配置
+ * <p>
  * 用于查询ClickHouse中的K线数据和交易数据
  *
  * @author Crypto Analysis Platform
@@ -22,7 +22,6 @@ import javax.sql.DataSource;
 @Slf4j
 @Configuration
 @ConfigurationProperties(prefix = "clickhouse-config")
-@SuppressWarnings("null")
 public class ClickHouseConfig {
 
     private String url = "jdbc:clickhouse://localhost:8123/crypto_db";
@@ -42,9 +41,11 @@ public class ClickHouseConfig {
 
     /**
      * 配置ClickHouse数据源
-     * 使用HikariCP作为连接池
+     * <p>
+     * 使用HikariCP作为连接池，配置连接池参数和ClickHouse特定属性。
+     * 连接池配置包括：最大连接数、最小空闲连接数、连接超时时间等。
      *
-     * @return ClickHouse DataSource
+     * @return ClickHouse数据源实例
      */
     @Bean(name = "clickHouseDataSource")
     public DataSource clickHouseDataSource() {
@@ -65,28 +66,27 @@ public class ClickHouseConfig {
         config.addDataSourceProperty("socket_timeout", "300000");
         config.addDataSourceProperty("dataTransferTimeout", "300000");
 
-        // 连接池名称
+        // 设置连接池名称，便于监控和日志追踪
         config.setPoolName("ClickHouseHikariPool");
-
-        log.info("ClickHouse DataSource configured: {}", url);
+        log.info("ClickHouse数据源配置完成：{}", url);
         return new HikariDataSource(config);
     }
 
     /**
      * 配置ClickHouse JdbcTemplate
      * <p>
-     * 用于执行ClickHouse查询
+     * 创建JdbcTemplate实例用于执行ClickHouse查询操作。
+     * 设置查询超时时间为5分钟（300秒），适用于大数据量查询场景。
      *
      * @return JdbcTemplate实例
      */
     @Bean(name = "clickHouseJdbcTemplate")
-    @NonNull
     public JdbcTemplate clickHouseJdbcTemplate() {
         DataSource dataSource = clickHouseDataSource();
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-        jdbcTemplate.setQueryTimeout(300); // 查询超时5分钟
-
-        log.info("ClickHouse JdbcTemplate configured");
+        // 查询超时时间：5分钟（300秒）
+        jdbcTemplate.setQueryTimeout(300);
+        log.info("ClickHouse JdbcTemplate配置完成");
         return jdbcTemplate;
     }
 }

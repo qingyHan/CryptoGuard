@@ -1,47 +1,46 @@
 package com.crypto.api.dto;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
 import java.math.BigDecimal;
 
 /**
- * 资金曲线点
+ * 资金曲线点 DTO
+ * <p>
+ * 用于回测结果中资金曲线的数据点传输
+ *
+ * @author Crypto Analysis Platform
+ * @since 1.0.0
  */
-public class EquityPoint {
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class EquityPoint implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * 时间戳
+     */
     private long timestamp;
-    private BigDecimal equity; // 总资产
-    private BigDecimal cash; // 现金
-    private BigDecimal position; // 持仓价值
 
-    // Getters
-    public long getTimestamp() {
-        return timestamp;
-    }
+    /**
+     * 总资产
+     */
+    private BigDecimal equity;
 
-    public BigDecimal getEquity() {
-        return equity;
-    }
+    /**
+     * 现金
+     */
+    private BigDecimal cash;
 
-    public BigDecimal getCash() {
-        return cash;
-    }
-
-    public BigDecimal getPosition() {
-        return position;
-    }
-
-    // Setters
-    public void setTimestamp(long timestamp) {
-        this.timestamp = timestamp;
-    }
-
-    public void setEquity(BigDecimal equity) {
-        this.equity = equity;
-    }
-
-    public void setCash(BigDecimal cash) {
-        this.cash = cash;
-    }
-
-    public void setPosition(BigDecimal position) {
-        this.position = position;
-    }
+    /**
+     * 持仓价值
+     */
+    private BigDecimal position;
 }

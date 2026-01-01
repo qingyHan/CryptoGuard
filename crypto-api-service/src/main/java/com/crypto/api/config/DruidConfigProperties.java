@@ -21,10 +21,10 @@ public class DruidConfigProperties {
     private long maxWait = 60000L;
     private long timeBetweenEvictionRunsMillis = 60000L;
     private long minEvictableIdleTimeMillis = 300000L;
-    private String validationQuery = "SELECT 1";
-    private boolean testWhileIdle = true;
-    private boolean testOnBorrow = false;
-    private boolean testOnReturn = false;
+    private String validationQuery = "SELECT 1"; // 验证连接是否有效
+    private boolean testWhileIdle = true; // 连接空闲时进行验证
+    private boolean testOnBorrow = false; // 获取连接时进行验证
+    private boolean testOnReturn = false; // 归还连接时进行验证
 
     private StatViewServlet statViewServlet = new StatViewServlet();
     private Filter filter = new Filter();
@@ -34,10 +34,10 @@ public class DruidConfigProperties {
      */
     @Data
     public static class StatViewServlet {
-        private boolean enabled = true;
-        private String urlPattern = "/druid/*";
-        private String loginUsername = "admin";
-        private String loginPassword = "admin123";
+        private boolean enabled = true;  // 是否启用监控
+        private String urlPattern = "/druid/*"; // 监控页面路径
+        private String loginUsername = "admin"; // 监控用户名
+        private String loginPassword = "admin123"; // 监控密码
     }
 
     /**
@@ -49,9 +49,9 @@ public class DruidConfigProperties {
 
         @Data
         public static class Stat {
-            private boolean enabled = true;
-            private boolean logSlowSql = true;
-            private long slowSqlMillis = 2000L;
+            private boolean enabled = true; // 是否启用统计
+            private boolean logSlowSql = true; // 是否记录慢SQL
+            private long slowSqlMillis = 2000L; // 慢SQL时间阈值
         }
     }
 }

@@ -19,7 +19,7 @@ import java.util.*;
  * 支持基于历史数据进行交易策略回测
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 @Service

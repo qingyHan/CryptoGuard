@@ -115,7 +115,7 @@ services:
       retries: 5
 
   # ========================================
-  # Flink JobManager (Flink 2.0 + Java 21 官方镜像)
+  # Flink JobManager
   # ========================================
   flink-jobmanager:
     image: flink:2.0.0-scala_2.12-java21

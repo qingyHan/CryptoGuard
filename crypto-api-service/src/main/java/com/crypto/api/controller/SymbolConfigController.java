@@ -13,10 +13,21 @@ import java.util.List;
 
 /**
  * 交易对配置管理控制器
- * 提供交易对的增删改查功能
+ * <p>
+ * 提供交易对配置的增删改查功能，是系统交易对管理的主要接口。
+ * <p>
+ * 主要功能：
+ * <ul>
+ * <li>交易对查询：查询所有交易对、启用的交易对、可采集的交易对</li>
+ * <li>交易对管理：新增、更新、删除交易对配置</li>
+ * <li>状态管理：启用/禁用交易对</li>
+ * <li>批量操作：批量删除交易对</li>
+ * </ul>
+ * <p>
+ * 数据来源：从MySQL数据库的symbol_config表读取交易对配置数据。
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 @RestController
@@ -28,6 +39,12 @@ public class SymbolConfigController {
 
     /**
      * 查询所有启用的交易对
+     * <p>
+     * 获取所有启用状态为true的交易对列表，用于数据采集和前端展示。
+     * <p>
+     * 示例请求：{@code GET /api/symbol-config/active}
+     *
+     * @return 启用的交易对列表
      */
     @GetMapping("/active")
     public ApiResponse<List<SymbolConfig>> getActiveSymbols() {
@@ -37,6 +54,16 @@ public class SymbolConfigController {
 
     /**
      * 分页查询交易对配置
+     * <p>
+     * 支持按交易对符号和启用状态筛选，返回分页结果。
+     * <p>
+     * 示例请求：{@code GET /api/symbol-config/page?current=1&size=20&symbol=BTC&isActive=true}
+     *
+     * @param current  当前页码，可选，默认1
+     * @param size     每页大小，可选，默认20
+     * @param symbol   交易对符号，可选，用于模糊查询
+     * @param isActive 是否启用，可选，true表示仅查询启用的，false表示仅查询禁用的
+     * @return 交易对配置分页结果
      */
     @GetMapping("/page")
     public ApiResponse<PageResult<SymbolConfig>> querySymbolConfigs(
@@ -59,6 +86,13 @@ public class SymbolConfigController {
 
     /**
      * 根据ID获取交易对配置
+     * <p>
+     * 根据交易对配置ID获取完整的配置信息。
+     * <p>
+     * 示例请求：{@code GET /api/symbol-config/123}
+     *
+     * @param id 交易对配置ID，路径参数
+     * @return 交易对配置对象，如果不存在返回错误
      */
     @GetMapping("/{id}")
     public ApiResponse<SymbolConfig> getSymbolConfigById(@PathVariable Long id) {
@@ -71,10 +105,19 @@ public class SymbolConfigController {
 
     /**
      * 新增交易对配置
+     * <p>
+     * 创建新的交易对配置，包括交易对符号、基础货币、计价货币等信息。
+     * <p>
+     * 示例请求：{@code POST /api/symbol-config}
+     * <p>
+     * 请求体：交易对配置对象，必须包含symbol、baseCurrency、quoteCurrency
+     *
+     * @param config 交易对配置对象，请求体
+     * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @PostMapping
     public ApiResponse<String> addSymbolConfig(@RequestBody SymbolConfig config) {
-        // 参数校验
+        // 参数校验：检查必填字段
         if (config.getSymbol() == null || config.getSymbol().isEmpty()) {
             return ApiResponse.error("交易对符号不能为空");
         }
@@ -87,7 +130,7 @@ public class SymbolConfigController {
 
         boolean success = symbolConfigService.addSymbolConfig(config);
         if (success) {
-            log.info("Successfully added symbol config: {}", config.getSymbol());
+            log.info("成功添加交易对配置：{}", config.getSymbol());
             return ApiResponse.success("添加成功");
         } else {
             return ApiResponse.error("添加失败，交易对可能已存在");
@@ -96,6 +139,16 @@ public class SymbolConfigController {
 
     /**
      * 更新交易对配置
+     * <p>
+     * 更新指定交易对配置的信息，包括交易对符号、基础货币、计价货币、启用状态等。
+     * <p>
+     * 示例请求：{@code PUT /api/symbol-config/123}
+     * <p>
+     * 请求体：交易对配置对象，包含要更新的字段
+     *
+     * @param id     交易对配置ID，路径参数
+     * @param config 交易对配置对象，请求体，包含要更新的字段
+     * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @PutMapping("/{id}")
     public ApiResponse<String> updateSymbolConfig(
@@ -105,7 +158,7 @@ public class SymbolConfigController {
         config.setId(id);
         boolean success = symbolConfigService.updateSymbolConfig(config);
         if (success) {
-            log.info("Successfully updated symbol config ID: {}", id);
+            log.info("成功更新交易对配置：ID={}", id);
             return ApiResponse.success("更新成功");
         } else {
             return ApiResponse.error("更新失败");
@@ -119,7 +172,7 @@ public class SymbolConfigController {
     public ApiResponse<String> deleteSymbolConfig(@PathVariable Long id) {
         boolean success = symbolConfigService.deleteSymbolConfig(id);
         if (success) {
-            log.info("Successfully deleted symbol config ID: {}", id);
+            log.info("成功删除交易对配置：ID={}", id);
             return ApiResponse.success("删除成功");
         } else {
             return ApiResponse.error("删除失败");
@@ -136,7 +189,7 @@ public class SymbolConfigController {
 
         boolean success = symbolConfigService.toggleSymbolStatus(id, isActive);
         if (success) {
-            log.info("Successfully toggled symbol config ID: {} to {}", id, isActive);
+            log.info("成功切换交易对配置状态：ID={}，状态={}", id, isActive ? "启用" : "禁用");
             return ApiResponse.success(isActive ? "已启用" : "已禁用");
         } else {
             return ApiResponse.error("操作失败");
@@ -154,7 +207,7 @@ public class SymbolConfigController {
 
         boolean success = symbolConfigService.batchDelete(ids);
         if (success) {
-            log.info("Successfully batch deleted {} symbol configs", ids.size());
+            log.info("成功批量删除交易对配置：数量={}", ids.size());
             return ApiResponse.success("批量删除成功");
         } else {
             return ApiResponse.error("批量删除失败");

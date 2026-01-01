@@ -28,7 +28,7 @@ import java.util.List;
  * 4. 连接池优化
  *
  * @author Crypto Analysis Platform
- * @since 2.0.0
+ * @since 1.0.0
  */
 @Slf4j
 public class RedisSink implements Sink<KlineData> {

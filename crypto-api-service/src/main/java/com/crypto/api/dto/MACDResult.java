@@ -1,45 +1,45 @@
 package com.crypto.api.dto;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
+
 /**
- * MACD计算结果
+ * MACD 计算结果 DTO
+ * <p>
+ * 用于技术指标 MACD 的计算结果传输
+ *
+ * @author Crypto Analysis Platform
+ * @since 1.0.0
  */
-public class MACDResult {
-    private double macd; // MACD值
-    private double signal; // Signal线
-    private double histogram; // 柱状图
-    private String signalType; // 信号类型: BUY, SELL, HOLD
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class MACDResult implements Serializable {
 
-    // Getters
-    public double getMacd() {
-        return macd;
-    }
+    private static final long serialVersionUID = 1L;
 
-    public double getSignal() {
-        return signal;
-    }
+    /**
+     * MACD 值
+     */
+    private double macd;
 
-    public double getHistogram() {
-        return histogram;
-    }
+    /**
+     * Signal 线
+     */
+    private double signal;
 
-    public String getSignalType() {
-        return signalType;
-    }
+    /**
+     * 柱状图（MACD - Signal）
+     */
+    private double histogram;
 
-    // Setters
-    public void setMacd(double macd) {
-        this.macd = macd;
-    }
-
-    public void setSignal(double signal) {
-        this.signal = signal;
-    }
-
-    public void setHistogram(double histogram) {
-        this.histogram = histogram;
-    }
-
-    public void setSignalType(String signalType) {
-        this.signalType = signalType;
-    }
+    /**
+     * 信号类型: BUY, SELL, HOLD
+     */
+    private String signalType;
 }

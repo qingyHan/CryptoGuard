@@ -15,14 +15,27 @@ import java.util.List;
 
 /**
  * ClickHouse查询Repository
- * 用于查询ClickHouse中的K线数据和交易数据
+ * <p>
+ * 用于查询ClickHouse中的K线数据和交易数据。
+ * 使用JdbcTemplate执行SQL查询，将结果映射为Java对象。
+ * <p>
+ * <b>主要功能：</b>
+ * <ul>
+ * <li><b>K线数据查询：</b>支持按交易对、时间周期、时间范围查询K线数据</li>
+ * <li><b>最新K线查询：</b>获取指定交易对和周期的最新K线数据</li>
+ * <li><b>24小时统计：</b>计算24小时内的最高价、最低价、成交量等统计信息</li>
+ * <li><b>交易对列表：</b>查询数据库中所有交易对列表</li>
+ * <li><b>数据统计：</b>统计K线数据总数和按交易对统计</li>
+ * </ul>
+ * <p>
+ * <b>数据来源：</b>
+ * 从ClickHouse数据库的{@code kline_data}表查询数据，该表由Flink作业定期写入。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
  */
 @Slf4j
 @Repository
-@SuppressWarnings("null")
 public class ClickHouseRepository {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
@@ -33,13 +46,17 @@ public class ClickHouseRepository {
 
     /**
      * 查询K线数据
+     * <p>
+     * 根据交易对符号、时间周期、时间范围等条件查询K线数据。
+     * 支持可选的时间范围和数量限制，按开盘时间倒序排列。
      *
-     * @param symbol    交易对符号
-     * @param interval  时间周期
-     * @param startTime 开始时间
-     * @param endTime   结束时间
-     * @param limit     限制数量
-     * @return K线数据列表
+     * @param symbol    交易对符号，如"BTCUSDT"、"ETHUSDT"
+     * @param interval  时间周期，如"1m"、"1h"、"1d"
+     * @param startTime 开始时间，可选，格式：LocalDateTime
+     * @param endTime   结束时间，可选，格式：LocalDateTime
+     * @param limit     限制数量，可选，如果指定则限制返回数量
+     * @return K线数据列表，按开盘时间倒序排列
+     * @throws RuntimeException 如果查询失败
      */
     public List<KlineData> queryKlineData(String symbol, String interval,
             LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
@@ -75,11 +92,11 @@ public class ClickHouseRepository {
             }
 
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
-            log.debug("Queried {} kline records for {} {}", result.size(), symbol, interval);
+            log.debug("查询K线数据：交易对={}，周期={}，返回{}条", symbol, interval, result.size());
             return result;
 
         } catch (Exception e) {
-            log.error("Failed to query kline data from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse查询K线数据失败：{}", e.getMessage(), e);
             throw new RuntimeException("Failed to query kline data", e);
         }
     }
@@ -104,7 +121,7 @@ public class ClickHouseRepository {
             return result.isEmpty() ? null : result.get(0);
 
         } catch (Exception e) {
-            log.error("Failed to query latest kline from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse查询最新K线数据失败：{}", e.getMessage(), e);
             return null;
         }
     }
@@ -131,7 +148,7 @@ public class ClickHouseRepository {
         try {
             return clickHouseJdbcTemplate.queryForMap(sql, symbol, symbol);
         } catch (Exception e) {
-            log.error("Failed to query 24h statistics from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();
         }
     }
@@ -148,7 +165,7 @@ public class ClickHouseRepository {
             List<String> result = clickHouseJdbcTemplate.queryForList(sql, String.class);
             return result != null ? result : List.of();
         } catch (Exception e) {
-            log.error("Failed to query symbol list from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse查询交易对列表失败：{}", e.getMessage(), e);
             return List.of();
         }
     }
@@ -165,7 +182,7 @@ public class ClickHouseRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
             return count != null ? count : 0L;
         } catch (Exception e) {
-            log.error("Failed to count kline data from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse统计K线数据总数失败：{}", e.getMessage(), e);
             return 0L;
         }
     }
@@ -183,7 +200,7 @@ public class ClickHouseRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, symbol);
             return count != null ? count : 0L;
         } catch (Exception e) {
-            log.error("Failed to count kline by symbol from ClickHouse: {}", e.getMessage(), e);
+            log.error("从ClickHouse统计交易对K线数据数量失败：{}", e.getMessage(), e);
             return 0L;
         }
     }

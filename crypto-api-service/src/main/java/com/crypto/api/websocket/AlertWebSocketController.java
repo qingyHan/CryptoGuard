@@ -14,8 +14,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 预警WebSocket控制器
- * 处理客户端的WebSocket订阅和消息请求
+ * 预警WebSocket控制器。
+ *
+ * <p>
+ * 处理客户端的WebSocket订阅和消息请求。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -31,48 +33,51 @@ public class AlertWebSocketController {
     }
 
     /**
-     * 处理客户端订阅预警主题
+     * 处理客户端订阅预警主题。
+     *
      * <p>
-     * 当客户端订阅 /topic/alerts 时,返回最近的预警列表
+     * 当客户端订阅 {@code /topic/alerts} 时，返回最近的预警列表。
      *
      * @return 最近的预警列表
      */
     @SubscribeMapping("/alerts")
     public List<AlertRecord> onSubscribeAlerts() {
-        log.info("Client subscribed to /topic/alerts");
+        log.info("客户端订阅预警主题：/topic/alerts");
 
         // 返回最近10条预警
         return alertService.getRecentAlertsBySymbol("", 10);
     }
 
     /**
-     * 处理客户端订阅指定交易对的预警主题
+     * 处理客户端订阅指定交易对的预警主题。
+     *
      * <p>
-     * 当客户端订阅 /topic/alerts/{symbol} 时,返回该交易对的最近预警
+     * 当客户端订阅 {@code /topic/alerts/{symbol}} 时，返回该交易对的最近预警。
      *
      * @param symbol 交易对符号
      * @return 最近的预警列表
      */
     @SubscribeMapping("/alerts/{symbol}")
     public List<AlertRecord> onSubscribeSymbolAlerts(@DestinationVariable String symbol) {
-        log.info("Client subscribed to /topic/alerts/{}", symbol);
+        log.info("客户端订阅交易对预警主题：/topic/alerts/{}", symbol);
 
         // 返回该交易对最近10条预警
         return alertService.getRecentAlertsBySymbol(symbol, 10);
     }
 
     /**
-     * 处理客户端请求未读预警数量
+     * 处理客户端请求未读预警数量。
+     *
      * <p>
-     * 客户端发送消息到 /app/alerts/unread-count
-     * 响应发送到 /topic/alerts/unread-count
+     * 客户端发送消息到 {@code /app/alerts/unread-count}，
+     * 响应发送到 {@code /topic/alerts/unread-count}。
      *
      * @return 未读预警数量
      */
     @MessageMapping("/alerts/unread-count")
     @SendTo("/topic/alerts/unread-count")
     public Map<String, Object> getUnreadCount() {
-        log.debug("Client requested unread alert count");
+        log.debug("客户端请求未读预警数量");
 
         Long count = alertService.countUnread();
 
@@ -84,9 +89,10 @@ public class AlertWebSocketController {
     }
 
     /**
-     * 处理客户端标记预警为已读
+     * 处理客户端标记预警为已读。
+     *
      * <p>
-     * 客户端发送消息到 /app/alerts/mark-read
+     * 客户端发送消息到 {@code /app/alerts/mark-read}。
      *
      * @param alertId 预警ID
      * @return 操作结果
@@ -94,7 +100,7 @@ public class AlertWebSocketController {
     @MessageMapping("/alerts/mark-read")
     @SendTo("/topic/alerts/read-status")
     public Map<String, Object> markAlertAsRead(Long alertId) {
-        log.info("Client marking alert as read: id={}", alertId);
+        log.info("客户端标记预警为已读：id={}", alertId);
 
         boolean success = alertService.markAsRead(alertId);
 
@@ -107,17 +113,18 @@ public class AlertWebSocketController {
     }
 
     /**
-     * 处理客户端请求预警统计
+     * 处理客户端请求预警统计。
+     *
      * <p>
-     * 客户端发送消息到 /app/alerts/statistics
-     * 响应发送到 /topic/alerts/statistics
+     * 客户端发送消息到 {@code /app/alerts/statistics}，
+     * 响应发送到 {@code /topic/alerts/statistics}。
      *
      * @return 预警统计信息
      */
     @MessageMapping("/alerts/statistics")
     @SendTo("/topic/alerts/statistics")
     public Map<String, Object> getAlertStatistics() {
-        log.debug("Client requested alert statistics");
+        log.debug("客户端请求预警统计信息");
 
         java.time.LocalDateTime endTime = java.time.LocalDateTime.now();
         java.time.LocalDateTime startTime = endTime.minusHours(24);
@@ -146,17 +153,18 @@ public class AlertWebSocketController {
     }
 
     /**
-     * 处理客户端心跳消息
+     * 处理客户端心跳消息。
+     *
      * <p>
-     * 客户端发送消息到 /app/heartbeat
-     * 响应发送到 /topic/heartbeat
+     * 客户端发送消息到 {@code /app/heartbeat}，
+     * 响应发送到 {@code /topic/heartbeat}。
      *
      * @return 心跳响应
      */
     @MessageMapping("/heartbeat")
     @SendTo("/topic/heartbeat")
     public Map<String, Object> heartbeat() {
-        log.trace("Received heartbeat from client");
+        log.trace("收到客户端心跳消息");
 
         Map<String, Object> response = new HashMap<>();
         response.put("status", "alive");

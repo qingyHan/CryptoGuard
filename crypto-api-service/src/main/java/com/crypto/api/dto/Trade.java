@@ -1,65 +1,56 @@
 package com.crypto.api.dto;
 
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
 import java.math.BigDecimal;
 
 /**
- * 交易记录
+ * 交易记录 DTO
+ * <p>
+ * 用于回测结果的交易记录传输
+ *
+ * @author Crypto Analysis Platform
+ * @since 1.0.0
  */
-public class Trade {
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class Trade implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * 交易时间戳
+     */
     private long timestamp;
-    private String type; // BUY/SELL
+
+    /**
+     * 交易类型: BUY/SELL
+     */
+    private String type;
+
+    /**
+     * 成交价格
+     */
     private BigDecimal price;
+
+    /**
+     * 成交数量
+     */
     private BigDecimal quantity;
-    private BigDecimal profit; // 此交易的盈亏
-    private String signal; // 交易信号
 
-    // Getters
-    public long getTimestamp() {
-        return timestamp;
-    }
+    /**
+     * 此交易的盈亏
+     */
+    private BigDecimal profit;
 
-    public String getType() {
-        return type;
-    }
-
-    public BigDecimal getPrice() {
-        return price;
-    }
-
-    public BigDecimal getQuantity() {
-        return quantity;
-    }
-
-    public BigDecimal getProfit() {
-        return profit;
-    }
-
-    public String getSignal() {
-        return signal;
-    }
-
-    // Setters
-    public void setTimestamp(long timestamp) {
-        this.timestamp = timestamp;
-    }
-
-    public void setType(String type) {
-        this.type = type;
-    }
-
-    public void setPrice(BigDecimal price) {
-        this.price = price;
-    }
-
-    public void setQuantity(BigDecimal quantity) {
-        this.quantity = quantity;
-    }
-
-    public void setProfit(BigDecimal profit) {
-        this.profit = profit;
-    }
-
-    public void setSignal(String signal) {
-        this.signal = signal;
-    }
+    /**
+     * 交易信号
+     */
+    private String signal;
 }
