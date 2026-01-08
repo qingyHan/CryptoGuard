@@ -26,25 +26,15 @@ import java.util.stream.Collectors;
 import java.util.Arrays;
 
 /**
- * 市场数据服务实现类
+ * 市场数据服务实现
  * <p>
- * 提供市场行情数据查询、K线数据获取、市场统计等功能。
- * 负责与ClickHouse、Redis、OKX API交互，实现多数据源的统一访问。
- * <p>
- * <b>主要功能：</b>
- * <ul>
- * <li><b>实时价格：</b>从Redis缓存或ClickHouse获取实时价格数据</li>
- * <li><b>K线数据：</b>优先从ClickHouse查询（Flink聚合），无数据时从OKX API获取</li>
- * <li><b>市场统计：</b>从Redis缓存获取（由Flink作业定期更新）</li>
- * <li><b>交易对管理：</b>查询交易对列表和状态</li>
- * <li><b>24小时行情：</b>获取24小时涨跌幅、成交量等数据</li>
- * </ul>
- * <p>
- * <b>数据来源优先级：</b>
+ * 负责聚合 ClickHouse (历史数据)、Redis (实时缓存) 和 OKX API (降级兜底) 的数据。
+ * </p>
+ * 
+ * <h3>数据获取策略：</h3>
  * <ol>
- * <li><b>K线数据：</b>ClickHouse（Flink聚合） → OKX API（降级）</li>
- * <li><b>实时价格：</b>Redis缓存 → ClickHouse最新K线 → OKX API</li>
- * <li><b>市场统计：</b>Redis缓存（Flink定期更新）</li>
+ *   <li><strong>实时价格</strong>: Redis &rarr; ClickHouse &rarr; OKX API</li>
+ *   <li><strong>K 线数据</strong>: ClickHouse &rarr; OKX API</li>
  * </ol>
  *
  * @author Crypto Analysis Platform
@@ -72,18 +62,11 @@ public class MarketDataServiceImpl implements MarketDataService {
     /**
      * 获取实时价格
      * <p>
-     * 获取指定交易对的实时价格数据，包括当前价格、24小时涨跌幅等。
-     * <p>
-     * <b>数据来源优先级：</b>
-     * <ol>
-     * <li>Redis缓存（30秒有效期）</li>
-     * <li>ClickHouse最新K线数据（1分钟周期）</li>
-     * </ol>
-     * <p>
-     * 如果缓存命中，直接返回；如果缓存未命中，从ClickHouse查询最新K线并更新缓存。
-     *
-     * @param symbol 交易对符号，如"BTCUSDT"、"ETHUSDT"
-     * @return 实时价格数据，包含价格、涨跌幅、更新时间等信息；如果数据不存在则返回null
+     * 优先查询 Redis 缓存 (30s 有效期)。未命中时查询 ClickHouse 最新 K 线。
+     * </p>
+     * 
+     * @param symbol 交易对
+     * @return 价格信息
      */
     @Override
     @Nullable
@@ -125,28 +108,13 @@ public class MarketDataServiceImpl implements MarketDataService {
     }
 
     /**
-     * 获取K线数据 - 前端K线图数据接口
+     * 查询 K 线数据
      * <p>
-     * 这是前端K线图组件的主要数据接口，支持多种时间周期和查询方式。
-     * <p>
-     * <b>数据来源优先级：</b>
-     * <ol>
-     * <li><b>ClickHouse数据库：</b>优先从ClickHouse查询Flink作业生成的K线数据</li>
-     * <li><b>OKX API：</b>如果数据库无数据，从OKX REST API获取（降级方案）</li>
-     * </ol>
-     * <p>
-     * <b>支持的查询参数：</b>
-     * <ul>
-     * <li>symbol：交易对符号（必填），如"BTCUSDT"</li>
-     * <li>interval：时间周期（必填），支持：1m、5m、15m、30m、1h、4h、1d</li>
-     * <li>startTime：开始时间（可选），格式：yyyy-MM-dd HH:mm:ss</li>
-     * <li>endTime：结束时间（可选），格式：yyyy-MM-dd HH:mm:ss</li>
-     * <li>limit：返回数量限制（可选，默认100，最大1000）</li>
-     * </ul>
-     *
-     * @param request K线查询请求对象，包含所有查询参数
-     * @return K线数据响应，包含K线数组和数据量
-     * @throws IllegalArgumentException 如果symbol或interval为空
+     * 支持多种时间周期。默认查询 ClickHouse，降级时调用 OKX API。
+     * </p>
+     * 
+     * @param request 查询参数
+     * @return K 线列表
      */
     @Override
     public MarketDataDTO.KlineResponse getKlineData(MarketDataDTO.KlineQueryRequest request) {

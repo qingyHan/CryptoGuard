@@ -45,13 +45,17 @@ services:
       MYSQL_ROOT_PASSWORD: 123456
       MYSQL_DATABASE: crypto_analysis
       TZ: Asia/Shanghai
+      LANG: C.UTF-8
     ports:
       - "3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d
     command: >
-      --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      --default-authentication-plugin=mysql_native_password 
+      --character-set-server=utf8mb4 
+      --collation-server=utf8mb4_unicode_ci
+      --init-connect='SET NAMES utf8mb4'
     networks:
       - crypto-network
     healthcheck:

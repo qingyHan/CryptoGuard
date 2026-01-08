@@ -3,15 +3,28 @@ server:
   port: 8080
   servlet:
     context-path: /
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
   tomcat:
     threads:
       max: 200
       min-spare: 10
     connection-timeout: 30000
+    uri-encoding: UTF-8
 
 spring:
   application:
     name: crypto-api-service
+
+  # JSON配置 - 确保JSON序列化使用UTF-8
+  jackson:
+    default-property-inclusion: non_null
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false # 是否将日期时间序列化为时间戳
 
   # 禁用SQL初始化依赖检测,避免MyBatis mapper bean definition type checking问题
   sql:
@@ -34,25 +47,18 @@ spring:
       max-wait: 60000 # 获取连接最大等待时间
       time-between-eviction-runs-millis: 60000 # 连接池中连接的空闲时间
       min-evictable-idle-time-millis: 300000 # 连接池中连接的最小空闲时间
-      validation-query: SELECT 1   # 验证连接是否有效
-      test-while-idle: true   # 连接空闲时进行验证
-      test-on-borrow: false   # 获取连接时进行验证
-      test-on-return: false   # 归还连接时进行验证
-
-      # 监控配置
-      stat-view-servlet:
-        enabled: true  # 是否启用监控
-        url-pattern: /druid/*  # 监控URL
-        login-username: admin  # 监控用户名
-        login-password: admin123  # 监控密码
+      validation-query: SELECT 1 # 验证连接是否有效
+      test-while-idle: true # 连接空闲时进行验证
+      test-on-borrow: false # 获取连接时进行验证
+      test-on-return: false # 归还连接时进行验证
 
       # 过滤器配置
       filter:
         # 统计配置
         stat:
-          enabled: true  # 是否启用统计
-          log-slow-sql: true  # 是否记录慢SQL
-          slow-sql-millis: 2000  # 慢SQL时间阈值
+          enabled: true # 是否启用统计
+          log-slow-sql: true # 是否记录慢SQL
+          slow-sql-millis: 2000 # 慢SQL时间阈值
 
   # Redis配置
   data:
@@ -82,14 +88,6 @@ spring:
     listener:
       concurrency: 3
       ack-mode: manual
-
-  # Jackson配置
-  jackson:
-    time-zone: GMT+8 # 时区
-    date-format: yyyy-MM-dd HH:mm:ss # 日期格式
-    serialization:
-      write-dates-as-timestamps: false # 是否将日期时间序列化为时间戳
-    default-property-inclusion: non_null # 默认属性包含策略
 
 # ClickHouse数据库配置
 clickhouse-config:
@@ -159,7 +157,7 @@ app-config:
 security-config:
   jwt:
     secret: ${JWT_SECRET:crypto-analysis-platform-secret-key-2026}
-    expiration: ${JWT_EXPIRATION:86400000}  # 24小时(毫秒)
+    expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
 
 # Actuator监控端点配置
 management:
@@ -171,12 +169,6 @@ management:
   endpoint:
     health:
       show-details: when_authorized
-    prometheus:
-      enabled: true
-  prometheus:
-    metrics:
-      export:
-        enabled: true
   metrics:
     tags:
       application: ${spring.application.name}

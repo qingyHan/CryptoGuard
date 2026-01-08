@@ -9,27 +9,22 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
 /**
- * Kafka消费者服务 - 预警消息处理中心
+ * Kafka 消费者服务
  * <p>
- * 本服务是系统预警流程的最后环节，负责消费Flink作业生成的预警消息并处理。
- * <p>
- * 主要功能：
+ * 系统的数据消费终端，负责将 Flink 产生的预警和统计数据落地并推送。
+ * </p>
+ * 
+ * <h3>核心职责：</h3>
+ * <ol>
+ *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; WebSocket 推送。</li>
+ *   <li><strong>市场统计</strong>: 消费 {@code crypto-market-stats} &rarr; WebSocket 广播。</li>
+ * </ol>
+ * 
+ * <h3>消费策略：</h3>
  * <ul>
- * <li>消费预警消息：从Kafka的crypto-alerts主题消费Flink作业生成的预警数据</li>
- * <li>数据持久化：将预警记录保存到MySQL数据库（alert_records表）</li>
- * <li>实时推送：通过WebSocket将预警推送给前端，实现毫秒级预警通知</li>
- * <li>市场统计：消费市场统计数据并广播给前端</li>
- * </ul>
- * <p>
- * 数据流向：Flink作业 → Kafka (crypto-alerts) → KafkaConsumerService消费 →
- * MySQL存储（持久化） → WebSocket推送（实时通知前端）
- * <p>
- * 消费策略：
- * <ul>
- * <li>使用Spring Kafka的@KafkaListener注解，自动管理消费者组</li>
- * <li>消费者组ID：crypto-api-service（确保多个API实例时负载均衡）</li>
- * <li>自动提交offset（enable-auto-commit: false，手动确认）</li>
- * <li>并发消费：配置为3个线程并发处理</li>
+ *   <li>消费者组: {@code crypto-api-service}</li>
+ *   <li>并发数: 3 (默认配置)</li>
+ *   <li>Offset提交: 自动提交 (Auto Commit)</li>
  * </ul>
  *
  * @author Crypto Analysis Platform
@@ -48,26 +43,13 @@ public class KafkaConsumerService {
     }
 
     /**
-     * 消费预警消息 - 核心预警处理逻辑
+     * 消费预警消息
      * <p>
-     * 当Flink作业在Kafka的crypto-alerts主题中写入预警消息时，此方法会被自动调用。
-     * <p>
-     * 处理流程：
-     * <ol>
-     * <li>消息解析：将JSON字符串反序列化为AlertRecord对象</li>
-     * <li>数据验证：检查预警记录的完整性</li>
-     * <li>数据库保存：调用AlertService将预警持久化到MySQL</li>
-     * <li>实时推送：通过WebSocket将预警推送给所有已连接的前端客户端</li>
-     * </ol>
-     * <p>
-     * 异常处理：
-     * <ul>
-     * <li>解析失败：记录警告日志，丢弃消息（避免重复处理）</li>
-     * <li>保存失败：记录错误日志，消息会被重试（Kafka保证）</li>
-     * <li>推送失败：不影响数据库保存，预警仍可在前端通过API查询获取</li>
-     * </ul>
-     *
-     * @param message 预警消息的JSON字符串，格式：{"alertId":"...","symbol":"BTCUSDT","alertType":"PRICE_SPIKE",...}
+     * 监听 {@link KafkaTopics#CRYPTO_ALERTS} 主题。
+     * 收到消息后，先存入数据库，成功后再通过 WebSocket 推送给前端。
+     * </p>
+     * 
+     * @param message 预警 JSON 字符串
      */
     @KafkaListener(topics = KafkaTopics.CRYPTO_ALERTS, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
     public void consumeAlert(String message) {

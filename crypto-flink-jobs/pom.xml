@@ -145,6 +145,30 @@
                         <configuration>
                             <artifactSet>
                                 <excludes>
+                                    <!-- 排除Flink核心库(运行时由Flink集群提供) -->
+                                    <exclude>org.apache.flink:flink-streaming-java</exclude>
+                                    <exclude>org.apache.flink:flink-clients</exclude>
+                                    <exclude>org.apache.flink:flink-core</exclude>
+                                    <exclude>org.apache.flink:flink-core-api</exclude>
+                                    <exclude>org.apache.flink:flink-runtime</exclude>
+                                    <exclude>org.apache.flink:flink-datastream</exclude>
+                                    <exclude>org.apache.flink:flink-datastream-api</exclude>
+                                    <exclude>org.apache.flink:flink-table-api-java</exclude>
+                                    <exclude>org.apache.flink:flink-table-api-java-bridge</exclude>
+                                    <exclude>org.apache.flink:flink-table-api-bridge-base</exclude>
+                                    <exclude>org.apache.flink:flink-table-common</exclude>
+                                    <exclude>org.apache.flink:flink-table-planner-loader</exclude>
+                                    <exclude>org.apache.flink:flink-cep</exclude>
+                                    <exclude>org.apache.flink:flink-annotations</exclude>
+                                    <exclude>org.apache.flink:flink-metrics-core</exclude>
+                                    <exclude>org.apache.flink:flink-rpc-core</exclude>
+                                    <exclude>org.apache.flink:flink-rpc-akka-loader</exclude>
+                                    <exclude>org.apache.flink:flink-queryable-state-client-java</exclude>
+                                    <exclude>org.apache.flink:flink-file-sink-common</exclude>
+                                    <exclude>org.apache.flink:flink-hadoop-fs</exclude>
+                                    <exclude>org.apache.flink:flink-connector-datagen</exclude>
+                                    <exclude>org.apache.flink:flink-shaded-*</exclude>
+                                    <!-- 其他排除 -->
                                     <exclude>org.apache.flink:flink-shaded-force-shading</exclude>
                                     <exclude>com.google.code.findbugs:jsr305</exclude>
                                     <exclude>org.slf4j:*</exclude>

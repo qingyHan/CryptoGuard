@@ -4,6 +4,9 @@ import lombok.Getter;
 
 /**
  * 预警类型枚举
+ * <p>
+ * 标识系统支持的各类异常模式。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

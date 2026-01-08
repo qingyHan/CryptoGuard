@@ -11,8 +11,8 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 增强预警引擎 - 多维度智能预警
- * 
+ * 增强预警引擎
+ * <p>
  * 核心特性：
  * 1. 多维度检测：价格、交易量、波动率、趋势反转、技术指标
  * 2. 动态阈值：基于历史波动率自适应调整

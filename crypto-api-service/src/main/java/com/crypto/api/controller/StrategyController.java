@@ -13,19 +13,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 策略管理API控制器
+ * 策略管理控制器
  * <p>
- * 提供策略配置的增删改查接口，是前端策略管理功能的主要数据源。
- * <p>
- * 主要功能：
- * <ul>
- * <li>策略查询：分页查询、按类型查询、按交易对查询</li>
- * <li>策略管理：创建、更新、删除、启用/禁用策略</li>
- * <li>策略验证：验证策略配置的有效性</li>
- * <li>策略统计：按类型统计、启用数量统计</li>
- * </ul>
- * <p>
- * 数据来源：从MySQL数据库的strategy_config表读取策略配置数据。
+ * 负责策略配置的 CRUD 操作及状态管理。策略配置将同步至 Flink 引擎生效。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

@@ -4,6 +4,9 @@ import lombok.Getter;
 
 /**
  * 预警严重程度枚举
+ * <p>
+ * 定义预警的紧急程度，用于前端区分展示样式和通知优先级。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

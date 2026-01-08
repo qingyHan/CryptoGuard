@@ -32,33 +32,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * K线聚合Flink作业 - 核心流处理任务
+ * K线聚合 Flink 作业
+ * <p>
+ * 系统的核心 ETL 作业。负责将无界的交易流 (Trade Stream) 聚合为有界的 K线数据 (Kline Data)。
+ * </p>
  * 
- * 这是系统的核心流处理作业，负责将实时交易数据聚合成K线数据。
- * 
- * 主要功能：
- * 1. 数据源：从Kafka的crypto-trades主题读取实时交易数据流
- * 2. 数据聚合：按交易对分组，使用1分钟滚动窗口（Tumbling Window）聚合
- * 3. K线计算：计算每1分钟的OHLCV（开盘价、最高价、最低价、收盘价、成交量）
- * 4. 实时分析：对K线数据进行趋势分析、异常检测、技术指标计算
- * 5. 智能预警：基于分析结果生成多维度预警
- * 6. 数据存储：将K线数据写入ClickHouse（持久化）和Redis（实时缓存）
- * 
- * 数据流处理流程：
- * Kafka (crypto-trades) → TradeEvent流 → 过滤无效数据 → 按交易对分组 →
- * 1分钟滚动窗口聚合 → KlineData对象 → 实时分析（趋势、波动率、技术指标） →
- * 智能预警生成 → ClickHouse + Redis存储
- * 
- * 窗口类型说明：
- * - 使用TumblingEventTimeWindows（滚动事件时间窗口）
- * - 窗口大小：1分钟
- * - 使用事件时间（Event Time）而非处理时间，保证数据准确性
- * - Watermark策略：允许5秒的延迟数据（forBoundedOutOfOrderness）
- * 
- * 并行度配置：
- * - 默认并行度：4（可通过命令行参数--parallelism调整）
- * - Kafka Source会按交易对符号进行分区消费
- * - 窗口聚合按交易对分组（keyBy），天然并行处理
+ * <h3>核心逻辑：</h3>
+ * <ul>
+ *   <li><strong>Source</strong>: Kafka (crypto-trades) - 消费实时交易数据。</li>
+ *   <li><strong>Window</strong>: 1分钟滚动事件时间窗口 (TumblingEventTimeWindows)。</li>
+ *   <li><strong>Watermark</strong>: 允许 5 秒的乱序容忍度，处理网络延迟。</li>
+ *   <li><strong>Aggregation</strong>: 增量聚合 (Incremental Aggregation) 计算 OHLCV。</li>
+ *   <li><strong>Sink</strong>: ClickHouse (历史存储) + Redis (实时看板)。</li>
+ * </ul>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -108,19 +94,19 @@ public class KlineAggregationJob {
 
                 // 创建Kafka Source
                 KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
-                                .setBootstrapServers(kafkaServers)
+                                .setBootstrapServers(kafkaServers)  //kafka 服务器地址
                                 .setTopics(KafkaTopics.CRYPTO_TRADES)
-                                .setGroupId("flink-kline-aggregation")
-                                .setStartingOffsets(OffsetsInitializer.latest())
+                                .setGroupId("flink-kline-aggregation-earliest-v2")
+                                .setStartingOffsets(OffsetsInitializer.earliest())
                                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
-                                .build();
+                                .build();//构建Kafka Source
 
                 // 读取数据流
                 DataStream<TradeEvent> tradeStream = env
                                 .fromSource(source, WatermarkStrategy
-                                                .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                                                .withTimestampAssigner((event, timestamp) -> event.getEventTime()),
-                                                "Kafka Source");
+                                        .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5)) //允许5秒乱序
+                                        .withTimestampAssigner((event, timestamp) -> event.getEventTime())
+                                        .withIdleness(Duration.ofMinutes(1)),"Kafka Source"); //数据源名称
 
                 // 过滤无效数据
                 DataStream<TradeEvent> validTradeStream = tradeStream
@@ -128,13 +114,13 @@ public class KlineAggregationJob {
                                 .name("Filter Valid Trades");
 
                 // ============ 核心逻辑：K线聚合 ============
-                // 按交易对分组,使用1分钟滚动窗口聚合生成K线
-                // keyBy确保相同交易对的数据分配到同一个算子实例处理，保证聚合的正确性
-                // TumblingEventTimeWindows：滚动窗口，每个窗口互不重叠，窗口结束时触发聚合
+                // 1. keyBy(Symbol): 确保同一币种的数据进入同一个并行槽
+                // 2. Window(1m): 将无限流切分为1分钟的有限块
+                // 3. Aggregate: 增量计算 Open/High/Low/Close/Volume，避免缓存所有原始数据
                 DataStream<KlineData> klineStream = validTradeStream
-                                .keyBy(TradeEvent::getSymbol) // 按交易对分组（如：BTCUSDT、ETHUSDT）
-                                .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1))) // 1分钟滚动窗口
-                                .aggregate(new TradeToKlineAggregateFunction()); // 聚合函数：计算OHLCV
+                                .keyBy(TradeEvent::getSymbol)
+                                .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
+                                .aggregate(new TradeToKlineAggregateFunction());
 
                 // 设置interval字段
                 DataStream<KlineData> enrichedKlineStream = klineStream

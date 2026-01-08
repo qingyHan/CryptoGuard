@@ -12,36 +12,19 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 
 /**
- * K线数据实体类 - OHLCV数据结构
+ * K线数据实体类 (OHLCV)
+ * <p>
+ * 代表金融市场标准的时间周期聚合数据（Candlestick）。包含开高低收价格、成交量等核心指标。
+ * </p>
  * 
- * K线（Candlestick）是金融市场的标准数据格式，本类代表一个时间周期内的价格聚合数据。
+ * <h3>数据来源与存储：</h3>
+ * <ul>
+ *   <li><strong>来源</strong>：由 Flink 作业从实时 {@link TradeEvent} 流聚合生成，或从 OKX API 补录。</li>
+ *   <li><strong>存储</strong>：ClickHouse (历史分析) + Redis (实时缓存)。</li>
+ * </ul>
  * 
- * 数据来源：
- * - 主要来源：Flink作业从TradeEvent流聚合生成（KlineAggregationJob）
- * - 备用来源：OKX REST API（前端直连获取历史数据）
- * 
- * 数据存储：
- * - ClickHouse：持久化存储，用于历史查询和数据分析
- * - Redis：缓存最新K线，用于实时展示
- * 
- * OHLCV字段说明：
- * - Open（开盘价）：时间窗口内的第一笔成交价格
- * - High（最高价）：时间窗口内的最高成交价格
- * - Low（最低价）：时间窗口内的最低成交价格
- * - Close（收盘价）：时间窗口内的最后一笔成交价格
- * - Volume（成交量）：时间窗口内成交的币数量总和
- * - QuoteVolume（成交额）：时间窗口内成交的金额总和
- * - Trades（成交笔数）：时间窗口内的成交次数
- * 
- * 时间周期（interval）：
- * - 1m：1分钟K线（Flink作业生成）
- * - 5m、15m、1h、1d：可通过Flink作业扩展或从OKX API获取
- * 
- * 核心计算方法：
- * - calculateChangePercent()：计算涨跌幅 = (close-open)/open*100
- * - calculateAmplitude()：计算振幅 = (high-low)/open*100
- * - isBullish()：判断是否为阳线（收盘价 > 开盘价）
- * - isValid()：验证K线数据完整性
+ * <h3>时间周期：</h3>
+ * 支持 1m, 5m, 15m, 1h, 4h, 1d 等标准周期。
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

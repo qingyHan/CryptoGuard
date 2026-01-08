@@ -20,19 +20,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 数据采集服务 - 系统数据入口
+ * 数据采集服务
  * <p>
- * 本服务是系统的数据采集层，负责：
- * <ul>
- * <li>管理多个交易对的OKX WebSocket连接（BTC、ETH、BNB、SOL等）</li>
- * <li>实时接收交易所推送的交易数据</li>
- * <li>将交易数据转换为标准格式并发送到Kafka消息队列</li>
- * <li>维护连接状态，实现自动重连机制</li>
- * <li>统计消息处理量并更新到Redis供监控使用</li>
- * </ul>
- * <p>
- * 数据流向：OKX交易所 → WebSocket连接 → TradeEvent对象 → JSON序列化 → 
- * Kafka (crypto-trades主题) → Flink流处理作业
+ * 系统的数据入口。负责管理 WebSocket 连接生命周期，并将实时交易流转发至 Kafka。
+ * 包含连接状态监控、流量统计及自动重连守护进程。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -75,23 +67,21 @@ public class DataCollectorService {
     }
 
     /**
-     * 初始化WebSocket连接
+     * 服务初始化
      * <p>
-     * 服务启动时自动执行，主要流程：
-     * <ol>
-     * <li>从配置中读取需要监控的交易对列表（如：BTC-USDT, ETH-USDT）</li>
-     * <li>为每个交易对创建WebSocket客户端并建立连接</li>
-     * <li>初始化Redis中的Kafka监控统计数据</li>
-     * <li>启动监控线程，定期检查连接状态并自动重连</li>
-     * </ol>
+     * 1. 读取待采集的 Symbol 列表。<br>
+     * 2. 建立 WebSocket 连接池。<br>
+     * 3. 初始化 Redis 监控指标。<br>
+     * 4. 启动连接守护线程 {@code OKX-WebSocket-Monitor}。
+     * </p>
      */
     @PostConstruct
     public void init() {
         log.info("Initializing Data Collector Service with OKX...");
         List<String> symbols = okxApiProperties.getSymbols();
         log.info("Symbols to collect: {}", symbols);
-
         if (symbols != null) {
+            //  为每个交易对创建 WebSocket 连接
             for (String symbol : symbols) {
                 try {
                     connectToSymbol(symbol.trim());
@@ -163,39 +153,31 @@ public class DataCollectorService {
     }
 
     /**
-     * 处理交易事件 - 核心数据转发逻辑
-     * 
+     * 处理交易事件回调
      * <p>
-     * 当WebSocket接收到OKX推送的交易数据时，会调用此方法。
+     * 核心转发逻辑：TradeEvent &rarr; JSON &rarr; Kafka (Key=Symbol)。
+     * 异步发送以保证高吞吐，并定期更新 Redis 吞吐量统计。
+     * </p>
      * 
-     * <p>
-     * <b>处理流程：</b>
-     * <ol>
-     * <li>将TradeEvent对象序列化为JSON字符串</li>
-     * <li>使用交易对符号作为Kafka消息的key，确保同一交易对的消息有序</li>
-     * <li>异步发送到Kafka主题：{@link com.crypto.common.constants.KafkaTopics#CRYPTO_TRADES}</li>
-     * <li>更新消息计数器（用于统计和监控）</li>
-     * <li>每100条消息或每5秒更新一次Redis监控统计</li>
-     * </ol>
-     * 
-     * @param tradeEvent 从OKX交易所接收到的交易事件，包含价格、数量、时间等信息
+     * @param tradeEvent 原始交易事件
      */
     private void handleTradeEvent(TradeEvent tradeEvent) {
         try {
-            // 转换为JSON
+            // 序列化为 JSON
             String json = JsonUtil.toJson(tradeEvent);
             if (json == null || json.isEmpty()) {
                 log.warn("Failed to serialize trade event: {}", tradeEvent);
                 return;
             }
 
+            // 获取交易对符号作为 Kafka 的 key
             String symbol = tradeEvent.getSymbol();
             if (symbol == null || symbol.isEmpty()) {
                 log.warn("Trade event has null symbol: {}", tradeEvent);
                 return;
             }
 
-            // 发送到Kafka
+            // 异步发送到 Kafka
             var future = kafkaTemplate.send(KafkaTopics.CRYPTO_TRADES, symbol, json);
             future.whenComplete((result, ex) -> {
                 if (ex != null) {
@@ -234,15 +216,11 @@ public class DataCollectorService {
     }
 
     /**
-     * 启动监控线程 - 确保连接稳定性
-     * 
-     * 该线程每30秒执行一次，主要职责：
-     * 1. 检查所有WebSocket连接的状态
-     * 2. 检测断开的连接并自动重连
-     * 3. 记录连接状态日志
-     * 4. 统计已处理的消息总数
-     * 
-     * 这是一个守护线程，不会阻止JVM退出。
+     * 启动连接守护线程
+     * <p>
+     * 每 30 秒轮询一次，检查所有客户端状态。若发现断连，则触发重连逻辑。
+     * 该线程为 Daemon 线程，不阻止 JVM 关闭。
+     * </p>
      */
     private void startMonitoringThread() {
         Thread monitorThread = new Thread(() -> {

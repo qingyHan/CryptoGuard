@@ -18,22 +18,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 预警服务实现类
+ * 预警服务实现
  * <p>
- * 实现预警相关的业务逻辑，包括预警查询、管理、统计等功能。
- * 负责与MySQL数据库交互，使用MyBatis Plus进行数据操作。
- * <p>
- * <b>主要功能：</b>
- * <ul>
- * <li><b>预警查询：</b>支持多条件组合查询、分页查询、排序</li>
- * <li><b>预警管理：</b>标记已读、批量操作、删除预警</li>
- * <li><b>预警统计：</b>按类型、严重程度统计（待实现）</li>
- * <li><b>数据持久化：</b>保存预警记录到MySQL数据库</li>
- * </ul>
- * <p>
- * <b>数据来源：</b>
- * 从MySQL数据库的{@code alert_records}表读取和写入预警数据。
- * 预警数据由{@code KafkaConsumerService}从Kafka消费后保存。
+ * 基于 MyBatis Plus 实现预警记录的持久化操作，并处理多维度的查询请求。
+ * 也是 Kafka 消费端落地数据的核心组件。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

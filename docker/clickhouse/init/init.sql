@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS market_stats (
     symbol String COMMENT '交易对',
     stat_time DateTime COMMENT '统计时间',
     time_window String COMMENT '时间窗口: 1h, 24h',
-    avg_price Decimal(18, 8) COMMENT '���均价格',
+    avg_price Decimal(18, 8) COMMENT '平均价格',
     max_price Decimal(18, 8) COMMENT '最高价',
     min_price Decimal(18, 8) COMMENT '最低价',
     total_volume Decimal(20, 8) COMMENT '总成交量',

@@ -2,6 +2,18 @@ package com.crypto.common.constants;
 
 /**
  * Redis键常量
+ * <p>
+ * 统一定义Redis Key的前缀和生成规则，避免硬编码。
+ * </p>
+ * 
+ * <h3>Key分类：</h3>
+ * <ul>
+ *   <li>实时价格：crypto:price:{symbol}</li>
+ *   <li>K线数据：crypto:kline:{symbol}:{interval}:latest</li>
+ *   <li>预警列表：crypto:alerts:latest</li>
+ *   <li>市场统计：crypto:stats:{symbol}:{timeWindow}</li>
+ *   <li>交易量MA：crypto:volume:ma:{symbol}:{period}</li>
+ * </ul>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

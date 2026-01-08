@@ -441,6 +441,10 @@ public class RealTimeAnalyzer {
             AnalysisResult result = new AnalysisResult();
             result.setSymbol(symbol);
             result.setTrend(TrendDirection.UNKNOWN);
+            result.setRiskLevel(RiskLevel.LOW);
+            result.setSupportLevel(BigDecimal.ZERO);
+            result.setResistanceLevel(BigDecimal.ZERO);
+            result.setCurrentPrice(BigDecimal.ZERO);
             return result;
         }
 

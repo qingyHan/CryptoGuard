@@ -14,22 +14,11 @@ import java.time.Instant;
 import java.util.function.Consumer;
 
 /**
- * OKX WebSocket客户端 - 交易所数据源连接器
- * 
- * 本类负责与OKX交易所建立WebSocket连接，订阅实时交易数据流。
- * 
- * 主要功能：
- * - 建立和维护与OKX WebSocket服务器的长连接
- * - 订阅指定交易对的实时交易频道（trades channel）
- * - 解析OKX返回的JSON格式交易数据
- * - 将数据转换为系统标准的TradeEvent对象
- * - 通过回调函数将数据传递给DataCollectorService处理
- * - 处理连接异常和自动重连
- * 
- * OKX WebSocket协议说明：
- * - 连接地址：wss://ws.okx.com:8443/ws/v5/public
- * - 订阅格式：{"op":"subscribe","args":[{"channel":"trades","instId":"BTC-USDT"}]}
- * - 数据格式：{"arg":{"channel":"trades","instId":"BTC-USDT"},"data":[{"instId":"BTC-USDT","tradeId":"...","px":"92532.5","sz":"0.1",...}]}
+ * OKX WebSocket 客户端
+ * <p>
+ * 负责与 OKX 交易所建立 WebSocket 长连接，订阅并解析实时交易数据。
+ * 具备自动重连、心跳维持及异常处理机制。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -37,15 +26,15 @@ import java.util.function.Consumer;
 @Slf4j
 public class OkxWebSocketClient extends WebSocketClient {
 
-    private final String symbol;
-    private final Consumer<TradeEvent> messageHandler;
-    private volatile boolean isReconnecting = false;
-
+    private final String symbol;                        // 交易对，如 BTC-USDT
+    private final Consumer<TradeEvent> messageHandler;  // 消息处理回调
+    private volatile boolean isReconnecting = false;    // 是否正在重连
+    
     public OkxWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
         super(serverUri);
         this.symbol = symbol;
         this.messageHandler = messageHandler;
-        this.setConnectionLostTimeout(60);
+        this.setConnectionLostTimeout(60);  // 60秒超时
     }
 
     @Override
@@ -58,14 +47,11 @@ public class OkxWebSocketClient extends WebSocketClient {
     }
 
     /**
-     * 订阅交易数据频道
-     * 
-     * 在WebSocket连接建立后，向OKX服务器发送订阅请求。
-     * 订阅成功后，OKX会持续推送该交易对的所有实时成交数据。
-     * 
-     * 订阅消息格式：{"op":"subscribe","args":[{"channel":"trades","instId":"BTC-USDT"}]}
-     * 
-     * 注意：symbol格式需要转换（BTCUSDT → BTC-USDT）
+     * 发送订阅请求
+     * <p>
+     * 连接建立后，向 OKX 发送 JSON 订阅指令。订阅频道为 {@code trades}。
+     * 自动处理 Symbol 格式转换（如 BTCUSDT &rarr; BTC-USDT）。
+     * </p>
      */
     private void subscribeToTrades() {
         try {
@@ -88,7 +74,7 @@ public class OkxWebSocketClient extends WebSocketClient {
         if (message == null || message.isEmpty()) {
             return;
         }
-
+        // 解析并处理消息
         try {
             JSONObject json = JSON.parseObject(message);
 
@@ -120,20 +106,32 @@ public class OkxWebSocketClient extends WebSocketClient {
     }
 
     /**
-     * 解析OKX交易数据为TradeEvent
+     * 解析交易数据
+     * <p>
+     * 将 OKX 推送的原始 JSON 数据映射为系统内部的 {@link TradeEvent} 对象。
+     * </p>
+     * 
+     * <h3>字段映射关系：</h3>
+     * <ul>
+     *   <li>{@code instId} &rarr; symbol</li>
+     *   <li>{@code px} &rarr; price</li>
+     *   <li>{@code sz} &rarr; quantity</li>
+     *   <li>{@code ts} &rarr; tradeTime</li>
+     *   <li>{@code side} &rarr; isBuyerMaker (buy=false, sell=true)</li>
+     * </ul>
      */
     private TradeEvent parseOkxTrade(JSONObject trade) {
+        // OKX 返回的交易数据格式：
+        // {
+        //   "instId": "BTC-USDT",    ← 交易对
+        //   "tradeId": "123456",     ← 交易ID
+        //   "px": "50000.5",         ← 价格 (Price)
+        //   "sz": "0.01",            ← 数量 (Size)
+        //   "side": "buy",           ← 买/卖方向
+        //   "ts": "1234567890123"    ← 时间戳 (Timestamp)
+        // }
+    
         try {
-            // OKX交易数据格式:
-            // {
-            //   "instId": "BTC-USDT",
-            //   "tradeId": "123456",
-            //   "px": "50000.5",
-            //   "sz": "0.01",
-            //   "side": "buy",
-            //   "ts": "1234567890123"
-            // }
-
             TradeEvent event = new TradeEvent();
             event.setSymbol(symbol);
             event.setTradeId(Long.parseLong(trade.getString("tradeId")));
@@ -142,7 +140,7 @@ public class OkxWebSocketClient extends WebSocketClient {
             event.setTradeTime(Long.parseLong(trade.getString("ts")));
             event.setEventTime(Instant.now().toEpochMilli());
 
-            // OKX的side: buy/sell
+            // OKX的side: buy/sell → isBuyerMaker
             String side = trade.getString("side");
             event.setIsBuyerMaker("sell".equals(side));
 

@@ -9,26 +9,15 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 
 /**
- * 实时交易事件实体类 - 系统核心数据模型
+ * 实时交易事件实体类
+ * <p>
+ * 系统的原子数据单元，代表交易所撮合引擎产生的一笔真实成交记录。
+ * </p>
  * 
- * 本类代表从交易所WebSocket接收到的单笔成交数据，是系统数据流的基础单元。
- * 
- * 数据来源：
- * - OKX交易所的WebSocket交易频道（trades channel）
- * - Binance WebSocket
- * 
- * 数据流向：交易所WebSocket → TradeEvent对象 → Kafka (crypto-trades主题) → Flink作业处理
- * 
- * 字段说明：
- * - symbol：交易对符号，如"BTCUSDT"、"ETHUSDT"
- * - price：成交价格，使用BigDecimal确保精度
- * - quantity：成交数量（币的数量），如0.5 BTC
- * - tradeTime/eventTime：成交时间戳（毫秒），用于Flink的事件时间处理
- * - isBuyerMaker：买方是否为挂单方（true=主动卖出，false=主动买入）
- * 
- * 核心方法：
- * - calculateAmount()：计算成交金额 = price * quantity
- * - isValid()：验证数据有效性，确保关键字段不为空且大于0
+ * <h3>数据流向：</h3>
+ * <p>
+ * 交易所 WebSocket &rarr; {@code TradeEvent} &rarr; Kafka (crypto-trades) &rarr; Flink 聚合/风控
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

@@ -8,38 +8,17 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 
 /**
- * WebSocket推送服务 - 实时消息推送中心
+ * WebSocket 推送服务
  * <p>
- * 本服务负责通过WebSocket协议向前端推送实时数据，实现前端页面的实时更新。
- * <p>
- * 主要功能：
+ * 基于 STOMP 协议的实时消息广播服务。
+ * </p>
+ * 
+ * <h3>订阅主题 (Topic):</h3>
  * <ul>
- * <li>预警推送：实时推送新生成的预警到前端，用户无需刷新页面即可看到最新预警</li>
- * <li>市场统计推送：推送市场统计数据更新</li>
- * <li>价格更新推送：推送特定交易对的价格变化</li>
- * <li>系统消息广播：推送系统通知消息</li>
- * <li>用户消息推送：推送个人消息（点对点）</li>
- * </ul>
- * <p>
- * WebSocket主题说明：
- * <ul>
- * <li>/topic/alerts：所有预警消息（广播）</li>
- * <li>/topic/alerts/{symbol}：特定交易对的预警（如：/topic/alerts/BTCUSDT）</li>
- * <li>/topic/market-stats：市场统计数据</li>
- * <li>/topic/price/{symbol}：特定交易对的价格更新</li>
- * <li>/topic/system：系统消息</li>
- * <li>/user/{username}/queue/notifications：用户个人消息队列</li>
- * </ul>
- * <p>
- * 数据流向：KafkaConsumerService收到预警 → WebSocketPushService.pushAlert() →
- * Spring WebSocket (SimpMessagingTemplate) → 所有订阅/topic/alerts的前端客户端
- * <p>
- * 技术实现：
- * <ul>
- * <li>基于Spring WebSocket和STOMP协议</li>
- * <li>使用SimpMessagingTemplate进行消息发送</li>
- * <li>支持主题订阅（Topic）和队列订阅（Queue）</li>
- * <li>自动序列化为JSON格式发送</li>
+ *   <li>{@code /topic/alerts}: 所有预警广播</li>
+ *   <li>{@code /topic/alerts/{symbol}}: 特定币种预警</li>
+ *   <li>{@code /topic/market-stats}: 市场统计数据</li>
+ *   <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
  * </ul>
  *
  * @author Crypto Analysis Platform

@@ -6,9 +6,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * 数据采集服务启动类 - 数据采集模块主入口
- * 
- * 这是系统的数据采集模块（crypto-collector）的启动类，负责启动数据采集服务。
+ * 数据采集服务启动类
+ * <p>
+ * 数据采集模块主入口。系统的数据采集模块（crypto-collector）的启动类，负责启动数据采集服务。
  * 
  * 主要功能：
  * - 服务启动：启动Spring Boot应用，初始化数据采集服务

@@ -6,26 +6,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 /**
  * 数据分析控制器
  * <p>
- * 提供深度数据分析服务，是前端数据分析功能的主要数据源。
- * <p>
- * 核心功能：
- * <ul>
- * <li>趋势分析：识别市场趋势方向和强度</li>
- * <li>技术指标：RSI、MACD、MA等技术指标计算</li>
- * <li>异常检测：价格/交易量异常识别</li>
- * <li>支撑/压力位分析：计算关键价格位</li>
- * <li>市场情绪分析：基于价格和交易量分析市场情绪</li>
- * <li>波动率分析：计算价格波动率</li>
- * <li>相关性分析：分析交易对之间的相关性</li>
- * </ul>
- * <p>
- * 数据来源：从ClickHouse数据库查询K线数据进行分析计算。
+ * 基于 ClickHouse 的深度数据分析接口，提供趋势识别、技术指标计算及市场情绪分析等功能。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -260,13 +249,26 @@ public class AnalysisController {
      */
     @GetMapping("/correlation")
     public ApiResponse<Map<String, Object>> getCorrelationAnalysis(
-            @RequestParam String symbol1,
-            @RequestParam String symbol2,
+            @RequestParam(required = false) String symbol1,
+            @RequestParam(required = false) String symbol2,
+            @RequestParam(required = false) String symbols,
             @RequestParam(defaultValue = "24") int hours) {
 
-        log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);
-
         try {
+            // 如果提供了symbols参数（批量分析）
+            if (symbols != null && !symbols.isEmpty()) {
+                List<String> symbolList = Arrays.asList(symbols.split(","));
+                log.info("获取批量相关性分析: symbols={}, hours={}", symbols, hours);
+                Map<String, Object> matrix = analysisService.getCorrelationMatrix(symbolList, hours);
+                return ApiResponse.success(matrix);
+            }
+            
+            // 单个相关性分析
+            if (symbol1 == null || symbol2 == null) {
+                return ApiResponse.error("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
+            }
+            
+            log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);
             Map<String, Object> correlation = analysisService.getCorrelationAnalysis(symbol1, symbol2, hours);
             return ApiResponse.success(correlation);
         } catch (Exception e) {

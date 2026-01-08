@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * 预警记录Mapper
+ * <p>
  * 基于MyBatis Plus的数据访问接口
  *
  * @author Crypto Analysis Platform

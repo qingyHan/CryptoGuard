@@ -8,6 +8,9 @@ import java.util.Date;
 
 /**
  * 日期时间工具类
+ * <p>
+ * 封装基于 {@link java.time} 包的常用操作，统一项目的时间格式化标准。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

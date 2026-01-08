@@ -122,6 +122,7 @@ public class OkxApiProperties {
 
     /**
      * 初始化后处理：从环境变量OKX_SYMBOLS读取交易对配置
+     * <p>
      * 环境变量格式：BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
      */
     @PostConstruct

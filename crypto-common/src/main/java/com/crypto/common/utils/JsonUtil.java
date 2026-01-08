@@ -13,8 +13,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * JSON工具类
- * 基于Jackson实现序列化和反序列化
+ * JSON处理工具类
+ * <p>
+ * 基于 Jackson 封装，提供线程安全的单例 {@link ObjectMapper}。
+ * 默认配置了对 Java 8 时间类型的支持及容错策略。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0

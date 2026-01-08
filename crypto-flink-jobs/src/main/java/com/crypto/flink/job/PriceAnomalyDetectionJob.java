@@ -29,8 +29,19 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 价格异常检测Flink作业
- * 检测价格突涨突跌,生成预警
+ * 价格异常检测作业
+ * <p>
+ * 实时监控价格剧烈波动（暴涨/暴跌）。
+ * </p>
+ * 
+ * <h3>检测机制：</h3>
+ * 使用 <strong>滑动窗口 (Sliding Window)</strong>：
+ * <ul>
+ *   <li><strong>窗口大小</strong>: 5分钟 (覆盖短期趋势)</li>
+ *   <li><strong>滑动步长</strong>: 1分钟 (高频检测，避免跨窗口漏报)</li>
+ * </ul>
+ * 
+ * <p>如果 (当前价格 - 5分钟前价格) / 5分钟前价格 > 阈值，则触发预警。</p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -74,8 +85,9 @@ public class PriceAnomalyDetectionJob {
                 DataStream<Tuple3<String, KlineData, KlineData>> priceChangeStream = klineStream
                                 .filter(KlineData::isValid)
                                 .keyBy(KlineData::getSymbol)
-                                .window(SlidingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ofMinutes(1)))
+                                .window(SlidingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ofMinutes(1))) // 窗口大小和滑动步长
                                 .aggregate(new PriceChangeCalculator());
+                                // 返回：(交易对, 窗口第一条K线, 窗口最后一条K线)
 
                 // 检测异常并生成预警
                 DataStream<AlertRecord> alertStream = priceChangeStream

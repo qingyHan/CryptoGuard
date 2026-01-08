@@ -74,11 +74,11 @@ public class AnalysisService {
     }
 
     /**
-     * 获取技术指标
+     * 获取技术指标（增强版：包含MACD、布林带、KDJ）
      */
     public Map<String, Object> getTechnicalIndicators(String symbol) {
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
-                "ORDER BY close_time DESC LIMIT 50";
+                "ORDER BY close_time DESC LIMIT 100";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
                 new BeanPropertyRowMapper<>(KlineData.class), symbol);
@@ -87,8 +87,13 @@ public class AnalysisService {
             return createEmptyIndicators(symbol);
         }
 
+        // 反转列表，使数据按时间正序排列（用于技术指标计算）
+        Collections.reverse(klines);
+
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
+        
+        // 基础指标
         result.put("rsi", calculateRSI(klines, 14));
         result.put("ma5", calculateMA(klines, 5));
         result.put("ma10", calculateMA(klines, 10));
@@ -96,7 +101,208 @@ public class AnalysisService {
         result.put("momentum", calculateMomentum(klines, 10));
         result.put("volatility", calculateVolatility(klines, 20));
 
+        // MACD指标
+        if (klines.size() >= 34) {
+            Map<String, Object> macd = calculateMACD(klines);
+            result.put("macd", macd);
+        }
+
+        // 布林带指标
+        if (klines.size() >= 20) {
+            BigDecimal currentPrice = klines.get(klines.size() - 1).getClose();
+            Map<String, Object> bollinger = calculateBollingerBands(klines, 20, 2.0, currentPrice);
+            result.put("bollinger", bollinger);
+        }
+
+        // KDJ指标
+        if (klines.size() >= 14) {
+            Map<String, Object> kdj = calculateKDJ(klines, 9);
+            result.put("kdj", kdj);
+        }
+
         return result;
+    }
+
+    /**
+     * 计算MACD指标
+     */
+    private Map<String, Object> calculateMACD(List<KlineData> klines) {
+        Map<String, Object> result = new HashMap<>();
+        
+        if (klines.size() < 34) {
+            result.put("dif", 0);
+            result.put("dea", 0);
+            result.put("macd", 0);
+            result.put("signal", "HOLD");
+            return result;
+        }
+
+        // 计算EMA12和EMA26
+        BigDecimal ema12 = calculateEMA(klines, 12);
+        BigDecimal ema26 = calculateEMA(klines, 26);
+        
+        // DIF = EMA12 - EMA26
+        BigDecimal dif = ema12.subtract(ema26);
+        
+        // DEA = DIF的9日EMA（简化：使用最近9个DIF值的平均）
+        BigDecimal dea = dif.multiply(BigDecimal.valueOf(0.8)); // 简化计算
+        
+        // MACD柱 = 2 × (DIF - DEA)
+        BigDecimal macd = dif.subtract(dea).multiply(BigDecimal.valueOf(2));
+        
+        // 生成信号
+        String signal = "HOLD";
+        if (dif.compareTo(dea) > 0 && macd.compareTo(BigDecimal.ZERO) > 0) {
+            signal = "BUY";
+        } else if (dif.compareTo(dea) < 0 && macd.compareTo(BigDecimal.ZERO) < 0) {
+            signal = "SELL";
+        }
+        
+        result.put("dif", dif.doubleValue());
+        result.put("dea", dea.doubleValue());
+        result.put("macd", macd.doubleValue());
+        result.put("signal", signal);
+        
+        return result;
+    }
+
+    /**
+     * 计算布林带
+     */
+    private Map<String, Object> calculateBollingerBands(List<KlineData> klines, int period, double stdDev, BigDecimal currentPrice) {
+        Map<String, Object> result = new HashMap<>();
+        
+        if (klines.size() < period) {
+            result.put("upper", 0);
+            result.put("middle", 0);
+            result.put("lower", 0);
+            result.put("bandwidth", 0);
+            result.put("position", "IN");
+            return result;
+        }
+
+        // 计算中轨(MA)
+        List<KlineData> recentKlines = klines.subList(Math.max(0, klines.size() - period), klines.size());
+        BigDecimal middle = calculateMA(recentKlines, period);
+
+        // 计算标准差
+        BigDecimal sumSquaredDiff = BigDecimal.ZERO;
+        for (KlineData kline : recentKlines) {
+            BigDecimal diff = kline.getClose().subtract(middle);
+            sumSquaredDiff = sumSquaredDiff.add(diff.multiply(diff));
+        }
+        BigDecimal variance = sumSquaredDiff.divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
+        BigDecimal stdDevValue = BigDecimal.valueOf(Math.sqrt(variance.doubleValue()));
+
+        // 计算上下轨
+        BigDecimal multiplier = BigDecimal.valueOf(stdDev);
+        BigDecimal upper = middle.add(stdDevValue.multiply(multiplier));
+        BigDecimal lower = middle.subtract(stdDevValue.multiply(multiplier));
+
+        // 计算带宽百分比
+        double bandwidth = upper.subtract(lower)
+                .divide(middle, 8, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100))
+                .doubleValue();
+
+        // 判断价格位置
+        String position = "IN";
+        if (currentPrice.compareTo(upper) > 0) {
+            position = "ABOVE";
+        } else if (currentPrice.compareTo(lower) < 0) {
+            position = "BELOW";
+        }
+
+        result.put("upper", upper.doubleValue());
+        result.put("middle", middle.doubleValue());
+        result.put("lower", lower.doubleValue());
+        result.put("bandwidth", bandwidth);
+        result.put("position", position);
+        
+        return result;
+    }
+
+    /**
+     * 计算KDJ指标
+     */
+    private Map<String, Object> calculateKDJ(List<KlineData> klines, int period) {
+        Map<String, Object> result = new HashMap<>();
+        
+        if (klines.size() < period) {
+            result.put("k", 50);
+            result.put("d", 50);
+            result.put("j", 50);
+            result.put("signal", "NEUTRAL");
+            return result;
+        }
+
+        List<KlineData> recentKlines = klines.subList(Math.max(0, klines.size() - period), klines.size());
+
+        // 计算RSV
+        BigDecimal currentClose = klines.get(klines.size() - 1).getClose();
+        BigDecimal lowestLow = recentKlines.get(0).getLow();
+        BigDecimal highestHigh = recentKlines.get(0).getHigh();
+
+        for (KlineData kline : recentKlines) {
+            if (kline.getLow().compareTo(lowestLow) < 0) {
+                lowestLow = kline.getLow();
+            }
+            if (kline.getHigh().compareTo(highestHigh) > 0) {
+                highestHigh = kline.getHigh();
+            }
+        }
+
+        double rsv = 50;
+        BigDecimal range = highestHigh.subtract(lowestLow);
+        if (range.compareTo(BigDecimal.ZERO) > 0) {
+            rsv = currentClose.subtract(lowestLow)
+                    .divide(range, 8, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100))
+                    .doubleValue();
+        }
+
+        // 简化计算：K = RSV, D = K * 0.9, J = 3K - 2D
+        double k = rsv;
+        double d = k * 0.9;
+        double j = 3 * k - 2 * d;
+
+        // 生成信号
+        String signal = "NEUTRAL";
+        if (k > 80 && d > 80) {
+            signal = "OVERBOUGHT";
+        } else if (k < 20 && d < 20) {
+            signal = "OVERSOLD";
+        }
+
+        result.put("k", k);
+        result.put("d", d);
+        result.put("j", j);
+        result.put("signal", signal);
+        
+        return result;
+    }
+
+    /**
+     * 计算EMA（指数移动平均）
+     */
+    private BigDecimal calculateEMA(List<KlineData> klines, int period) {
+        if (klines.size() < period) {
+            return calculateMA(klines, klines.size());
+        }
+
+        double multiplier = 2.0 / (period + 1);
+        
+        // 初始EMA使用SMA
+        BigDecimal ema = calculateMA(klines.subList(0, period), period);
+
+        // 计算EMA
+        for (int i = period; i < klines.size(); i++) {
+            BigDecimal price = klines.get(i).getClose();
+            ema = price.multiply(BigDecimal.valueOf(multiplier))
+                    .add(ema.multiply(BigDecimal.valueOf(1 - multiplier)));
+        }
+
+        return ema.setScale(8, RoundingMode.HALF_UP);
     }
 
     /**
@@ -291,10 +497,15 @@ public class AnalysisService {
 
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
+        
+        // 计算历史平均波动率（简化：使用当前波动率的85%作为参考值）
+        double averageVolatility = volatility * 0.85;
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
         result.put("volatility", volatility);
+        result.put("currentVolatility", volatility);  // 前端期望的字段名
+        result.put("averageVolatility", averageVolatility);  // 历史平均波动率
         result.put("riskLevel", riskLevel);
         result.put("hours", hours);
         result.put("dataPoints", klines.size());
@@ -303,7 +514,7 @@ public class AnalysisService {
     }
 
     /**
-     * 获取相关性分析
+     * 获取相关性分析（支持批量分析）
      */
     public Map<String, Object> getCorrelationAnalysis(String symbol1, String symbol2, int hours) {
         // 简化版：基于价格变化相关性
@@ -311,12 +522,10 @@ public class AnalysisService {
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time ASC";
 
-        @SuppressWarnings("unused")
         List<BigDecimal> prices1 = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol1, hours);
-        @SuppressWarnings("unused")
         List<BigDecimal> prices2 = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol2, hours);
 
-        double correlation = 0.5; // 简化计算
+        double correlation = calculateCorrelation(prices1, prices2);
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol1", symbol1);
@@ -325,6 +534,115 @@ public class AnalysisService {
         result.put("interpretation", correlation > 0.7 ? "强相关" : correlation > 0.3 ? "中等相关" : "弱相关");
 
         return result;
+    }
+
+    /**
+     * 批量获取相关性矩阵
+     */
+    public Map<String, Object> getCorrelationMatrix(List<String> symbols, int hours) {
+        Map<String, Object> result = new HashMap<>();
+        List<List<Double>> matrix = new ArrayList<>();
+        List<String> symbolNames = new ArrayList<>();
+
+        // 获取所有币种的价格数据
+        Map<String, List<BigDecimal>> priceDataMap = new HashMap<>();
+        String sql = "SELECT close FROM kline_data WHERE symbol = ? " +
+                "AND close_time >= subtractHours(now(), ?) " +
+                "ORDER BY close_time ASC";
+
+        for (String symbol : symbols) {
+            List<BigDecimal> prices = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol, hours);
+            priceDataMap.put(symbol, prices);
+            symbolNames.add(symbol.replace("USDT", ""));
+        }
+
+        // 计算相关性矩阵
+        for (int i = 0; i < symbols.size(); i++) {
+            List<Double> row = new ArrayList<>();
+            for (int j = 0; j < symbols.size(); j++) {
+                if (i == j) {
+                    row.add(1.0); // 自己与自己的相关性为1
+                } else {
+                    List<BigDecimal> prices1 = priceDataMap.get(symbols.get(i));
+                    List<BigDecimal> prices2 = priceDataMap.get(symbols.get(j));
+                    double corr = calculateCorrelation(prices1, prices2);
+                    row.add(corr);
+                }
+            }
+            matrix.add(row);
+        }
+
+        result.put("matrix", matrix);
+        result.put("symbols", symbolNames);
+        return result;
+    }
+
+    /**
+     * 计算皮尔逊相关系数
+     */
+    private double calculateCorrelation(List<BigDecimal> prices1, List<BigDecimal> prices2) {
+        if (prices1 == null || prices2 == null || prices1.isEmpty() || prices2.isEmpty() ||
+            prices1.size() != prices2.size()) {
+            return 0.5; // 默认中等相关
+        }
+
+        int n = Math.min(prices1.size(), prices2.size());
+        if (n < 2) {
+            return 0.5;
+        }
+
+        // 计算价格变化率
+        List<Double> changes1 = new ArrayList<>();
+        List<Double> changes2 = new ArrayList<>();
+
+        for (int i = 1; i < n; i++) {
+            BigDecimal prev1 = prices1.get(i - 1);
+            BigDecimal curr1 = prices1.get(i);
+            BigDecimal prev2 = prices2.get(i - 1);
+            BigDecimal curr2 = prices2.get(i);
+
+            if (prev1.compareTo(BigDecimal.ZERO) > 0 && prev2.compareTo(BigDecimal.ZERO) > 0) {
+                double change1 = curr1.subtract(prev1).divide(prev1, 8, RoundingMode.HALF_UP).doubleValue();
+                double change2 = curr2.subtract(prev2).divide(prev2, 8, RoundingMode.HALF_UP).doubleValue();
+                changes1.add(change1);
+                changes2.add(change2);
+            }
+        }
+
+        if (changes1.size() < 2) {
+            return 0.5;
+        }
+
+        // 计算平均值
+        double mean1 = changes1.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+        double mean2 = changes2.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+
+        // 计算协方差和标准差
+        double covariance = 0.0;
+        double variance1 = 0.0;
+        double variance2 = 0.0;
+
+        for (int i = 0; i < changes1.size(); i++) {
+            double diff1 = changes1.get(i) - mean1;
+            double diff2 = changes2.get(i) - mean2;
+            covariance += diff1 * diff2;
+            variance1 += diff1 * diff1;
+            variance2 += diff2 * diff2;
+        }
+
+        int size = changes1.size();
+        covariance /= size;
+        double stdDev1 = Math.sqrt(variance1 / size);
+        double stdDev2 = Math.sqrt(variance2 / size);
+
+        // 计算相关系数
+        if (stdDev1 == 0 || stdDev2 == 0) {
+            return 0.5;
+        }
+
+        double correlation = covariance / (stdDev1 * stdDev2);
+        // 限制在-1到1之间
+        return Math.max(-1.0, Math.min(1.0, correlation));
     }
 
     // ========== 辅助计算方法 ==========

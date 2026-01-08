@@ -71,35 +71,17 @@ public class MarketDataController {
     }
 
     /**
-     * 获取K线数据 - 前端K线图数据接口
+     * 获取 K 线数据
+     * <p>
+     * 前端 K 线图的核心数据接口。优先查询 ClickHouse，降级时查询 OKX API。
+     * </p>
      * 
-     * 这是前端K线图组件的主要数据接口，支持多种查询方式。
-     * 
-     * 数据来源优先级：
-     * 1. 优先从ClickHouse数据库查询（Flink作业生成的K线数据）
-     * 2. 如果数据库无数据，从OKX REST API获取（MarketDataServiceImpl实现）
-     * 
-     * 支持的查询参数：
-     * - symbol：交易对符号（路径参数），如"BTCUSDT"
-     * - interval：时间周期，支持：1m、5m、15m、30m、1h、4h、1d
-     * - startTime：开始时间（可选），格式：yyyy-MM-dd HH:mm:ss
-     * - endTime：结束时间（可选），格式：yyyy-MM-dd HH:mm:ss
-     * - limit：返回数量限制（可选，默认100）
-     * 
-     * 使用示例：
-     * GET /api/market/kline/BTCUSDT?interval=1m&limit=200
-     * GET /api/market/kline/ETHUSDT?interval=1h&startTime=2025-12-10
-     * 00:00:00&endTime=2025-12-10 23:59:59
-     * 
-     * API端点：GET
-     * /api/market/kline/{symbol}?interval=1h&startTime=xxx&endTime=xxx&limit=100
-     *
-     * @param symbol    交易对符号（如：BTCUSDT、ETHUSDT）
-     * @param interval  时间周期，支持：1m、5m、15m、30m、1h、4h、1d
-     * @param startTime 开始时间（可选），格式：yyyy-MM-dd HH:mm:ss
-     * @param endTime   结束时间（可选），格式：yyyy-MM-dd HH:mm:ss
-     * @param limit     返回数量限制（可选，默认100）
-     * @return K线数据响应，包含K线数组和数据量
+     * @param symbol    交易对 (如 BTCUSDT)
+     * @param interval  周期 (1m, 5m, 1h, 1d 等)
+     * @param startTime 开始时间 (格式: yyyy-MM-dd HH:mm:ss)
+     * @param endTime   结束时间 (格式: yyyy-MM-dd HH:mm:ss)
+     * @param limit     条数限制 (默认 100)
+     * @return K 线数据列表
      */
     @GetMapping("/kline/{symbol}")
     public ApiResponse<MarketDataDTO.KlineResponse> getKlineData(

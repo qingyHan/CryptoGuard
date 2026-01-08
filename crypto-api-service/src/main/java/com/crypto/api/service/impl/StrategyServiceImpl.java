@@ -18,7 +18,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 策略服务实现类
+ * 策略服务实现
+ * <p>
+ * 管理用户的预警策略配置。包含参数校验、类型转换及 CRUD 操作。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -86,7 +89,7 @@ public class StrategyServiceImpl implements StrategyService {
             throw new DataValidationException("Invalid strategy configuration");
         }
 
-        // 转换enabled字段：前端可能传1/0，后端需要Boolean
+        // 兼容处理：前端传参可能是 Boolean, Integer(0/1) 或 String
         Object enabledObj = strategyDTO.getEnabled();
         Boolean enabled = false;
         if (enabledObj == null) {

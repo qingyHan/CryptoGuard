@@ -15,19 +15,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 预警管理API控制器
+ * 预警管理控制器
  * <p>
- * 提供预警记录的查询、管理和统计接口，是前端预警管理功能的主要数据源。
- * <p>
- * 主要功能：
- * <ul>
- * <li>预警查询：支持分页查询、条件筛选、排序</li>
- * <li>预警管理：标记已读、批量操作、删除预警</li>
- * <li>预警统计：按类型、严重程度、时间范围统计</li>
- * <li>预警详情：根据ID获取预警详细信息</li>
- * </ul>
- * <p>
- * 数据来源：从MySQL数据库的alert_records表读取预警数据。
+ * 提供预警记录的增删改查及统计接口。
+ * </p>
  *
  * @author Crypto Analysis Platform
  * @since 1.0.0
@@ -44,24 +35,13 @@ public class AlertController {
     }
 
     /**
-     * 分页查询预警列表
+     * 查询预警列表
      * <p>
-     * 支持多条件组合查询，包括交易对符号、预警类型、严重程度、时间范围等。
-     * <p>
-     * 查询参数说明：
-     * <ul>
-     * <li>symbol：交易对符号（模糊匹配）</li>
-     * <li>alertType：预警类型（PRICE_SPIKE、PRICE_DROP等）</li>
-     * <li>severity：严重程度（LOW、MEDIUM、HIGH、CRITICAL）</li>
-     * <li>isRead：是否已读（true/false）</li>
-     * <li>startTime/endTime：时间范围</li>
-     * <li>current/size：分页参数</li>
-     * </ul>
-     * <p>
-     * 示例请求：{@code GET /api/alerts?symbol=BTC&alertType=PRICE_SPIKE&severity=HIGH&current=1&size=20}
-     *
-     * @param queryDTO 查询条件对象，包含所有查询参数
-     * @return 预警列表分页结果，包含数据列表和分页信息
+     * 支持多维度组合查询（交易对、类型、严重程度、时间范围）。
+     * </p>
+     * 
+     * @param queryDTO 查询参数封装
+     * @return 分页结果
      */
     @GetMapping
     public ApiResponse<PageResult<AlertRecord>> queryAlerts(AlertQueryDTO queryDTO) {
