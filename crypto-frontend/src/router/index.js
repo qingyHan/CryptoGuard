@@ -10,7 +10,7 @@ const routes = [
       {
         path: '/dashboard',
         name: 'Dashboard',
-        component: () => import('@/views/Dashboard.vue'),
+        component: () => import('@/views/Dashboard_Optimized.vue'),
         meta: { title: '仪表盘', icon: 'DataAnalysis' }
       },
       {

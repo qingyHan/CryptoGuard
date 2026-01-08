@@ -247,10 +247,8 @@ BEGIN
     WHERE created_at < DATE_SUB(NOW(), INTERVAL days DAY);
 
     SELECT CONCAT('Deleted alerts older than ', days, ' days') as result;
-END
-/
-/
+END //
 
-DELIMITER;
+DELIMITER ;
 
 SELECT 'MySQL database initialized successfully!' as status;
