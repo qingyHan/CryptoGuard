@@ -106,11 +106,16 @@ public class BacktestController {
      * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
      */
     private String normalizeSymbol(String symbol) {
-        if (symbol == null) return null;
-        if (symbol.contains("-")) return symbol;
-        if (symbol.endsWith("USDT")) return symbol.replace("USDT", "-USDT");
-        if (symbol.endsWith("BTC")) return symbol.replace("BTC", "-BTC");
-        if (symbol.endsWith("ETH")) return symbol.replace("ETH", "-ETH");
+        if (symbol == null)
+            return null;
+        if (symbol.contains("-"))
+            return symbol;
+        if (symbol.endsWith("USDT"))
+            return symbol.replace("USDT", "-USDT");
+        if (symbol.endsWith("BTC"))
+            return symbol.replace("BTC", "-BTC");
+        if (symbol.endsWith("ETH"))
+            return symbol.replace("ETH", "-ETH");
         return symbol;
     }
 
@@ -121,20 +126,18 @@ public class BacktestController {
     @SuppressWarnings("deprecation")
     private List<KlineData> loadHistoricalKlines(BacktestParams params) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
-        
-        // 将时间戳转换为 LocalDateTime
-        LocalDateTime startDt = LocalDateTime.ofInstant(
-            java.time.Instant.ofEpochMilli(params.getStartTime()), 
-            java.time.ZoneId.systemDefault()
-        );
-        LocalDateTime endDt = LocalDateTime.ofInstant(
-            java.time.Instant.ofEpochMilli(params.getEndTime()), 
-            java.time.ZoneId.systemDefault()
-        );
-        
+
+        // 将时间戳转换为 Timestamp（ClickHouse JDBC 更好地支持）
+        Timestamp startTs = new Timestamp(params.getStartTime());
+        Timestamp endTs = new Timestamp(params.getEndTime());
+
+        log.info("加载历史K线数据: symbol={}, startTime={}, endTime={}", dbSymbol, startTs, endTs);
+
+        // 注意：interval 是 ClickHouse 保留字，使用反引号转义
+        // 使用 open_time 作为 openTime 别名（而非 window_time）
         String sql = "SELECT " +
-                "symbol, `interval`, open_time as window_time, open, high, low, close, volume, " +
-                "quote_volume, now() as insert_time " +
+                "symbol, \"interval\", open_time, open, high, low, close, volume, " +
+                "quote_volume, insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol = ? " +
                 "AND open_time >= ? " +
@@ -145,21 +148,20 @@ public class BacktestController {
                 sql,
                 new Object[] {
                         dbSymbol,
-                        startDt,
-                        endDt
+                        startTs,
+                        endTs
                 },
                 (rs, rowNum) -> {
                     KlineData kline = new KlineData();
                     kline.setSymbol(rs.getString("symbol"));
                     kline.setInterval(rs.getString("interval"));
 
-                    // 使用openTime而不是windowTime
-                    Timestamp windowTime = rs.getTimestamp("window_time");
-                    LocalDateTime openTime = windowTime.toLocalDateTime();
-                    kline.setOpenTime(openTime);
-
-                    // 假设closeTime = openTime + interval (简化处理)
-                    kline.setCloseTime(openTime); // 实际可以根据interval计算
+                    // 使用 open_time 字段
+                    Timestamp openTime = rs.getTimestamp("open_time");
+                    if (openTime != null) {
+                        kline.setOpenTime(openTime.toLocalDateTime());
+                        kline.setCloseTime(openTime.toLocalDateTime()); // 简化处理
+                    }
 
                     kline.setOpen(rs.getBigDecimal("open"));
                     kline.setHigh(rs.getBigDecimal("high"));
@@ -172,7 +174,12 @@ public class BacktestController {
                     kline.setTrades(0);
 
                     // insertTime
-                    kline.setInsertTime(rs.getTimestamp("insert_time").toLocalDateTime());
+                    Timestamp insertTime = rs.getTimestamp("insert_time");
+                    if (insertTime != null) {
+                        kline.setInsertTime(insertTime.toLocalDateTime());
+                    } else {
+                        kline.setInsertTime(LocalDateTime.now());
+                    }
 
                     return kline;
                 });

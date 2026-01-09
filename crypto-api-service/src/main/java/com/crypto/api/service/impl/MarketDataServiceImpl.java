@@ -341,6 +341,8 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .lastPrice(priceData != null ? priceData.getPrice() : null)
                 .change24h(priceData != null ? priceData.getChangePercent() : null)
                 .volume24h(getBigDecimalFromMap(stats, "volume_24h"))
+                .high24h(getBigDecimalFromMap(stats, "high_24h"))
+                .low24h(getBigDecimalFromMap(stats, "low_24h"))
                 .build();
     }
 
@@ -359,6 +361,8 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .lastPrice(priceData.getPrice())
                 .change24h(priceData.getChangePercent())
                 .volume24h(getBigDecimalFromMap(stats, "volume_24h"))
+                .high24h(getBigDecimalFromMap(stats, "high_24h"))
+                .low24h(getBigDecimalFromMap(stats, "low_24h"))
                 .build();
     }
 

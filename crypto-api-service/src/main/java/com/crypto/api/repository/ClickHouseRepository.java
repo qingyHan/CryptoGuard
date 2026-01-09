@@ -149,7 +149,7 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> query24hStatistics(String symbol) {
         String dbSymbol = normalizeSymbol(symbol);
-        // 先获取最新数据的时间点，然后基于该时间计算24小时统计
+        // 使用1分钟K线数据计算24小时统计
         String sql = "SELECT " +
                 "max(high) as high_24h, " +
                 "min(low) as low_24h, " +
@@ -157,8 +157,8 @@ public class ClickHouseRepository {
                 "sum(quote_volume) as quote_volume_24h, " +
                 "count(*) as kline_count " +
                 "FROM kline_data " +
-                "WHERE symbol = ? AND interval = '1h' " +
-                "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1h')";
+                "WHERE symbol = ? AND interval = '1m' " +
+                "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1m')";
 
         try {
             return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, dbSymbol);

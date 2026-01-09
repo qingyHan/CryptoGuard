@@ -1,6 +1,7 @@
 package com.crypto.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -155,6 +156,7 @@ public class MarketDataDTO implements Serializable {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    @JsonInclude(JsonInclude.Include.ALWAYS)
     public static class SymbolInfo implements Serializable {
         /**
          * 交易对符号
@@ -195,6 +197,16 @@ public class MarketDataDTO implements Serializable {
          * 24小时成交量
          */
         private BigDecimal volume24h;
+
+        /**
+         * 24小时最高价
+         */
+        private BigDecimal high24h;
+
+        /**
+         * 24小时最低价
+         */
+        private BigDecimal low24h;
     }
 
     /**

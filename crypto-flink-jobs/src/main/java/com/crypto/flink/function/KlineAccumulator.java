@@ -28,4 +28,10 @@ public class KlineAccumulator implements Serializable {
     BigDecimal volume = BigDecimal.ZERO;
     BigDecimal quoteVolume = BigDecimal.ZERO;
     int trades = 0;
+
+    /**
+     * 记录第一笔和最后一笔交易的事件时间，用于处理乱序数据
+     */
+    Long firstTradeTime;
+    Long lastTradeTime;
 }

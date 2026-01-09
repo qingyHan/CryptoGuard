@@ -165,9 +165,10 @@
         </el-table-column>
         <el-table-column prop="changePercent" label="涨跌幅" width="100">
           <template #default="{ row }">
-            <span :class="row.changePercent >= 0 ? 'price-up' : 'price-down'">
+            <span v-if="row.changePercent != null" :class="row.changePercent >= 0 ? 'price-up' : 'price-down'">
               {{ row.changePercent >= 0 ? '+' : '' }}{{ row.changePercent }}%
             </span>
+            <span v-else class="no-data">-</span>
           </template>
         </el-table-column>
         <el-table-column prop="triggerTime" label="触发时间" width="180">
@@ -175,19 +176,16 @@
             {{ formatTime(row.triggerTime) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <div class="action-buttons">
               <el-button v-if="!row.isRead" type="success" size="small" @click="markAsRead(row.id)" class="action-btn read-btn">
-                <el-icon><Check /></el-icon>
-                标记已读
+                已读
               </el-button>
               <el-button type="primary" size="small" @click="viewDetail(row)" class="action-btn detail-btn">
-                <el-icon><View /></el-icon>
                 详情
               </el-button>
               <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
-                <el-icon><Delete /></el-icon>
                 删除
               </el-button>
             </div>
@@ -224,9 +222,10 @@
         </el-descriptions-item>
         <el-descriptions-item label="当前价格">${{ formatPrice(currentAlert.currentPrice) }}</el-descriptions-item>
         <el-descriptions-item label="涨跌幅">
-          <span :class="currentAlert.changePercent >= 0 ? 'price-up' : 'price-down'">
+          <span v-if="currentAlert.changePercent != null" :class="currentAlert.changePercent >= 0 ? 'price-up' : 'price-down'">
             {{ currentAlert.changePercent >= 0 ? '+' : '' }}{{ currentAlert.changePercent }}%
           </span>
+          <span v-else class="no-data">-</span>
         </el-descriptions-item>
         <el-descriptions-item label="触发时间">{{ formatTime(currentAlert.triggerTime) }}</el-descriptions-item>
         <el-descriptions-item label="预警信息" :span="2">{{ currentAlert.message }}</el-descriptions-item>
@@ -688,6 +687,11 @@ onMounted(() => {
     color: #f5222d;
     font-weight: 500;
   }
+
+  .no-data {
+    color: #999;
+    font-weight: 400;
+  }
   
   :deep(.unread-row) {
     background-color: #e6f7ff !important;
@@ -706,24 +710,19 @@ onMounted(() => {
   /* 操作按钮样式 - 与交易对管理统一 */
   .action-buttons {
     display: flex;
-    gap: 6px;
+    gap: 4px;
     justify-content: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .action-btn {
-    padding: 6px 10px !important;
-    border-radius: 6px !important;
+    padding: 4px 8px !important;
+    border-radius: 4px !important;
     font-size: 12px !important;
     display: inline-flex !important;
     align-items: center !important;
-    gap: 3px !important;
-    min-width: 70px;
+    min-width: auto;
     justify-content: center;
-  }
-
-  .action-btn .el-icon {
-    font-size: 13px;
   }
 
   .read-btn {

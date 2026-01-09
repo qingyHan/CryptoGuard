@@ -253,10 +253,27 @@ const klineChartOption = ref({
       let result = '<strong>' + params[0].axisValue + '</strong><br/>'
       params.forEach(param => {
         if (param.seriesName === 'K线' && param.data) {
-          result += `开: $${param.data[0]?.toLocaleString() || '-'}<br/>`
-          result += `收: $${param.data[1]?.toLocaleString() || '-'}<br/>`
-          result += `低: $${param.data[2]?.toLocaleString() || '-'}<br/>`
-          result += `高: $${param.data[3]?.toLocaleString() || '-'}<br/>`
+          // 格式化价格函数：根据价格大小决定小数位数
+          const formatPrice = (price) => {
+            if (price === null || price === undefined || isNaN(price)) return '-'
+            const num = parseFloat(price)
+            if (num >= 10000) return num.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+            if (num >= 100) return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            if (num >= 1) return num.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+            return num.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 })
+          }
+          
+          // ECharts candlestick tooltip的param.data格式: [index, open, close, low, high]
+          // 第一个元素是数据索引，需要跳过
+          const data = param.data
+          const open = data[1]
+          const close = data[2]
+          const low = data[3]
+          const high = data[4]
+          result += `开: $${formatPrice(open)}<br/>`
+          result += `收: $${formatPrice(close)}<br/>`
+          result += `低: $${formatPrice(low)}<br/>`
+          result += `高: $${formatPrice(high)}<br/>`
         } else if (param.seriesName === '成交量') {
           const vol = param.data?.value || param.data || 0
           // 格式化成交量，添加单位说明

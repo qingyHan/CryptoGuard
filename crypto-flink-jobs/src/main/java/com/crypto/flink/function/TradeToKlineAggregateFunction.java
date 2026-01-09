@@ -65,7 +65,7 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
      * 9. 成交笔数：计数器递增（trades）
      * 10. 收盘时间：更新为最新交易的时间（closeTime）
      * 
-     * @param trade 新的交易事件
+     * @param trade       新的交易事件
      * @param accumulator 累加器对象，存储窗口内的聚合状态
      * @return 更新后的累加器
      */
@@ -76,49 +76,61 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         }
 
         // ============ 初始化：窗口内的第一条数据 ============
-        // 设置交易对符号和窗口开始时间（精确到分钟）
         if (accumulator.symbol == null) {
             accumulator.symbol = trade.getSymbol();
-            accumulator.openTime = DateTimeUtil.getMinuteStart(trade.getEventTime());  // 获取分钟起始时间
+            accumulator.openTime = DateTimeUtil.getMinuteStart(trade.getEventTime());
+
+            // 初始化 Open/Close 相关的追踪时间戳
+            accumulator.firstTradeTime = trade.getEventTime();
+            accumulator.lastTradeTime = trade.getEventTime();
         }
 
         // ============ OHLC价格字段更新 ============
-        // 开盘价：窗口内第一笔交易的价格
-        if (accumulator.open == null) {
+
+        // 开盘价逻辑：根据事件时间判断是否是“更早”的一笔交易
+        if (accumulator.open == null || trade.getEventTime() < accumulator.firstTradeTime) {
             accumulator.open = trade.getPrice();
+            accumulator.firstTradeTime = trade.getEventTime();
         }
 
-        // 最高价：比较并保留最大值
+        // 收盘价逻辑：根据事件时间判断是否是“更晚”的一笔交易
+        // 注意：即使是乱序到达的“晚”数据，只要它的发生时间比当前记录的lastTradeTime晚，它就是新的Close
+        if (accumulator.close == null || trade.getEventTime() >= accumulator.lastTradeTime) {
+            accumulator.close = trade.getPrice();
+            accumulator.lastTradeTime = trade.getEventTime();
+        }
+
+        // 最高价：始终保留最大值
         if (accumulator.high == null || trade.getPrice().compareTo(accumulator.high) > 0) {
             accumulator.high = trade.getPrice();
         }
 
-        // 最低价：比较并保留最小值
+        // 最低价：始终保留最小值
         if (accumulator.low == null || trade.getPrice().compareTo(accumulator.low) < 0) {
             accumulator.low = trade.getPrice();
         }
 
-        // 收盘价：持续更新为最新价格（窗口结束时就是最后一笔的价格）
-        accumulator.close = trade.getPrice();
-
         // ============ 成交量相关字段累加 ============
-        // 累计成交量（币的数量总和）
+        // 累计成交量
         if (accumulator.volume == null) {
             accumulator.volume = BigDecimal.ZERO;
         }
         accumulator.volume = accumulator.volume.add(trade.getQuantity());
 
-        // 累计成交额（USDT金额总和 = price * quantity）
+        // 累计成交额
         if (accumulator.quoteVolume == null) {
             accumulator.quoteVolume = BigDecimal.ZERO;
         }
         accumulator.quoteVolume = accumulator.quoteVolume.add(trade.calculateAmount());
 
-        // 累计交易笔数（计数器）
+        // 累计交易笔数
         accumulator.trades++;
 
-        // 更新收盘时间（最新交易的时间）
-        accumulator.closeTime = DateTimeUtil.timestampToLocalDateTime(trade.getEventTime());
+        // 更新收盘时间（取窗口内最大的事件时间）
+        if (accumulator.closeTime == null ||
+                DateTimeUtil.timestampToLocalDateTime(trade.getEventTime()).isAfter(accumulator.closeTime)) {
+            accumulator.closeTime = DateTimeUtil.timestampToLocalDateTime(trade.getEventTime());
+        }
 
         return accumulator;
     }
@@ -150,17 +162,55 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
 
         KlineAccumulator merged = new KlineAccumulator();
         merged.symbol = a.symbol;
+        // 窗口时间：取最早的开始时间
         merged.openTime = a.openTime.isBefore(b.openTime) ? a.openTime : b.openTime;
+        // 收盘时间：取最晚的结束时间
         merged.closeTime = a.closeTime.isAfter(b.closeTime) ? a.closeTime : b.closeTime;
-        merged.open = a.openTime.isBefore(b.openTime) ? a.open : b.open;
-        merged.close = a.closeTime.isAfter(b.closeTime) ? a.close : b.close;
 
-        // 最高价
+        // Open: 取发生时间最早的 price
+        if (a.firstTradeTime == null && b.firstTradeTime == null) {
+            merged.open = a.open != null ? a.open : b.open;
+        } else if (a.firstTradeTime == null) {
+            merged.open = b.open;
+            merged.firstTradeTime = b.firstTradeTime;
+        } else if (b.firstTradeTime == null) {
+            merged.open = a.open;
+            merged.firstTradeTime = a.firstTradeTime;
+        } else {
+            if (a.firstTradeTime <= b.firstTradeTime) {
+                merged.open = a.open;
+                merged.firstTradeTime = a.firstTradeTime;
+            } else {
+                merged.open = b.open;
+                merged.firstTradeTime = b.firstTradeTime;
+            }
+        }
+
+        // Close: 取发生时间最晚的 price
+        if (a.lastTradeTime == null && b.lastTradeTime == null) {
+            merged.close = a.close != null ? a.close : b.close;
+        } else if (a.lastTradeTime == null) {
+            merged.close = b.close;
+            merged.lastTradeTime = b.lastTradeTime;
+        } else if (b.lastTradeTime == null) {
+            merged.close = a.close;
+            merged.lastTradeTime = a.lastTradeTime;
+        } else {
+            if (a.lastTradeTime >= b.lastTradeTime) {
+                merged.close = a.close;
+                merged.lastTradeTime = a.lastTradeTime;
+            } else {
+                merged.close = b.close;
+                merged.lastTradeTime = b.lastTradeTime;
+            }
+        }
+
+        // High: 取两个累加器中的最大值
         merged.high = (a.high != null && b.high != null)
                 ? a.high.max(b.high)
                 : (a.high != null ? a.high : b.high);
 
-        // 最低价
+        // Low: 取两个累加器中的最小值
         merged.low = (a.low != null && b.low != null)
                 ? a.low.min(b.low)
                 : (a.low != null ? a.low : b.low);
