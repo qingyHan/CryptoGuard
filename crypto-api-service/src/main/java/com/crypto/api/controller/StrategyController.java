@@ -18,7 +18,7 @@ import java.util.Map;
  * 负责策略配置的 CRUD 操作及状态管理。策略配置将同步至 Flink 引擎生效。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

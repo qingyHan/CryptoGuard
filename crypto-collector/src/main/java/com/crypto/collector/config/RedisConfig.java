@@ -10,7 +10,7 @@ import org.springframework.data.redis.serializer.StringRedisSerializer;
 /**
  * Redis配置类
  * 
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Configuration

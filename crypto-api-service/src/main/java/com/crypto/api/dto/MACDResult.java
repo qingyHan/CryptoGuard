@@ -12,7 +12,7 @@ import java.io.Serializable;
  * <p>
  * 用于技术指标 MACD 的计算结果传输
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

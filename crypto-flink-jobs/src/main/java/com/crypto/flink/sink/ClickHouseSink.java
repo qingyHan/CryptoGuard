@@ -23,7 +23,7 @@ import java.util.Properties;
  * 4. 事务控制
  * 5. 异常降级策略
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

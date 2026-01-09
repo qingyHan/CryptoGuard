@@ -14,7 +14,7 @@ import java.util.List;
  * 用于封装分页查询的结果数据
  *
  * @param <T> 数据类型
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

@@ -8,7 +8,7 @@ import lombok.Getter;
  * 定义预警的紧急程度，用于前端区分展示样式和通知优先级。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Getter

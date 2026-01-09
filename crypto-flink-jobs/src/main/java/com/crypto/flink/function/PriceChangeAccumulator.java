@@ -8,7 +8,7 @@ import java.io.Serializable;
 /**
  * 价格变化累加器
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

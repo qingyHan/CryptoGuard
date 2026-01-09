@@ -248,12 +248,12 @@
               <thead>
                 <tr>
                   <th></th>
-                  <th v-for="s in symbols" :key="s">{{ s.replace('USDT','') }}</th>
+                  <th v-for="s in symbols" :key="s">{{ s.replace('-USDT','') }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, i) in correlationMatrix" :key="i">
-                  <td class="row-header">{{ symbols[i]?.replace('USDT','') }}</td>
+                  <td class="row-header">{{ symbols[i]?.replace('-USDT','') }}</td>
                   <td v-for="(val, j) in row" :key="j" 
                       :class="getCorrelationClass(val)"
                       :style="{ backgroundColor: getCorrelationColor(val) }">
@@ -285,7 +285,7 @@
               <div class="header-right">
                 <el-checkbox-group v-model="selectedCompareSymbols" size="small">
                   <el-checkbox-button v-for="s in symbols" :key="s" :value="s">
-                    {{ s.replace('USDT','') }}
+                    {{ s.replace('-USDT','') }}
                   </el-checkbox-button>
                 </el-checkbox-group>
               </div>
@@ -315,9 +315,10 @@ import { getKlineData } from '@/api/market'
 // 状态
 const loading = ref(false)
 const systemStatus = ref('healthy')
-const selectedSymbol = ref('BTCUSDT')
-const symbols = ['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT']
-const selectedCompareSymbols = ref(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'])
+const selectedSymbol = ref('BTC-USDT')
+// 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
+const symbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+const selectedCompareSymbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
 const lastUpdateTime = ref(new Date())
 const currentPrice = ref(0)
 
@@ -449,9 +450,9 @@ const loadAnalysisData = async () => {
       getCorrelationAnalysis(symbols, 24)
     ])
 
-    // 处理趋势数据
-    if (trendRes.status === 'fulfilled' && trendRes.value?.data) {
-      const data = trendRes.value.data
+    // 处理趋势数据 - request拦截器已解包，value直接是数据
+    if (trendRes.status === 'fulfilled' && trendRes.value) {
+      const data = trendRes.value.data || trendRes.value
       trendData.direction = data.direction || data.trend || ''
       trendData.strength = data.strength || 50
       // 计算价格变化: (currentPrice - ma20) / ma20
@@ -464,8 +465,8 @@ const loadAnalysisData = async () => {
     }
 
     // 处理技术指标
-    if (indicatorsRes.status === 'fulfilled' && indicatorsRes.value?.data) {
-      const data = indicatorsRes.value.data
+    if (indicatorsRes.status === 'fulfilled' && indicatorsRes.value) {
+      const data = indicatorsRes.value.data || indicatorsRes.value
       indicators.rsi = data.rsi || data.RSI || 50
       indicators.macd = data.macd || data.MACD || {}
       indicators.bollinger = data.bollinger || data.bollingerBands || {}
@@ -473,8 +474,8 @@ const loadAnalysisData = async () => {
     }
 
     // 处理支撑压力位 - 后端返回单个值，转换为数组
-    if (levelsRes.status === 'fulfilled' && levelsRes.value?.data) {
-      const data = levelsRes.value.data
+    if (levelsRes.status === 'fulfilled' && levelsRes.value) {
+      const data = levelsRes.value.data || levelsRes.value
       // 后端返回 { support: number, resistance: number, currentPrice: number }
       levels.support = data.supportLevels || (data.support ? [data.support] : [])
       levels.resistance = data.resistanceLevels || (data.resistance ? [data.resistance] : [])
@@ -484,23 +485,23 @@ const loadAnalysisData = async () => {
     }
 
     // 处理市场情绪 - 后端返回 { sentiment: '乐观', trend: '上涨', rsi: number }
-    if (sentimentRes.status === 'fulfilled' && sentimentRes.value?.data) {
-      const data = sentimentRes.value.data
+    if (sentimentRes.status === 'fulfilled' && sentimentRes.value) {
+      const data = sentimentRes.value.data || sentimentRes.value
       sentimentData.sentiment = data.sentiment || 'NEUTRAL'
       // 根据RSI计算情绪分数 (0-100)
       sentimentData.score = data.score || data.sentimentScore || Math.round(data.rsi || 50)
     }
 
     // 处理波动率
-    if (volatilityRes.status === 'fulfilled' && volatilityRes.value?.data) {
-      const data = volatilityRes.value.data
+    if (volatilityRes.status === 'fulfilled' && volatilityRes.value) {
+      const data = volatilityRes.value.data || volatilityRes.value
       volatilityData.current = data.currentVolatility || data.volatility || 0
       volatilityData.average = data.averageVolatility || data.average || 0
     }
 
     // 处理相关性矩阵
-    if (correlationRes.status === 'fulfilled' && correlationRes.value?.data) {
-      const data = correlationRes.value.data
+    if (correlationRes.status === 'fulfilled' && correlationRes.value) {
+      const data = correlationRes.value.data || correlationRes.value
       if (Array.isArray(data.matrix)) {
         correlationMatrix.value = data.matrix
       } else if (data.correlations) {
@@ -572,7 +573,7 @@ const renderPriceChart = () => {
     }
 
     series.push({
-      name: symbol.replace('USDT', ''),
+      name: symbol.replace('-USDT', ''),
       type: 'line',
       smooth: true,
       data,
@@ -593,7 +594,7 @@ const renderPriceChart = () => {
       }
     },
     legend: {
-      data: selectedCompareSymbols.value.map(s => s.replace('USDT', '')),
+      data: selectedCompareSymbols.value.map(s => s.replace('-USDT', '')),
       top: 5
     },
     grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },

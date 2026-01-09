@@ -8,7 +8,7 @@ import lombok.Getter;
  * 标识系统支持的各类异常模式。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Getter

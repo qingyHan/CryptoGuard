@@ -20,7 +20,7 @@ import java.util.Map;
  * <p>
  * 用于存储预警策略配置信息
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

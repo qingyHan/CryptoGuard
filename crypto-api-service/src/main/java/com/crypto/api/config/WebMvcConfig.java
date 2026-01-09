@@ -15,7 +15,7 @@ import java.util.List;
  * Web MVC配置
  * 配置HTTP消息转换器，确保响应使用UTF-8编码
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

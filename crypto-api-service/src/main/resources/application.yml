@@ -91,7 +91,7 @@ spring:
 
 # ClickHouse数据库配置
 clickhouse-config:
-  url: jdbc:clickhouse://${CLICKHOUSE_HOST:localhost}:${CLICKHOUSE_PORT:8123}/crypto_data
+  url: jdbc:clickhouse://${CLICKHOUSE_HOST:localhost}:${CLICKHOUSE_PORT:8123}/crypto_data?serverTimezone=Asia/Shanghai
   username: ${CLICKHOUSE_USER:default}
   password: ${CLICKHOUSE_PASSWORD:}
   driver-class-name: com.clickhouse.jdbc.ClickHouseDriver

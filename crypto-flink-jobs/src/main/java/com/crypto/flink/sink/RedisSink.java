@@ -27,7 +27,7 @@ import java.util.List;
  * 3. 批量flush机制
  * 4. 连接池优化
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

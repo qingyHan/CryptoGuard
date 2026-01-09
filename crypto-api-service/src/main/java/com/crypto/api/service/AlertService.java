@@ -12,7 +12,7 @@ import java.util.Map;
  * 预警服务接口
  * 提供预警记录的查询、管理和统计功能
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public interface AlertService {

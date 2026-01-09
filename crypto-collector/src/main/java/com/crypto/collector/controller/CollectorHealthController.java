@@ -12,7 +12,7 @@ import java.util.Map;
  * <p>
  * 提供采集器状态监控和健康检查接口
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

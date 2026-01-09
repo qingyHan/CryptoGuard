@@ -24,7 +24,7 @@ import java.util.Map;
  * 也是 Kafka 消费端落地数据的核心组件。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

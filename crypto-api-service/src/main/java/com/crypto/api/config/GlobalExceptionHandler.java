@@ -15,7 +15,7 @@ import java.util.Map;
  * <p>
  * 统一处理所有异常，提供友好的错误响应
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

@@ -30,7 +30,7 @@ import java.util.Map;
  * <li>市场统计：从Redis缓存获取（由Flink作业定期更新）</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

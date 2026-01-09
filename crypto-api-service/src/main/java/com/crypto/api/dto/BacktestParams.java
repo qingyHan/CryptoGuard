@@ -14,7 +14,7 @@ import java.util.Map;
  * <p>
  * 用于策略回测的参数封装
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

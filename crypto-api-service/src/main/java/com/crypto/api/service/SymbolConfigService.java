@@ -15,7 +15,7 @@ import java.util.List;
  * 交易对配置服务
  * 提供交易对的CRUD操作
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Service

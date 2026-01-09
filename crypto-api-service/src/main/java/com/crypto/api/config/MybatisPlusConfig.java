@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
  * <p>
  * 配置拦截器、分页插件等
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Configuration

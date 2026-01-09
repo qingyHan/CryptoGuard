@@ -16,7 +16,7 @@ import java.util.List;
  * <p>
  * 配置OpenAPI文档，包括标题、版本、描述、联系人、许可证等
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Configuration

@@ -15,7 +15,7 @@ package com.crypto.common.constants;
  *   <li>交易量MA：crypto:volume:ma:{symbol}:{period}</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public final class RedisKeys {

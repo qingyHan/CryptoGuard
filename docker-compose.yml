@@ -84,6 +84,7 @@ services:
       CLICKHOUSE_DB: crypto_data
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: 123456
+      TZ: Asia/Shanghai
     ports:
       - "8124:8123"
       - "9001:9000"
@@ -128,8 +129,8 @@ services:
       - "18081:8081"
     command: jobmanager
     environment:
-      - |
-        FLINK_PROPERTIES=
+      TZ: Asia/Shanghai
+      FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
         jobmanager.memory.process.size: 1536m
         taskmanager.numberOfTaskSlots: 8
@@ -164,10 +165,10 @@ services:
     container_name: crypto-flink-taskmanager
     command: taskmanager
     environment:
-      - |
-        FLINK_PROPERTIES=
+      TZ: Asia/Shanghai
+      FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: 8
+        taskmanager.numberOfTaskSlots: 12
         taskmanager.memory.process.size: 2048m
         parallelism.default: 4
     deploy:
@@ -194,23 +195,45 @@ services:
       bash -c '
         echo "[Flink Job Submitter] 等待Flink集群完全启动..." &&
         sleep 60 &&
-        echo "[Flink Job Submitter] 开始提交K线聚合作业..." &&
+        echo "[Flink Job Submitter] 开始提交作业..." &&
         until curl -s http://flink-jobmanager:8081 > /dev/null 2>&1; do
           echo "[Flink Job Submitter] 等待Flink JobManager可用..."
           sleep 5
         done &&
         echo "[Flink Job Submitter] JobManager已就绪，开始提交作业..." &&
-        /opt/flink/bin/flink run \
+        
+        # 1. 提交K线聚合作业 (计算密集, 并行度4)
+        echo "提交 K线聚合作业..." &&
+        /opt/flink/bin/flink run -d \
           --jobmanager flink-jobmanager:8081 \
           --class com.crypto.flink.job.KlineAggregationJob \
           /opt/flink/usrlib/crypto-flink-jobs-1.0.0.jar \
           --kafka.bootstrap.servers kafka:29092 \
-          --clickhouse.url jdbc:clickhouse://clickhouse:8123/crypto_data \
+          --clickhouse.url "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=Asia/Shanghai" \
           --clickhouse.password 123456 \
           --redis.host redis \
           --redis.port 6379 \
           --parallelism 4 &&
-        echo "[Flink Job Submitter] **Flink作业提交成功!" &&
+          
+        # 2. 提交价格异常检测作业 (数据量小, 并行度2)
+        echo "提交 价格异常检测作业..." &&
+        /opt/flink/bin/flink run -d \
+          --jobmanager flink-jobmanager:8081 \
+          --class com.crypto.flink.job.PriceAnomalyDetectionJob \
+          /opt/flink/usrlib/crypto-flink-jobs-1.0.0.jar \
+          --kafka.bootstrap.servers kafka:29092 \
+          --parallelism 2 &&
+          
+        # 3. 提交交易量分析作业 (处理海量原始数据, 并行度4)
+        echo "提交 交易量分析作业..." &&
+        /opt/flink/bin/flink run -d \
+          --jobmanager flink-jobmanager:8081 \
+          --class com.crypto.flink.job.VolumeAnalysisJob \
+          /opt/flink/usrlib/crypto-flink-jobs-1.0.0.jar \
+          --kafka.bootstrap.servers kafka:29092 \
+          --parallelism 4 &&
+          
+        echo "[Flink Job Submitter] 所有Flink作业提交成功!" &&
         echo "[Flink Job Submitter] 作业已在JobManager和TaskManager上运行" &&
         echo "[Flink Job Submitter] 可在 http://localhost:18081 查看作业状态" &&
         echo "[Flink Job Submitter] 本容器任务完成,将在30秒后退出..." &&
@@ -253,10 +276,11 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "pgrep", "-f", "java.*crypto-collector"]
+      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q 'java' || exit 1"]
       interval: 30s
-      timeout: 3s
+      timeout: 5s
       retries: 3
+      start_period: 30s
 
   # ========================================
   # API服务
@@ -333,10 +357,11 @@ services:
       - crypto-api
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80"]
-      interval: 10s
-      timeout: 3s
+      test: ["CMD-SHELL", "curl -f http://localhost:80 || exit 1"]
+      interval: 30s
+      timeout: 5s
       retries: 3
+      start_period: 10s
 
 # ========================================
 # 数据卷

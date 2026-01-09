@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * <li>Flink作业状态：直接从Flink JobManager REST API获取（实时状态）</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

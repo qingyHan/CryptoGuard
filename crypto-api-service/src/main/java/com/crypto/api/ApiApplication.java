@@ -35,7 +35,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * <li>{@code @EnableScheduling}：启用定时任务功能</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

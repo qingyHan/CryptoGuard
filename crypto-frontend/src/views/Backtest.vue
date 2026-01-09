@@ -276,14 +276,15 @@ const strategies = ref([
   { label: 'KDJ 策略', value: 'KDJ', disabled: true }
 ])
 
-const symbols = ['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT']
+// 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
+const symbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
 
 // 表单
 const formRef = ref(null)
 const loading = ref(false)
 const backtestForm = reactive({
   strategy: 'MACD',
-  symbol: 'BTCUSDT',
+  symbol: 'BTC-USDT',
   startTime: new Date(Date.now() - 24 * 60 * 60 * 1000), // 默认24小时前
   endTime: new Date(),
   interval: '1m', // 数据库只有1分钟数据
@@ -444,15 +445,20 @@ const renderEquityChart = () => {
 const loadStrategies = async () => {
   try {
     const res = await getAvailableStrategies()
-    if (res && Array.isArray(res)) {
-      strategies.value = res.map(s => ({
+    // 兼容 ApiResponse 结构: { code: 200, data: [...], ... }
+    const strategyList = Array.isArray(res) ? res : (res?.data || [])
+    
+    if (Array.isArray(strategyList) && strategyList.length > 0) {
+      strategies.value = strategyList.map(s => ({
         label: s.name,
-        value: s.code,
-        disabled: s.status === 'DEVELOPING'
+        // 后端返回小写id (macd)，前端使用大写 (MACD)
+        value: (s.id || s.code).toUpperCase(),
+        // 只有显式标记为开发中的才禁用，或者根据描述判断
+        disabled: s.description?.includes('开发中') || false
       }))
     }
   } catch (error) {
-    console.log('使用默认策略列表')
+    console.warn('加载策略列表失败，使用默认列表:', error)
   }
 }
 

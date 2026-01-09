@@ -16,7 +16,7 @@ import java.util.List;
  * <p>
  * 用于市场行情数据的传输和展示
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data
@@ -115,32 +115,32 @@ public class MarketDataDTO implements Serializable {
         /**
          * 开盘价
          */
-        private BigDecimal open;
+        private String open;
 
         /**
          * 最高价
          */
-        private BigDecimal high;
+        private String high;
 
         /**
          * 最低价
          */
-        private BigDecimal low;
+        private String low;
 
         /**
          * 收盘价
          */
-        private BigDecimal close;
+        private String close;
 
         /**
          * 成交量
          */
-        private BigDecimal volume;
+        private String volume;
 
         /**
          * 成交额
          */
-        private BigDecimal quoteVolume;
+        private String quoteVolume;
 
         /**
          * 成交笔数

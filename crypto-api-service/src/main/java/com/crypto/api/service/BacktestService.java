@@ -18,7 +18,7 @@ import java.util.*;
  * 策略回测服务
  * 支持基于历史数据进行交易策略回测
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

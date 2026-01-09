@@ -22,7 +22,7 @@ import java.util.Map;
  * <p>
  * 监听Redis发布的消息并通过WebSocket推送给前端
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

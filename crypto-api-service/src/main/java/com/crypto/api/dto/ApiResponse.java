@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
  * 用于封装所有API接口的返回数据
  *
  * @param <T> 响应数据类型
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

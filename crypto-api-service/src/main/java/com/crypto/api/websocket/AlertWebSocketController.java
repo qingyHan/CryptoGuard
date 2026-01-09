@@ -19,7 +19,7 @@ import java.util.Map;
  * <p>
  * 处理客户端的WebSocket订阅和消息请求。
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

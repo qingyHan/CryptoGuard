@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * Kafka生产者配置
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Configuration

@@ -13,7 +13,7 @@ import java.util.function.Consumer;
  * Binance WebSocket客户端
  * 连接Binance交易所实时交易流
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

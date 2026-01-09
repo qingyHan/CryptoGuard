@@ -37,7 +37,7 @@ import java.util.Arrays;
  *   <li><strong>K 线数据</strong>: ClickHouse &rarr; OKX API</li>
  * </ol>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -315,12 +315,12 @@ public class MarketDataServiceImpl implements MarketDataService {
     private MarketDataDTO.KlineData convertToKlineDTO(KlineData klineData) {
         return MarketDataDTO.KlineData.builder()
                 .openTime(klineData.getOpenTime())
-                .open(klineData.getOpen())
-                .high(klineData.getHigh())
-                .low(klineData.getLow())
-                .close(klineData.getClose())
-                .volume(klineData.getVolume())
-                .quoteVolume(klineData.getQuoteVolume())
+                .open(klineData.getOpen() != null ? klineData.getOpen().toPlainString() : "0.00")
+                .high(klineData.getHigh() != null ? klineData.getHigh().toPlainString() : "0.00")
+                .low(klineData.getLow() != null ? klineData.getLow().toPlainString() : "0.00")
+                .close(klineData.getClose() != null ? klineData.getClose().toPlainString() : "0.00")
+                .volume(klineData.getVolume() != null ? klineData.getVolume().toPlainString() : "0.00")
+                .quoteVolume(klineData.getQuoteVolume() != null ? klineData.getQuoteVolume().toPlainString() : "0.00")
                 .trades(klineData.getTrades())
                 .build();
     }
@@ -369,13 +369,13 @@ public class MarketDataServiceImpl implements MarketDataService {
         // 如果没有启用的交易对，使用默认的4个交易对
         if (symbolInfos.isEmpty()) {
             symbolInfos = Arrays.asList(
-                    MarketDataDTO.SymbolInfo.builder().symbol("BTCUSDT").baseAsset("BTC").quoteAsset("USDT")
+                    MarketDataDTO.SymbolInfo.builder().symbol("BTC-USDT").baseAsset("BTC").quoteAsset("USDT")
                             .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("ETHUSDT").baseAsset("ETH").quoteAsset("USDT")
+                    MarketDataDTO.SymbolInfo.builder().symbol("ETH-USDT").baseAsset("ETH").quoteAsset("USDT")
                             .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("BNBUSDT").baseAsset("BNB").quoteAsset("USDT")
+                    MarketDataDTO.SymbolInfo.builder().symbol("BNB-USDT").baseAsset("BNB").quoteAsset("USDT")
                             .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("SOLUSDT").baseAsset("SOL").quoteAsset("USDT")
+                    MarketDataDTO.SymbolInfo.builder().symbol("SOL-USDT").baseAsset("SOL").quoteAsset("USDT")
                             .enabled(true).build());
         }
 
@@ -428,8 +428,8 @@ public class MarketDataServiceImpl implements MarketDataService {
      */
     private MarketDataDTO fetchFromOkxApi(String symbol) {
         try {
-            // 转换symbol格式: BTCUSDT -> BTC-USDT
-            String instId = symbol.replace("USDT", "-USDT");
+            // 统一符号格式: 确保是 BTC-USDT 格式
+            String instId = symbol.contains("-") ? symbol : symbol.replace("USDT", "-USDT");
 
             // 尝试从Redis缓存获取OKX数据
             String cacheKey = "okx:ticker:" + instId;

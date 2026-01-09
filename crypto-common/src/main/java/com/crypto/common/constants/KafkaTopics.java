@@ -6,7 +6,7 @@ package com.crypto.common.constants;
  * 集中管理系统中的所有 Kafka Topic 名称，确保生产者和消费者引用的一致性。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public final class KafkaTopics {

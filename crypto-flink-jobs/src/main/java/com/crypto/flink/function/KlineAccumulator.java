@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  * K线累加器
  * 用于聚合交易数据生成K线
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

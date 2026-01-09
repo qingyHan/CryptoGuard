@@ -19,7 +19,7 @@ import java.math.BigDecimal;
  * 交易所 WebSocket &rarr; {@code TradeEvent} &rarr; Kafka (crypto-trades) &rarr; Flink 聚合/风控
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

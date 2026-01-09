@@ -31,7 +31,7 @@ import java.util.List;
  * <b>数据来源：</b>
  * 从ClickHouse数据库的{@code kline_data}表查询数据，该表由Flink作业定期写入。
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

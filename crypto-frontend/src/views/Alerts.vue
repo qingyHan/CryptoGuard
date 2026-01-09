@@ -54,10 +54,10 @@
       <el-form :inline="true" :model="queryForm" class="filter-form">
         <el-form-item label="交易对">
           <el-select v-model="queryForm.symbol" placeholder="全部" clearable style="width: 130px">
-            <el-option label="BTCUSDT" value="BTCUSDT" />
-            <el-option label="ETHUSDT" value="ETHUSDT" />
-            <el-option label="BNBUSDT" value="BNBUSDT" />
-            <el-option label="SOLUSDT" value="SOLUSDT" />
+            <el-option label="BTC-USDT" value="BTC-USDT" />
+            <el-option label="ETH-USDT" value="ETH-USDT" />
+            <el-option label="BNB-USDT" value="BNB-USDT" />
+            <el-option label="SOL-USDT" value="SOL-USDT" />
           </el-select>
         </el-form-item>
 

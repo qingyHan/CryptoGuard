@@ -19,7 +19,7 @@ import java.util.List;
  * 5. ATR (平均真实波幅)
  * 6. OBV (能量潮指标)
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

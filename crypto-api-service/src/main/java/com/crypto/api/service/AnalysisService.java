@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 /**
  * 数据分析服务 - 深度挖掘数据价值
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Service
@@ -52,7 +52,9 @@ public class AnalysisService {
      */
     public Map<String, Object> getTrendAnalysis(String symbol, int period) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
+        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+                "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time DESC LIMIT 100";
 
@@ -101,7 +103,9 @@ public class AnalysisService {
      */
     public Map<String, Object> getTechnicalIndicators(String symbol) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
+        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+                "FROM kline_data WHERE symbol = ? " +
                 "ORDER BY close_time DESC LIMIT 100";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
@@ -125,10 +129,18 @@ public class AnalysisService {
         result.put("momentum", calculateMomentum(klines, 10));
         result.put("volatility", calculateVolatility(klines, 20));
 
-        // MACD指标
-        if (klines.size() >= 34) {
+        // MACD指标 - 放宽数据要求，至少需要12条数据
+        if (klines.size() >= 12) {
             Map<String, Object> macd = calculateMACD(klines);
             result.put("macd", macd);
+        } else {
+            // 数据不足时返回空结构，避免前端报错
+            Map<String, Object> emptyMacd = new HashMap<>();
+            emptyMacd.put("dif", 0);
+            emptyMacd.put("dea", 0);
+            emptyMacd.put("macd", 0);
+            emptyMacd.put("signal", "HOLD");
+            result.put("macd", emptyMacd);
         }
 
         // 布林带指标
@@ -136,12 +148,26 @@ public class AnalysisService {
             BigDecimal currentPrice = klines.get(klines.size() - 1).getClose();
             Map<String, Object> bollinger = calculateBollingerBands(klines, 20, 2.0, currentPrice);
             result.put("bollinger", bollinger);
+        } else {
+            Map<String, Object> emptyBollinger = new HashMap<>();
+            emptyBollinger.put("upper", 0);
+            emptyBollinger.put("middle", 0);
+            emptyBollinger.put("lower", 0);
+            emptyBollinger.put("position", "IN");
+            result.put("bollinger", emptyBollinger);
         }
 
         // KDJ指标
-        if (klines.size() >= 14) {
+        if (klines.size() >= 9) {
             Map<String, Object> kdj = calculateKDJ(klines, 9);
             result.put("kdj", kdj);
+        } else {
+             Map<String, Object> emptyKdj = new HashMap<>();
+             emptyKdj.put("k", 50);
+             emptyKdj.put("d", 50);
+             emptyKdj.put("j", 50);
+             emptyKdj.put("signal", "NEUTRAL");
+             result.put("kdj", emptyKdj);
         }
 
         return result;
@@ -153,7 +179,7 @@ public class AnalysisService {
     private Map<String, Object> calculateMACD(List<KlineData> klines) {
         Map<String, Object> result = new HashMap<>();
         
-        if (klines.size() < 34) {
+        if (klines.size() < 12) {
             result.put("dif", 0);
             result.put("dea", 0);
             result.put("macd", 0);
@@ -334,7 +360,9 @@ public class AnalysisService {
      */
     public Map<String, Object> detectAnomalies(String symbol, int window) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
+        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+                "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time DESC";
 
@@ -392,7 +420,9 @@ public class AnalysisService {
      */
     public Map<String, Object> getSupportResistanceLevels(String symbol, int hours) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
+        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+                "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
 
@@ -515,7 +545,9 @@ public class AnalysisService {
      */
     public Map<String, Object> getVolatilityAnalysis(String symbol, int hours) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
+        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+                "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
 

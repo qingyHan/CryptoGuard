@@ -10,7 +10,7 @@
     <version>1.0.0</version>
     <packaging>pom</packaging>
 
-    <name>Crypto Analysis Platform</name>
+    <name>Qingyang Han</name>
     <description>加密货币异常交易实时预警系统</description>
 
     <modules>

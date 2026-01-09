@@ -14,7 +14,7 @@ import java.util.List;
  * <p>
  * 用于策略回测结果的传输和展示
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

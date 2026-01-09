@@ -189,7 +189,7 @@ import { getMarketData, getKlineData } from '@/api/market'
 import { Clock, Refresh, VideoPlay, VideoPause, Search, Top, Bottom, TrendCharts, CaretTop, CaretBottom } from '@element-plus/icons-vue'
 
 const marketData = ref([])
-const currentSymbol = ref('BTCUSDT')
+const currentSymbol = ref('BTC-USDT')
 const klineInterval = ref('1m') // 默认1分钟K线
 const loading = ref(false)
 const autoRefresh = ref(true)
@@ -250,16 +250,27 @@ const klineChartOption = ref({
     backgroundColor: 'rgba(50, 50, 50, 0.9)',
     textStyle: { color: '#fff' },
     formatter: function(params) {
-      let result = params[0].axisValue + '<br/>'
+      let result = '<strong>' + params[0].axisValue + '</strong><br/>'
       params.forEach(param => {
         if (param.seriesName === 'K线' && param.data) {
-          result += `开: ${param.data[0]?.toFixed(2) || '-'}<br/>`
-          result += `收: ${param.data[1]?.toFixed(2) || '-'}<br/>`
-          result += `低: ${param.data[2]?.toFixed(2) || '-'}<br/>`
-          result += `高: ${param.data[3]?.toFixed(2) || '-'}<br/>`
+          result += `开: $${param.data[0]?.toLocaleString() || '-'}<br/>`
+          result += `收: $${param.data[1]?.toLocaleString() || '-'}<br/>`
+          result += `低: $${param.data[2]?.toLocaleString() || '-'}<br/>`
+          result += `高: $${param.data[3]?.toLocaleString() || '-'}<br/>`
         } else if (param.seriesName === '成交量') {
           const vol = param.data?.value || param.data || 0
-          result += `成交量: ${vol.toFixed(2)}<br/>`
+          // 格式化成交量，添加单位说明
+          let volStr
+          if (vol >= 1e9) {
+            volStr = (vol / 1e9).toFixed(2) + ' B'  // 十亿
+          } else if (vol >= 1e6) {
+            volStr = (vol / 1e6).toFixed(2) + ' M'  // 百万
+          } else if (vol >= 1e3) {
+            volStr = (vol / 1e3).toFixed(2) + ' K'  // 千
+          } else {
+            volStr = vol.toFixed(4)  // 小数保留4位（加密货币交易量通常较小）
+          }
+          result += `成交量: ${volStr} 个<br/>`
         }
       })
       return result
@@ -484,7 +495,7 @@ const refreshData = async () => {
             const last = parseFloat(ticker.last)
             const change24h = open24h > 0 ? ((last - open24h) / open24h * 100) : 0
             return {
-              symbol: instId.replace('-', ''),
+              symbol: instId, 
               price: last,
               lastPrice: last,
               change24h: change24h,
@@ -497,19 +508,38 @@ const refreshData = async () => {
         })
         const results = await Promise.all(promises)
         data = results.filter(r => r !== null)
-        console.log('从OKX获取市场数据:', data.length, '个交易对')
+        // 开发环境日志
+        if (import.meta.env.DEV) console.log('从OKX获取市场数据:', data.length, '个交易对')
       } catch (okxError) {
         console.warn('OKX市场数据获取失败:', okxError.message)
       }
     }
 
+    // 统一符号格式为 BTC-USDT，并去重
+    const normalizeSymbol = (s) => {
+      if (!s) return ''
+      s = s.toUpperCase()
+      if (s.includes('-')) return s
+      if (s.endsWith('USDT')) return s.replace('USDT', '-USDT')
+      return s
+    }
+    
+    // 标准化所有数据的symbol并去重
+    const symbolMap = new Map()
+    data.forEach(item => {
+      const normalized = normalizeSymbol(item.symbol)
+      if (normalized && !symbolMap.has(normalized)) {
+        symbolMap.set(normalized, { ...item, symbol: normalized })
+      }
+    })
+    data = Array.from(symbolMap.values())
+
     // 如果数据为空或不足4个交易对，添加默认交易对
-    const defaultSymbols = ['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT']
-    const existingSymbols = data.map(item => (item.symbol || '').toUpperCase().replace('-', ''))
+    const defaultSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+    const existingSymbols = data.map(item => item.symbol)
     
     for (const symbol of defaultSymbols) {
-      const upperSymbol = symbol.toUpperCase()
-      if (!existingSymbols.includes(upperSymbol)) {
+      if (!existingSymbols.includes(symbol)) {
         // 为缺失的交易对添加占位数据
         data.push({
           symbol: symbol,
@@ -554,7 +584,7 @@ const refreshData = async () => {
     })
 
     // 按默认顺序排序（BTC、ETH、BNB、SOL）
-    const sortOrder = { 'BTCUSDT': 1, 'ETHUSDT': 2, 'BNBUSDT': 3, 'SOLUSDT': 4 }
+    const sortOrder = { 'BTC-USDT': 1, 'ETH-USDT': 2, 'BNB-USDT': 3, 'SOL-USDT': 4 }
     newData.sort((a, b) => (sortOrder[a.symbol] || 99) - (sortOrder[b.symbol] || 99))
 
     marketData.value = newData
@@ -619,14 +649,14 @@ const fetchKlineData = async () => {
             close: parseFloat(item[4]),
             volume: parseFloat(item[5])
           })).reverse() // OKX返回的是倒序，需要反转
-          console.log(`${currentSymbol.value} 从OKX获取 ${klineList.length} 条K线数据`)
+          if (import.meta.env.DEV) console.log(`${currentSymbol.value} 从OKX获取 ${klineList.length} 条K线数据`)
         }
       } catch (okxError) {
         console.warn('OKX K线数据获取失败:', okxError.message)
       }
     }
     
-    console.log(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
+    if (import.meta.env.DEV) console.log(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
     
     if (klineList && klineList.length > 0) {
       // 按时间升序排列
@@ -693,7 +723,7 @@ const fetchKlineData = async () => {
       klineChartOption.value.series[1].data = volumeData
       klineChartOption.value.title.text = `${currentSymbol.value} K线图`
       
-      console.log(`K线图更新成功: ${candlestickData.length}根K线`)
+      if (import.meta.env.DEV) console.log(`K线图更新成功: ${candlestickData.length}根K线`)
     } else {
       console.warn(`${currentSymbol.value} 暂无K线数据，等待Flink作业生成数据...`)
       // 显示空状态提示

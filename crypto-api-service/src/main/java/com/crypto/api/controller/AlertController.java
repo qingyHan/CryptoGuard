@@ -20,7 +20,7 @@ import java.util.Map;
  * 提供预警记录的增删改查及统计接口。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * <p>
  * 用于回测结果中资金曲线的数据点传输
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

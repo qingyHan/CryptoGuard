@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * 应用自定义配置属性
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

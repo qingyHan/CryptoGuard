@@ -22,7 +22,7 @@ import org.springframework.lang.NonNull;
  * <p>
  * 配置RedisTemplate和序列化方式，支持JSON序列化和Java 8时间类型
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -51,8 +51,8 @@ public class RedisConfig {
         // 配置ObjectMapper，支持Java 8时间类型
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.ANY);
-        objectMapper.activateDefaultTyping(LaissezFaireSubTypeValidator.instance,
-                ObjectMapper.DefaultTyping.NON_FINAL);
+        // 注意：不使用 activateDefaultTyping，因为 Collector 存储的是简单JSON
+        // 这样可以兼容读取其他服务存储的数据
 
         // 注册JavaTimeModule以支持Java 8时间类型（LocalDateTime等）
         objectMapper.registerModule(new JavaTimeModule());

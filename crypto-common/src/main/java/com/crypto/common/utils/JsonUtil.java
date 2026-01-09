@@ -19,7 +19,7 @@ import java.util.Map;
  * 默认配置了对 Java 8 时间类型的支持及容错策略。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

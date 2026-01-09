@@ -120,10 +120,10 @@
         <el-form-item label="监控交易对" prop="symbols">
           <el-select v-model="strategyForm.symbols" placeholder="请选择交易对">
             <el-option label="全部交易对" value="*" />
-            <el-option label="BTCUSDT" value="BTCUSDT" />
-            <el-option label="ETHUSDT" value="ETHUSDT" />
-            <el-option label="BNBUSDT" value="BNBUSDT" />
-            <el-option label="SOLUSDT" value="SOLUSDT" />
+            <el-option label="BTC-USDT" value="BTC-USDT" />
+            <el-option label="ETH-USDT" value="ETH-USDT" />
+            <el-option label="BNB-USDT" value="BNB-USDT" />
+            <el-option label="SOL-USDT" value="SOL-USDT" />
           </el-select>
         </el-form-item>
 
@@ -320,7 +320,7 @@ const getDefaultStrategies = () => {
       id: 1,
       strategyName: 'BTC 价格暴涨监控',
       strategyType: 'PRICE_SPIKE',
-      symbols: 'BTCUSDT',
+      symbols: 'BTC-USDT',
       parameters: { threshold: 5, timeWindow: 60 },
       description: '当BTC价格1小时内涨幅超过5%时触发预警',
       enabled: 1,
@@ -333,7 +333,7 @@ const getDefaultStrategies = () => {
       id: 2,
       strategyName: 'ETH 价格暴跌预警',
       strategyType: 'PRICE_DROP',
-      symbols: 'ETHUSDT',
+      symbols: 'ETH-USDT',
       parameters: { threshold: 3, timeWindow: 30 },
       description: '当ETH价格30分钟内跌幅超过3%时触发预警',
       enabled: 1,
@@ -346,7 +346,7 @@ const getDefaultStrategies = () => {
       id: 3,
       strategyName: 'BNB 交易量异常检测',
       strategyType: 'VOLUME_ANOMALY',
-      symbols: 'BNBUSDT',
+      symbols: 'BNB-USDT',
       parameters: { multiplier: 3, baseWindow: 24 },
       description: '当BNB交易量超过24小时均值3倍时触发预警',
       enabled: 1,
@@ -359,7 +359,7 @@ const getDefaultStrategies = () => {
       id: 4,
       strategyName: 'SOL 巨鲸交易监控',
       strategyType: 'WHALE_TRADE',
-      symbols: 'SOLUSDT',
+      symbols: 'SOL-USDT',
       parameters: { minAmount: 100000 },
       description: '当SOL单笔交易金额超过10万USDT时触发预警',
       enabled: 1,
@@ -441,15 +441,15 @@ const handleSubmit = async () => {
         enabled: enabled
       }
       
-      console.log('提交策略数据:', data)
+      if (import.meta.env.DEV) console.log('提交策略数据:', data)
       
       if (dialogMode.value === 'create') {
         const result = await createStrategy(data)
-        console.log('创建策略结果:', result)
+        if (import.meta.env.DEV) console.log('创建策略结果:', result)
         ElMessage.success('策略创建成功')
       } else {
         const result = await updateStrategy(strategyForm.id, data)
-        console.log('更新策略结果:', result)
+        if (import.meta.env.DEV) console.log('更新策略结果:', result)
         ElMessage.success('策略更新成功')
       }
       
@@ -478,9 +478,9 @@ const handleDelete = async (strategy) => {
       }
     )
     
-    console.log('删除策略:', strategy.id)
+    if (import.meta.env.DEV) console.log('删除策略:', strategy.id)
     const result = await deleteStrategy(strategy.id)
-    console.log('删除策略结果:', result)
+    if (import.meta.env.DEV) console.log('删除策略结果:', result)
     ElMessage.success('策略删除成功')
     await loadStrategies()
   } catch (error) {

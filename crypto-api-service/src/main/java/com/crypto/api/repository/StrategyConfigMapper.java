@@ -9,7 +9,7 @@ import org.springframework.stereotype.Repository;
  * <p>
  * 基于MyBatis Plus的数据访问接口
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Repository

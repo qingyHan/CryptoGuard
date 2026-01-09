@@ -22,7 +22,7 @@ import java.util.Objects;
  * <p>
  * 配置主数据源，使用Druid连接池和MyBatis Plus
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

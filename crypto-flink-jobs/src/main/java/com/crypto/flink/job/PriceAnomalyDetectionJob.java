@@ -43,7 +43,7 @@ import java.util.Map;
  * 
  * <p>如果 (当前价格 - 5分钟前价格) / 5分钟前价格 > 阈值，则触发预警。</p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -166,8 +166,12 @@ public class PriceAnomalyDetectionJob {
                                 .setBootstrapServers(kafkaServers)
                                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                                                 .setTopic(KafkaTopics.CRYPTO_ALERTS)
-                                                .setValueSerializationSchema((AlertRecord alert) -> JsonUtil
-                                                                .toJson(alert).getBytes(StandardCharsets.UTF_8))
+                                                .setValueSerializationSchema(new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
+                                                    @Override
+                                                    public byte[] serialize(AlertRecord element) {
+                                                        return JsonUtil.toJson(element).getBytes(StandardCharsets.UTF_8);
+                                                    }
+                                                })
                                                 .build())
                                 .build();
 

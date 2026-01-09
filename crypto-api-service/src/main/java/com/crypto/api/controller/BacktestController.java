@@ -1,5 +1,6 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.service.BacktestService;
@@ -14,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,7 +22,7 @@ import java.util.Map;
  * 策略回测Controller
  * 提供交易策略的历史数据回测功能
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -44,74 +44,52 @@ public class BacktestController {
      * 执行MACD策略回测
      */
     @PostMapping("/macd")
-    public Map<String, Object> runMACDBacktest(@RequestBody BacktestParams params) {
-        Map<String, Object> response = new HashMap<>();
-
+    public ApiResponse<BacktestResult> runMACDBacktest(@RequestBody BacktestParams params) {
         try {
             // 从ClickHouse查询历史K线数据
             List<KlineData> klines = loadHistoricalKlines(params);
 
             if (klines.isEmpty()) {
-                response.put("success", false);
-                response.put("message", "No historical data found for the specified period");
-                return response;
+                return ApiResponse.error("No historical data found for the specified period");
             }
 
             // 执行回测
             BacktestResult result = backtestService.runMACDBacktest(klines, params);
-
-            response.put("success", true);
-            response.put("result", result);
-            response.put("dataPoints", klines.size());
+            return ApiResponse.success(result);
 
         } catch (Exception e) {
             log.error("Error running MACD backtest: {}", e.getMessage(), e);
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResponse.error(e.getMessage());
         }
-
-        return response;
     }
 
     /**
      * 执行RSI策略回测
      */
     @PostMapping("/rsi")
-    public Map<String, Object> runRSIBacktest(@RequestBody BacktestParams params) {
-        Map<String, Object> response = new HashMap<>();
-
+    public ApiResponse<BacktestResult> runRSIBacktest(@RequestBody BacktestParams params) {
         try {
             List<KlineData> klines = loadHistoricalKlines(params);
 
             if (klines.isEmpty()) {
-                response.put("success", false);
-                response.put("message", "No historical data found for the specified period");
-                return response;
+                return ApiResponse.error("No historical data found for the specified period");
             }
 
             BacktestResult result = backtestService.runRSIBacktest(klines, params);
-
-            response.put("success", true);
-            response.put("result", result);
-            response.put("dataPoints", klines.size());
+            return ApiResponse.success(result);
 
         } catch (Exception e) {
             log.error("Error running RSI backtest: {}", e.getMessage(), e);
-            response.put("success", false);
-            response.put("error", e.getMessage());
+            return ApiResponse.error(e.getMessage());
         }
-
-        return response;
     }
 
     /**
      * 获取可用的回测策略列表
      */
     @GetMapping("/strategies")
-    public Map<String, Object> getAvailableStrategies() {
-        Map<String, Object> response = new HashMap<>();
-
-        response.put("strategies", List.of(
+    public ApiResponse<List<Map<String, String>>> getAvailableStrategies() {
+        List<Map<String, String>> strategies = List.of(
                 Map.of("id", "macd", "name", "MACD Cross Strategy",
                         "description", "基于MACD金叉死叉的交易策略"),
                 Map.of("id", "rsi", "name", "RSI Oversold/Overbought Strategy",
@@ -119,9 +97,9 @@ public class BacktestController {
                 Map.of("id", "bollinger", "name", "Bollinger Bands Strategy",
                         "description", "基于布林带突破的交易策略(开发中)"),
                 Map.of("id", "kdj", "name", "KDJ Strategy",
-                        "description", "基于KDJ指标的交易策略(开发中)")));
+                        "description", "基于KDJ指标的交易策略(开发中)"));
 
-        return response;
+        return ApiResponse.success(strategies);
     }
 
     /**

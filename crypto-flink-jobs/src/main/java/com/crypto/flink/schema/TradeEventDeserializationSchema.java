@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * 交易事件反序列化Schema
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public class TradeEventDeserializationSchema implements DeserializationSchema<TradeEvent> {

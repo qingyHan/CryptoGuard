@@ -20,7 +20,7 @@ import java.util.function.Consumer;
  * 具备自动重连、心跳维持及异常处理机制。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 包含连接状态监控、流量统计及自动重连守护进程。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

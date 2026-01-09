@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * K线数据反序列化Schema
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public class KlineDataDeserializationSchema implements DeserializationSchema<KlineData> {

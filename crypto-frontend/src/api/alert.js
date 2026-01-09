@@ -57,7 +57,7 @@ export const getUnreadCount = () => {
  */
 export const getAlertStats = () => {
   return request({
-    url: '/alerts/stats',
+    url: '/alerts/statistics',
     method: 'get'
   })
 }

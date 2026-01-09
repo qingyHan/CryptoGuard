@@ -21,7 +21,7 @@ import java.util.Map;
  *   <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

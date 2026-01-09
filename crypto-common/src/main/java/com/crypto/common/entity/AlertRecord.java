@@ -30,7 +30,7 @@ import java.util.Map;
  * Flink预警引擎 / 策略监控服务 &rarr; 生成 {@code AlertRecord} &rarr; Kafka (crypto-alerts) &rarr; API服务 &rarr; 持久化MySQL / WebSocket推送前端
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  * @see com.crypto.common.enums.AlertType
  * @see com.crypto.common.enums.AlertSeverity

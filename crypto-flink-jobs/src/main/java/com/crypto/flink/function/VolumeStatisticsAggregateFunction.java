@@ -15,7 +15,7 @@ import java.math.RoundingMode;
  * 累加器: VolumeAccumulator
  * 输出: Tuple4<symbol, currentVolume, avgVolume, tradeCount>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public class VolumeStatisticsAggregateFunction

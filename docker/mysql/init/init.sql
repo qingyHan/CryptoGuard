@@ -117,7 +117,7 @@ INSERT INTO
         collect_enabled
     )
 VALUES (
-        'BTCUSDT',
+        'BTC-USDT',
         'BTC',
         'USDT',
         '比特币/USDT',
@@ -128,7 +128,7 @@ VALUES (
         1
     ),
     (
-        'ETHUSDT',
+        'ETH-USDT',
         'ETH',
         'USDT',
         '以太坊/USDT',
@@ -139,7 +139,7 @@ VALUES (
         1
     ),
     (
-        'BNBUSDT',
+        'BNB-USDT',
         'BNB',
         'USDT',
         'BNB/USDT',
@@ -150,7 +150,7 @@ VALUES (
         1
     ),
     (
-        'SOLUSDT',
+        'SOL-USDT',
         'SOL',
         'USDT',
         'Solana/USDT',
@@ -182,7 +182,7 @@ INSERT INTO
 VALUES (
         'BTC 价格暴涨监控',
         'PRICE_SPIKE',
-        'BTCUSDT',
+        'BTC-USDT',
         '{"threshold": 5, "timeWindow": 60}',
         '当BTC价格1小时内涨幅超过5%时触发',
         1
@@ -190,7 +190,7 @@ VALUES (
     (
         'ETH 价格暴跌预警',
         'PRICE_DROP',
-        'ETHUSDT',
+        'ETH-USDT',
         '{"threshold": 3, "timeWindow": 30}',
         '当ETH价格30分钟内跌幅超过3%时触发',
         1
@@ -198,7 +198,7 @@ VALUES (
     (
         'BNB 交易量异常检测',
         'VOLUME_ANOMALY',
-        'BNBUSDT',
+        'BNB-USDT',
         '{"multiplier": 3, "baseWindow": 24}',
         '当BNB交易量超过24小时均值3倍时触发',
         1
@@ -206,7 +206,7 @@ VALUES (
     (
         'SOL 巨鲸交易监控',
         'WHALE_TRADE',
-        'SOLUSDT',
+        'SOL-USDT',
         '{"minAmount": 100000}',
         '当SOL单笔交易金额超过10万USDT时触发',
         1

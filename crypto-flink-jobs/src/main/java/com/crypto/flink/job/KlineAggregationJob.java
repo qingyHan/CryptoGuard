@@ -4,6 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.analytics.EnhancedAlertEngine;
 import com.crypto.flink.analytics.EnhancedAlertEngine.Alert;
 import com.crypto.flink.analytics.RealTimeAnalyzer;
@@ -17,9 +18,12 @@ import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.FlatMapFunction;
 import org.apache.flink.api.common.functions.MapFunction;
 import org.apache.flink.api.common.functions.RichMapFunction;
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.util.Collector;
+import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.streaming.api.datastream.DataStream;
@@ -46,7 +50,7 @@ import java.util.Map;
  *   <li><strong>Sink</strong>: ClickHouse (历史存储) + Redis (实时看板)。</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -198,6 +202,22 @@ public class KlineAggregationJob {
                                 .print("Smart Alert");
 
                 // ============ 数据存储（原有功能） ============
+
+                // 创建 Kafka Sink 将 K 线数据发布到 crypto-kline topic
+                // 供 PriceAnomalyDetectionJob 等下游作业消费
+                KafkaSink<String> kafkaKlineSink = KafkaSink.<String>builder()
+                                .setBootstrapServers(kafkaServers)
+                                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                                                .setTopic(KafkaTopics.CRYPTO_KLINE)
+                                                .setValueSerializationSchema(new SimpleStringSchema())
+                                                .build())
+                                .build();
+
+                // 输出 K 线数据到 Kafka
+                enrichedKlineStream
+                                .map(kline -> JsonUtil.toJson(kline))
+                                .sinkTo(kafkaKlineSink)
+                                .name("Kafka Kline Sink");
 
                 // Sink到ClickHouse (Flink 2.0 API)
                 enrichedKlineStream.sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword))

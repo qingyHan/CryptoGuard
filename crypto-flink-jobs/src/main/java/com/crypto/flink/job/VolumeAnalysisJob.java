@@ -50,7 +50,7 @@ import java.util.Map;
  * 从而实现真正的“环比/同比”异常检测。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
@@ -60,14 +60,18 @@ public class VolumeAnalysisJob {
         System.getProperty("kafka.bootstrap.servers", "localhost:19092");
 
     public static void main(String[] args) throws Exception {
+        // 解析命令行参数
+        final org.apache.flink.util.ParameterTool params = org.apache.flink.util.ParameterTool.fromArgs(args);
+        String kafkaServers = params.get("kafka.bootstrap.servers", "kafka:29092");
+
         // 创建执行环境
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.setParallelism(2);
+        env.setParallelism(params.getInt("parallelism", 2));
         env.enableCheckpointing(60000);
 
         // 创建Kafka Source读取交易数据
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
-                .setBootstrapServers(KAFKA_BOOTSTRAP_SERVERS)
+                .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
                 .setGroupId("flink-volume-analysis")
                 .setStartingOffsets(OffsetsInitializer.latest())
@@ -95,11 +99,15 @@ public class VolumeAnalysisJob {
 
         // Sink到Kafka
         KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
-                .setBootstrapServers(KAFKA_BOOTSTRAP_SERVERS)
+                .setBootstrapServers(kafkaServers)
                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                         .setTopic(KafkaTopics.CRYPTO_ALERTS)
-                        .setValueSerializationSchema((AlertRecord alert) ->
-                                JsonUtil.toJson(alert).getBytes(StandardCharsets.UTF_8))
+                        .setValueSerializationSchema(new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
+                            @Override
+                            public byte[] serialize(AlertRecord element) {
+                                return JsonUtil.toJson(element).getBytes(StandardCharsets.UTF_8);
+                            }
+                        })
                         .build())
                 .build();
 

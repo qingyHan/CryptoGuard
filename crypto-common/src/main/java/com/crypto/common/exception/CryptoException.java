@@ -3,7 +3,7 @@ package com.crypto.common.exception;
 /**
  * 加密货币系统自定义异常
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 

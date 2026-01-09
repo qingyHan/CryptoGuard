@@ -144,7 +144,7 @@
         <el-form-item label="交易对符号" prop="symbol">
           <el-input
             v-model="formData.symbol"
-            placeholder="例如: BTCUSDT"
+            placeholder="例如: BTC-USDT"
             :disabled="dialogMode === 'edit'"
           />
         </el-form-item>

@@ -3,7 +3,7 @@ package com.crypto.common.exception;
 /**
  * 数据验证异常
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public class DataValidationException extends CryptoException {

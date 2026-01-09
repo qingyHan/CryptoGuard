@@ -11,7 +11,7 @@ import org.springframework.web.filter.CorsFilter;
  * CORS跨域配置
  * 允许前端应用访问后端API
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

@@ -9,7 +9,7 @@ import java.math.BigDecimal;
  * 交易量累加器
  * 用于聚合窗口内的交易量统计信息
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 4. 预警聚合：避免重复预警
  * 5. 智能降噪：过滤误报
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

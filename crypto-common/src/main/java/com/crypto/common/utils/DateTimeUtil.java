@@ -10,13 +10,19 @@ import java.util.Date;
  * 日期时间工具类
  * <p>
  * 封装基于 {@link java.time} 包的常用操作，统一项目的时间格式化标准。
+ * 所有时间均使用上海时区 (Asia/Shanghai, UTC+8)
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public final class DateTimeUtil {
 
+    /**
+     * 统一使用上海时区 (UTC+8)
+     */
+    public static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
+    
     private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter
             .ofPattern(SystemConstants.DATETIME_FORMAT);
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern(SystemConstants.DATE_FORMAT);
@@ -26,17 +32,17 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 毫秒时间戳转LocalDateTime
+     * 毫秒时间戳转LocalDateTime（使用上海时区）
      *
      * @param timestamp 毫秒时间戳
-     * @return LocalDateTime
+     * @return LocalDateTime（上海时区）
      */
     public static LocalDateTime timestampToLocalDateTime(long timestamp) {
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), SHANGHAI_ZONE);
     }
 
     /**
-     * LocalDateTime转毫秒时间戳
+     * LocalDateTime转毫秒时间戳（使用上海时区）
      *
      * @param localDateTime LocalDateTime
      * @return 毫秒时间戳
@@ -45,7 +51,7 @@ public final class DateTimeUtil {
         if (localDateTime == null) {
             return 0L;
         }
-        return localDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        return localDateTime.atZone(SHANGHAI_ZONE).toInstant().toEpochMilli();
     }
 
     /**

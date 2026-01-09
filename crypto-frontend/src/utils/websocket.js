@@ -2,7 +2,7 @@
  * WebSocket 连接服务
  * 基于 SockJS 和 STOMP 协议实现与后端的实时通信
  * 
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 

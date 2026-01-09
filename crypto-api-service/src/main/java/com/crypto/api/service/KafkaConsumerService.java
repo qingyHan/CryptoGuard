@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
  *   <li>Offset提交: 自动提交 (Auto Commit)</li>
  * </ul>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

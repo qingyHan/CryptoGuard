@@ -15,7 +15,7 @@ import javax.sql.DataSource;
  * <p>
  * 用于查询ClickHouse中的K线数据和交易数据
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

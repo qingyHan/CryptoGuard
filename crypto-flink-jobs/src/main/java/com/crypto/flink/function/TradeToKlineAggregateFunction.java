@@ -35,7 +35,7 @@ import java.math.BigDecimal;
  * 交易3：价格92300，数量0.15 → 更新low=92300, close=92300, volume=0.45
  * 窗口结束时，生成K线：open=92000, high=92500, low=92300, close=92300, volume=0.45
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEvent, KlineAccumulator, KlineData> {

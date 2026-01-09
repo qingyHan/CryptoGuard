@@ -159,10 +159,10 @@
               </span>
               <div class="controls">
                 <el-select v-model="selectedSymbol" size="small" style="width: 150px; margin-right: 10px" @change="loadKlineData">
-                  <el-option label="BTC/USDT" value="BTCUSDT" />
-                  <el-option label="ETH/USDT" value="ETHUSDT" />
-                  <el-option label="BNB/USDT" value="BNBUSDT" />
-                  <el-option label="SOL/USDT" value="SOLUSDT" />
+                  <el-option label="BTC/USDT" value="BTC-USDT" />
+                  <el-option label="ETH/USDT" value="ETH-USDT" />
+                  <el-option label="BNB/USDT" value="BNB-USDT" />
+                  <el-option label="SOL/USDT" value="SOL-USDT" />
                 </el-select>
                 <el-button-group size="small">
                   <el-button :type="priceInterval === '1m' ? 'primary' : 'default'" @click="changePriceInterval('1m')">1分钟</el-button>
@@ -316,7 +316,7 @@ const systemStatusText = computed(() => {
 })
 
 // 图表数据
-const selectedSymbol = ref('BTCUSDT')
+const selectedSymbol = ref('BTC-USDT')
 const priceInterval = ref('1m') // 默认1分钟，短时间也能显示数据
 const latestAlerts = ref([])
 const unreadAlertCount = ref(0)
@@ -436,7 +436,7 @@ const loadMarketData = async () => {
             const last = parseFloat(ticker.last)
             const change24h = open24h > 0 ? ((last - open24h) / open24h * 100) : 0
             return {
-              symbol: instId.replace('-', ''),
+              symbol: instId, // 统一使用 BTC-USDT 格式
               price: last,
               lastPrice: last,
               change24h: change24h,
@@ -449,7 +449,7 @@ const loadMarketData = async () => {
         })
         const results = await Promise.all(promises)
         dataList = results.filter(r => r !== null)
-        console.log('从OKX获取市场数据:', dataList.length, '个交易对')
+        if (import.meta.env.DEV) console.log('从OKX获取市场数据:', dataList.length, '个交易对')
       } catch (okxError) {
         console.warn('OKX市场数据获取失败:', okxError.message)
       }
@@ -458,18 +458,27 @@ const loadMarketData = async () => {
     const latency = Date.now() - startTime
     coreData.dataLatency = latency
     
+    // 统一符号格式处理函数
+    const normalizeSymbol = (s) => {
+      if (!s) return ''
+      s = s.toUpperCase()
+      if (s.includes('-')) return s
+      if (s.endsWith('USDT')) return s.replace('USDT', '-USDT')
+      return s
+    }
+    
     if (dataList.length > 0) {
       dataList.forEach(item => {
-        const symbol = (item.symbol || '').replace('-', '')
+        const symbol = normalizeSymbol(item.symbol)
         const price = parseFloat(item.price || item.lastPrice || 0)
         const change = parseFloat(item.change24h || item.changePercent24h || 0)
         const volume = parseFloat(item.volume24h || item.volume || 0)
         
-        if (symbol === 'BTCUSDT' || symbol === 'BTC-USDT') {
+        if (symbol === 'BTC-USDT') {
           coreData.btcPrice = price > 0 ? price : coreData.btcPrice
           coreData.btcChange = change !== 0 ? change : coreData.btcChange
           coreData.btcVolume = volume > 0 ? volume : coreData.btcVolume
-        } else if (symbol === 'ETHUSDT' || symbol === 'ETH-USDT') {
+        } else if (symbol === 'ETH-USDT') {
           coreData.ethPrice = price > 0 ? price : coreData.ethPrice
           coreData.ethChange = change !== 0 ? change : coreData.ethChange
           coreData.ethVolume = volume > 0 ? volume : coreData.ethVolume
@@ -537,7 +546,7 @@ const loadKlineData = async () => {
             close: parseFloat(item[4]),
             volume: parseFloat(item[5])
           })).reverse()
-          console.log(`${selectedSymbol.value} 从OKX获取 ${klineList.length} 条K线数据`)
+          if (import.meta.env.DEV) console.log(`${selectedSymbol.value} 从OKX获取 ${klineList.length} 条K线数据`)
         }
       } catch (okxError) {
         console.warn('OKX K线数据获取失败:', okxError.message)

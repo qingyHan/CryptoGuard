@@ -16,7 +16,7 @@ import java.util.Map;
  * 基于 ClickHouse 的深度数据分析接口，提供趋势识别、技术指标计算及市场情绪分析等功能。
  * </p>
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @RestController

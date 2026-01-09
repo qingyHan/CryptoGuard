@@ -21,7 +21,7 @@ import java.util.List;
  * 4. 支撑位/压力位识别
  * 5. 动量指标计算
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

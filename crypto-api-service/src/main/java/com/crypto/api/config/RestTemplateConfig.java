@@ -9,7 +9,7 @@ import org.springframework.web.client.RestTemplate;
 /**
  * RestTemplate配置类
  * 
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Configuration

@@ -69,7 +69,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * - 检测频率：Flink预警引擎是实时（毫秒级），策略监控服务是定时（10秒）
  * - 适用场景：Flink预警引擎适用于系统级预警（3%等固定规则），策略监控服务适用于用户个性化预警（0.1%等自定义规则）
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j

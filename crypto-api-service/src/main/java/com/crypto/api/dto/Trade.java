@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * <p>
  * 用于回测结果的交易记录传输
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Data

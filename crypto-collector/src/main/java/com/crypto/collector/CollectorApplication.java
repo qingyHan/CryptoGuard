@@ -25,7 +25,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * 
  * 数据流向：OKX交易所 → WebSocket → TradeEvent → JSON序列化 → Kafka (crypto-trades主题)
  *
- * @author Crypto Analysis Platform
+ * @author Qingyang Han
  * @since 1.0.0
  */
 @Slf4j
