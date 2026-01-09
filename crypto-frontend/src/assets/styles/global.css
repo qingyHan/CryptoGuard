@@ -2,19 +2,19 @@
 
 :root {
   /* 主题色 - 采用现代渐变色系 */
-  --primary-color: #1890ff;
-  --primary-light: #40a9ff;
-  --primary-dark: #096dd9;
-  --success-color: #52c41a;
-  --warning-color: #faad14;
-  --danger-color: #f5222d;
-  --info-color: #13c2c2;
-  
-  /* 渐变色 */
-  --gradient-primary: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  --gradient-success: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
-  --gradient-warning: linear-gradient(135deg, #fc4a1a 0%, #f7b733 100%);
-  --gradient-info: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+  --primary-color: #6fa8dc;
+  --primary-light: #d6eaff;
+  --primary-dark: #4576a8;
+  --success-color: #7ed6a2;
+  --warning-color: #ffe08a;
+  --danger-color: #ffb3b3;
+  --info-color: #8ad6ff;
+
+  /* 柔和渐变色 */
+  --gradient-primary: linear-gradient(135deg, #d6eaff 0%, #a3bffa 100%);
+  --gradient-success: linear-gradient(135deg, #e0f7ef 0%, #b8eac7 100%);
+  --gradient-warning: linear-gradient(135deg, #fff6d6 0%, #ffe08a 100%);
+  --gradient-info: linear-gradient(135deg, #e0f7ff 0%, #b3e5fc 100%);
   
   /* 中性色 */
   --text-primary: #1a1a2e;
@@ -116,16 +116,36 @@ body {
 .el-button--primary {
   background: var(--gradient-primary) !important;
   border: none !important;
+  color: #2d3a4a !important;
+  box-shadow: 0 2px 8px rgba(111, 168, 220, 0.08);
 }
 
 .el-button--success {
   background: var(--gradient-success) !important;
   border: none !important;
+  color: #2d4a3a !important;
+  box-shadow: 0 2px 8px rgba(126, 214, 162, 0.08);
 }
 
 .el-button--warning {
   background: var(--gradient-warning) !important;
   border: none !important;
+  color: #665c2d !important;
+  box-shadow: 0 2px 8px rgba(255, 224, 138, 0.08);
+}
+
+.el-button--danger {
+  background: #ffeaea !important;
+  color: #d46a6a !important;
+  border: none !important;
+  box-shadow: 0 2px 8px rgba(255, 179, 179, 0.08);
+}
+
+.el-button--info {
+  background: var(--gradient-info) !important;
+  color: #2d4a5c !important;
+  border: none !important;
+  box-shadow: 0 2px 8px rgba(138, 214, 255, 0.08);
 }
 
 .el-button:hover {
@@ -208,20 +228,20 @@ body {
 }
 
 .el-dialog__header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
-  color: white !important;
+  background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%) !important;
+  color: #2d3a4a !important;
   padding: 20px 24px !important;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0 !important;
 }
 
 .el-dialog__title {
-  color: white !important;
+  color: #2d3a4a !important;
   font-weight: 600 !important;
   font-size: 18px !important;
 }
 
 .el-dialog__headerbtn .el-dialog__close {
-  color: white !important;
+  color: #4a5568 !important;
 }
 
 /* Message 优化 */

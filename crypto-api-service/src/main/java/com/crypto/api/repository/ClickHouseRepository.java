@@ -45,6 +45,18 @@ public class ClickHouseRepository {
     }
 
     /**
+     * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
+     */
+    private String normalizeSymbol(String symbol) {
+        if (symbol == null) return null;
+        if (symbol.contains("-")) return symbol;
+        if (symbol.endsWith("USDT")) return symbol.replace("USDT", "-USDT");
+        if (symbol.endsWith("BTC")) return symbol.replace("BTC", "-BTC");
+        if (symbol.endsWith("ETH")) return symbol.replace("ETH", "-ETH");
+        return symbol;
+    }
+
+    /**
      * 查询K线数据
      * <p>
      * 根据交易对符号、时间周期、时间范围等条件查询K线数据。
@@ -60,6 +72,7 @@ public class ClickHouseRepository {
      */
     public List<KlineData> queryKlineData(String symbol, String interval,
             LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
+        String dbSymbol = normalizeSymbol(symbol);
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT symbol, interval, open_time, close_time, open, high, low, close, ")
                 .append("volume, quote_volume, trades, insert_time ")
@@ -82,17 +95,17 @@ public class ClickHouseRepository {
         try {
             Object[] params;
             if (startTime != null && endTime != null && limit != null) {
-                params = new Object[] { symbol, interval, startTime, endTime, limit };
+                params = new Object[] { dbSymbol, interval, startTime, endTime, limit };
             } else if (startTime != null && endTime != null) {
-                params = new Object[] { symbol, interval, startTime, endTime };
+                params = new Object[] { dbSymbol, interval, startTime, endTime };
             } else if (limit != null) {
-                params = new Object[] { symbol, interval, limit };
+                params = new Object[] { dbSymbol, interval, limit };
             } else {
-                params = new Object[] { symbol, interval };
+                params = new Object[] { dbSymbol, interval };
             }
 
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
-            log.debug("查询K线数据：交易对={}，周期={}，返回{}条", symbol, interval, result.size());
+            log.debug("查询K线数据：交易对={}，周期={}，返回{}条", dbSymbol, interval, result.size());
             return result;
 
         } catch (Exception e) {
@@ -109,6 +122,7 @@ public class ClickHouseRepository {
      * @return 最新的K线数据
      */
     public KlineData queryLatestKline(String symbol, String interval) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
@@ -117,7 +131,7 @@ public class ClickHouseRepository {
 
         try {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
-                    symbol, interval);
+                    dbSymbol, interval);
             return result.isEmpty() ? null : result.get(0);
 
         } catch (Exception e) {
@@ -134,6 +148,7 @@ public class ClickHouseRepository {
      * @return 统计数据(Map格式)
      */
     public java.util.Map<String, Object> query24hStatistics(String symbol) {
+        String dbSymbol = normalizeSymbol(symbol);
         // 先获取最新数据的时间点，然后基于该时间计算24小时统计
         String sql = "SELECT " +
                 "max(high) as high_24h, " +
@@ -146,7 +161,7 @@ public class ClickHouseRepository {
                 "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1h')";
 
         try {
-            return clickHouseJdbcTemplate.queryForMap(sql, symbol, symbol);
+            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, dbSymbol);
         } catch (Exception e) {
             log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();
@@ -194,10 +209,11 @@ public class ClickHouseRepository {
      * @return 数量
      */
     public Long countKlineBySymbol(String symbol) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT COUNT(*) FROM kline_data WHERE symbol = ?";
 
         try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, symbol);
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, dbSymbol);
             return count != null ? count : 0L;
         } catch (Exception e) {
             log.error("从ClickHouse统计交易对K线数据数量失败：{}", e.getMessage(), e);

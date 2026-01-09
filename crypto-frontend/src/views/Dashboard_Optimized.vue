@@ -76,7 +76,7 @@
           <div class="stats-header">
             <span class="live-dot"></span>
             <span>实时数据流</span>
-            <span class="update-time">{{ new Date().toLocaleTimeString() }}</span>
+            <span class="update-time">{{ currentDateTime }}</span>
           </div>
           <div class="stats-row">
             <div class="stat-item">
@@ -284,6 +284,16 @@ const dataFlow = reactive({
   clickhouseStored: 0,
   alertsGenerated: 0
 })
+
+// 当前日期时间
+const currentDateTime = ref('')
+const updateDateTime = () => {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  const time = now.toLocaleTimeString('zh-CN', { hour12: false })
+  currentDateTime.value = `${month}-${day} ${time}`
+}
 
 // 服务状态
 const serviceStatus = reactive({
@@ -799,12 +809,17 @@ const getSeverityType = (severity) => {
 let refreshTimer = null
 
 let dataFlowTimer = null
+let dateTimeTimer = null
 
 onMounted(() => {
   loadMarketData()
   loadKlineData()
   loadAlerts()
   updateDataFlowStats()
+  updateDateTime()
+  
+  // 时间每秒刷新
+  dateTimeTimer = setInterval(updateDateTime, 1000)
   
   // 数据流统计高频刷新 - 2秒一次，体现实时性
   dataFlowTimer = setInterval(() => {
@@ -825,6 +840,9 @@ onUnmounted(() => {
   }
   if (dataFlowTimer) {
     clearInterval(dataFlowTimer)
+  }
+  if (dateTimeTimer) {
+    clearInterval(dateTimeTimer)
   }
 })
 </script>

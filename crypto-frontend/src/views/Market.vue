@@ -747,18 +747,18 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: linear-gradient(90deg, #1a1a2e, #16213e);
-  color: white;
-  padding: 12px 20px;
+  background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
+  color: #2d3a4a;
+  padding: 14px 20px;
   border-radius: 8px;
   margin-bottom: 20px;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 2px 8px rgba(111, 168, 220, 0.1);
 }
 
 .status-left {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
 }
 
 .live-indicator {
@@ -766,9 +766,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   font-weight: bold;
-  font-size: 12px;
+  font-size: 13px;
   padding: 4px 12px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.5);
   border-radius: 20px;
   color: #888;
 }
@@ -795,15 +795,16 @@ onUnmounted(() => {
 }
 
 .update-info, .refresh-countdown {
-  font-size: 13px;
-  color: #a0aec0;
+  font-size: 14px;
+  color: #4a5568;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
 .refresh-countdown {
-  color: #fbbf24;
+  color: #e67e22;
+  font-weight: 500;
 }
 
 /* 市场统计概览 */

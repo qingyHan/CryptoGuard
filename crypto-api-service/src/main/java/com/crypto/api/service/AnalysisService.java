@@ -26,15 +26,38 @@ public class AnalysisService {
     private JdbcTemplate jdbcTemplate;
 
     /**
+     * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
+     */
+    private String normalizeSymbol(String symbol) {
+        if (symbol == null) return null;
+        // 如果已经包含横线，直接返回
+        if (symbol.contains("-")) {
+            return symbol;
+        }
+        // 尝试转换常见的格式
+        if (symbol.endsWith("USDT")) {
+            return symbol.replace("USDT", "-USDT");
+        }
+        if (symbol.endsWith("BTC")) {
+            return symbol.replace("BTC", "-BTC");
+        }
+        if (symbol.endsWith("ETH")) {
+            return symbol.replace("ETH", "-ETH");
+        }
+        return symbol;
+    }
+
+    /**
      * 获取趋势分析
      */
     public Map<String, Object> getTrendAnalysis(String symbol, int period) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time DESC LIMIT 100";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), symbol, period);
+                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, period);
 
         if (klines.isEmpty()) {
             return createEmptyTrend(symbol);
@@ -77,11 +100,12 @@ public class AnalysisService {
      * 获取技术指标（增强版：包含MACD、布林带、KDJ）
      */
     public Map<String, Object> getTechnicalIndicators(String symbol) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
                 "ORDER BY close_time DESC LIMIT 100";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), symbol);
+                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol);
 
         if (klines.isEmpty()) {
             return createEmptyIndicators(symbol);
@@ -309,12 +333,13 @@ public class AnalysisService {
      * 检测异常
      */
     public Map<String, Object> detectAnomalies(String symbol, int window) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time DESC";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), symbol, window);
+                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, window);
 
         List<Map<String, Object>> priceAnomalies = new ArrayList<>();
         List<Map<String, Object>> volumeAnomalies = new ArrayList<>();
@@ -366,12 +391,13 @@ public class AnalysisService {
      * 获取支撑位和压力位
      */
     public Map<String, Object> getSupportResistanceLevels(String symbol, int hours) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), symbol, hours);
+                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, hours);
 
         if (klines.isEmpty()) {
             return createEmptyLevels(symbol);
@@ -488,12 +514,13 @@ public class AnalysisService {
      * 获取波动率分析
      */
     public Map<String, Object> getVolatilityAnalysis(String symbol, int hours) {
+        String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT * FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), symbol, hours);
+                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, hours);
 
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
@@ -517,13 +544,15 @@ public class AnalysisService {
      * 获取相关性分析（支持批量分析）
      */
     public Map<String, Object> getCorrelationAnalysis(String symbol1, String symbol2, int hours) {
+        String dbSymbol1 = normalizeSymbol(symbol1);
+        String dbSymbol2 = normalizeSymbol(symbol2);
         // 简化版：基于价格变化相关性
         String sql = "SELECT close FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time ASC";
 
-        List<BigDecimal> prices1 = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol1, hours);
-        List<BigDecimal> prices2 = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol2, hours);
+        List<BigDecimal> prices1 = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol1, hours);
+        List<BigDecimal> prices2 = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol2, hours);
 
         double correlation = calculateCorrelation(prices1, prices2);
 
@@ -551,7 +580,8 @@ public class AnalysisService {
                 "ORDER BY close_time ASC";
 
         for (String symbol : symbols) {
-            List<BigDecimal> prices = jdbcTemplate.queryForList(sql, BigDecimal.class, symbol, hours);
+            String dbSymbol = normalizeSymbol(symbol);
+            List<BigDecimal> prices = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol, hours);
             priceDataMap.put(symbol, prices);
             symbolNames.add(symbol.replace("USDT", ""));
         }

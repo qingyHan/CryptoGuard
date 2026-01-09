@@ -125,26 +125,50 @@ public class BacktestController {
     }
 
     /**
+     * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
+     */
+    private String normalizeSymbol(String symbol) {
+        if (symbol == null) return null;
+        if (symbol.contains("-")) return symbol;
+        if (symbol.endsWith("USDT")) return symbol.replace("USDT", "-USDT");
+        if (symbol.endsWith("BTC")) return symbol.replace("BTC", "-BTC");
+        if (symbol.endsWith("ETH")) return symbol.replace("ETH", "-ETH");
+        return symbol;
+    }
+
+    /**
      * 从ClickHouse加载历史K线数据
      * 只映射KlineData实体类中存在的字段
      */
     @SuppressWarnings("deprecation")
     private List<KlineData> loadHistoricalKlines(BacktestParams params) {
+        String dbSymbol = normalizeSymbol(params.getSymbol());
+        
+        // 将时间戳转换为 LocalDateTime
+        LocalDateTime startDt = LocalDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(params.getStartTime()), 
+            java.time.ZoneId.systemDefault()
+        );
+        LocalDateTime endDt = LocalDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(params.getEndTime()), 
+            java.time.ZoneId.systemDefault()
+        );
+        
         String sql = "SELECT " +
-                "symbol, `interval`, window_time, open, high, low, close, volume, " +
+                "symbol, `interval`, open_time as window_time, open, high, low, close, volume, " +
                 "quote_volume, now() as insert_time " +
-                "FROM crypto.kline_data " +
+                "FROM kline_data " +
                 "WHERE symbol = ? " +
-                "AND window_time >= ? " +
-                "AND window_time <= ? " +
-                "ORDER BY window_time ASC";
+                "AND open_time >= ? " +
+                "AND open_time <= ? " +
+                "ORDER BY open_time ASC";
 
         return clickHouseJdbcTemplate.query(
                 sql,
                 new Object[] {
-                        params.getSymbol(),
-                        new Timestamp(params.getStartTime()),
-                        new Timestamp(params.getEndTime())
+                        dbSymbol,
+                        startDt,
+                        endDt
                 },
                 (rs, rowNum) -> {
                     KlineData kline = new KlineData();

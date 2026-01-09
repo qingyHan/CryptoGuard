@@ -1,10 +1,10 @@
 <template>
   <el-container class="layout-container">
     <!-- 侧边栏 -->
-    <el-aside :width="isCollapsed ? '64px' : '240px'" class="layout-aside">
-      <div class="logo">
+    <el-aside :width="isCollapsed ? '64px' : '200px'" class="layout-aside">
+      <div class="logo" :class="{ collapsed: isCollapsed }">
         <div class="logo-icon">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
           </svg>
         </div>
@@ -76,22 +76,12 @@
               </div>
             </el-badge>
           </el-tooltip>
-          <el-dropdown trigger="click">
-            <div class="user-info">
-              <el-avatar :size="36" class="user-avatar">
-                <el-icon><User /></el-icon>
-              </el-avatar>
-              <span class="user-name">Admin</span>
-              <el-icon><ArrowDown /></el-icon>
-            </div>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item><el-icon><User /></el-icon>个人中心</el-dropdown-item>
-                <el-dropdown-item><el-icon><Setting /></el-icon>系统设置</el-dropdown-item>
-                <el-dropdown-item divided><el-icon><SwitchButton /></el-icon>退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <div class="user-info">
+            <el-avatar :size="36" class="user-avatar">
+              <el-icon><User /></el-icon>
+            </el-avatar>
+            <span class="user-name">Admin</span>
+          </div>
         </div>
       </el-header>
 
@@ -140,6 +130,14 @@ const menuRoutes = [
   {
     path: '/analysis',
     meta: { title: '数据分析', icon: 'PieChart' }
+  },
+  {
+    path: '/backtest',
+    meta: { title: '策略回测', icon: 'Histogram' }
+  },
+  {
+    path: '/symbol-management',
+    meta: { title: '交易对管理', icon: 'Coin' }
   }
 ]
 
@@ -171,7 +169,10 @@ const goToAlerts = () => {
 
 const updateTime = () => {
   const now = new Date()
-  currentTime.value = now.toLocaleTimeString('zh-CN', { hour12: false })
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  const time = now.toLocaleTimeString('zh-CN', { hour12: false })
+  currentTime.value = `${month}-${day} ${time}`
 }
 
 const fetchUnreadCount = async () => {
@@ -209,12 +210,12 @@ onUnmounted(() => {
 }
 
 .layout-aside {
-  background: linear-gradient(180deg, #0a1628 0%, #0d1f3c 50%, #0a1628 100%);
+  background: #1a1f2e;
   overflow: hidden !important;
   transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
   
@@ -237,46 +238,56 @@ onUnmounted(() => {
 }
 
 .logo {
-  height: 72px;
+  height: 64px;
   display: flex;
   align-items: center;
-  padding: 0 20px;
+  padding: 0 16px;
   gap: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  transition: all 0.3s ease;
+}
+
+.logo.collapsed {
+  justify-content: center;
+  padding: 0;
 }
 
 .logo-icon {
   width: 40px;
   height: 40px;
+  min-width: 40px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   color: white;
   flex-shrink: 0;
-  box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+}
+
+.logo-icon svg {
+  width: 24px;
+  height: 24px;
 }
 
 .logo-text {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  white-space: nowrap;
 }
 
 .logo-title {
   font-size: 18px;
   font-weight: 700;
-  color: #fff;
+  color: #ffffff;
   letter-spacing: 0.5px;
-  background: linear-gradient(90deg, #667eea, #a855f7);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
 }
 
 .logo-subtitle {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.5);
   margin-top: 2px;
 }
 
@@ -293,6 +304,20 @@ onUnmounted(() => {
   }
 }
 
+/* 收起时菜单居中 */
+.el-menu--collapse {
+  width: 100% !important;
+}
+
+.el-menu--collapse .el-menu-item {
+  justify-content: center !important;
+  padding: 0 !important;
+}
+
+.el-menu--collapse .el-menu-item .el-icon {
+  margin: 0 !important;
+}
+
 .menu-item-custom {
   margin-bottom: 4px;
   border-radius: 8px;
@@ -300,13 +325,13 @@ onUnmounted(() => {
 }
 
 .menu-item-custom:hover {
-  background: rgba(102, 126, 234, 0.15) !important;
+  background: rgba(59, 130, 246, 0.1) !important;
 }
 
 .menu-item-custom.is-active {
-  background: linear-gradient(90deg, rgba(102, 126, 234, 0.3), rgba(168, 85, 247, 0.2)) !important;
+  background: rgba(59, 130, 246, 0.15) !important;
   color: #fff !important;
-  border-left: 3px solid #667eea;
+  border-left: 3px solid #3b82f6;
 }
 
 .system-status {
@@ -436,7 +461,7 @@ onUnmounted(() => {
 
 .icon-btn:hover {
   background: #f1f5f9;
-  color: #667eea;
+  color: #3b82f6;
 }
 
 .user-info {
@@ -454,7 +479,7 @@ onUnmounted(() => {
 }
 
 .user-avatar {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: #3b82f6;
 }
 
 .user-name {
@@ -464,7 +489,7 @@ onUnmounted(() => {
 }
 
 .layout-main {
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  background: #f5f7fa;
   padding: 24px;
   overflow: auto;
 }

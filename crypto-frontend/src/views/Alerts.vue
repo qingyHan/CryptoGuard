@@ -35,6 +35,13 @@
             <el-button @click="markAllRead" :disabled="selectedAlerts.length === 0">
               批量标记已读 ({{ selectedAlerts.length }})
             </el-button>
+            <el-button type="danger" @click="batchDelete" :disabled="selectedAlerts.length === 0">
+              <el-icon><Delete /></el-icon>
+              批量删除 ({{ selectedAlerts.length }})
+            </el-button>
+            <el-button type="warning" plain @click="cleanExpired">
+              清理过期预警
+            </el-button>
             <el-button type="primary" @click="loadAlerts" :loading="loading">
               <el-icon><Refresh /></el-icon>
               刷新
@@ -168,14 +175,22 @@
             {{ formatTime(row.triggerTime) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="!row.isRead" link type="primary" @click="markAsRead(row.id)">
-              标记已读
-            </el-button>
-            <el-button link type="info" @click="viewDetail(row)">
-              详情
-            </el-button>
+            <div class="action-buttons">
+              <el-button v-if="!row.isRead" type="success" size="small" @click="markAsRead(row.id)" class="action-btn read-btn">
+                <el-icon><Check /></el-icon>
+                标记已读
+              </el-button>
+              <el-button type="primary" size="small" @click="viewDetail(row)" class="action-btn detail-btn">
+                <el-icon><View /></el-icon>
+                详情
+              </el-button>
+              <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
+                <el-icon><Delete /></el-icon>
+                删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -225,9 +240,9 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { getAlerts, markAlertAsRead, batchMarkAsRead } from '@/api/alert'
-import { ElMessage } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { getAlerts, markAlertAsRead, batchMarkAsRead, deleteAlert, batchDeleteAlerts, deleteExpiredAlerts } from '@/api/alert'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, Delete, Check, View } from '@element-plus/icons-vue'
 
 // 查询表单
 const queryForm = reactive({
@@ -387,6 +402,77 @@ const viewDetail = (alert) => {
   detailDialogVisible.value = true
 }
 
+// 删除单个预警
+const handleDelete = async (id) => {
+  try {
+    await ElMessageBox.confirm('确定要删除这条预警吗？', '删除确认', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    
+    await deleteAlert(id)
+    ElMessage.success('删除成功')
+    loadAlerts()
+  } catch (error) {
+    if (error !== 'cancel') {
+      console.error('删除失败:', error)
+      ElMessage.error('删除失败')
+    }
+  }
+}
+
+// 批量删除
+const batchDelete = async () => {
+  if (selectedAlerts.value.length === 0) return
+  
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除选中的 ${selectedAlerts.value.length} 条预警吗？`,
+      '批量删除确认',
+      {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+    
+    const ids = selectedAlerts.value.map(a => a.id)
+    await batchDeleteAlerts(ids)
+    ElMessage.success(`成功删除 ${ids.length} 条预警`)
+    loadAlerts()
+  } catch (error) {
+    if (error !== 'cancel') {
+      console.error('批量删除失败:', error)
+      ElMessage.error('批量删除失败')
+    }
+  }
+}
+
+// 清理过期预警
+const cleanExpired = async () => {
+  try {
+    await ElMessageBox.confirm(
+      '确定要清理30天前的已读预警吗？',
+      '清理确认',
+      {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+    
+    const res = await deleteExpiredAlerts(30)
+    ElMessage.success(`成功清理 ${res.deletedCount || 0} 条过期预警`)
+    loadAlerts()
+  } catch (error) {
+    if (error !== 'cancel') {
+      console.error('清理失败:', error)
+      ElMessage.error('清理过期预警失败')
+    }
+  }
+}
+
 // 工具函数
 const getRowClassName = ({ row }) => {
   return !row.isRead ? 'unread-row' : ''
@@ -466,12 +552,13 @@ onMounted(() => {
   .alert-stats-bar {
     display: flex;
     align-items: center;
-    gap: 30px;
-    padding: 15px 20px;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    gap: 24px;
+    padding: 14px 20px;
+    background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
     border-radius: 8px;
     margin-bottom: 20px;
-    color: white;
+    color: #2d3a4a;
+    box-shadow: 0 2px 8px rgba(111, 168, 220, 0.1);
     
     .stat-item {
       display: flex;
@@ -490,24 +577,26 @@ onMounted(() => {
       }
       
       .stat-label {
-        opacity: 0.9;
+        opacity: 0.8;
         font-size: 14px;
+        color: #4a5568;
       }
       
       .stat-value {
-        font-size: 20px;
+        font-size: 18px;
         font-weight: bold;
+        color: #2d3a4a;
         
         &.live {
           color: #52c41a;
         }
         
         &.warning {
-          color: #faad14;
+          color: #e67e22;
         }
         
         &.highlight {
-          color: #ffd666;
+          color: #3182ce;
         }
       }
       
@@ -522,23 +611,23 @@ onMounted(() => {
           font-weight: 500;
           
           &.critical {
-            background: rgba(245, 34, 45, 0.2);
-            color: #fff;
+            background: rgba(220, 53, 69, 0.15);
+            color: #dc3545;
           }
           
           &.high {
-            background: rgba(250, 173, 20, 0.2);
-            color: #fff;
+            background: rgba(230, 126, 34, 0.15);
+            color: #e67e22;
           }
           
           &.medium {
-            background: rgba(24, 144, 255, 0.2);
-            color: #fff;
+            background: rgba(52, 152, 219, 0.15);
+            color: #3498db;
           }
           
           &.low {
-            background: rgba(82, 196, 26, 0.2);
-            color: #fff;
+            background: rgba(39, 174, 96, 0.15);
+            color: #27ae60;
           }
         }
       }
@@ -612,6 +701,59 @@ onMounted(() => {
     font-size: 12px;
     max-height: 300px;
     overflow: auto;
+  }
+  
+  /* 操作按钮样式 - 与交易对管理统一 */
+  .action-buttons {
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .action-btn {
+    padding: 6px 10px !important;
+    border-radius: 6px !important;
+    font-size: 12px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 3px !important;
+    min-width: 70px;
+    justify-content: center;
+  }
+
+  .action-btn .el-icon {
+    font-size: 13px;
+  }
+
+  .read-btn {
+    background: linear-gradient(135deg, #b8eac7 0%, #7ed6a2 100%) !important;
+    border: none !important;
+    color: #2d4a3a !important;
+  }
+
+  .read-btn:hover {
+    background: linear-gradient(135deg, #a5e0b5 0%, #6bc88e 100%) !important;
+  }
+
+  .detail-btn {
+    background: linear-gradient(135deg, #d6eaff 0%, #a3bffa 100%) !important;
+    border: none !important;
+    color: #2d3a4a !important;
+  }
+
+  .detail-btn:hover {
+    background: linear-gradient(135deg, #c5deff 0%, #8ab0f5 100%) !important;
+  }
+
+  .delete-btn {
+    background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
+    border: none !important;
+    color: #d46a6a !important;
+  }
+
+  .delete-btn:hover {
+    background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
   }
 }
 </style>

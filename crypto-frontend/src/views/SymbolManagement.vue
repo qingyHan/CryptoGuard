@@ -108,12 +108,16 @@
         <el-table-column prop="createdAt" label="创建时间" width="180" />
         <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="openEditDialog(row)">
-              编辑
-            </el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row.id)">
-              删除
-            </el-button>
+            <div class="action-buttons">
+              <el-button type="primary" size="small" @click="openEditDialog(row)" class="action-btn edit-btn">
+                <el-icon><Edit /></el-icon>
+                编辑
+              </el-button>
+              <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
+                <el-icon><Delete /></el-icon>
+                删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -197,7 +201,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Edit, Delete } from '@element-plus/icons-vue'
 import {
   querySymbolConfigs,
   addSymbolConfig,
@@ -456,6 +460,45 @@ onMounted(() => {
   background: #e6f7ff;
   padding: 2px 8px;
   border-radius: 4px;
+}
+
+.action-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.action-btn {
+  padding: 6px 12px !important;
+  border-radius: 6px !important;
+  font-size: 13px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+.action-btn .el-icon {
+  font-size: 14px;
+}
+
+.edit-btn {
+  background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
+  border: none !important;
+  color: #fff !important;
+}
+
+.edit-btn:hover {
+  background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
+}
+
+.delete-btn {
+  background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
+  border: none !important;
+  color: #d46a6a !important;
+}
+
+.delete-btn:hover {
+  background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
 }
 
 .el-pagination {

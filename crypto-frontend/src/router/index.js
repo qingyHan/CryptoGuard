@@ -38,6 +38,12 @@ const routes = [
         meta: { title: '数据分析', icon: 'PieChart' }
       },
       {
+        path: '/backtest',
+        name: 'Backtest',
+        component: () => import('@/views/Backtest.vue'),
+        meta: { title: '策略回测', icon: 'Histogram' }
+      },
+      {
         path: '/symbol-management',
         name: 'SymbolManagement',
         component: () => import('@/views/SymbolManagement.vue'),

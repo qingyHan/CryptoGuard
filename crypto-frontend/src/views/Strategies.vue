@@ -4,10 +4,16 @@
       <template #header>
         <div class="card-header">
           <span>预警策略管理</span>
-          <el-button type="primary" @click="openStrategyDialog('create')">
-            <el-icon><Plus /></el-icon>
-            创建新策略
-          </el-button>
+          <div class="controls">
+            <el-button type="primary" @click="openStrategyDialog('create')">
+              <el-icon><Plus /></el-icon>
+              创建新策略
+            </el-button>
+            <el-button @click="loadStrategies" :loading="loading">
+              <el-icon><Refresh /></el-icon>
+              刷新
+            </el-button>
+          </div>
         </div>
       </template>
 
@@ -73,14 +79,18 @@
             <span class="desc-text">{{ row.description || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right" align="center">
+        <el-table-column label="操作" width="180" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button type="primary" size="default" @click="openStrategyDialog('edit', row)">
-              编辑
-            </el-button>
-            <el-button type="danger" size="default" @click="handleDelete(row)">
-              删除
-            </el-button>
+            <div class="action-buttons">
+              <el-button type="primary" size="small" @click="openStrategyDialog('edit', row)" class="action-btn edit-btn">
+                <el-icon><Edit /></el-icon>
+                编辑
+              </el-button>
+              <el-button type="danger" size="small" @click="handleDelete(row)" class="action-btn delete-btn">
+                <el-icon><Delete /></el-icon>
+                删除
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -204,10 +214,11 @@
 import { ref, reactive, onMounted } from 'vue'
 import { getStrategies, createStrategy, updateStrategy, deleteStrategy, toggleStrategy as toggleStrategyAPI } from '@/api/strategy'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
 
 // 策略列表
 const strategies = ref([])
+const loading = ref(false)
 
 // 对话框
 const dialogVisible = ref(false)
@@ -245,6 +256,7 @@ const formRules = {
 
 // 加载策略列表
 const loadStrategies = async () => {
+  loading.value = true
   try {
     const res = await getStrategies()
     // 后端API返回格式：ApiResponse.success(data) 或直接返回数组
@@ -296,6 +308,8 @@ const loadStrategies = async () => {
     // 加载失败时清空列表，不显示默认策略
     strategies.value = []
     ElMessage.warning('加载策略列表失败，请检查网络连接')
+  } finally {
+    loading.value = false
   }
 }
 
@@ -558,25 +572,30 @@ onMounted(() => {
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
     
     .el-card__header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
+      background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
+      color: #2d3a4a;
       padding: 16px 20px;
       border-radius: 8px 8px 0 0;
       
       .card-header {
         span {
-          font-weight: 500;
+          font-weight: 600;
           font-size: 16px;
+          color: #2d3a4a;
         }
         
-        .el-button {
-          background: rgba(255, 255, 255, 0.2);
-          border: 1px solid rgba(255, 255, 255, 0.3);
+        .controls {
+          display: flex;
+          gap: 10px;
+        }
+        
+        .el-button--primary {
+          background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%);
+          border: none;
           color: white;
           
           &:hover {
-            background: rgba(255, 255, 255, 0.3);
-            border-color: rgba(255, 255, 255, 0.5);
+            background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%);
           }
         }
       }
@@ -587,6 +606,11 @@ onMounted(() => {
     display: flex;
     justify-content: space-between;
     align-items: center;
+  }
+  
+  .controls {
+    display: flex;
+    gap: 10px;
   }
   
   :deep(.el-table) {
@@ -713,6 +737,46 @@ onMounted(() => {
         color: #ff7875;
       }
     }
+  }
+  
+  /* 操作按钮样式 - 与交易对管理统一 */
+  .action-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+  }
+
+  .action-btn {
+    padding: 6px 12px !important;
+    border-radius: 6px !important;
+    font-size: 13px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+  }
+
+  .action-btn .el-icon {
+    font-size: 14px;
+  }
+
+  .edit-btn {
+    background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
+    border: none !important;
+    color: #fff !important;
+  }
+
+  .edit-btn:hover {
+    background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
+  }
+
+  .delete-btn {
+    background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
+    border: none !important;
+    color: #d46a6a !important;
+  }
+
+  .delete-btn:hover {
+    background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
   }
 }
 </style>

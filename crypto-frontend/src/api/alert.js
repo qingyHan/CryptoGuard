@@ -61,3 +61,35 @@ export const getAlertStats = () => {
     method: 'get'
   })
 }
+
+/**
+ * 删除单个预警
+ */
+export const deleteAlert = (alertId) => {
+  return request({
+    url: `/alerts/${alertId}`,
+    method: 'delete'
+  })
+}
+
+/**
+ * 批量删除预警
+ */
+export const batchDeleteAlerts = (alertIds) => {
+  return request({
+    url: '/alerts/batch',
+    method: 'delete',
+    data: alertIds
+  })
+}
+
+/**
+ * 删除过期预警
+ */
+export const deleteExpiredAlerts = (days = 30) => {
+  return request({
+    url: '/alerts/expired',
+    method: 'delete',
+    params: { days }
+  })
+}
