@@ -23,6 +23,8 @@ spring:
     default-property-inclusion: non_null
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
+    generator:
+      write_bigdecimal_as_plain: true # 强制BigDecimal序列化为普通数字字符串(避免科学计数法)
     serialization:
       write-dates-as-timestamps: false # 是否将日期时间序列化为时间戳
 

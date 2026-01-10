@@ -21,7 +21,6 @@ import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.util.Collector;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
@@ -78,7 +77,7 @@ public class KlineAggregationJob {
                 // 将参数注册为全局配置，方便在Function中获取
                 env.getConfig().setGlobalJobParameters(params);
 
-                // 设置并行度 - 默认4，可通过参数调整
+                // 设置并行度 - 默认4
                 env.setParallelism(params.getInt("parallelism", 4));
 
                 // ========== Checkpoint配置 (容错机制) ==========
@@ -98,41 +97,41 @@ public class KlineAggregationJob {
 
                 // 创建Kafka Source
                 KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
-                                .setBootstrapServers(kafkaServers)  //kafka 服务器地址
-                                .setTopics(KafkaTopics.CRYPTO_TRADES)
-                                .setGroupId("flink-kline-aggregation-earliest-v2")
-                                .setStartingOffsets(OffsetsInitializer.earliest())
-                                .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
-                                .build();//构建Kafka Source
+                            .setBootstrapServers(kafkaServers)  //kafka 服务器地址
+                            .setTopics(KafkaTopics.CRYPTO_TRADES)
+                            .setGroupId("flink-kline-aggregation-earliest-v2")
+                            .setStartingOffsets(OffsetsInitializer.earliest())
+                            .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
+                            .build();//构建Kafka Source
 
                 // 读取数据流
                 DataStream<TradeEvent> tradeStream = env
-                                .fromSource(source, WatermarkStrategy
-                                        .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5)) //允许5秒乱序
-                                        .withTimestampAssigner((event, timestamp) -> event.getEventTime())
-                                        .withIdleness(Duration.ofMinutes(1)),"Kafka Source"); //数据源名称
+                            .fromSource(source, WatermarkStrategy
+                                    .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5)) //允许5秒乱序
+                                    .withTimestampAssigner((event, timestamp) -> event.getEventTime())
+                                    .withIdleness(Duration.ofMinutes(1)),"Kafka Source"); //数据源名称
 
                 // 过滤无效数据
                 DataStream<TradeEvent> validTradeStream = tradeStream
-                                .filter(TradeEvent::isValid)
-                                .name("Filter Valid Trades");
+                            .filter(TradeEvent::isValid)
+                            .name("Filter Valid Trades");
 
                 // ============ 核心逻辑：K线聚合 ============
                 // 1. keyBy(Symbol): 确保同一币种的数据进入同一个并行槽
                 // 2. Window(1m): 将无限流切分为1分钟的有限块
                 // 3. Aggregate: 增量计算 Open/High/Low/Close/Volume，避免缓存所有原始数据
                 DataStream<KlineData> klineStream = validTradeStream
-                                .keyBy(TradeEvent::getSymbol)
-                                .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
-                                .aggregate(new TradeToKlineAggregateFunction());
+                            .keyBy(TradeEvent::getSymbol)
+                            .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
+                            .aggregate(new TradeToKlineAggregateFunction());
 
                 // 设置interval字段
                 DataStream<KlineData> enrichedKlineStream = klineStream
-                                .map((MapFunction<KlineData, KlineData>) klineData -> {
-                                        klineData.setInterval("1m");
-                                        klineData.setInsertTime(DateTimeUtil.now());
-                                        return klineData;
-                                });
+                            .map((MapFunction<KlineData, KlineData>) klineData -> {
+                                    klineData.setInterval("1m");
+                                    klineData.setInsertTime(DateTimeUtil.now());
+                                    return klineData;
+                            });
 
                 // ============ 增强功能：实时数据分析与智能预警 ============
                 // 这部分是系统的增强功能，对聚合后的K线数据进行深度分析
@@ -140,66 +139,63 @@ public class KlineAggregationJob {
                 // 应用实时分析器（趋势、异常、技术指标）
                 // RealTimeAnalyzer会分析：价格趋势、波动率、RSI指标、支撑压力位等
                 DataStream<AnalysisResult> analysisStream = enrichedKlineStream
-                                .keyBy(KlineData::getSymbol)
-                                .map(new RichMapFunction<KlineData, AnalysisResult>() {
-                                        private transient Map<String, RealTimeAnalyzer> analyzers;
+                            .keyBy(KlineData::getSymbol)
+                            .map(new RichMapFunction<KlineData, AnalysisResult>() {
+                                    private transient Map<String, RealTimeAnalyzer> analyzers;
 
-                                        @Override
-                                        public void open(OpenContext openContext) {
-                                                analyzers = new HashMap<>();
-                                        }
+                                    @Override
+                                    public void open(OpenContext openContext) {
+                                            analyzers = new HashMap<>();
+                                    }
 
-                                        @Override
-                                        public AnalysisResult map(KlineData klineData) {
-                                                String symbol = klineData.getSymbol();
-                                                RealTimeAnalyzer analyzer = analyzers.computeIfAbsent(
-                                                                symbol, k -> new RealTimeAnalyzer(symbol));
-                                                return analyzer.analyze(klineData);
-                                        }
-                                })
-                                .name("Real-Time Analysis");
+                                    @Override
+                                    public AnalysisResult map(KlineData klineData) {
+                                            String symbol = klineData.getSymbol();
+                                            RealTimeAnalyzer analyzer = analyzers.computeIfAbsent(
+                                                            symbol, k -> new RealTimeAnalyzer(symbol));
+                                            return analyzer.analyze(klineData);
+                                    }
+                            })
+                            .name("Real-Time Analysis");
 
                 // 打印分析报告
                 analysisStream
-                                .map(AnalysisResult::generateReport)
-                                .print("Analysis Report");
+                            .map(AnalysisResult::generateReport)
+                            .print("Analysis Report");
 
                 // 生成智能预警
                 DataStream<Alert> alertStream = analysisStream
-                                .map(new RichMapFunction<AnalysisResult, List<Alert>>() {
-                                        private transient EnhancedAlertEngine alertEngine;
+                            .map(new RichMapFunction<AnalysisResult, List<Alert>>() {
+                                    private transient EnhancedAlertEngine alertEngine;
 
-                                        @Override
-                                        public void open(OpenContext openContext) {
-                                                alertEngine = new EnhancedAlertEngine();
-                                        }
+                                    @Override
+                                    public void open(OpenContext openContext) {
+                                            alertEngine = new EnhancedAlertEngine();
+                                    }
 
-                                        @Override
-                                        public List<Alert> map(AnalysisResult analysis) {
-                                                return alertEngine.analyzeAndAlert(analysis);
-                                        }
-                                })
-                                .name("Alert Generation")
-                                .flatMap(new FlatMapFunction<List<Alert>, Alert>() {
-                                        @Override
-                                        public void flatMap(List<Alert> alerts, Collector<Alert> out) throws Exception {
-                                                for (Alert alert : alerts) {
-                                                        out.collect(alert);
-                                                }
-                                        }
-                                })
-                                .name("Flatten Alerts");
+                                    @Override
+                                    public List<Alert> map(AnalysisResult analysis) {
+                                            return alertEngine.analyzeAndAlert(analysis);
+                                    }
+                            })
+                            .name("Alert Generation")
+                            .flatMap((FlatMapFunction<List<Alert>, Alert>) (alerts, out) -> {
+                                    for (Alert alert : alerts) {
+                                            out.collect(alert);
+                                    }
+                            })
+                            .name("Flatten Alerts");
 
                 // 打印预警信息
                 alertStream
-                                .map(alert -> String.format("[%s] %s - %s: %s (评分: %d, 置信度: %.2f)",
-                                                alert.getTimestamp(),
-                                                alert.getSeverity().getLabel(),
-                                                alert.getSymbol(),
-                                                alert.getMessage(),
-                                                alert.getScore(),
-                                                alert.getConfidence()))
-                                .print("Smart Alert");
+                            .map(alert -> String.format("[%s] %s - %s: %s (评分: %d, 置信度: %.2f)",
+                                            alert.getTimestamp(),
+                                            alert.getSeverity().getLabel(),
+                                            alert.getSymbol(),
+                                            alert.getMessage(),
+                                            alert.getScore(),
+                                            alert.getConfidence()))
+                            .print("Smart Alert");
 
                 // ============ 数据存储（原有功能） ============
 
@@ -215,7 +211,7 @@ public class KlineAggregationJob {
 
                 // 输出 K 线数据到 Kafka
                 enrichedKlineStream
-                                .map(kline -> JsonUtil.toJson(kline))
+                                .map(JsonUtil::toJson)
                                 .sinkTo(kafkaKlineSink)
                                 .name("Kafka Kline Sink");
 

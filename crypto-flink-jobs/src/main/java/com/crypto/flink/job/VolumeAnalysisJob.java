@@ -56,9 +56,6 @@ import java.util.Map;
 @Slf4j
 public class VolumeAnalysisJob {
 
-    private static final String KAFKA_BOOTSTRAP_SERVERS =
-        System.getProperty("kafka.bootstrap.servers", "localhost:19092");
-
     public static void main(String[] args) throws Exception {
         // 解析命令行参数
         final org.apache.flink.util.ParameterTool params = org.apache.flink.util.ParameterTool.fromArgs(args);

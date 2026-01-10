@@ -2,6 +2,7 @@ package com.crypto.flink.analytics;
 
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import lombok.Data;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
@@ -273,6 +274,7 @@ public class EnhancedAlertEngine {
     /**
      * 预警类型
      */
+    @Getter
     public enum AlertType {
         PRICE_SPIKE("价格突变"),
         PRICE_DROP("价格暴跌"),
@@ -291,14 +293,12 @@ public class EnhancedAlertEngine {
             this.description = description;
         }
 
-        public String getDescription() {
-            return description;
-        }
     }
 
     /**
      * 预警严重程度
      */
+    @Getter
     public enum AlertSeverity {
         CRITICAL("紧急", "#FF0000"),
         HIGH("重要", "#FF6600"),
@@ -313,13 +313,6 @@ public class EnhancedAlertEngine {
             this.color = color;
         }
 
-        public String getLabel() {
-            return label;
-        }
-
-        public String getColor() {
-            return color;
-        }
     }
 
     /**

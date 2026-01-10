@@ -127,16 +127,15 @@ public class BacktestController {
     private List<KlineData> loadHistoricalKlines(BacktestParams params) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
 
-        // 将时间戳转换为 Timestamp（ClickHouse JDBC 更好地支持）
-        Timestamp startTs = new Timestamp(params.getStartTime());
-        Timestamp endTs = new Timestamp(params.getEndTime());
+        // 将时间戳转换为字符串，避免ClickHouse JDBC的Timestamp格式问题
+        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getStartTime());
+        String endStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getEndTime());
 
-        log.info("加载历史K线数据: symbol={}, startTime={}, endTime={}", dbSymbol, startTs, endTs);
+        log.info("加载历史K线数据: symbol={}, startTime={}, endTime={}", dbSymbol, startStr, endStr);
 
         // 注意：interval 是 ClickHouse 保留字，使用反引号转义
-        // 使用 open_time 作为 openTime 别名（而非 window_time）
         String sql = "SELECT " +
-                "symbol, \"interval\", open_time, open, high, low, close, volume, " +
+                "symbol, `interval`, open_time, open, high, low, close, volume, " +
                 "quote_volume, insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol = ? " +
@@ -148,8 +147,8 @@ public class BacktestController {
                 sql,
                 new Object[] {
                         dbSymbol,
-                        startTs,
-                        endTs
+                        startStr,
+                        endStr
                 },
                 (rs, rowNum) -> {
                     KlineData kline = new KlineData();
@@ -160,7 +159,7 @@ public class BacktestController {
                     Timestamp openTime = rs.getTimestamp("open_time");
                     if (openTime != null) {
                         kline.setOpenTime(openTime.toLocalDateTime());
-                        kline.setCloseTime(openTime.toLocalDateTime()); // 简化处理
+                        kline.setCloseTime(openTime.toLocalDateTime());
                     }
 
                     kline.setOpen(rs.getBigDecimal("open"));

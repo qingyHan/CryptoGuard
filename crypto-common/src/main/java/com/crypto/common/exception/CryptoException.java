@@ -1,5 +1,10 @@
 package com.crypto.common.exception;
 
+import lombok.Getter;
+import lombok.Setter;
+
+import java.io.Serial;
+
 /**
  * 加密货币系统自定义异常
  *
@@ -7,8 +12,11 @@ package com.crypto.common.exception;
  * @since 1.0.0
  */
 
+@Setter
+@Getter
 public class CryptoException extends RuntimeException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     /**
@@ -34,11 +42,4 @@ public class CryptoException extends RuntimeException {
         this.errorCode = errorCode;
     }
 
-    public String getErrorCode() {
-        return errorCode;
-    }
-
-    public void setErrorCode(String errorCode) {
-        this.errorCode = errorCode;
-    }
 }

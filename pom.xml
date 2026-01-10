@@ -178,7 +178,7 @@
                 <scope>provided</scope>
             </dependency>
 
-            <!-- Hutool -->
+            <!-- util -->
             <dependency>
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-all</artifactId>
@@ -266,7 +266,7 @@
             </snapshots>
         </repository>
         <repository>
-            <id>aliyun</id>
+            <id>aliyah</id>
             <url>https://maven.aliyun.com/repository/public</url>
             <layout>default</layout>
             <releases>

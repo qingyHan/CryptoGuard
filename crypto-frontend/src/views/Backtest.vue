@@ -210,39 +210,64 @@
               <span class="trade-count">共 {{ backtestResult.trades.length }} 笔交易</span>
             </div>
           </template>
-          <el-table :data="backtestResult.trades" stripe max-height="400">
-            <el-table-column prop="time" label="时间" width="160">
+          <el-table 
+            :data="backtestResult.trades" 
+            stripe 
+            height="400" 
+            style="width: 100%"
+            :header-cell-style="{ background: '#f8fafc', color: '#64748b' }"
+          >
+            <el-table-column prop="time" label="交易时间" width="180">
               <template #default="{ row }">
-                {{ formatTime(row.time) }}
+                <span style="color: #475569">{{ formatTime(row.time) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="type" label="方向" width="80">
+            
+            <el-table-column prop="type" label="方向" width="100" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.type === 'BUY' ? 'success' : 'danger'" size="small">
+                <el-tag 
+                  :type="row.type === 'BUY' ? 'success' : 'danger'" 
+                  effect="light"
+                  round
+                >
                   {{ row.type === 'BUY' ? '买入' : '卖出' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="price" label="价格" width="120">
+            
+            <el-table-column prop="price" label="成交价" width="140" align="right">
               <template #default="{ row }">
-                ${{ formatPrice(row.price) }}
-              </template>
-            </el-table-column>
-            <el-table-column prop="quantity" label="数量" width="100">
-              <template #default="{ row }">
-                {{ row.quantity?.toFixed(6) }}
-              </template>
-            </el-table-column>
-            <el-table-column prop="profit" label="盈亏" width="120">
-              <template #default="{ row }">
-                <span :class="row.profit >= 0 ? 'text-success' : 'text-danger'">
-                  {{ row.profit >= 0 ? '+' : '' }}${{ formatNumber(row.profit) }}
+                <span style="font-family: monospace; font-weight: 600">
+                  ${{ formatPrice(row.price) }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column prop="reason" label="信号原因">
+            
+            <el-table-column prop="quantity" label="数量" width="120" align="right">
               <template #default="{ row }">
-                {{ row.reason || '-' }}
+                <span style="font-family: monospace">{{ row.quantity?.toFixed(4) }}</span>
+              </template>
+            </el-table-column>
+            
+            <el-table-column prop="profit" label="盈亏" width="140" align="right">
+              <template #default="{ row }">
+                <span 
+                  v-if="row.type === 'SELL'"
+                  :style="{ 
+                    color: row.profit > 0 ? '#10b981' : (row.profit < 0 ? '#ef4444' : '#94a3b8'),
+                    fontWeight: 'bold',
+                    fontFamily: 'monospace'
+                  }"
+                >
+                  {{ row.profit > 0 ? '+' : '' }}{{ formatNumber(row.profit) }}
+                </span>
+                <span v-else style="color: #cbd5e1">-</span>
+              </template>
+            </el-table-column>
+            
+            <el-table-column prop="reason" label="交易信号">
+              <template #default="{ row }">
+                <span style="font-size: 12px; color: #64748b">{{ row.reason || '策略触发' }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -400,42 +425,82 @@ const renderEquityChart = () => {
   }
 
   const equityCurve = backtestResult.value.equityCurve || []
+  const initialCapital = backtestForm.initialCapital
+  const times = equityCurve.map((_, i) => `T+${i}`)
   
+  // 找出最大回撤点（可选优化：如果在后端计算好并在equityPoint里返回更好）
+  // 这里仅做简单展示优化
+
   const option = {
+    title: {
+      text: '资金权益曲线',
+      left: 'center',
+      textStyle: { fontSize: 14, color: '#64748b' }
+    },
     tooltip: {
       trigger: 'axis',
+      backgroundColor: 'rgba(255, 255, 255, 0.95)',
+      borderColor: '#e2e8f0',
+      textStyle: { color: '#1e293b' },
       formatter: (params) => {
         const p = params[0]
-        return `${p.axisValue}<br/>${p.marker} 资金: $${Number(p.value).toLocaleString()}`
+        const val = Number(p.value)
+        const profit = val - initialCapital
+        const profitRate = (profit / initialCapital * 100).toFixed(2)
+        const color = profit >= 0 ? '#10b981' : '#ef4444'
+        
+        return `
+          <div style="font-weight:bold; margin-bottom:4px">${p.axisValue}</div>
+          <div>总资产: <b>$${val.toLocaleString()}</b></div>
+          <div style="color:${color}">
+            盈亏: ${profit >= 0 ? '+' : ''}${profit.toLocaleString()} (${profitRate}%)
+          </div>
+        `
       }
     },
-    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+    grid: { left: '3%', right: '4%', bottom: '3%', top: '15%', containLabel: true },
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: equityCurve.map((_, i) => `第${i + 1}笔`)
+      data: times,
+      axisLine: { lineStyle: { color: '#cbd5e1' } }
     },
     yAxis: {
       type: 'value',
       name: '资金 ($)',
+      scale: true, // 不从0开始，自动适应范围
+      splitLine: { lineStyle: { type: 'dashed' } },
       axisLabel: {
-        formatter: (val) => (val / 1000).toFixed(1) + 'K'
+        formatter: (val) => (val >= 1000 ? (val / 1000).toFixed(1) + 'K' : val)
       }
     },
-    series: [{
-      name: '资金曲线',
-      type: 'line',
-      smooth: true,
-      data: equityCurve,
-      areaStyle: {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(59, 130, 246, 0.3)' },
-          { offset: 1, color: 'rgba(59, 130, 246, 0.05)' }
-        ])
-      },
-      lineStyle: { color: '#3b82f6', width: 2 },
-      itemStyle: { color: '#3b82f6' }
-    }]
+    series: [
+      {
+        name: '资金曲线',
+        type: 'line',
+        smooth: true,
+        symbol: 'none', // 默认不显示点，鼠标悬停显示
+        data: equityCurve,
+        lineStyle: { 
+          color: '#3b82f6', 
+          width: 3,
+          shadowColor: 'rgba(59, 130, 246, 0.5)',
+          shadowBlur: 10
+        },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(59, 130, 246, 0.2)' },
+            { offset: 1, color: 'rgba(59, 130, 246, 0.01)' }
+          ])
+        },
+        markLine: {
+          symbol: ['none', 'none'],
+          label: { show: true, position: 'end', formatter: '初始资金' },
+          data: [{ yAxis: initialCapital }],
+          lineStyle: { color: '#94a3b8', type: 'dashed', width: 1 }
+        }
+      }
+    ]
   }
 
   equityChart.setOption(option)

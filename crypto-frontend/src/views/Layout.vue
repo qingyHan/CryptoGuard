@@ -131,10 +131,10 @@ const menuRoutes = [
     path: '/analysis',
     meta: { title: '数据分析', icon: 'PieChart' }
   },
-  {
-    path: '/backtest',
-    meta: { title: '策略回测', icon: 'Histogram' }
-  },
+  // {
+  //   path: '/backtest',
+  //   meta: { title: '策略回测', icon: 'Histogram' }
+  // },
   {
     path: '/symbol-management',
     meta: { title: '交易对管理', icon: 'Coin' }

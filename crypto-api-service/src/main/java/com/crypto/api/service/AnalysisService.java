@@ -22,8 +22,11 @@ import java.util.stream.Collectors;
 @Slf4j
 public class AnalysisService {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+
+    public AnalysisService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     /**
      * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）

@@ -24,8 +24,11 @@ import java.util.Map;
 @Slf4j
 public class AnalysisController {
 
-    @Autowired
-    private AnalysisService analysisService;
+    private final AnalysisService analysisService;
+
+    public AnalysisController(AnalysisService analysisService) {
+        this.analysisService = analysisService;
+    }
 
     /**
      * 获取交易对趋势分析

@@ -1,5 +1,7 @@
 package com.crypto.common.exception;
 
+import java.io.Serial;
+
 /**
  * 数据验证异常
  *
@@ -8,6 +10,7 @@ package com.crypto.common.exception;
  */
 public class DataValidationException extends CryptoException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     public DataValidationException(String message) {
