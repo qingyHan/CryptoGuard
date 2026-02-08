@@ -7,7 +7,7 @@ CREATE DATABASE IF NOT EXISTS crypto_data;
 USE crypto_data;
 
 -- ========================================
--- 1. 实时交易明细表
+-- 实时交易明细表
 -- ========================================
 CREATE TABLE IF NOT EXISTS trade_details (
     event_time DateTime COMMENT '事件时间',
@@ -25,7 +25,7 @@ TTL event_time + INTERVAL 30 DAY
 SETTINGS index_granularity = 8192;
 
 -- ========================================
--- 2. K线数据表
+-- K线数据表
 -- ========================================
 CREATE TABLE IF NOT EXISTS kline_data (
     symbol String COMMENT '交易对',
@@ -50,7 +50,7 @@ SETTINGS index_granularity = 8192;
 ALTER TABLE kline_data ADD INDEX IF NOT EXISTS idx_close_time close_time TYPE minmax GRANULARITY 3;
 
 -- ========================================
--- 3. 交易量分钟统计物化视图
+-- 交易量分钟统计物化视图
 -- ========================================
 CREATE MATERIALIZED VIEW IF NOT EXISTS trade_volume_1min
 ENGINE = SummingMergeTree()
@@ -66,7 +66,7 @@ FROM trade_details
 GROUP BY symbol, minute_time;
 
 -- ========================================
--- 4. 市场统计表
+-- 市场统计表
 -- ========================================
 CREATE TABLE IF NOT EXISTS market_stats (
     symbol String COMMENT '交易对',

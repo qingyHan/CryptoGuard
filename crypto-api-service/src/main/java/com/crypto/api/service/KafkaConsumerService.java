@@ -1,12 +1,16 @@
 package com.crypto.api.service;
 
 import com.alibaba.fastjson2.JSON;
+import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
 
 /**
  * Kafka 消费者服务
@@ -16,7 +20,7 @@ import org.springframework.stereotype.Service;
  * 
  * <h3>核心职责：</h3>
  * <ol>
- *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; WebSocket 推送。</li>
+ *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
  *   <li><strong>市场统计</strong>: 消费 {@code crypto-market-stats} &rarr; WebSocket 广播。</li>
  * </ol>
  * 
@@ -35,10 +39,14 @@ import org.springframework.stereotype.Service;
 public class KafkaConsumerService {
 
     private final AlertService alertService;
+    private final StrategyService strategyService;
     private final WebSocketPushService webSocketPushService;
 
-    public KafkaConsumerService(AlertService alertService, WebSocketPushService webSocketPushService) {
+    public KafkaConsumerService(AlertService alertService, 
+                                 StrategyService strategyService,
+                                 WebSocketPushService webSocketPushService) {
         this.alertService = alertService;
+        this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
     }
 
@@ -46,7 +54,7 @@ public class KafkaConsumerService {
      * 消费预警消息
      * <p>
      * 监听 {@link KafkaTopics#CRYPTO_ALERTS} 主题。
-     * 收到消息后，先存入数据库，成功后再通过 WebSocket 推送给前端。
+     * 收到消息后，先存入数据库，然后匹配策略更新触发信息，最后通过 WebSocket 推送给前端。
      * </p>
      * 
      * @param message 预警 JSON 字符串
@@ -71,6 +79,11 @@ public class KafkaConsumerService {
                 log.info("保存预警到数据库：id={}，交易对={}，类型={}",
                         alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
 
+                // 匹配策略并更新触发信息（针对Flink生成的没有strategyId的预警）
+                if (alertRecord.getStrategyId() == null) {
+                    matchAndUpdateStrategy(alertRecord);
+                }
+
                 // 通过WebSocket推送给前端
                 webSocketPushService.pushAlert(alertRecord);
                 log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
@@ -81,6 +94,59 @@ public class KafkaConsumerService {
         } catch (Exception e) {
             log.error("处理预警消息错误：{}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * 匹配预警对应的策略并更新触发信息
+     * <p>
+     * 根据预警的类型和交易对，查找匹配的已启用策略，并更新其触发次数和最后触发时间。
+     * </p>
+     *
+     * @param alert 预警记录
+     */
+    private void matchAndUpdateStrategy(AlertRecord alert) {
+        try {
+            // 根据预警类型转换为策略类型
+            String strategyType = mapAlertTypeToStrategyType(alert.getAlertType());
+            if (strategyType == null) {
+                return;
+            }
+
+            // 查询匹配该交易对的启用策略
+            List<StrategyConfig> strategies = strategyService.getStrategiesBySymbol(alert.getSymbol());
+
+            for (StrategyConfig strategy : strategies) {
+                if (strategyType.equals(strategy.getStrategyType())) {
+                    // 更新策略触发信息
+                    strategyService.updateTriggerInfo(strategy.getId());
+                    log.info("更新策略触发信息: strategyId={}, strategyName={}, alertType={}",
+                            strategy.getId(), strategy.getStrategyName(), alert.getAlertType());
+                    break; // 只匹配第一个符合条件的策略
+                }
+            }
+        } catch (Exception e) {
+            log.warn("匹配策略失败: symbol={}, alertType={}, error={}",
+                    alert.getSymbol(), alert.getAlertType(), e.getMessage());
+        }
+    }
+
+    /**
+     * 将预警类型映射为策略类型
+     *
+     * @param alertType 预警类型
+     * @return 策略类型字符串
+     */
+    private String mapAlertTypeToStrategyType(AlertType alertType) {
+        if (alertType == null) {
+            return null;
+        }
+        return switch (alertType) {
+            case PRICE_SPIKE -> "PRICE_SPIKE";
+            case PRICE_DROP -> "PRICE_DROP";
+            case VOLUME_ANOMALY -> "VOLUME_ANOMALY";
+            case WHALE_TRADE -> "WHALE_TRADE";
+            default -> null; // 其他类型暂不匹配策略
+        };
     }
 
     /**

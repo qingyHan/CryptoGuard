@@ -33,8 +33,8 @@ import java.util.Arrays;
  * 
  * <h3>数据获取策略：</h3>
  * <ol>
- *   <li><strong>实时价格</strong>: Redis &rarr; ClickHouse &rarr; OKX API</li>
- *   <li><strong>K 线数据</strong>: ClickHouse &rarr; OKX API</li>
+ * <li><strong>实时价格</strong>: Redis &rarr; ClickHouse &rarr; OKX API</li>
+ * <li><strong>K 线数据</strong>: ClickHouse &rarr; OKX API</li>
  * </ol>
  *
  * @author Qingyang Han
@@ -60,13 +60,8 @@ public class MarketDataServiceImpl implements MarketDataService {
     }
 
     /**
-     * 获取实时价格
-     * <p>
-     * 优先查询 Redis 缓存 (30s 有效期)。未命中时查询 ClickHouse 最新 K 线。
-     * </p>
-     * 
-     * @param symbol 交易对
-     * @return 价格信息
+     * 获取实时价格数据
+     * 包含5分钟涨跌幅计算
      */
     @Override
     @Nullable
@@ -93,11 +88,14 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
-        // 构建价格数据：使用K线的收盘价作为当前价格
+        // 计算5分钟涨跌幅：查询5分钟前的K线
+        BigDecimal changePercent = calculate5MinChangePercent(symbol, latestKline.getClose());
+
+        // 构建价格数据：使用K线的收盘价作为当前价格，使用5分钟涨跌幅
         MarketDataDTO.PriceData priceData = MarketDataDTO.PriceData.builder()
                 .symbol(symbol)
                 .price(latestKline.getClose())
-                .changePercent(latestKline.calculateChangePercent())
+                .changePercent(changePercent)
                 .updateTime(latestKline.getCloseTime())
                 .build();
 
@@ -108,9 +106,36 @@ public class MarketDataServiceImpl implements MarketDataService {
     }
 
     /**
+     * 计算5分钟涨跌幅
+     * 
+     * @param symbol       交易对
+     * @param currentPrice 当前价格
+     * @return 5分钟涨跌幅百分比
+     */
+    private BigDecimal calculate5MinChangePercent(String symbol, BigDecimal currentPrice) {
+        try {
+            // 查询5分钟前的K线
+            KlineData oldKline = clickHouseRepository.queryKlineByTimeOffset(symbol, "1m", 5);
+            if (oldKline == null || oldKline.getClose() == null
+                    || oldKline.getClose().compareTo(BigDecimal.ZERO) == 0) {
+                return BigDecimal.ZERO;
+            }
+
+            BigDecimal oldPrice = oldKline.getClose();
+            // 涨跌幅 = (当前价格 - 5分钟前价格) / 5分钟前价格 × 100
+            return currentPrice.subtract(oldPrice)
+                    .divide(oldPrice, 6, RoundingMode.HALF_UP)
+                    .multiply(new BigDecimal("100"));
+        } catch (Exception e) {
+            log.warn("计算5分钟涨跌幅失败：symbol={}, error={}", symbol, e.getMessage());
+            return BigDecimal.ZERO;
+        }
+    }
+
+    /**
      * 查询 K 线数据
      * <p>
-     * 支持多种时间周期。默认查询 ClickHouse，降级时调用 OKX API。
+     * 支持多种时间周期。数据库只存储1分钟K线，其他周期通过实时聚合生成。
      * </p>
      * 
      * @param request 查询参数
@@ -122,6 +147,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             throw new IllegalArgumentException("Symbol and interval are required");
         }
 
+        String interval = request.getInterval();
         // 设置默认限制，最多返回1000条
         Integer limit = request.getLimit();
         if (limit == null || limit <= 0) {
@@ -131,13 +157,26 @@ public class MarketDataServiceImpl implements MarketDataService {
             limit = 1000;
         }
 
-        // 查询K线数据
-        List<KlineData> klineDataList = clickHouseRepository.queryKlineData(
-                request.getSymbol(),
-                request.getInterval(),
-                request.getStartTime(),
-                request.getEndTime(),
-                limit);
+        List<KlineData> klineDataList;
+
+        // 判断是否需要聚合
+        if ("1m".equals(interval)) {
+            // 1分钟数据直接查询
+            klineDataList = clickHouseRepository.queryKlineData(
+                    request.getSymbol(),
+                    "1m",
+                    request.getStartTime(),
+                    request.getEndTime(),
+                    limit);
+        } else {
+            // 其他周期需要从1分钟数据聚合
+            klineDataList = getAggregatedKlineData(
+                    request.getSymbol(),
+                    interval,
+                    request.getStartTime(),
+                    request.getEndTime(),
+                    limit);
+        }
 
         // 转换为DTO
         List<MarketDataDTO.KlineData> klineList = klineDataList.stream()
@@ -146,10 +185,140 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         return MarketDataDTO.KlineResponse.builder()
                 .symbol(request.getSymbol())
-                .interval(request.getInterval())
+                .interval(interval)
                 .data(klineList)
                 .count(klineList.size())
                 .build();
+    }
+
+    /**
+     * 从1分钟K线数据聚合成目标周期
+     * <p>
+     * 将多根1分钟K线合并为一根目标周期K线，计算OHLCV值。
+     * </p>
+     *
+     * @param symbol    交易对
+     * @param interval  目标周期 (5m, 15m, 1h, 1d)
+     * @param startTime 开始时间
+     * @param endTime   结束时间
+     * @param limit     限制数量
+     * @return 聚合后的K线列表
+     */
+    private List<KlineData> getAggregatedKlineData(String symbol, String interval,
+            LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
+
+        // 计算需要多少根1分钟K线来聚合
+        int minutesPerBar = getMinutesPerBar(interval);
+        if (minutesPerBar <= 0) {
+            log.warn("不支持的K线周期: {}", interval);
+            return Collections.emptyList();
+        }
+
+        // 查询足够的1分钟数据用于聚合
+        int minuteLimit = limit * minutesPerBar + minutesPerBar; // 多取一些确保数据完整
+        List<KlineData> minuteData = clickHouseRepository.queryKlineData(
+                symbol, "1m", startTime, endTime, minuteLimit);
+
+        if (minuteData.isEmpty()) {
+            log.debug("没有1分钟K线数据可供聚合: symbol={}", symbol);
+            return Collections.emptyList();
+        }
+
+        // 按时间升序排列（数据库返回的是降序）
+        minuteData.sort(Comparator.comparing(KlineData::getOpenTime));
+
+        // 按目标周期分组聚合
+        List<KlineData> aggregatedList = new ArrayList<>();
+
+        for (int i = 0; i < minuteData.size(); i += minutesPerBar) {
+            int endIdx = Math.min(i + minutesPerBar, minuteData.size());
+            List<KlineData> group = minuteData.subList(i, endIdx);
+
+            // 如果分组数据不足，跳过（确保K线完整）
+            if (group.size() < minutesPerBar && i + minutesPerBar < minuteData.size()) {
+                continue;
+            }
+
+            KlineData aggregated = aggregateKlineGroup(group, interval);
+            if (aggregated != null) {
+                aggregatedList.add(aggregated);
+            }
+        }
+
+        // 按时间降序排列（与原始逻辑一致），并限制数量
+        aggregatedList.sort(Comparator.comparing(KlineData::getOpenTime).reversed());
+        if (aggregatedList.size() > limit) {
+            aggregatedList = aggregatedList.subList(0, limit);
+        }
+
+        log.debug("K线聚合完成: symbol={}, interval={}, 原始数据={}条, 聚合后={}条",
+                symbol, interval, minuteData.size(), aggregatedList.size());
+
+        return aggregatedList;
+    }
+
+    /**
+     * 将一组1分钟K线聚合为一根目标周期K线
+     */
+    private KlineData aggregateKlineGroup(List<KlineData> group, String interval) {
+        if (group == null || group.isEmpty()) {
+            return null;
+        }
+
+        KlineData first = group.get(0);
+        KlineData last = group.get(group.size() - 1);
+
+        // OHLCV 计算
+        BigDecimal open = first.getOpen();
+        BigDecimal close = last.getClose();
+        BigDecimal high = group.stream()
+                .map(KlineData::getHigh)
+                .max(Comparator.naturalOrder())
+                .orElse(BigDecimal.ZERO);
+        BigDecimal low = group.stream()
+                .map(KlineData::getLow)
+                .min(Comparator.naturalOrder())
+                .orElse(BigDecimal.ZERO);
+        BigDecimal volume = group.stream()
+                .map(KlineData::getVolume)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal quoteVolume = group.stream()
+                .map(KlineData::getQuoteVolume)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        int trades = group.stream()
+                .mapToInt(KlineData::getTrades)
+                .sum();
+
+        return KlineData.builder()
+                .symbol(first.getSymbol())
+                .interval(interval)
+                .openTime(first.getOpenTime())
+                .closeTime(last.getCloseTime())
+                .open(open)
+                .high(high)
+                .low(low)
+                .close(close)
+                .volume(volume)
+                .quoteVolume(quoteVolume)
+                .trades(trades)
+                .insertTime(LocalDateTime.now())
+                .build();
+    }
+
+    /**
+     * 获取每根K线包含的分钟数
+     */
+    private int getMinutesPerBar(String interval) {
+        return switch (interval) {
+            case "1m" -> 1;
+            case "5m" -> 5;
+            case "15m" -> 15;
+            case "30m" -> 30;
+            case "1h" -> 60;
+            case "4h" -> 240;
+            case "1d" -> 1440;
+            default -> 0;
+        };
     }
 
     @Override
@@ -202,7 +371,17 @@ public class MarketDataServiceImpl implements MarketDataService {
                     continue;
                 }
 
-                BigDecimal changePercent = priceData.getChangePercent();
+                // 统一口径：使用5分钟涨跌幅来统计上涨/下跌家数
+                BigDecimal changePercent = BigDecimal.ZERO;
+                BigDecimal basePrice = clickHouseRepository.getOpenPriceBefore(config.getSymbol(), 5);
+                if (basePrice != null && basePrice.compareTo(BigDecimal.ZERO) > 0) {
+                    changePercent = priceData.getPrice().subtract(basePrice)
+                            .divide(basePrice, 6, RoundingMode.HALF_UP)
+                            .multiply(new BigDecimal("100"));
+                } else if (priceData.getChangePercent() != null) {
+                    changePercent = priceData.getChangePercent();
+                }
+
                 if (changePercent != null) {
                     totalChangePercent = totalChangePercent.add(changePercent);
 
@@ -210,12 +389,15 @@ public class MarketDataServiceImpl implements MarketDataService {
                         risingCount++;
                         if (changePercent.compareTo(maxGain) > 0) {
                             maxGain = changePercent;
+                            // 注意：这里需要传入新的changePercent构造临时对象
+                            priceData.setChangePercent(changePercent); 
                             topGainer = convertToSymbolInfoWithPrice(config, priceData, stats);
                         }
                     } else if (changePercent.compareTo(BigDecimal.ZERO) < 0) {
                         fallingCount++;
                         if (changePercent.compareTo(maxLoss) < 0) {
                             maxLoss = changePercent;
+                            priceData.setChangePercent(changePercent);
                             topLoser = convertToSymbolInfoWithPrice(config, priceData, stats);
                         }
                     } else {
@@ -269,10 +451,31 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
+        // 计算动态涨跌幅：优先使用5分钟前价格，以展示更实时的波动
+        // 这解决了刚启动时因数据不足24小时显示0%的问题
+        BigDecimal changePercent = BigDecimal.ZERO;
+        BigDecimal basePrice = clickHouseRepository.getOpenPriceBefore(symbol, 5);
+        
+        // 如果5分钟前没数据（比如刚启动），降级尝试24h前数据
+        if (basePrice == null) {
+            basePrice = getBigDecimalFromMap(stats, "open_24h");
+        }
+
+        BigDecimal currentPrice = priceData.getPrice();
+
+        if (basePrice != null && basePrice.compareTo(BigDecimal.ZERO) > 0 && currentPrice != null) {
+            changePercent = currentPrice.subtract(basePrice)
+                    .divide(basePrice, 6, RoundingMode.HALF_UP)
+                    .multiply(new BigDecimal("100"));
+        } else if (priceData.getChangePercent() != null) {
+            // 最后的兜底
+            changePercent = priceData.getChangePercent();
+        }
+
         return MarketDataDTO.builder()
                 .symbol(symbol)
-                .price(priceData.getPrice())
-                .change24h(priceData.getChangePercent())
+                .price(currentPrice)
+                .change24h(changePercent) // 此时这里实际存放的是5m或24h涨跌幅
                 .high24h(getBigDecimalFromMap(stats, "high_24h"))
                 .low24h(getBigDecimalFromMap(stats, "low_24h"))
                 .volume24h(getBigDecimalFromMap(stats, "volume_24h"))

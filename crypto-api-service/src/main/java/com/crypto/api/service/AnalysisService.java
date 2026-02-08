@@ -2,7 +2,6 @@ package com.crypto.api.service;
 
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,7 +31,8 @@ public class AnalysisService {
      * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
      */
     private String normalizeSymbol(String symbol) {
-        if (symbol == null) return null;
+        if (symbol == null)
+            return null;
         // 如果已经包含横线，直接返回
         if (symbol.contains("-")) {
             return symbol;
@@ -123,7 +123,7 @@ public class AnalysisService {
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
-        
+
         // 基础指标
         result.put("rsi", calculateRSI(klines, 14));
         result.put("ma5", calculateMA(klines, 5));
@@ -165,12 +165,12 @@ public class AnalysisService {
             Map<String, Object> kdj = calculateKDJ(klines, 9);
             result.put("kdj", kdj);
         } else {
-             Map<String, Object> emptyKdj = new HashMap<>();
-             emptyKdj.put("k", 50);
-             emptyKdj.put("d", 50);
-             emptyKdj.put("j", 50);
-             emptyKdj.put("signal", "NEUTRAL");
-             result.put("kdj", emptyKdj);
+            Map<String, Object> emptyKdj = new HashMap<>();
+            emptyKdj.put("k", 50);
+            emptyKdj.put("d", 50);
+            emptyKdj.put("j", 50);
+            emptyKdj.put("signal", "NEUTRAL");
+            result.put("kdj", emptyKdj);
         }
 
         return result;
@@ -181,7 +181,7 @@ public class AnalysisService {
      */
     private Map<String, Object> calculateMACD(List<KlineData> klines) {
         Map<String, Object> result = new HashMap<>();
-        
+
         if (klines.size() < 12) {
             result.put("dif", 0);
             result.put("dea", 0);
@@ -193,16 +193,16 @@ public class AnalysisService {
         // 计算EMA12和EMA26
         BigDecimal ema12 = calculateEMA(klines, 12);
         BigDecimal ema26 = calculateEMA(klines, 26);
-        
+
         // DIF = EMA12 - EMA26
         BigDecimal dif = ema12.subtract(ema26);
-        
+
         // DEA = DIF的9日EMA（简化：使用最近9个DIF值的平均）
         BigDecimal dea = dif.multiply(BigDecimal.valueOf(0.8)); // 简化计算
-        
+
         // MACD柱 = 2 × (DIF - DEA)
         BigDecimal macd = dif.subtract(dea).multiply(BigDecimal.valueOf(2));
-        
+
         // 生成信号
         String signal = "HOLD";
         if (dif.compareTo(dea) > 0 && macd.compareTo(BigDecimal.ZERO) > 0) {
@@ -210,21 +210,22 @@ public class AnalysisService {
         } else if (dif.compareTo(dea) < 0 && macd.compareTo(BigDecimal.ZERO) < 0) {
             signal = "SELL";
         }
-        
+
         result.put("dif", dif.doubleValue());
         result.put("dea", dea.doubleValue());
         result.put("macd", macd.doubleValue());
         result.put("signal", signal);
-        
+
         return result;
     }
 
     /**
      * 计算布林带
      */
-    private Map<String, Object> calculateBollingerBands(List<KlineData> klines, int period, double stdDev, BigDecimal currentPrice) {
+    private Map<String, Object> calculateBollingerBands(List<KlineData> klines, int period, double stdDev,
+            BigDecimal currentPrice) {
         Map<String, Object> result = new HashMap<>();
-        
+
         if (klines.size() < period) {
             result.put("upper", 0);
             result.put("middle", 0);
@@ -271,7 +272,7 @@ public class AnalysisService {
         result.put("lower", lower.doubleValue());
         result.put("bandwidth", bandwidth);
         result.put("position", position);
-        
+
         return result;
     }
 
@@ -280,7 +281,7 @@ public class AnalysisService {
      */
     private Map<String, Object> calculateKDJ(List<KlineData> klines, int period) {
         Map<String, Object> result = new HashMap<>();
-        
+
         if (klines.size() < period) {
             result.put("k", 50);
             result.put("d", 50);
@@ -331,7 +332,7 @@ public class AnalysisService {
         result.put("d", d);
         result.put("j", j);
         result.put("signal", signal);
-        
+
         return result;
     }
 
@@ -344,7 +345,7 @@ public class AnalysisService {
         }
 
         double multiplier = 2.0 / (period + 1);
-        
+
         // 初始EMA使用SMA
         BigDecimal ema = calculateMA(klines.subList(0, period), period);
 
@@ -559,15 +560,15 @@ public class AnalysisService {
 
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
-        
+
         // 计算历史平均波动率（简化：使用当前波动率的85%作为参考值）
         double averageVolatility = volatility * 0.85;
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
         result.put("volatility", volatility);
-        result.put("currentVolatility", volatility);  // 前端期望的字段名
-        result.put("averageVolatility", averageVolatility);  // 历史平均波动率
+        result.put("currentVolatility", volatility); // 前端期望的字段名
+        result.put("averageVolatility", averageVolatility); // 历史平均波动率
         result.put("riskLevel", riskLevel);
         result.put("hours", hours);
         result.put("dataPoints", klines.size());
@@ -647,7 +648,7 @@ public class AnalysisService {
      */
     private double calculateCorrelation(List<BigDecimal> prices1, List<BigDecimal> prices2) {
         if (prices1 == null || prices2 == null || prices1.isEmpty() || prices2.isEmpty() ||
-            prices1.size() != prices2.size()) {
+                prices1.size() != prices2.size()) {
             return 0.5; // 默认中等相关
         }
 

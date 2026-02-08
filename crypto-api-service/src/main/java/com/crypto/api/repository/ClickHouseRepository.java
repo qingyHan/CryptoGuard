@@ -48,11 +48,16 @@ public class ClickHouseRepository {
      * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
      */
     private String normalizeSymbol(String symbol) {
-        if (symbol == null) return null;
-        if (symbol.contains("-")) return symbol;
-        if (symbol.endsWith("USDT")) return symbol.replace("USDT", "-USDT");
-        if (symbol.endsWith("BTC")) return symbol.replace("BTC", "-BTC");
-        if (symbol.endsWith("ETH")) return symbol.replace("ETH", "-ETH");
+        if (symbol == null)
+            return null;
+        if (symbol.contains("-"))
+            return symbol;
+        if (symbol.endsWith("USDT"))
+            return symbol.replace("USDT", "-USDT");
+        if (symbol.endsWith("BTC"))
+            return symbol.replace("BTC", "-BTC");
+        if (symbol.endsWith("ETH"))
+            return symbol.replace("ETH", "-ETH");
         return symbol;
     }
 
@@ -141,6 +146,58 @@ public class ClickHouseRepository {
     }
 
     /**
+     * 查询指定分钟前的K线数据
+     * 用于计算涨跌幅
+     *
+     * @param symbol        交易对符号
+     * @param interval      时间周期
+     * @param minutesOffset 分钟偏移量（如5表示5分钟前）
+     * @return 指定时间前的K线数据
+     */
+    public KlineData queryKlineByTimeOffset(String symbol, String interval, int minutesOffset) {
+        String dbSymbol = normalizeSymbol(symbol);
+        // 查询数据库中最新时间往前偏移指定分钟的K线
+        String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
+                "volume, quote_volume, trades, insert_time " +
+                "FROM kline_data " +
+                "WHERE symbol = ? AND interval = ? " +
+                "AND open_time <= (SELECT max(open_time) - INTERVAL ? MINUTE FROM kline_data WHERE symbol = ? AND interval = ?) "
+                +
+                "ORDER BY open_time DESC LIMIT 1";
+
+        try {
+            List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
+                    dbSymbol, interval, minutesOffset, dbSymbol, interval);
+            return result.isEmpty() ? null : result.get(0);
+
+        } catch (Exception e) {
+            log.error("查询{}分钟前K线数据失败：symbol={}, error={}", minutesOffset, symbol, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 获取N分钟前的开盘价
+     * @param symbol 交易对
+     * @param minutes 分钟数
+     * @return 开盘价
+     */
+    public java.math.BigDecimal getOpenPriceBefore(String symbol, int minutes) {
+        String dbSymbol = normalizeSymbol(symbol);
+        String sql = "SELECT argMin(open, open_time) as open_price " +
+                "FROM kline_data " +
+                "WHERE symbol = ? AND interval = '1m' " +
+                "AND open_time >= subtractMinutes(now(), ?)";
+
+        try {
+            return clickHouseJdbcTemplate.queryForObject(sql, java.math.BigDecimal.class, dbSymbol, minutes);
+        } catch (Exception e) {
+            log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, symbol, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 查询24小时统计数据
      * 使用数据库中最新24小时的数据而非当前时间计算
      *
@@ -149,19 +206,21 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> query24hStatistics(String symbol) {
         String dbSymbol = normalizeSymbol(symbol);
-        // 使用1分钟K线数据计算24小时统计
+        // 使用 argMin 获取最近24小时窗口内（或系统启动以来）最早的开盘价
+        // 使用 now() - 24h 替代 max()，确保冷启动时也能查到数据
         String sql = "SELECT " +
                 "max(high) as high_24h, " +
                 "min(low) as low_24h, " +
                 "sum(volume) as volume_24h, " +
                 "sum(quote_volume) as quote_volume_24h, " +
+                "argMin(open, open_time) as open_24h, " +
                 "count(*) as kline_count " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND interval = '1m' " +
-                "AND open_time >= (SELECT max(open_time) - INTERVAL 24 HOUR FROM kline_data WHERE symbol = ? AND interval = '1m')";
+                "AND open_time >= subtractHours(now(), 24)";
 
         try {
-            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, dbSymbol);
+            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol);
         } catch (Exception e) {
             log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();

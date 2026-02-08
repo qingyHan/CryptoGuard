@@ -86,7 +86,7 @@ services:
       CLICKHOUSE_PASSWORD: 123456
       TZ: Asia/Shanghai
     ports:
-      - "8124:8123"
+      - "8200:8123"
       - "9001:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
