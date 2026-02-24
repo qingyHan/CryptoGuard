@@ -6,6 +6,7 @@ import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.lang.NonNull;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,12 @@ import java.util.List;
 @Slf4j
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
+
+    private final ApiAuditLogInterceptor apiAuditLogInterceptor;
+
+    public WebMvcConfig(ApiAuditLogInterceptor apiAuditLogInterceptor) {
+        this.apiAuditLogInterceptor = apiAuditLogInterceptor;
+    }
 
     /**
      * 配置HTTP消息转换器
@@ -43,6 +50,12 @@ public class WebMvcConfig implements WebMvcConfigurer {
         converters.add(1, jsonConverter);
         
         log.info("HTTP消息转换器配置完成：使用UTF-8编码");
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(apiAuditLogInterceptor)
+                .addPathPatterns("/api/**", "/api/v2/**");
     }
 }
 

@@ -21,7 +21,6 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     private final String symbol;
     private final Consumer<TradeEvent> messageHandler;
-    private volatile boolean isReconnecting = false;
 
     public BinanceWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
         super(serverUri);
@@ -33,7 +32,6 @@ public class BinanceWebSocketClient extends WebSocketClient {
     @Override
     public void onOpen(ServerHandshake handshakedata) {
         log.info("WebSocket connected: {} - Status: {}", symbol, handshakedata.getHttpStatus());
-        isReconnecting = false;
     }
 
     @Override
@@ -45,6 +43,29 @@ public class BinanceWebSocketClient extends WebSocketClient {
         try {
             // 解析交易事件
             TradeEvent tradeEvent = JsonUtil.fromJson(message, TradeEvent.class);
+
+            if (tradeEvent != null) {
+                String rawSymbol = tradeEvent.getSymbol();
+                tradeEvent.setSymbol(normalizeSymbol(rawSymbol));
+                tradeEvent.setSourceExchange("binance");
+                tradeEvent.setSourceSymbol(rawSymbol);
+                if (tradeEvent.getEventType() == null || tradeEvent.getEventType().isBlank()) {
+                    tradeEvent.setEventType("trade");
+                }
+                if (tradeEvent.getTradeTime() == null && tradeEvent.getEventTime() != null) {
+                    tradeEvent.setTradeTime(tradeEvent.getEventTime());
+                }
+                if (tradeEvent.getEventTime() == null && tradeEvent.getTradeTime() != null) {
+                    tradeEvent.setEventTime(tradeEvent.getTradeTime());
+                }
+                if (tradeEvent.getTradeTime() != null) {
+                    long now = System.currentTimeMillis();
+                    tradeEvent.setLatencyMs(Math.max(0L, now - tradeEvent.getTradeTime()));
+                }
+                if (tradeEvent.getDqScore() == null) {
+                    tradeEvent.setDqScore(new java.math.BigDecimal("1.0000"));
+                }
+            }
 
             if (tradeEvent != null && tradeEvent.isValid()) {
                 // 处理交易事件
@@ -61,10 +82,9 @@ public class BinanceWebSocketClient extends WebSocketClient {
     public void onClose(int code, String reason, boolean remote) {
         log.warn("WebSocket closed: {} - Code: {}, Reason: {}, Remote: {}",
                 symbol, code, reason, remote);
-
-        // 非主动关闭时尝试重连
-        if (remote && !isReconnecting) {
-            scheduleReconnect();
+        // 重连统一由 DataCollectorService 监控线程执行，避免重复重连。
+        if (remote) {
+            log.info("Binance reconnect for {} will be handled by monitor thread", symbol);
         }
     }
 
@@ -73,35 +93,27 @@ public class BinanceWebSocketClient extends WebSocketClient {
         log.error("WebSocket error for {}: {}", symbol, ex.getMessage(), ex);
     }
 
-    /**
-     * 安排重连
-     */
-    private void scheduleReconnect() {
-        if (isReconnecting) {
-            return;
-        }
-
-        isReconnecting = true;
-        log.info("Scheduling reconnect for {} in 5 seconds...", symbol);
-
-        new Thread(() -> {
-            try {
-                Thread.sleep(5000);
-                log.info("Attempting to reconnect: {}", symbol);
-                this.reconnect();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                log.error("Reconnect interrupted for {}", symbol);
-            } catch (Exception e) {
-                log.error("Reconnect failed for {}: {}", symbol, e.getMessage());
-                isReconnecting = false;
-                // 如果重连失败,再次尝试
-                scheduleReconnect();
-            }
-        }).start();
-    }
-
     public String getSymbol() {
         return symbol;
+    }
+
+    private String normalizeSymbol(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return raw;
+        }
+        String upper = raw.toUpperCase();
+        if (upper.contains("-")) {
+            return upper;
+        }
+        if (upper.endsWith("USDT")) {
+            return upper.replace("USDT", "-USDT");
+        }
+        if (upper.endsWith("BTC")) {
+            return upper.replace("BTC", "-BTC");
+        }
+        if (upper.endsWith("ETH")) {
+            return upper.replace("ETH", "-ETH");
+        }
+        return upper;
     }
 }

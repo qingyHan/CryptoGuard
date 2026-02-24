@@ -9,11 +9,11 @@ export default defineConfig({
   plugins: [
     vue(),
     AutoImport({
-      resolvers: [ElementPlusResolver()],
+      resolvers: [ElementPlusResolver({ importStyle: 'css' })],
       imports: ['vue', 'vue-router', 'pinia']
     }),
     Components({
-      resolvers: [ElementPlusResolver()]
+      resolvers: [ElementPlusResolver({ importStyle: 'css' })]
     })
   ],
   resolve: {
@@ -43,11 +43,16 @@ export default defineConfig({
       'vue-router',
       'pinia',
       'axios',
-      'echarts',
-      'vue-echarts',
       'element-plus'
     ],
     exclude: []
+  },
+  css: {
+    preprocessorOptions: {
+      scss: {
+        api: 'modern'
+      }
+    }
   },
   build: {
     outDir: 'dist',
@@ -58,8 +63,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vue-vendor': ['vue', 'vue-router', 'pinia'],
-          'echarts-vendor': ['echarts', 'vue-echarts'],
-          'element-plus': ['element-plus']
+          'element-plus-vendor': ['element-plus'],
+          'network-vendor': ['axios', '@stomp/stompjs', 'sockjs-client']
         }
       }
     }

@@ -1,15 +1,29 @@
 <template>
   <el-container class="layout-container">
     <!-- 侧边栏 -->
-    <el-aside :width="isCollapsed ? '64px' : '200px'" class="layout-aside">
-      <div class="logo" :class="{ collapsed: isCollapsed }">
+    <el-aside
+      :width="isCollapsed ? '64px' : '200px'"
+      class="layout-aside"
+    >
+      <div
+        class="logo"
+        :class="{ collapsed: isCollapsed }"
+      >
         <div class="logo-icon">
-          <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+          <svg
+            viewBox="0 0 24 24"
+            width="32"
+            height="32"
+            fill="currentColor"
+          >
+            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
           </svg>
         </div>
         <transition name="fade">
-          <div v-if="!isCollapsed" class="logo-text">
+          <div
+            v-if="!isCollapsed"
+            class="logo-text"
+          >
             <span class="logo-title">CryptoGuard</span>
             <span class="logo-subtitle">智能预警平台</span>
           </div>
@@ -33,14 +47,22 @@
             class="menu-item-custom"
           >
             <el-icon><component :is="item.meta.icon" /></el-icon>
-            <template #title>{{ item.meta.title }}</template>
+            <template #title>
+              {{ item.meta.title }}
+            </template>
           </el-menu-item>
         </el-menu>
       </div>
       
       <!-- 系统状态指示 -->
-      <div class="system-status" v-if="!isCollapsed">
-        <div class="status-dot" :class="systemHealthClass"></div>
+      <div
+        v-if="!isCollapsed"
+        class="system-status"
+      >
+        <div
+          class="status-dot"
+          :class="systemHealthClass"
+        />
         <span class="status-text">{{ systemHealthText }}</span>
       </div>
     </el-aside>
@@ -52,11 +74,11 @@
         <div class="header-left">
           <el-button 
             class="collapse-btn" 
-            @click="toggleCollapse" 
-            text
+            text 
+            @click="toggleCollapse"
           >
             <el-icon :size="20">
-              <component :is="isCollapsed ? 'Expand' : 'Fold'" />
+              <component :is="isCollapsed ? Expand : Fold" />
             </el-icon>
           </el-button>
           <div class="breadcrumb">
@@ -69,18 +91,46 @@
             <el-icon><Clock /></el-icon>
             <span>{{ currentTime }}</span>
           </div>
-          <el-tooltip content="预警消息" placement="bottom">
-            <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="badge-item">
-              <div class="icon-btn" @click="goToAlerts">
-                <el-icon :size="18"><BellFilled /></el-icon>
+          <el-tooltip
+            content="预警消息"
+            placement="bottom"
+          >
+            <el-badge
+              :value="unreadCount"
+              :hidden="unreadCount === 0"
+              class="badge-item"
+            >
+              <div
+                class="icon-btn"
+                @click="goToAlerts"
+              >
+                <el-icon :size="18">
+                  <BellFilled />
+                </el-icon>
               </div>
             </el-badge>
           </el-tooltip>
           <div class="user-info">
-            <el-avatar :size="36" class="user-avatar">
+            <el-avatar
+              :size="36"
+              class="user-avatar"
+            >
               <el-icon><User /></el-icon>
             </el-avatar>
-            <span class="user-name">Admin</span>
+            <span class="user-name">{{ userName }}</span>
+            <el-tooltip
+              content="退出登录"
+              placement="bottom"
+            >
+              <div
+                class="icon-btn"
+                @click="handleLogout"
+              >
+                <el-icon :size="16">
+                  <SwitchButton />
+                </el-icon>
+              </div>
+            </el-tooltip>
           </div>
         </div>
       </el-header>
@@ -88,7 +138,10 @@
       <!-- 主体内容 -->
       <el-main class="layout-main">
         <router-view v-slot="{ Component }">
-          <transition name="fade-slide" mode="out-in">
+          <transition
+            name="fade-slide"
+            mode="out-in"
+          >
             <component :is="Component" />
           </transition>
         </router-view>
@@ -101,7 +154,23 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getUnreadCount } from '@/api/alert'
-import { Clock, User, ArrowDown, Setting, SwitchButton } from '@element-plus/icons-vue'
+import { logout, fetchMe, getUserProfile } from '@/api/auth'
+import { formatMonthDayTime } from '@/utils/datetime'
+import {
+  BellFilled,
+  Clock,
+  Coin,
+  DataAnalysis,
+  DataLine,
+  Expand,
+  Fold,
+  Histogram,
+  PieChart,
+  Setting,
+  SwitchButton,
+  TrendCharts,
+  User
+} from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -109,37 +178,55 @@ const unreadCount = ref(0)
 const isCollapsed = ref(false)
 const currentTime = ref('')
 const systemHealth = ref('healthy') // healthy, warning, error
+const userName = ref('Admin')
+const userRoles = ref([])
 
-const menuRoutes = [
+const allMenuRoutes = [
   {
     path: '/dashboard',
-    meta: { title: '仪表盘', icon: 'DataAnalysis' }
+    meta: { title: '仪表盘', icon: DataAnalysis }
   },
   {
     path: '/market',
-    meta: { title: '市场数据', icon: 'TrendCharts' }
+    meta: { title: '市场数据', icon: TrendCharts }
   },
   {
     path: '/alerts',
-    meta: { title: '预警管理', icon: 'BellFilled' }
+    meta: { title: '预警管理', icon: BellFilled }
   },
   {
     path: '/strategies',
-    meta: { title: '策略配置', icon: 'Setting' }
+    meta: { title: '策略配置', icon: Setting }
   },
   {
     path: '/analysis',
-    meta: { title: '数据分析', icon: 'PieChart' }
+    meta: { title: '数据分析', icon: PieChart }
   },
-  // {
-  //   path: '/backtest',
-  //   meta: { title: '策略回测', icon: 'Histogram' }
-  // },
+  {
+    path: '/backtest',
+    meta: { title: '策略回测', icon: Histogram }
+  },
   {
     path: '/symbol-management',
-    meta: { title: '交易对管理', icon: 'Coin' }
+    meta: { title: '交易对管理', icon: Coin }
+  },
+  {
+    path: '/storage-governance',
+    meta: { title: '存储治理', icon: DataLine }
   }
 ]
+
+const isAdmin = computed(() => userRoles.value.some(role => String(role).toUpperCase() === 'ROLE_ADMIN'))
+const isOps = computed(() => userRoles.value.some(role => String(role).toUpperCase() === 'ROLE_OPS'))
+const menuRoutes = computed(() => allMenuRoutes.filter(item => {
+  if (item.path === '/symbol-management') {
+    return isAdmin.value
+  }
+  if (item.path === '/storage-governance') {
+    return isAdmin.value || isOps.value
+  }
+  return true
+}))
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')
@@ -167,12 +254,13 @@ const goToAlerts = () => {
   router.push('/alerts')
 }
 
+const handleLogout = async () => {
+  await logout()
+  router.replace('/login')
+}
+
 const updateTime = () => {
-  const now = new Date()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  const time = now.toLocaleTimeString('zh-CN', { hour12: false })
-  currentTime.value = `${month}-${day} ${time}`
+  currentTime.value = formatMonthDayTime(new Date(), { showSeconds: true })
 }
 
 const fetchUnreadCount = async () => {
@@ -187,10 +275,28 @@ const fetchUnreadCount = async () => {
   }
 }
 
+const loadCurrentUser = async () => {
+  try {
+    const cached = getUserProfile()
+    if (cached?.displayName || cached?.username) {
+      userName.value = cached.displayName || cached.username
+      userRoles.value = Array.isArray(cached.roles) ? cached.roles : []
+    }
+
+    const profile = await fetchMe()
+    userName.value = profile?.displayName || profile?.username || 'Admin'
+    userRoles.value = Array.isArray(profile?.roles) ? profile.roles : userRoles.value
+  } catch (error) {
+    userName.value = 'Admin'
+    userRoles.value = []
+  }
+}
+
 let timeInterval = null
 let refreshInterval = null
 
 onMounted(() => {
+  loadCurrentUser()
   updateTime()
   fetchUnreadCount()
   timeInterval = setInterval(updateTime, 1000)
@@ -203,7 +309,7 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
+<style scoped lang="scss">
 .layout-container {
   height: 100vh;
   background: #0f1419;
@@ -383,6 +489,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 24px;
   height: 64px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
@@ -432,6 +539,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 16px;
+  min-width: 0;
 }
 
 .header-time {
@@ -567,6 +675,20 @@ onUnmounted(() => {
   
   .user-name {
     display: none;
+  }
+}
+
+@media (max-width: 1200px) {
+  .layout-header {
+    padding: 0 14px;
+  }
+
+  .page-desc {
+    display: none;
+  }
+
+  .header-right {
+    gap: 10px;
   }
 }
 </style>

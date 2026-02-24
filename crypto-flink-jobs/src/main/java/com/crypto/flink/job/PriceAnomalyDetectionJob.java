@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 价格异常检测作业
@@ -56,6 +57,12 @@ public class PriceAnomalyDetectionJob {
                 // 获取配置
                 String kafkaServers = params.get("kafka.bootstrap.servers",
                                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
+                String kafkaGroupId = params.get("kafka.group.id",
+                                System.getProperty("kafka.group.id", "flink-price-anomaly-detection"));
+                String kafkaStartingOffsets = params.get("kafka.starting.offsets",
+                                System.getProperty("kafka.starting.offsets", "latest"));
+                boolean debugPrintEnabled = params.getBoolean("debug.print.enabled",
+                                Boolean.parseBoolean(System.getProperty("debug.print.enabled", "false")));
 
                 // 创建执行环境
                 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -68,8 +75,8 @@ public class PriceAnomalyDetectionJob {
                 KafkaSource<KlineData> source = KafkaSource.<KlineData>builder()
                                 .setBootstrapServers(kafkaServers)
                                 .setTopics(KafkaTopics.CRYPTO_KLINE)
-                                .setGroupId("flink-price-anomaly-detection")
-                                .setStartingOffsets(OffsetsInitializer.latest())
+                                .setGroupId(kafkaGroupId)
+                                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
                                 .setValueOnlyDeserializer(new KlineDataDeserializationSchema())
                                 .build();
 
@@ -83,6 +90,7 @@ public class PriceAnomalyDetectionJob {
 
                 // 按交易对分组,使用5分钟滑动窗口计算价格变化
                 DataStream<Tuple3<String, KlineData, KlineData>> priceChangeStream = klineStream
+                                .filter(Objects::nonNull)
                                 .filter(KlineData::isValid)
                                 .keyBy(KlineData::getSymbol)
                                 .window(SlidingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ofMinutes(1))) // 窗口大小和滑动步长
@@ -159,7 +167,9 @@ public class PriceAnomalyDetectionJob {
                                 });
 
                 // 打印预警
-                alertStream.print("ALERT");
+                if (debugPrintEnabled) {
+                        alertStream.print("ALERT");
+                }
 
                 // Sink到Kafka
                 KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
@@ -179,5 +189,12 @@ public class PriceAnomalyDetectionJob {
 
                 // 执行作业
                 env.execute("Price Anomaly Detection Job");
+        }
+
+        private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
+                if ("earliest".equalsIgnoreCase(mode)) {
+                        return OffsetsInitializer.earliest();
+                }
+                return OffsetsInitializer.latest();
         }
 }

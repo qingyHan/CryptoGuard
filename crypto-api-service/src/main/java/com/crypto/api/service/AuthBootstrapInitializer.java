@@ -1,0 +1,147 @@
+package com.crypto.api.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.entity.Role;
+import com.crypto.api.entity.Tenant;
+import com.crypto.api.entity.User;
+import com.crypto.api.entity.UserRole;
+import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.TenantMapper;
+import com.crypto.api.repository.UserMapper;
+import com.crypto.api.repository.UserRoleMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+
+/**
+ * 启动时初始化默认租户/角色/管理员账号
+ */
+@Slf4j
+@Component
+public class AuthBootstrapInitializer implements CommandLineRunner {
+
+    private final TenantMapper tenantMapper;
+    private final RoleMapper roleMapper;
+    private final UserMapper userMapper;
+    private final UserRoleMapper userRoleMapper;
+    private final PasswordEncoder passwordEncoder;
+
+    @Value("${app-config.bootstrap.admin.username:admin}")
+    private String adminUsername;
+
+    @Value("${app-config.bootstrap.admin.password:admin123456}")
+    private String adminPassword;
+
+    @Value("${app-config.bootstrap.admin.email:admin@crypto.local}")
+    private String adminEmail;
+
+    public AuthBootstrapInitializer(TenantMapper tenantMapper,
+            RoleMapper roleMapper,
+            UserMapper userMapper,
+            UserRoleMapper userRoleMapper,
+            PasswordEncoder passwordEncoder) {
+        this.tenantMapper = tenantMapper;
+        this.roleMapper = roleMapper;
+        this.userMapper = userMapper;
+        this.userRoleMapper = userRoleMapper;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Override
+    public void run(String... args) {
+        try {
+            Tenant tenant = ensureDefaultTenant();
+            Role adminRole = ensureRole("ROLE_ADMIN", "管理员");
+            ensureRole("ROLE_OPS", "运维人员");
+            ensureRole("ROLE_USER", "普通用户");
+            User admin = ensureAdminUser(tenant.getId());
+            ensureUserRole(admin.getId(), adminRole.getId());
+        } catch (Exception ex) {
+            log.warn("Auth bootstrap skipped: {}", ex.getMessage());
+        }
+    }
+
+    private Tenant ensureDefaultTenant() {
+        LambdaQueryWrapper<Tenant> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Tenant::getTenantCode, "default").last("LIMIT 1");
+        Tenant existed = tenantMapper.selectOne(wrapper);
+        if (existed != null) {
+            return existed;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        Tenant tenant = Tenant.builder()
+                .tenantCode("default")
+                .tenantName("Default Tenant")
+                .status(1)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        tenantMapper.insert(tenant);
+        log.info("Created default tenant");
+        return tenant;
+    }
+
+    private Role ensureRole(String roleCode, String roleName) {
+        LambdaQueryWrapper<Role> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Role::getRoleCode, roleCode).last("LIMIT 1");
+        Role existed = roleMapper.selectOne(wrapper);
+        if (existed != null) {
+            return existed;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        Role role = Role.builder()
+                .roleCode(roleCode)
+                .roleName(roleName)
+                .description(roleName)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        roleMapper.insert(role);
+        log.info("Created role {}", roleCode);
+        return role;
+    }
+
+    private User ensureAdminUser(Long tenantId) {
+        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(User::getUsername, adminUsername).last("LIMIT 1");
+        User existed = userMapper.selectOne(wrapper);
+        if (existed != null) {
+            return existed;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        User admin = User.builder()
+                .tenantId(tenantId)
+                .username(adminUsername)
+                .passwordHash(passwordEncoder.encode(adminPassword))
+                .displayName("System Admin")
+                .email(adminEmail)
+                .status(1)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        userMapper.insert(admin);
+        log.info("Created default admin user: {}", adminUsername);
+        return admin;
+    }
+
+    private void ensureUserRole(Long userId, Long roleId) {
+        LambdaQueryWrapper<UserRole> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(UserRole::getUserId, userId).eq(UserRole::getRoleId, roleId).last("LIMIT 1");
+        if (userRoleMapper.selectOne(wrapper) != null) {
+            return;
+        }
+        UserRole userRole = UserRole.builder()
+                .userId(userId)
+                .roleId(roleId)
+                .createdAt(LocalDateTime.now())
+                .build();
+        userRoleMapper.insert(userRole);
+        log.info("Bound role {} to user {}", roleId, userId);
+    }
+}

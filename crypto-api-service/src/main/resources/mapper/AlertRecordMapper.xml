@@ -25,6 +25,9 @@
             COUNT(CASE WHEN severity = 'LOW' THEN 1 END) as low_count
         FROM alert_records
         WHERE trigger_time BETWEEN #{startTime} AND #{endTime}
+        <if test="tenantId != null">
+            AND tenant_id = #{tenantId}
+        </if>
     </select>
 
     <!-- 按类型统计预警数量 -->
@@ -34,6 +37,9 @@
             COUNT(*) as count
         FROM alert_records
         WHERE trigger_time BETWEEN #{startTime} AND #{endTime}
+        <if test="tenantId != null">
+            AND tenant_id = #{tenantId}
+        </if>
         GROUP BY alert_type
         ORDER BY count DESC
     </select>
@@ -45,6 +51,9 @@
             COUNT(*) as count
         FROM alert_records
         WHERE trigger_time BETWEEN #{startTime} AND #{endTime}
+        <if test="tenantId != null">
+            AND tenant_id = #{tenantId}
+        </if>
         GROUP BY severity
         ORDER BY
             CASE severity

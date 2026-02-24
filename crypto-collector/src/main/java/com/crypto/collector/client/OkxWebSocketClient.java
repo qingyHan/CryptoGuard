@@ -11,6 +11,10 @@ import org.java_websocket.handshake.ServerHandshake;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -25,22 +29,29 @@ import java.util.function.Consumer;
  */
 @Slf4j
 public class OkxWebSocketClient extends WebSocketClient {
+    private static final long HEARTBEAT_INTERVAL_SECONDS = 20L;
 
     private final String symbol;                        // 交易对，如 BTC-USDT
     private final Consumer<TradeEvent> messageHandler;  // 消息处理回调
-    private volatile boolean isReconnecting = false;    // 是否正在重连
+    private final ScheduledExecutorService heartbeatExecutor;
+    private volatile ScheduledFuture<?> heartbeatTask;
     
     public OkxWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
         super(serverUri);
         this.symbol = symbol;
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);  // 60秒超时
+        this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "okx-heartbeat-" + symbol);
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     @Override
     public void onOpen(ServerHandshake handshakedata) {
         log.info("OKX WebSocket connected: {} - Status: {}", symbol, handshakedata.getHttpStatus());
-        isReconnecting = false;
+        startHeartbeat();
 
         // 订阅交易频道
         subscribeToTrades();
@@ -72,6 +83,16 @@ public class OkxWebSocketClient extends WebSocketClient {
     @Override
     public void onMessage(String message) {
         if (message == null || message.isEmpty()) {
+            return;
+        }
+        String payload = message.trim();
+        if ("pong".equalsIgnoreCase(payload)) {
+            return;
+        }
+        if ("ping".equalsIgnoreCase(payload)) {
+            if (isOpen()) {
+                this.send("pong");
+            }
             return;
         }
         // 解析并处理消息
@@ -132,13 +153,20 @@ public class OkxWebSocketClient extends WebSocketClient {
         // }
     
         try {
+            long tradeTs = Long.parseLong(trade.getString("ts"));
+            long now = Instant.now().toEpochMilli();
             TradeEvent event = new TradeEvent();
             event.setSymbol(symbol);
+            event.setSourceExchange("okx");
+            event.setSourceSymbol(trade.getString("instId"));
             event.setTradeId(Long.parseLong(trade.getString("tradeId")));
             event.setPrice(new BigDecimal(trade.getString("px")));
             event.setQuantity(new BigDecimal(trade.getString("sz")));
-            event.setTradeTime(Long.parseLong(trade.getString("ts")));
-            event.setEventTime(Instant.now().toEpochMilli());
+            event.setTradeTime(tradeTs);
+            event.setEventTime(tradeTs);
+            event.setLatencyMs(Math.max(0L, now - tradeTs));
+            event.setDqScore(new BigDecimal("1.0000"));
+            event.setEventType("trade");
 
             // OKX的side: buy/sell → isBuyerMaker
             String side = trade.getString("side");
@@ -155,10 +183,10 @@ public class OkxWebSocketClient extends WebSocketClient {
     public void onClose(int code, String reason, boolean remote) {
         log.warn("OKX WebSocket closed: {} - Code: {}, Reason: {}, Remote: {}",
                 symbol, code, reason, remote);
-
-        // 非主动关闭时尝试重连
-        if (remote && !isReconnecting) {
-            scheduleReconnect();
+        stopHeartbeat();
+        // 重连由 DataCollectorService 统一调度，避免客户端级别重复重连风暴。
+        if (remote) {
+            log.info("OKX reconnect for {} will be handled by monitor thread", symbol);
         }
     }
 
@@ -167,32 +195,31 @@ public class OkxWebSocketClient extends WebSocketClient {
         log.error("OKX WebSocket error for {}: {}", symbol, ex.getMessage(), ex);
     }
 
-    /**
-     * 安排重连
-     */
-    private void scheduleReconnect() {
-        if (isReconnecting) {
-            return;
-        }
-
-        isReconnecting = true;
-        log.info("Scheduling reconnect for {} in 5 seconds...", symbol);
-
-        new Thread(() -> {
-            try {
-                Thread.sleep(5000);
-                log.info("Attempting to reconnect: {}", symbol);
-                this.reconnect();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                log.error("Reconnect interrupted for {}", symbol);
-            } catch (Exception e) {
-                log.error("Reconnect failed for {}: {}", symbol, e.getMessage());
-                isReconnecting = false;
-                // 如果重连失败,再次尝试
-                scheduleReconnect();
+    private void startHeartbeat() {
+        cancelHeartbeatTask();
+        heartbeatTask = heartbeatExecutor.scheduleAtFixedRate(() -> {
+            if (!isOpen()) {
+                return;
             }
-        }).start();
+            try {
+                send("ping");
+            } catch (Exception e) {
+                log.debug("Failed to send OKX heartbeat for {}: {}", symbol, e.getMessage());
+            }
+        }, HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private void cancelHeartbeatTask() {
+        ScheduledFuture<?> task = heartbeatTask;
+        if (task != null) {
+            task.cancel(true);
+            heartbeatTask = null;
+        }
+    }
+
+    private void stopHeartbeat() {
+        cancelHeartbeatTask();
+        heartbeatExecutor.shutdownNow();
     }
 
     public String getSymbol() {

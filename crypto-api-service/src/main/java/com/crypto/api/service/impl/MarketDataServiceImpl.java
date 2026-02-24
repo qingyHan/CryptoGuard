@@ -66,22 +66,38 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     @Nullable
     public MarketDataDTO.PriceData getRealtimePrice(String symbol) {
-        // 优先从Redis缓存获取（30秒有效期）
+        return getRealtimePrice(symbol, "fused");
+    }
+
+    @Override
+    @Nullable
+    public MarketDataDTO.PriceData getRealtimePrice(String symbol, String source) {
+        String normalizedSource = normalizeSource(source);
+
+        // 1) 优先读取多源实时缓存
+        MarketDataDTO.PriceData fromSource = loadPriceFromSourceCache(symbol, normalizedSource);
+        if (fromSource != null) {
+            return fromSource;
+        }
+
+        // 2) 读取旧缓存
         String cacheKey = RedisKeys.buildPriceKey(symbol);
         Object cached = redisTemplate.opsForValue().get(cacheKey);
-
         if (cached != null) {
-            log.debug("从缓存获取价格数据：交易对={}", symbol);
-            // RedisTemplate已使用Jackson2JsonRedisSerializer反序列化，直接类型转换
             if (cached instanceof MarketDataDTO.PriceData) {
                 return (MarketDataDTO.PriceData) cached;
             }
-            // 兼容处理：如果反序列化为Map，则转换为对象
             String jsonStr = JSON.toJSONString(cached);
             return JSON.parseObject(jsonStr, MarketDataDTO.PriceData.class);
         }
 
-        // 缓存未命中，从ClickHouse查询最新K线（1分钟周期）
+        // 3) 回退到ClickHouse
+        return loadPriceFromClickHouse(symbol);
+    }
+
+    @Nullable
+    private MarketDataDTO.PriceData loadPriceFromClickHouse(String symbol) {
+        String cacheKey = RedisKeys.buildPriceKey(symbol);
         KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
         if (latestKline == null) {
             log.warn("未找到K线数据：交易对={}", symbol);
@@ -103,6 +119,60 @@ public class MarketDataServiceImpl implements MarketDataService {
         redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
 
         return priceData;
+    }
+
+    @Nullable
+    private MarketDataDTO.PriceData loadPriceFromSourceCache(String symbol, String source) {
+        if ("fused".equals(source)) {
+            Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+            if (!map.isEmpty()) {
+                BigDecimal price = toBigDecimal(map.get("fusedPrice"));
+                if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
+                    return MarketDataDTO.PriceData.builder()
+                            .symbol(symbol)
+                            .price(price)
+                            .changePercent(calculate5MinChangePercent(symbol, price))
+                            .updateTime(LocalDateTime.now())
+                            .build();
+                }
+            }
+            Object fusedPriceObj = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+            BigDecimal fusedPrice = toBigDecimal(fusedPriceObj);
+            if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
+                return MarketDataDTO.PriceData.builder()
+                        .symbol(symbol)
+                        .price(fusedPrice)
+                        .changePercent(calculate5MinChangePercent(symbol, fusedPrice))
+                        .updateTime(LocalDateTime.now())
+                        .build();
+            }
+            return null;
+        }
+
+        Map<String, Object> map = toMap(redisTemplate.opsForValue()
+                .get(String.format("market:source:%s:%s", source, symbol)));
+        if (!map.isEmpty()) {
+            BigDecimal price = toBigDecimal(map.get("price"));
+            if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
+                return MarketDataDTO.PriceData.builder()
+                        .symbol(symbol)
+                        .price(price)
+                        .changePercent(calculate5MinChangePercent(symbol, price))
+                        .updateTime(LocalDateTime.now())
+                        .build();
+            }
+        }
+        Object sourcePriceObj = redisTemplate.opsForValue().get(String.format("market:price:%s:%s", source, symbol));
+        BigDecimal sourcePrice = toBigDecimal(sourcePriceObj);
+        if (sourcePrice != null && sourcePrice.compareTo(BigDecimal.ZERO) > 0) {
+            return MarketDataDTO.PriceData.builder()
+                    .symbol(symbol)
+                    .price(sourcePrice)
+                    .changePercent(calculate5MinChangePercent(symbol, sourcePrice))
+                    .updateTime(LocalDateTime.now())
+                    .build();
+        }
+        return null;
     }
 
     /**
@@ -742,6 +812,136 @@ public class MarketDataServiceImpl implements MarketDataService {
         overview.put("statisticsTime", stats.getStatisticsTime());
 
         return overview;
+    }
+
+    @Override
+    public Map<String, Object> getFusedTicker(String symbol) {
+        Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+        if (!map.isEmpty()) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("stdSymbol", symbol);
+            payload.put("fusedPrice", toBigDecimal(map.get("fusedPrice")));
+            payload.put("sourcePrices", normalizeDecimalMap(map.get("sourcePrices")));
+            payload.put("sourceWeights", normalizeDecimalMap(map.get("sourceWeights")));
+            payload.put("confidence", toBigDecimal(map.get("confidence")));
+            Object ts = map.get("timestamp");
+            payload.put("timestamp", ts == null ? LocalDateTime.now().toString() : ts);
+            return payload;
+        }
+        MarketDataDTO.PriceData priceData = getRealtimePrice(symbol, "fused");
+        if (priceData == null) {
+            return Map.of();
+        }
+        Map<String, Object> fallback = new LinkedHashMap<>();
+        fallback.put("stdSymbol", symbol);
+        fallback.put("fusedPrice", priceData.getPrice());
+        fallback.put("sourcePrices", Map.of());
+        fallback.put("sourceWeights", Map.of());
+        fallback.put("confidence", BigDecimal.ZERO);
+        fallback.put("timestamp", LocalDateTime.now().toString());
+        return fallback;
+    }
+
+    private String normalizeSource(String source) {
+        if (source == null || source.isBlank()) {
+            return "fused";
+        }
+        String normalized = source.trim().toLowerCase();
+        return switch (normalized) {
+            case "okx", "binance", "bybit", "fused" -> normalized;
+            default -> "fused";
+        };
+    }
+
+    private BigDecimal toBigDecimal(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof List<?> list) {
+            if (list.size() >= 2) {
+                return toBigDecimal(list.get(1));
+            }
+            return null;
+        }
+        if (value instanceof JSONArray array) {
+            if (array.size() >= 2) {
+                return toBigDecimal(array.get(1));
+            }
+            return null;
+        }
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return new BigDecimal(number.toString());
+        }
+        if (value instanceof String str) {
+            String trimmed = str.trim();
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                try {
+                    JSONArray array = JSON.parseArray(trimmed);
+                    if (array != null && array.size() >= 2) {
+                        return toBigDecimal(array.get(1));
+                    }
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
+            try {
+                return new BigDecimal(trimmed);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        try {
+            return new BigDecimal(String.valueOf(value));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> toMap(Object value) {
+        if (value instanceof Map<?, ?> raw) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : raw.entrySet()) {
+                if (entry.getKey() == null) {
+                    continue;
+                }
+                result.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            return result;
+        }
+        if (value instanceof String str && !str.isBlank()) {
+            try {
+                Map<String, Object> parsed = JSON.parseObject(str, Map.class);
+                return parsed == null ? Map.of() : parsed;
+            } catch (Exception ignore) {
+                return Map.of();
+            }
+        }
+        return Map.of();
+    }
+
+    private Map<String, Object> normalizeDecimalMap(Object value) {
+        Map<String, Object> raw = toMap(value);
+        if (raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            if ("@class".equals(entry.getKey())) {
+                continue;
+            }
+            Object item = entry.getValue();
+            if (item instanceof Map<?, ?> nested) {
+                BigDecimal nestedPrice = toBigDecimal(nested.get("value"));
+                normalized.put(entry.getKey(), nestedPrice != null ? nestedPrice : nested);
+                continue;
+            }
+            BigDecimal decimal = toBigDecimal(item);
+            normalized.put(entry.getKey(), decimal != null ? decimal : item);
+        }
+        return normalized;
     }
 
     /**

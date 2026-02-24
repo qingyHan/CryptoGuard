@@ -3,8 +3,11 @@
     <!-- 实时状态栏 -->
     <div class="realtime-status-bar">
       <div class="status-left">
-        <span class="live-indicator" :class="{ active: isLive }">
-          <span class="live-dot"></span>
+        <span
+          class="live-indicator"
+          :class="{ active: isLive }"
+        >
+          <span class="live-dot" />
           {{ isLive ? 'LIVE' : 'OFFLINE' }}
         </span>
         <span class="update-info">
@@ -17,11 +20,18 @@
       </div>
       <div class="status-right">
         <el-button-group size="small">
-          <el-button :type="autoRefresh ? 'primary' : 'default'" @click="toggleAutoRefresh">
+          <el-button
+            :type="autoRefresh ? 'primary' : 'default'"
+            @click="toggleAutoRefresh"
+          >
             <el-icon><VideoPlay v-if="!autoRefresh" /><VideoPause v-else /></el-icon>
             {{ autoRefresh ? '暂停' : '自动' }}
           </el-button>
-          <el-button type="success" @click="refreshData" :loading="loading">
+          <el-button
+            type="success"
+            :loading="loading"
+            @click="refreshData"
+          >
             <el-icon><Refresh /></el-icon>
           </el-button>
         </el-button-group>
@@ -48,12 +58,138 @@
       </div>
     </div>
 
+    <el-card class="compare-card">
+      <template #header>
+        <div class="card-header">
+          <div class="header-left">
+            <span class="title">多源价格对比</span>
+            <el-tag
+              size="small"
+              type="info"
+            >
+              Fused
+            </el-tag>
+          </div>
+          <div class="header-right">
+            <el-select
+              v-model="compareSymbol"
+              size="small"
+              style="width: 160px"
+            >
+              <el-option
+                v-for="s in compareSymbolOptions"
+                :key="s"
+                :label="s"
+                :value="s"
+              />
+            </el-select>
+            <el-button
+              size="small"
+              :loading="compareLoading"
+              @click="loadCompareData"
+            >
+              刷新
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <div class="compare-metrics">
+        <div class="metric">
+          <div class="label">
+            融合价
+          </div>
+          <div class="value">
+            $ {{ formatPrice(compareStats.fusedPrice) }}
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">
+            价差
+          </div>
+          <div class="value">
+            {{ compareStats.spread.toFixed(4) }} ({{ compareStats.spreadPercent.toFixed(2) }}%)
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">
+            置信度
+          </div>
+          <div class="value">
+            {{ (compareStats.confidence * 100).toFixed(1) }}%
+          </div>
+        </div>
+        <div class="metric">
+          <div class="label">
+            时间
+          </div>
+          <div class="value">
+            {{ compareDisplayTimestamp }}
+          </div>
+        </div>
+      </div>
+
+      <el-table
+        :data="compareRows"
+        size="small"
+        stripe
+        style="width: 100%"
+      >
+        <el-table-column
+          prop="source"
+          label="来源"
+          width="120"
+        />
+        <el-table-column
+          prop="price"
+          label="价格"
+          align="right"
+        >
+          <template #default="{ row }">
+            $ {{ formatPrice(row.price) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="weight"
+          label="权重"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.weight.toFixed(3) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="diff"
+          label="偏差"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.diff >= 0 ? '+' : '' }}{{ row.diff.toFixed(4) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="diffPct"
+          label="偏差%"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.diffPct >= 0 ? '+' : '' }}{{ row.diffPct.toFixed(2) }}%
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     <el-card class="market-card-container">
       <template #header>
         <div class="card-header">
           <div class="header-left">
             <span class="title">实时行情</span>
-            <el-tag size="small" type="info">{{ marketData.length }} 个交易对</el-tag>
+            <el-tag
+              size="small"
+              type="info"
+            >
+              {{ marketData.length }} 个交易对
+            </el-tag>
           </div>
           <div class="header-right">
             <el-input
@@ -67,13 +203,39 @@
                 <el-icon><Search /></el-icon>
               </template>
             </el-input>
-            <el-select v-model="sortBy" size="small" style="width: 120px">
-              <el-option label="默认排序" value="default" />
-              <el-option label="价格升序" value="price-asc" />
-              <el-option label="价格降序" value="price-desc" />
-              <el-option label="涨幅排序" value="change-desc" />
-              <el-option label="跌幅排序" value="change-asc" />
+            <el-select
+              v-model="sortBy"
+              size="small"
+              style="width: 120px"
+            >
+              <el-option
+                label="默认排序"
+                value="default"
+              />
+              <el-option
+                label="价格升序"
+                value="price-asc"
+              />
+              <el-option
+                label="价格降序"
+                value="price-desc"
+              />
+              <el-option
+                label="涨幅排序"
+                value="change-desc"
+              />
+              <el-option
+                label="跌幅排序"
+                value="change-asc"
+              />
             </el-select>
+            <el-button
+              size="small"
+              @click="openPreferenceDialog"
+            >
+              <el-icon><Setting /></el-icon>
+              自选交易对
+            </el-button>
           </div>
         </div>
       </template>
@@ -101,22 +263,39 @@
                   <span class="symbol-icon">{{ item.symbol.slice(0, 1) }}</span>
                   {{ item.symbol }}
                 </div>
-                <el-tag :type="(item.change24h || 0) >= 0 ? 'success' : 'danger'" size="small" effect="dark">
+                <el-tag
+                  :type="(item.change24h || 0) >= 0 ? 'success' : 'danger'"
+                  size="small"
+                  effect="dark"
+                >
                   {{ (item.change24h || 0) >= 0 ? '+' : '' }}{{ (item.change24h || 0).toFixed(2) }}%
                 </el-tag>
               </div>
               
               <div class="price-section">
-                <div class="current-price" :class="item.priceDirection">
+                <div
+                  class="current-price"
+                  :class="item.priceDirection"
+                >
                   $ {{ formatPrice(item.lastPrice) }}
-                  <span class="price-arrow" v-if="item.priceDirection">
+                  <span
+                    v-if="item.priceDirection"
+                    class="price-arrow"
+                  >
                     <el-icon v-if="item.priceDirection === 'up'"><Top /></el-icon>
                     <el-icon v-else><Bottom /></el-icon>
                   </span>
                 </div>
-                <div class="price-change" :class="(item.change24h || 0) >= 0 ? 'up' : 'down'">
-                  <el-icon v-if="(item.change24h || 0) >= 0"><CaretTop /></el-icon>
-                  <el-icon v-else><CaretBottom /></el-icon>
+                <div
+                  class="price-change"
+                  :class="(item.change24h || 0) >= 0 ? 'up' : 'down'"
+                >
+                  <el-icon v-if="(item.change24h || 0) >= 0">
+                    <CaretTop />
+                  </el-icon>
+                  <el-icon v-else>
+                    <CaretBottom />
+                  </el-icon>
                   {{ Math.abs(item.change24h || 0).toFixed(2) }}%
                 </div>
               </div>
@@ -141,10 +320,18 @@
               </div>
               
               <div class="mini-chart">
-                <div class="spark-line" :class="(item.change24h || 0) >= 0 ? 'up-line' : 'down-line'"></div>
+                <div
+                  class="spark-line"
+                  :class="(item.change24h || 0) >= 0 ? 'up-line' : 'down-line'"
+                />
               </div>
               
-              <el-button type="primary" text @click="viewDetail(item.symbol)" class="detail-btn">
+              <el-button
+                type="primary"
+                text
+                class="detail-btn"
+                @click="viewDetail(item.symbol)"
+              >
                 <el-icon><TrendCharts /></el-icon>
                 查看K线图
               </el-button>
@@ -160,7 +347,11 @@
         <div class="card-header">
           <span>K线图 - {{ currentSymbol }}</span>
           <div class="controls">
-            <el-select v-model="currentSymbol" size="small" style="width: 150px; margin-right: 10px;">
+            <el-select
+              v-model="currentSymbol"
+              size="small"
+              style="width: 150px; margin-right: 10px;"
+            >
               <el-option
                 v-for="item in marketData"
                 :key="item.symbol"
@@ -168,28 +359,128 @@
                 :value="item.symbol"
               />
             </el-select>
-            <el-select v-model="klineInterval" size="small" style="width: 120px;">
-              <el-option label="1分钟" value="1m" />
-              <el-option label="5分钟" value="5m" />
-              <el-option label="15分钟" value="15m" />
-              <el-option label="1小时" value="1h" />
-              <el-option label="1天" value="1d" />
+            <el-select
+              v-model="klineInterval"
+              size="small"
+              style="width: 120px;"
+            >
+              <el-option
+                label="1分钟"
+                value="1m"
+              />
+              <el-option
+                label="5分钟"
+                value="5m"
+              />
+              <el-option
+                label="15分钟"
+                value="15m"
+              />
+              <el-option
+                label="1小时"
+                value="1h"
+              />
+              <el-option
+                label="1天"
+                value="1d"
+              />
             </el-select>
           </div>
         </div>
       </template>
-      <v-chart :option="klineChartOption" style="height: 500px" autoresize />
+      <VChart
+        :option="klineChartOption"
+        style="height: 500px"
+        autoresize
+      />
     </el-card>
+
+    <el-dialog
+      v-model="preferenceDialogVisible"
+      title="自选交易对"
+      width="520px"
+    >
+      <div class="preference-hint">
+        仅显示你选择的交易对。你可以直接输入交易对，系统会自动校验映射与数据源后加入自选。最多可选 {{ maxSelectable }} 个。
+      </div>
+      <div class="custom-symbol-form">
+        <el-select
+          v-model="customSymbolQuote"
+          style="width: 120px"
+          clearable
+          placeholder="计价"
+        >
+          <el-option
+            v-for="item in quoteCurrencyOptions"
+            :key="item.quoteCurrency"
+            :label="item.quoteCurrency"
+            :value="item.quoteCurrency"
+          />
+        </el-select>
+        <el-input
+          v-model="customSymbolInput"
+          placeholder="输入 BTCUSDT / BTCUSDC / ETHBTC"
+          @keyup.enter="addCustomSymbol"
+        />
+        <el-button
+          type="primary"
+          :loading="customSymbolAdding"
+          @click="addCustomSymbol"
+        >
+          自动校验并添加
+        </el-button>
+      </div>
+      <el-checkbox-group v-model="editingSelectedSymbols">
+        <el-row :gutter="12">
+          <el-col
+            v-for="item in availableSymbolOptions"
+            :key="item.symbol"
+            :span="12"
+          >
+            <el-checkbox :label="item.symbol">
+              {{ item.symbol }}
+            </el-checkbox>
+          </el-col>
+        </el-row>
+      </el-checkbox-group>
+      <template #footer>
+        <el-button @click="preferenceDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="preferenceSaving"
+          @click="savePreferenceSymbols"
+        >
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, watch, computed } from 'vue'
-import { getMarketData, getKlineData } from '@/api/market'
-import { Clock, Refresh, VideoPlay, VideoPause, Search, Top, Bottom, TrendCharts, CaretTop, CaretBottom } from '@element-plus/icons-vue'
+import VChart from 'vue-echarts'
+import 'echarts'
+import { ElMessage } from 'element-plus'
+import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2 } from '@/api/market'
+import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
+import {
+  getUserSymbolPreferences,
+  updateUserSymbolPreferences,
+  addCustomUserSymbolPreference,
+  getUserSupportedQuoteCurrencies
+} from '@/api/userPreference'
+import { Clock, Refresh, VideoPlay, VideoPause, Search, Top, Bottom, TrendCharts, CaretTop, CaretBottom, Setting } from '@element-plus/icons-vue'
 
 const marketData = ref([])
-const currentSymbol = ref('BTC-USDT')
+const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+const userSelectedSymbols = ref([...fallbackSymbols])
+const availableSymbolOptions = ref(
+  fallbackSymbols.map(symbol => ({ symbol, displayName: symbol, baseCurrency: '', quoteCurrency: '' }))
+)
+const currentSymbol = ref(fallbackSymbols[0])
 const klineInterval = ref('1m') // 默认1分钟K线
 const loading = ref(false)
 const autoRefresh = ref(true)
@@ -199,10 +490,51 @@ const refreshCountdown = ref(10)
 const searchKeyword = ref('')
 const sortBy = ref('default')
 const klineLoading = ref(false)
-
+const compareSymbol = ref(fallbackSymbols[0])
+const compareLoading = ref(false)
+const compareRows = ref([])
+const preferenceDialogVisible = ref(false)
+const preferenceSaving = ref(false)
+const editingSelectedSymbols = ref([...fallbackSymbols])
+const maxSelectable = ref(20)
+const customSymbolInput = ref('')
+const customSymbolQuote = ref('USDT')
+const customSymbolAdding = ref(false)
+const quoteCurrencyOptions = ref([
+  { quoteCurrency: 'USDT' }
+])
+const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
+const compareStats = reactive({
+  fusedPrice: 0,
+  spread: 0,
+  spreadPercent: 0,
+  confidence: 0,
+  timestamp: ''
+})
 let refreshTimer = null
 let countdownTimer = null
 let previousPrices = {}
+
+const normalizeSymbol = (rawSymbol) => {
+  if (!rawSymbol) return ''
+  const upper = String(rawSymbol).trim().toUpperCase().replace('_', '-').replace('/', '-').replace(/\s+/g, '')
+  if (upper.includes('-')) return upper
+  const preferredQuote = String(customSymbolQuote.value || '').toUpperCase().trim()
+  if (preferredQuote && upper.endsWith(preferredQuote) && upper.length > preferredQuote.length) {
+    return `${upper.slice(0, -preferredQuote.length)}-${preferredQuote}`
+  }
+  const knownQuotes = Array.from(new Set([
+    ...quoteCurrencyOptions.value.map(item => String(item?.quoteCurrency || '').toUpperCase().trim()).filter(Boolean),
+    ...defaultQuoteCurrencies
+  ])).sort((a, b) => b.length - a.length)
+  for (const quote of knownQuotes) {
+    if (upper.endsWith(quote) && upper.length > quote.length) {
+      return `${upper.slice(0, -quote.length)}-${quote}`
+    }
+  }
+  if (upper.endsWith('USDT')) return upper.replace('USDT', '-USDT')
+  return upper
+}
 
 // 计算属性
 const upCount = computed(() => marketData.value.filter(item => (item.change24h || 0) >= 0).length)
@@ -236,6 +568,15 @@ const filteredMarketData = computed(() => {
   
   return result
 })
+
+const compareSymbolOptions = computed(() => {
+  const symbols = marketData.value.map(item => item.symbol).filter(Boolean)
+  return symbols.length > 0 ? symbols : userSelectedSymbols.value
+})
+
+const compareDisplayTimestamp = computed(() =>
+  formatDateTime(compareStats.timestamp, { showDate: true, showSeconds: true })
+)
 
 const klineChartOption = ref({
   title: {
@@ -433,8 +774,7 @@ const formatVolume = (volume) => {
 }
 
 const updateLastUpdateTime = () => {
-  const now = new Date()
-  lastUpdateTime.value = now.toLocaleTimeString('zh-CN', { hour12: false })
+  lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
 }
 
 const startCountdown = () => {
@@ -472,6 +812,134 @@ const stopAutoRefresh = () => {
   if (countdownTimer) clearInterval(countdownTimer)
 }
 
+const loadUserSymbolPreferences = async () => {
+  try {
+    const res = await getUserSymbolPreferences()
+    maxSelectable.value = Number(res?.maxSelectable || 20)
+    const selected = Array.isArray(res?.selectedSymbols)
+      ? res.selectedSymbols.map(normalizeSymbol).filter(Boolean)
+      : []
+    const available = Array.isArray(res?.availableSymbols) ? res.availableSymbols : []
+
+    if (available.length > 0) {
+      availableSymbolOptions.value = available.map(item => ({
+        symbol: normalizeSymbol(item.symbol),
+        displayName: item.displayName || normalizeSymbol(item.symbol),
+        baseCurrency: item.baseCurrency || '',
+        quoteCurrency: item.quoteCurrency || ''
+      })).filter(item => item.symbol)
+    }
+
+    if (selected.length > 0) {
+      userSelectedSymbols.value = selected
+    } else if (availableSymbolOptions.value.length > 0) {
+      userSelectedSymbols.value = availableSymbolOptions.value.slice(0, 4).map(item => item.symbol)
+    }
+
+    if (!userSelectedSymbols.value.includes(currentSymbol.value)) {
+      currentSymbol.value = userSelectedSymbols.value[0] || fallbackSymbols[0]
+    }
+    if (!userSelectedSymbols.value.includes(compareSymbol.value)) {
+      compareSymbol.value = userSelectedSymbols.value[0] || fallbackSymbols[0]
+    }
+  } catch (error) {
+    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+  }
+}
+
+const loadSupportedQuoteCurrencies = async () => {
+  try {
+    const res = await getUserSupportedQuoteCurrencies()
+    if (Array.isArray(res) && res.length > 0) {
+      quoteCurrencyOptions.value = res
+      const normalizedQuote = String(customSymbolQuote.value || '').toUpperCase()
+      if (!res.some(item => String(item.quoteCurrency).toUpperCase() === normalizedQuote)) {
+        customSymbolQuote.value = res[0].quoteCurrency
+      }
+    }
+  } catch (error) {
+    console.warn('加载计价货币列表失败，使用默认计价货币列表')
+    quoteCurrencyOptions.value = defaultQuoteCurrencies.map(quoteCurrency => ({ quoteCurrency }))
+  }
+}
+
+const openPreferenceDialog = () => {
+  editingSelectedSymbols.value = [...userSelectedSymbols.value]
+  if (!customSymbolQuote.value) {
+    customSymbolQuote.value = quoteCurrencyOptions.value[0]?.quoteCurrency || 'USDT'
+  }
+  preferenceDialogVisible.value = true
+}
+
+const addCustomSymbol = async () => {
+  if (!customSymbolInput.value || !customSymbolInput.value.trim()) {
+    ElMessage.warning('请输入交易对')
+    return
+  }
+  if (editingSelectedSymbols.value.length >= maxSelectable.value) {
+    ElMessage.warning(`最多可选择 ${maxSelectable.value} 个交易对`)
+    return
+  }
+  customSymbolAdding.value = true
+  try {
+    const result = await addCustomUserSymbolPreference(
+      customSymbolInput.value.trim(),
+      customSymbolQuote.value || undefined
+    )
+    const selected = Array.isArray(result?.selectedSymbols)
+      ? result.selectedSymbols.map(normalizeSymbol).filter(Boolean)
+      : []
+    if (result?.maxSelectable) {
+      maxSelectable.value = Number(result.maxSelectable)
+    }
+    if (selected.length > 0) {
+      editingSelectedSymbols.value = selected
+      userSelectedSymbols.value = selected
+    }
+    customSymbolInput.value = ''
+    await loadUserSymbolPreferences()
+    ElMessage.success(`已添加 ${result?.addedSymbol || '交易对'}`)
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.message || '交易对校验失败，请检查输入或联系管理员开放候选池')
+  } finally {
+    customSymbolAdding.value = false
+  }
+}
+
+const savePreferenceSymbols = async () => {
+  const normalized = Array.from(
+    new Set(editingSelectedSymbols.value.map(normalizeSymbol).filter(Boolean))
+  )
+  if (normalized.length === 0) {
+    ElMessage.warning('至少选择一个交易对')
+    return
+  }
+  if (normalized.length > maxSelectable.value) {
+    ElMessage.warning(`最多可选择 ${maxSelectable.value} 个交易对`)
+    return
+  }
+  preferenceSaving.value = true
+  try {
+    await updateUserSymbolPreferences(normalized)
+    userSelectedSymbols.value = normalized
+    if (!userSelectedSymbols.value.includes(currentSymbol.value)) {
+      currentSymbol.value = userSelectedSymbols.value[0]
+    }
+    if (!userSelectedSymbols.value.includes(compareSymbol.value)) {
+      compareSymbol.value = userSelectedSymbols.value[0]
+    }
+    preferenceDialogVisible.value = false
+    ElMessage.success('交易对偏好已保存')
+    await refreshData()
+    await fetchKlineData()
+    await loadCompareData()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.message || '保存失败')
+  } finally {
+    preferenceSaving.value = false
+  }
+}
+
 const refreshData = async () => {
   loading.value = true
   try {
@@ -479,7 +947,7 @@ const refreshData = async () => {
     
     // 首先尝试从后端获取
     try {
-      const response = await getMarketData()
+      const response = await getMarketDataV2()
       if (Array.isArray(response)) {
         data = response
       } else if (response && typeof response === 'object') {
@@ -495,52 +963,11 @@ const refreshData = async () => {
       console.warn('后端市场数据获取失败:', e.message)
     }
 
-    // 检查是否有有效价格数据
     const hasValidPrice = data.some(item => parseFloat(item.price || item.lastPrice || 0) > 0)
-    
-    // 如果后端没有有效数据，直接从OKX获取
     if (!hasValidPrice) {
-      try {
-        const symbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
-        const promises = symbols.map(async (instId) => {
-          const url = `https://www.okx.com/api/v5/market/ticker?instId=${instId}`
-          const response = await fetch(url)
-          const okxData = await response.json()
-          if (okxData.code === '0' && okxData.data && okxData.data[0]) {
-            const ticker = okxData.data[0]
-            const open24h = parseFloat(ticker.open24h)
-            const last = parseFloat(ticker.last)
-            const change24h = open24h > 0 ? ((last - open24h) / open24h * 100) : 0
-            return {
-              symbol: instId, 
-              price: last,
-              lastPrice: last,
-              change24h: change24h,
-              volume24h: parseFloat(ticker.vol24h),
-              high24h: parseFloat(ticker.high24h),
-              low24h: parseFloat(ticker.low24h)
-            }
-          }
-          return null
-        })
-        const results = await Promise.all(promises)
-        data = results.filter(r => r !== null)
-        // 开发环境日志
-        if (import.meta.env.DEV) console.log('从OKX获取市场数据:', data.length, '个交易对')
-      } catch (okxError) {
-        console.warn('OKX市场数据获取失败:', okxError.message)
-      }
+      console.warn('后端暂未返回有效市场价格，使用占位数据展示')
     }
 
-    // 统一符号格式为 BTC-USDT，并去重
-    const normalizeSymbol = (s) => {
-      if (!s) return ''
-      s = s.toUpperCase()
-      if (s.includes('-')) return s
-      if (s.endsWith('USDT')) return s.replace('USDT', '-USDT')
-      return s
-    }
-    
     // 标准化所有数据的symbol并去重
     const symbolMap = new Map()
     data.forEach(item => {
@@ -552,10 +979,9 @@ const refreshData = async () => {
     data = Array.from(symbolMap.values())
 
     // 如果数据为空或不足4个交易对，添加默认交易对
-    const defaultSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
     const existingSymbols = data.map(item => item.symbol)
     
-    for (const symbol of defaultSymbols) {
+    for (const symbol of userSelectedSymbols.value) {
       if (!existingSymbols.includes(symbol)) {
         // 为缺失的交易对添加占位数据
         data.push({
@@ -600,8 +1026,11 @@ const refreshData = async () => {
       }
     })
 
-    // 按默认顺序排序（BTC、ETH、BNB、SOL）
-    const sortOrder = { 'BTC-USDT': 1, 'ETH-USDT': 2, 'BNB-USDT': 3, 'SOL-USDT': 4 }
+    // 按用户配置顺序排序
+    const sortOrder = userSelectedSymbols.value.reduce((acc, symbol, idx) => {
+      acc[symbol] = idx + 1
+      return acc
+    }, {})
     newData.sort((a, b) => (sortOrder[a.symbol] || 99) - (sortOrder[b.symbol] || 99))
 
     marketData.value = newData
@@ -625,6 +1054,50 @@ const refreshData = async () => {
   }
 }
 
+const loadCompareData = async () => {
+  compareLoading.value = true
+  try {
+    const symbol = compareSymbol.value
+    const [fusedResp, spreadResp] = await Promise.all([
+      getMarketPriceV2(symbol, 'fused'),
+      getMarketSpreadV2(symbol)
+    ])
+
+    const fusedPrice = Number(fusedResp?.price || 0)
+    const sourcePrices = fusedResp?.sourcePrices || spreadResp?.sourcePrices || {}
+    const sourceWeights = fusedResp?.sourceWeights || {}
+    const confidence = Number(fusedResp?.confidence || 0)
+    const spread = Number(spreadResp?.spread || 0)
+    const spreadPercent = Number(spreadResp?.spreadPercent || 0)
+
+    compareStats.fusedPrice = fusedPrice
+    compareStats.spread = spread
+    compareStats.spreadPercent = spreadPercent
+    compareStats.confidence = confidence
+    compareStats.timestamp = fusedResp?.timestamp || spreadResp?.timestamp || ''
+
+    const sources = ['okx', 'binance', 'bybit']
+    compareRows.value = sources.map(source => {
+      const price = Number(sourcePrices?.[source] || 0)
+      const weight = Number(sourceWeights?.[source] || 0)
+      const diff = fusedPrice > 0 ? price - fusedPrice : 0
+      const diffPct = fusedPrice > 0 ? (diff / fusedPrice) * 100 : 0
+      return {
+        source: source.toUpperCase(),
+        price,
+        weight,
+        diff,
+        diffPct
+      }
+    })
+  } catch (error) {
+    console.warn('多源对比数据获取失败:', error)
+    compareRows.value = []
+  } finally {
+    compareLoading.value = false
+  }
+}
+
 const fetchKlineData = async () => {
   klineLoading.value = true
   try {
@@ -632,13 +1105,9 @@ const fetchKlineData = async () => {
     
     // 首先尝试从后端获取
     try {
-      const response = await getKlineData(currentSymbol.value, klineInterval.value, { limit: 100 })
-      if (response && response.data) {
-        if (Array.isArray(response.data)) {
-          klineList = response.data
-        } else if (response.data.data && Array.isArray(response.data.data)) {
-          klineList = response.data.data
-        }
+      const response = await getMarketKlineV2(currentSymbol.value, klineInterval.value, 'fused', 100)
+      if (response && response.data && Array.isArray(response.data)) {
+        klineList = response.data
       } else if (Array.isArray(response)) {
         klineList = response
       }
@@ -646,31 +1115,8 @@ const fetchKlineData = async () => {
       console.warn('后端K线数据获取失败:', e.message)
     }
     
-    // 如果后端没有数据，直接从OKX获取
     if (klineList.length === 0) {
-      try {
-        const instId = currentSymbol.value.replace('USDT', '-USDT')
-        const barMap = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '1d': '1D' }
-        const bar = barMap[klineInterval.value] || '1H'
-        const okxUrl = `https://www.okx.com/api/v5/market/candles?instId=${instId}&bar=${bar}&limit=100`
-        const okxResponse = await fetch(okxUrl)
-        const okxData = await okxResponse.json()
-        
-        if (okxData.code === '0' && okxData.data && okxData.data.length > 0) {
-          // OKX返回格式: [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]
-          klineList = okxData.data.map(item => ({
-            openTime: new Date(parseInt(item[0])).toISOString(),
-            open: parseFloat(item[1]),
-            high: parseFloat(item[2]),
-            low: parseFloat(item[3]),
-            close: parseFloat(item[4]),
-            volume: parseFloat(item[5])
-          })).reverse() // OKX返回的是倒序，需要反转
-          if (import.meta.env.DEV) console.log(`${currentSymbol.value} 从OKX获取 ${klineList.length} 条K线数据`)
-        }
-      } catch (okxError) {
-        console.warn('OKX K线数据获取失败:', okxError.message)
-      }
+      console.warn(`${currentSymbol.value} 后端暂无K线数据`)
     }
     
     if (import.meta.env.DEV) console.log(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
@@ -678,43 +1124,22 @@ const fetchKlineData = async () => {
     if (klineList && klineList.length > 0) {
       // 按时间升序排列
       const sortedData = [...klineList].sort((a, b) => {
-        const timeA = new Date(a.openTime).getTime()
-        const timeB = new Date(b.openTime).getTime()
+        const timeA = parseDateTime(a.openTime)?.getTime() || 0
+        const timeB = parseDateTime(b.openTime)?.getTime() || 0
         return timeA - timeB
       })
       
       const times = sortedData.map(item => {
-        // 格式化时间显示 - 转换为本地时间
-        const time = item.openTime
-        let localDate
-        if (typeof time === 'string') {
-          // 如果是ISO格式，解析为Date对象（自动转换为本地时间）
-          localDate = new Date(time)
-        } else if (typeof time === 'number') {
-          // 如果是时间戳（毫秒）
-          localDate = new Date(time)
-        } else {
-          localDate = new Date()
-        }
+        const localDate = parseDateTime(item.openTime)
+        if (!localDate) return ''
         
         // 根据时间周期选择显示格式（使用本地时间）
         if (klineInterval.value === '1d') {
           return localDate.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
         } else if (klineInterval.value === '1h' || klineInterval.value === '4h') {
-          return localDate.toLocaleString('zh-CN', { 
-            month: '2-digit', 
-            day: '2-digit', 
-            hour: '2-digit', 
-            minute: '2-digit',
-            hour12: false
-          })
+          return formatDateTime(localDate, { showDate: true, showSeconds: false })
         } else {
-          // 1分钟、5分钟、15分钟等
-          return localDate.toLocaleTimeString('zh-CN', { 
-            hour: '2-digit', 
-            minute: '2-digit',
-            hour12: false
-          })
+          return formatTimeOnly(localDate, { showSeconds: false })
         }
       })
       
@@ -771,10 +1196,17 @@ watch([currentSymbol, klineInterval], () => {
   fetchKlineData()
 })
 
+watch(compareSymbol, () => {
+  loadCompareData()
+})
+
 onMounted(() => {
-  refreshData()
-  fetchKlineData()
-  startAutoRefresh()
+  Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()]).finally(() => {
+    refreshData()
+    fetchKlineData()
+    loadCompareData()
+    startAutoRefresh()
+  })
 })
 
 onUnmounted(() => {
@@ -794,6 +1226,8 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
   color: #2d3a4a;
   padding: 14px 20px;
@@ -805,7 +1239,13 @@ onUnmounted(() => {
 .status-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 24px;
+  min-width: 0;
+}
+
+.status-right {
+  margin-left: auto;
 }
 
 .live-indicator {
@@ -900,6 +1340,44 @@ onUnmounted(() => {
   color: #ef4444;
 }
 
+/* 多源对比 */
+.compare-card {
+  margin-bottom: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+}
+
+.compare-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.compare-metrics .metric {
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.compare-metrics .label {
+  font-size: 11px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.compare-metrics .value {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.compare-metrics .metric:last-child .value {
+  font-size: 13px;
+  font-family: 'SF Mono', Monaco, monospace;
+}
+
 /* 卡片头部 */
 .card-header {
   display: flex;
@@ -924,6 +1402,8 @@ onUnmounted(() => {
   display: flex;
   gap: 10px;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .controls {
@@ -1140,6 +1620,19 @@ onUnmounted(() => {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
 }
 
+.preference-hint {
+  margin-bottom: 12px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.custom-symbol-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
 /* 响应式 */
 @media (max-width: 768px) {
   .market-summary {
@@ -1148,6 +1641,10 @@ onUnmounted(() => {
   
   .summary-item {
     flex: 1 1 45%;
+  }
+
+  .compare-metrics {
+    grid-template-columns: repeat(2, 1fr);
   }
   
   .realtime-status-bar {
@@ -1158,6 +1655,25 @@ onUnmounted(() => {
   .status-left {
     flex-wrap: wrap;
     justify-content: center;
+  }
+
+  .custom-symbol-form {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 1200px) {
+  .status-left {
+    gap: 12px;
+  }
+
+  .update-info,
+  .refresh-countdown {
+    font-size: 12px;
+  }
+
+  .header-right {
+    gap: 8px;
   }
 }
 </style>

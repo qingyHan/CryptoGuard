@@ -4,13 +4,21 @@
     <div class="page-header">
       <div class="header-left">
         <h2>策略回测</h2>
-        <el-tag type="info" size="small">基于历史数据验证交易策略</el-tag>
+        <el-tag
+          type="info"
+          size="small"
+        >
+          基于历史数据验证交易策略
+        </el-tag>
       </div>
     </div>
 
     <el-row :gutter="20">
       <!-- 左侧：回测配置 -->
-      <el-col :xs="24" :lg="8">
+      <el-col
+        :xs="24"
+        :lg="8"
+      >
         <el-card shadow="hover">
           <template #header>
             <div class="card-header">
@@ -18,10 +26,22 @@
             </div>
           </template>
           
-          <el-form :model="backtestForm" :rules="formRules" ref="formRef" label-width="100px">
+          <el-form
+            ref="formRef"
+            :model="backtestForm"
+            :rules="formRules"
+            label-width="100px"
+          >
             <!-- 策略选择 -->
-            <el-form-item label="回测策略" prop="strategy">
-              <el-select v-model="backtestForm.strategy" placeholder="选择策略" style="width: 100%">
+            <el-form-item
+              label="回测策略"
+              prop="strategy"
+            >
+              <el-select
+                v-model="backtestForm.strategy"
+                placeholder="选择策略"
+                style="width: 100%"
+              >
                 <el-option 
                   v-for="s in strategies" 
                   :key="s.value" 
@@ -30,20 +50,42 @@
                   :disabled="s.disabled"
                 >
                   <span>{{ s.label }}</span>
-                  <el-tag v-if="s.disabled" size="small" type="info" style="margin-left: 8px">开发中</el-tag>
+                  <el-tag
+                    v-if="s.disabled"
+                    size="small"
+                    type="info"
+                    style="margin-left: 8px"
+                  >
+                    开发中
+                  </el-tag>
                 </el-option>
               </el-select>
             </el-form-item>
 
             <!-- 交易对 -->
-            <el-form-item label="交易对" prop="symbol">
-              <el-select v-model="backtestForm.symbol" placeholder="选择交易对" style="width: 100%">
-                <el-option v-for="s in symbols" :key="s" :label="s" :value="s" />
+            <el-form-item
+              label="交易对"
+              prop="symbol"
+            >
+              <el-select
+                v-model="backtestForm.symbol"
+                placeholder="选择交易对"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="s in symbols"
+                  :key="s"
+                  :label="s"
+                  :value="s"
+                />
               </el-select>
             </el-form-item>
 
             <!-- 时间范围 -->
-            <el-form-item label="开始时间" prop="startTime">
+            <el-form-item
+              label="开始时间"
+              prop="startTime"
+            >
               <el-date-picker
                 v-model="backtestForm.startTime"
                 type="datetime"
@@ -52,7 +94,10 @@
               />
             </el-form-item>
 
-            <el-form-item label="结束时间" prop="endTime">
+            <el-form-item
+              label="结束时间"
+              prop="endTime"
+            >
               <el-date-picker
                 v-model="backtestForm.endTime"
                 type="datetime"
@@ -62,17 +107,77 @@
             </el-form-item>
 
             <!-- K线周期 -->
-            <el-form-item label="K线周期" prop="interval">
-              <el-select v-model="backtestForm.interval" style="width: 100%">
-                <el-option label="1分钟" value="1m" />
-                <el-option label="5分钟" value="5m" />
-                <el-option label="15分钟" value="15m" />
-                <el-option label="1小时" value="1h" />
+            <el-form-item
+              label="数据源"
+              prop="dataSource"
+            >
+              <el-select
+                v-model="backtestForm.dataSource"
+                style="width: 100%"
+              >
+                <el-option
+                  label="K线数据"
+                  value="KLINE"
+                />
+                <el-option
+                  label="成交明细(Tick)"
+                  value="TRADE"
+                />
+              </el-select>
+            </el-form-item>
+
+            <el-form-item
+              label="引擎模式"
+              prop="engineMode"
+            >
+              <el-select
+                v-model="backtestForm.engineMode"
+                style="width: 100%"
+              >
+                <el-option
+                  label="BAR"
+                  value="BAR"
+                />
+                <el-option
+                  label="TICK"
+                  value="TICK"
+                />
+              </el-select>
+            </el-form-item>
+
+            <el-form-item
+              label="K线周期"
+              prop="interval"
+            >
+              <el-select
+                v-model="backtestForm.interval"
+                style="width: 100%"
+                :disabled="backtestForm.engineMode === 'TICK'"
+              >
+                <el-option
+                  label="1分钟"
+                  value="1m"
+                />
+                <el-option
+                  label="5分钟"
+                  value="5m"
+                />
+                <el-option
+                  label="15分钟"
+                  value="15m"
+                />
+                <el-option
+                  label="1小时"
+                  value="1h"
+                />
               </el-select>
             </el-form-item>
 
             <!-- 初始资金 -->
-            <el-form-item label="初始资金" prop="initialCapital">
+            <el-form-item
+              label="初始资金"
+              prop="initialCapital"
+            >
               <el-input-number 
                 v-model="backtestForm.initialCapital" 
                 :min="1000" 
@@ -82,17 +187,64 @@
               />
             </el-form-item>
 
+            <el-form-item label="手续费率">
+              <el-input-number
+                v-model="backtestForm.feeRate"
+                :min="0"
+                :max="0.01"
+                :step="0.0001"
+                :precision="4"
+                style="width: 100%"
+              />
+            </el-form-item>
+
+            <el-form-item label="滑点(bps)">
+              <el-input-number
+                v-model="backtestForm.slippageBps"
+                :min="0"
+                :max="50"
+                :step="1"
+                style="width: 100%"
+              />
+            </el-form-item>
+
+            <el-form-item label="仓位比例">
+              <el-input-number
+                v-model="backtestForm.positionSize"
+                :min="0.1"
+                :max="1"
+                :step="0.05"
+                :precision="2"
+                style="width: 100%"
+              />
+            </el-form-item>
+
             <!-- MACD 参数 -->
             <template v-if="backtestForm.strategy === 'MACD'">
               <el-divider>MACD 参数</el-divider>
               <el-form-item label="快线周期">
-                <el-input-number v-model="backtestForm.fastPeriod" :min="5" :max="20" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.fastPeriod"
+                  :min="5"
+                  :max="20"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="慢线周期">
-                <el-input-number v-model="backtestForm.slowPeriod" :min="20" :max="50" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.slowPeriod"
+                  :min="20"
+                  :max="50"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="信号线周期">
-                <el-input-number v-model="backtestForm.signalPeriod" :min="5" :max="15" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.signalPeriod"
+                  :min="5"
+                  :max="15"
+                  style="width: 100%"
+                />
               </el-form-item>
             </template>
 
@@ -100,18 +252,38 @@
             <template v-if="backtestForm.strategy === 'RSI'">
               <el-divider>RSI 参数</el-divider>
               <el-form-item label="RSI周期">
-                <el-input-number v-model="backtestForm.rsiPeriod" :min="5" :max="30" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.rsiPeriod"
+                  :min="5"
+                  :max="30"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="超卖阈值">
-                <el-input-number v-model="backtestForm.oversoldThreshold" :min="10" :max="40" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.oversoldThreshold"
+                  :min="10"
+                  :max="40"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="超买阈值">
-                <el-input-number v-model="backtestForm.overboughtThreshold" :min="60" :max="90" style="width: 100%" />
+                <el-input-number
+                  v-model="backtestForm.overboughtThreshold"
+                  :min="60"
+                  :max="90"
+                  style="width: 100%"
+                />
               </el-form-item>
             </template>
 
             <el-form-item>
-              <el-button type="primary" @click="runBacktest" :loading="loading" style="width: 100%">
+              <el-button
+                type="primary"
+                :loading="loading"
+                style="width: 100%"
+                @click="runBacktest"
+              >
                 <el-icon><VideoPlay /></el-icon>
                 开始回测
               </el-button>
@@ -121,89 +293,231 @@
       </el-col>
 
       <!-- 右侧：回测结果 -->
-      <el-col :xs="24" :lg="16">
+      <el-col
+        :xs="24"
+        :lg="16"
+      >
         <!-- 回测统计 -->
-        <el-card shadow="hover" v-if="backtestResult">
+        <el-card
+          v-if="backtestResult"
+          shadow="hover"
+        >
           <template #header>
             <div class="card-header">
               <span class="card-title">📊 回测结果统计</span>
-              <el-tag :type="backtestResult.totalReturn >= 0 ? 'success' : 'danger'">
-                {{ backtestResult.totalReturn >= 0 ? '盈利' : '亏损' }}
-              </el-tag>
+              <div class="header-tags">
+                <el-tag
+                  v-if="currentRunId"
+                  size="small"
+                  type="info"
+                >
+                  Run {{ currentRunId.slice(0, 8) }}
+                </el-tag>
+                <el-tag :type="backtestResult.totalReturn >= 0 ? 'success' : 'danger'">
+                  {{ backtestResult.totalReturn >= 0 ? '盈利' : '亏损' }}
+                </el-tag>
+              </div>
             </div>
           </template>
 
           <el-row :gutter="16">
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">总收益率</div>
-                <div class="stat-value" :class="backtestResult.totalReturn >= 0 ? 'up' : 'down'">
+                <div class="stat-label">
+                  总收益率
+                </div>
+                <div
+                  class="stat-value"
+                  :class="backtestResult.totalReturn >= 0 ? 'up' : 'down'"
+                >
                   {{ formatPercent(backtestResult.totalReturn) }}
                 </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">最终资金</div>
+                <div class="stat-label">
+                  最终资金
+                </div>
                 <div class="stat-value">
                   ${{ formatNumber(backtestResult.finalCapital) }}
                 </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">交易次数</div>
-                <div class="stat-value">{{ backtestResult.totalTrades }}</div>
+                <div class="stat-label">
+                  交易次数
+                </div>
+                <div class="stat-value">
+                  {{ backtestResult.totalTrades }}
+                </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">胜率</div>
-                <div class="stat-value">{{ formatPercent(backtestResult.winRate) }}</div>
+                <div class="stat-label">
+                  胜率
+                </div>
+                <div class="stat-value">
+                  {{ formatPercent(backtestResult.winRate) }}
+                </div>
               </div>
             </el-col>
           </el-row>
 
-          <el-row :gutter="16" style="margin-top: 16px">
-            <el-col :xs="12" :sm="6">
+          <el-row
+            :gutter="16"
+            style="margin-top: 16px"
+          >
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">最大回撤</div>
-                <div class="stat-value down">{{ formatPercent(backtestResult.maxDrawdown) }}</div>
+                <div class="stat-label">
+                  最大回撤
+                </div>
+                <div class="stat-value down">
+                  {{ formatPercent(backtestResult.maxDrawdown) }}
+                </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">夏普比率</div>
-                <div class="stat-value">{{ backtestResult.sharpeRatio?.toFixed(2) || '-' }}</div>
+                <div class="stat-label">
+                  夏普比率
+                </div>
+                <div class="stat-value">
+                  {{ backtestResult.sharpeRatio?.toFixed(2) || '-' }}
+                </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">盈利交易</div>
-                <div class="stat-value up">{{ backtestResult.winningTrades }}</div>
+                <div class="stat-label">
+                  盈利交易
+                </div>
+                <div class="stat-value up">
+                  {{ backtestResult.winningTrades }}
+                </div>
               </div>
             </el-col>
-            <el-col :xs="12" :sm="6">
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
               <div class="stat-card">
-                <div class="stat-label">亏损交易</div>
-                <div class="stat-value down">{{ backtestResult.losingTrades }}</div>
+                <div class="stat-label">
+                  亏损交易
+                </div>
+                <div class="stat-value down">
+                  {{ backtestResult.losingTrades }}
+                </div>
+              </div>
+            </el-col>
+          </el-row>
+
+          <el-row
+            :gutter="16"
+            style="margin-top: 16px"
+          >
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
+              <div class="stat-card">
+                <div class="stat-label">
+                  Sortino
+                </div>
+                <div class="stat-value">
+                  {{ backtestResult.sortinoRatio?.toFixed(2) || '-' }}
+                </div>
+              </div>
+            </el-col>
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
+              <div class="stat-card">
+                <div class="stat-label">
+                  Calmar
+                </div>
+                <div class="stat-value">
+                  {{ backtestResult.calmarRatio?.toFixed(2) || '-' }}
+                </div>
+              </div>
+            </el-col>
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
+              <div class="stat-card">
+                <div class="stat-label">
+                  Profit Factor
+                </div>
+                <div class="stat-value">
+                  {{ backtestResult.profitFactor?.toFixed(2) || '-' }}
+                </div>
+              </div>
+            </el-col>
+            <el-col
+              :xs="12"
+              :sm="6"
+            >
+              <div class="stat-card">
+                <div class="stat-label">
+                  交易成本
+                </div>
+                <div class="stat-value">
+                  ${{ formatNumber((backtestResult.totalFees || 0) + (backtestResult.totalSlippage || 0)) }}
+                </div>
               </div>
             </el-col>
           </el-row>
         </el-card>
 
         <!-- 收益曲线 -->
-        <el-card shadow="hover" style="margin-top: 16px" v-if="backtestResult">
+        <el-card
+          v-if="backtestResult"
+          shadow="hover"
+          style="margin-top: 16px"
+        >
           <template #header>
             <div class="card-header">
               <span class="card-title">📈 收益曲线</span>
             </div>
           </template>
-          <div ref="equityChartRef" style="height: 300px"></div>
+          <div
+            ref="equityChartRef"
+            style="height: 300px"
+          />
         </el-card>
 
         <!-- 交易记录 -->
-        <el-card shadow="hover" style="margin-top: 16px" v-if="backtestResult?.trades?.length">
+        <el-card
+          v-if="backtestResult?.trades?.length"
+          shadow="hover"
+          style="margin-top: 16px"
+        >
           <template #header>
             <div class="card-header">
               <span class="card-title">📋 交易记录</span>
@@ -217,13 +531,22 @@
             style="width: 100%"
             :header-cell-style="{ background: '#f8fafc', color: '#64748b' }"
           >
-            <el-table-column prop="time" label="交易时间" width="180">
+            <el-table-column
+              prop="timestamp"
+              label="交易时间"
+              width="180"
+            >
               <template #default="{ row }">
-                <span style="color: #475569">{{ formatTime(row.time) }}</span>
+                <span style="color: #475569">{{ formatTime(row.timestamp) }}</span>
               </template>
             </el-table-column>
             
-            <el-table-column prop="type" label="方向" width="100" align="center">
+            <el-table-column
+              prop="type"
+              label="方向"
+              width="100"
+              align="center"
+            >
               <template #default="{ row }">
                 <el-tag 
                   :type="row.type === 'BUY' ? 'success' : 'danger'" 
@@ -235,7 +558,12 @@
               </template>
             </el-table-column>
             
-            <el-table-column prop="price" label="成交价" width="140" align="right">
+            <el-table-column
+              prop="price"
+              label="成交价"
+              width="140"
+              align="right"
+            >
               <template #default="{ row }">
                 <span style="font-family: monospace; font-weight: 600">
                   ${{ formatPrice(row.price) }}
@@ -243,13 +571,23 @@
               </template>
             </el-table-column>
             
-            <el-table-column prop="quantity" label="数量" width="120" align="right">
+            <el-table-column
+              prop="quantity"
+              label="数量"
+              width="120"
+              align="right"
+            >
               <template #default="{ row }">
-                <span style="font-family: monospace">{{ row.quantity?.toFixed(4) }}</span>
+                <span style="font-family: monospace">{{ formatQuantity(row.quantity) }}</span>
               </template>
             </el-table-column>
             
-            <el-table-column prop="profit" label="盈亏" width="140" align="right">
+            <el-table-column
+              prop="profit"
+              label="盈亏"
+              width="140"
+              align="right"
+            >
               <template #default="{ row }">
                 <span 
                   v-if="row.type === 'SELL'"
@@ -261,23 +599,38 @@
                 >
                   {{ row.profit > 0 ? '+' : '' }}{{ formatNumber(row.profit) }}
                 </span>
-                <span v-else style="color: #cbd5e1">-</span>
+                <span
+                  v-else
+                  style="color: #cbd5e1"
+                >-</span>
               </template>
             </el-table-column>
             
-            <el-table-column prop="reason" label="交易信号">
+            <el-table-column
+              prop="signal"
+              label="交易信号"
+            >
               <template #default="{ row }">
-                <span style="font-size: 12px; color: #64748b">{{ row.reason || '策略触发' }}</span>
+                <span style="font-size: 12px; color: #64748b">{{ row.signal || '策略触发' }}</span>
               </template>
             </el-table-column>
           </el-table>
         </el-card>
 
         <!-- 空状态 -->
-        <el-card shadow="hover" v-if="!backtestResult" class="empty-state">
+        <el-card
+          v-if="!backtestResult"
+          shadow="hover"
+          class="empty-state"
+        >
           <el-empty description="配置参数后点击开始回测">
             <template #image>
-              <el-icon :size="80" color="#94a3b8"><TrendCharts /></el-icon>
+              <el-icon
+                :size="80"
+                color="#94a3b8"
+              >
+                <TrendCharts />
+              </el-icon>
             </template>
           </el-empty>
         </el-card>
@@ -291,7 +644,9 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoPlay, TrendCharts } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { runMACDBacktest, runRSIBacktest, getAvailableStrategies } from '@/api/backtest'
+import { createBacktestRunV2, getBacktestRunV2, getAvailableStrategies } from '@/api/backtest'
+import { getUserSymbolPreferences } from '@/api/userPreference'
+import { formatDateTime } from '@/utils/datetime'
 
 // 策略选项
 const strategies = ref([
@@ -302,7 +657,7 @@ const strategies = ref([
 ])
 
 // 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
-const symbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+const symbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
 
 // 表单
 const formRef = ref(null)
@@ -312,8 +667,13 @@ const backtestForm = reactive({
   symbol: 'BTC-USDT',
   startTime: new Date(Date.now() - 24 * 60 * 60 * 1000), // 默认24小时前
   endTime: new Date(),
+  dataSource: 'KLINE',
+  engineMode: 'BAR',
   interval: '1m', // 数据库只有1分钟数据
   initialCapital: 10000,
+  feeRate: 0.001,
+  slippageBps: 5,
+  positionSize: 0.95,
   // MACD 参数
   fastPeriod: 12,
   slowPeriod: 26,
@@ -329,21 +689,27 @@ const formRules = {
   symbol: [{ required: true, message: '请选择交易对', trigger: 'change' }],
   startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
   endTime: [{ required: true, message: '请选择结束时间', trigger: 'change' }],
+  dataSource: [{ required: true, message: '请选择数据源', trigger: 'change' }],
+  engineMode: [{ required: true, message: '请选择引擎模式', trigger: 'change' }],
   interval: [{ required: true, message: '请选择K线周期', trigger: 'change' }],
   initialCapital: [{ required: true, message: '请输入初始资金', trigger: 'blur' }]
 }
 
 // 回测结果
 const backtestResult = ref(null)
+const currentRunId = ref('')
 
 // 图表
 const equityChartRef = ref(null)
 let equityChart = null
+const handleResize = () => {
+  equityChart?.resize()
+}
 
 // 格式化方法
 const formatPercent = (val) => {
   if (val === null || val === undefined) return '-'
-  return (val * 100).toFixed(2) + '%'
+  return Number(val).toFixed(2) + '%'
 }
 
 const formatNumber = (val) => {
@@ -356,9 +722,13 @@ const formatPrice = (val) => {
   return Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+const formatQuantity = (val) => {
+  if (val === null || val === undefined) return '-'
+  return Number(val).toFixed(4)
+}
+
 const formatTime = (val) => {
-  if (!val) return '-'
-  return new Date(val).toLocaleString('zh-CN')
+  return formatDateTime(val, { showDate: true, showSeconds: true })
 }
 
 // 执行回测
@@ -378,11 +748,15 @@ const runBacktest = async () => {
       startTime: backtestForm.startTime.getTime(), // 毫秒时间戳
       endTime: backtestForm.endTime.getTime(), // 毫秒时间戳
       interval: backtestForm.interval,
+      dataSource: backtestForm.dataSource,
+      engineMode: backtestForm.engineMode,
       initialCash: backtestForm.initialCapital, // 后端字段名是 initialCash
+      feeRate: backtestForm.feeRate,
+      slippageBps: backtestForm.slippageBps,
+      positionSize: backtestForm.positionSize,
       strategyParams: {}
     }
 
-    let response
     if (backtestForm.strategy === 'MACD') {
       params.strategyType = 'MACD'
       params.strategyParams = {
@@ -390,7 +764,6 @@ const runBacktest = async () => {
         slowPeriod: backtestForm.slowPeriod,
         signalPeriod: backtestForm.signalPeriod
       }
-      response = await runMACDBacktest(params)
     } else if (backtestForm.strategy === 'RSI') {
       params.strategyType = 'RSI'
       params.strategyParams = {
@@ -398,16 +771,26 @@ const runBacktest = async () => {
         oversoldThreshold: backtestForm.oversoldThreshold,
         overboughtThreshold: backtestForm.overboughtThreshold
       }
-      response = await runRSIBacktest(params)
     }
 
-    if (response?.success) {
-      backtestResult.value = response.result
-      ElMessage.success(`回测完成，共处理 ${response.dataPoints} 个数据点`)
-      renderEquityChart()
-    } else {
-      ElMessage.error(response?.message || '回测失败')
+    const runResp = await createBacktestRunV2(params)
+    const runId = runResp?.runId || runResp?.data?.runId
+    if (!runId) {
+      ElMessage.error(runResp?.message || '回测创建失败')
+      return
     }
+
+    currentRunId.value = runId
+    const detailResp = await getBacktestRunV2(runId)
+    const result = normalizeBacktestResponse(detailResp)
+    if (!result) {
+      ElMessage.error(detailResp?.message || '回测失败')
+      return
+    }
+
+    backtestResult.value = result
+    ElMessage.success('回测完成')
+    renderEquityChart()
   } catch (error) {
     console.error('回测错误:', error)
     ElMessage.error('回测请求失败: ' + (error.message || '未知错误'))
@@ -426,7 +809,18 @@ const renderEquityChart = () => {
 
   const equityCurve = backtestResult.value.equityCurve || []
   const initialCapital = backtestForm.initialCapital
-  const times = equityCurve.map((_, i) => `T+${i}`)
+  const times = equityCurve.map((point, i) => {
+    if (point && point.timestamp) {
+      return formatTime(point.timestamp)
+    }
+    return `T+${i}`
+  })
+  const equityValues = equityCurve.map(point => {
+    if (point && point.equity !== undefined && point.equity !== null) {
+      return Number(point.equity)
+    }
+    return Number(point || 0)
+  })
   
   // 找出最大回撤点（可选优化：如果在后端计算好并在equityPoint里返回更好）
   // 这里仅做简单展示优化
@@ -480,7 +874,7 @@ const renderEquityChart = () => {
         type: 'line',
         smooth: true,
         symbol: 'none', // 默认不显示点，鼠标悬停显示
-        data: equityCurve,
+        data: equityValues,
         lineStyle: { 
           color: '#3b82f6', 
           width: 3,
@@ -506,6 +900,20 @@ const renderEquityChart = () => {
   equityChart.setOption(option)
 }
 
+const normalizeBacktestResponse = (response) => {
+  if (!response) return null
+  if (response.success && (response.result || response.data)) {
+    return response.result || response.data
+  }
+  if (response.totalReturn !== undefined || response.equityCurve || response.trades) {
+    return response
+  }
+  if (response.data && (response.data.totalReturn !== undefined || response.data.equityCurve)) {
+    return response.data
+  }
+  return null
+}
+
 // 获取可用策略
 const loadStrategies = async () => {
   try {
@@ -527,14 +935,29 @@ const loadStrategies = async () => {
   }
 }
 
+const loadUserSymbols = async () => {
+  try {
+    const res = await getUserSymbolPreferences()
+    const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
+    if (selected.length > 0) {
+      symbols.value = selected
+      if (!symbols.value.includes(backtestForm.symbol)) {
+        backtestForm.symbol = symbols.value[0]
+      }
+    }
+  } catch (error) {
+    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+  }
+}
+
 onMounted(() => {
+  loadUserSymbols()
   loadStrategies()
-  window.addEventListener('resize', () => {
-    equityChart?.resize()
-  })
+  window.addEventListener('resize', handleResize)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
   equityChart?.dispose()
 })
 </script>
@@ -574,6 +997,11 @@ onUnmounted(() => {
   align-items: center;
 }
 
+.header-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .card-title {
   font-size: 16px;
   font-weight: 600;
@@ -629,6 +1057,18 @@ onUnmounted(() => {
 @media (max-width: 992px) {
   .el-col:first-child {
     margin-bottom: 16px;
+  }
+}
+
+@media (max-width: 768px) {
+  .page-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .header-left {
+    width: 100%;
   }
 }
 </style>

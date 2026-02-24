@@ -5,11 +5,17 @@
         <div class="card-header">
           <span>预警策略管理</span>
           <div class="controls">
-            <el-button type="primary" @click="openStrategyDialog('create')">
+            <el-button
+              type="primary"
+              @click="openStrategyDialog('create')"
+            >
               <el-icon><Plus /></el-icon>
               创建新策略
             </el-button>
-            <el-button @click="loadStrategies" :loading="loading">
+            <el-button
+              :loading="loading"
+              @click="loadStrategies"
+            >
               <el-icon><Refresh /></el-icon>
               刷新
             </el-button>
@@ -18,26 +24,64 @@
       </template>
 
       <!-- 策略列表 -->
-      <el-table :data="strategies" stripe style="width: 100%" :header-cell-style="{background: '#f8f9fb', color: '#333', fontWeight: '600'}">
-        <el-table-column prop="strategyName" label="策略名称" width="180">
+      <el-table
+        :data="strategies"
+        stripe
+        style="width: 100%"
+        :header-cell-style="{background: '#f8f9fb', color: '#333', fontWeight: '600'}"
+      >
+        <el-table-column
+          prop="strategyName"
+          label="策略名称"
+          width="180"
+        >
           <template #default="{ row }">
             <span class="strategy-name">{{ row.strategyName }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="strategyType" label="策略类型" width="120" align="center">
+        <el-table-column
+          prop="strategyType"
+          label="策略类型"
+          width="120"
+          align="center"
+        >
           <template #default="{ row }">
-            <el-tag :type="getStrategyTypeTag(row.strategyType)" size="small">
+            <el-tag
+              :type="getStrategyTypeTag(row.strategyType)"
+              size="small"
+            >
               {{ getStrategyTypeName(row.strategyType) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="symbols" label="交易对" width="110" align="center">
+        <el-table-column
+          prop="symbols"
+          label="交易对"
+          width="110"
+          align="center"
+        >
           <template #default="{ row }">
-            <el-tag v-if="row.symbols === '*'" type="info" size="small">全部</el-tag>
-            <el-tag v-else type="primary" size="small">{{ row.symbols }}</el-tag>
+            <el-tag
+              v-if="row.symbols === '*'"
+              type="info"
+              size="small"
+            >
+              全部
+            </el-tag>
+            <el-tag
+              v-else
+              type="primary"
+              size="small"
+            >
+              {{ row.symbols }}
+            </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="parameters" label="策略参数" width="180">
+        <el-table-column
+          prop="parameters"
+          label="策略参数"
+          width="180"
+        >
           <template #default="{ row }">
             <div class="params-display">
               <template v-if="row.strategyType === 'PRICE_SPIKE' || row.strategyType === 'PRICE_DROP'">
@@ -57,36 +101,71 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="enabled" label="状态" width="80" align="center">
+        <el-table-column
+          prop="enabled"
+          label="状态"
+          width="80"
+          align="center"
+        >
           <template #default="{ row }">
             <el-switch
               v-model="row.enabled"
               :active-value="true"
               :inactive-value="false"
-              @change="toggleStrategy(row)"
               size="small"
+              @change="toggleStrategy(row)"
             />
           </template>
         </el-table-column>
-        <el-table-column prop="triggerCount" label="触发" width="70" align="center" />
-        <el-table-column prop="lastTriggerTime" label="最后触发" width="100" align="center">
+        <el-table-column
+          prop="triggerCount"
+          label="触发"
+          width="70"
+          align="center"
+        />
+        <el-table-column
+          prop="lastTriggerTime"
+          label="最后触发"
+          width="100"
+          align="center"
+        >
           <template #default="{ row }">
             <span class="time-text">{{ row.lastTriggerTime ? formatTime(row.lastTriggerTime) : '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip>
+        <el-table-column
+          prop="description"
+          label="描述"
+          min-width="180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">
             <span class="desc-text">{{ row.description || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right" align="center">
+        <el-table-column
+          label="操作"
+          width="180"
+          fixed="right"
+          align="center"
+        >
           <template #default="{ row }">
             <div class="action-buttons">
-              <el-button type="primary" size="small" @click="openStrategyDialog('edit', row)" class="action-btn edit-btn">
+              <el-button
+                type="primary"
+                size="small"
+                class="action-btn edit-btn"
+                @click="openStrategyDialog('edit', row)"
+              >
                 <el-icon><Edit /></el-icon>
                 编辑
               </el-button>
-              <el-button type="danger" size="small" @click="handleDelete(row)" class="action-btn delete-btn">
+              <el-button
+                type="danger"
+                size="small"
+                class="action-btn delete-btn"
+                @click="handleDelete(row)"
+              >
                 <el-icon><Delete /></el-icon>
                 删除
               </el-button>
@@ -103,33 +182,77 @@
       width="600px"
       @close="resetForm"
     >
-      <el-form :model="strategyForm" :rules="formRules" ref="formRef" label-width="120px">
-        <el-form-item label="策略名称" prop="strategyName">
-          <el-input v-model="strategyForm.strategyName" placeholder="请输入策略名称" />
+      <el-form
+        ref="formRef"
+        :model="strategyForm"
+        :rules="formRules"
+        label-width="120px"
+      >
+        <el-form-item
+          label="策略名称"
+          prop="strategyName"
+        >
+          <el-input
+            v-model="strategyForm.strategyName"
+            placeholder="请输入策略名称"
+          />
         </el-form-item>
 
-        <el-form-item label="策略类型" prop="strategyType">
-          <el-select v-model="strategyForm.strategyType" placeholder="请选择策略类型" @change="onStrategyTypeChange">
-            <el-option label="价格暴涨预警" value="PRICE_SPIKE" />
-            <el-option label="价格暴跌预警" value="PRICE_DROP" />
-            <el-option label="交易量异常预警" value="VOLUME_ANOMALY" />
-            <el-option label="巨鲸交易预警" value="WHALE_TRADE" />
+        <el-form-item
+          label="策略类型"
+          prop="strategyType"
+        >
+          <el-select
+            v-model="strategyForm.strategyType"
+            placeholder="请选择策略类型"
+            @change="onStrategyTypeChange"
+          >
+            <el-option
+              label="价格暴涨预警"
+              value="PRICE_SPIKE"
+            />
+            <el-option
+              label="价格暴跌预警"
+              value="PRICE_DROP"
+            />
+            <el-option
+              label="交易量异常预警"
+              value="VOLUME_ANOMALY"
+            />
+            <el-option
+              label="巨鲸交易预警"
+              value="WHALE_TRADE"
+            />
           </el-select>
         </el-form-item>
 
-        <el-form-item label="监控交易对" prop="symbols">
-          <el-select v-model="strategyForm.symbols" placeholder="请选择交易对">
-            <el-option label="全部交易对" value="*" />
-            <el-option label="BTC-USDT" value="BTC-USDT" />
-            <el-option label="ETH-USDT" value="ETH-USDT" />
-            <el-option label="BNB-USDT" value="BNB-USDT" />
-            <el-option label="SOL-USDT" value="SOL-USDT" />
+        <el-form-item
+          label="监控交易对"
+          prop="symbols"
+        >
+          <el-select
+            v-model="strategyForm.symbols"
+            placeholder="请选择交易对"
+          >
+            <el-option
+              label="全部交易对"
+              value="*"
+            />
+            <el-option
+              v-for="symbol in symbolOptions"
+              :key="symbol"
+              :label="symbol"
+              :value="symbol"
+            />
           </el-select>
         </el-form-item>
 
         <!-- 策略参数 - 根据策略类型动态显示 -->
         <div v-if="strategyForm.strategyType === 'PRICE_SPIKE' || strategyForm.strategyType === 'PRICE_DROP'">
-          <el-form-item label="阈值(%)" prop="parameters.threshold">
+          <el-form-item
+            label="阈值(%)"
+            prop="parameters.threshold"
+          >
             <el-input-number
               v-model="strategyForm.parameters.threshold"
               :min="0.1"
@@ -140,7 +263,10 @@
             <span class="param-hint">价格变化超过此百分比时触发</span>
           </el-form-item>
 
-          <el-form-item label="时间窗口(分钟)" prop="parameters.timeWindow">
+          <el-form-item
+            label="时间窗口(分钟)"
+            prop="parameters.timeWindow"
+          >
             <el-input-number
               v-model="strategyForm.parameters.timeWindow"
               :min="1"
@@ -152,7 +278,10 @@
         </div>
 
         <div v-else-if="strategyForm.strategyType === 'VOLUME_ANOMALY'">
-          <el-form-item label="倍数" prop="parameters.multiplier">
+          <el-form-item
+            label="倍数"
+            prop="parameters.multiplier"
+          >
             <el-input-number
               v-model="strategyForm.parameters.multiplier"
               :min="1"
@@ -163,7 +292,10 @@
             <span class="param-hint">交易量超过均值的倍数</span>
           </el-form-item>
 
-          <el-form-item label="基准窗口(小时)" prop="parameters.baseWindow">
+          <el-form-item
+            label="基准窗口(小时)"
+            prop="parameters.baseWindow"
+          >
             <el-input-number
               v-model="strategyForm.parameters.baseWindow"
               :min="1"
@@ -175,7 +307,10 @@
         </div>
 
         <div v-else-if="strategyForm.strategyType === 'WHALE_TRADE'">
-          <el-form-item label="最小金额(USDT)" prop="parameters.minAmount">
+          <el-form-item
+            label="最小金额(USDT)"
+            prop="parameters.minAmount"
+          >
             <el-input-number
               v-model="strategyForm.parameters.minAmount"
               :min="10000"
@@ -186,7 +321,10 @@
           </el-form-item>
         </div>
 
-        <el-form-item label="策略描述" prop="description">
+        <el-form-item
+          label="策略描述"
+          prop="description"
+        >
           <el-input
             v-model="strategyForm.description"
             type="textarea"
@@ -201,8 +339,14 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="submitting">
+        <el-button @click="dialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          @click="handleSubmit"
+        >
           {{ dialogMode === 'create' ? '创建' : '保存' }}
         </el-button>
       </template>
@@ -213,8 +357,13 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { getStrategies, createStrategy, updateStrategy, deleteStrategy, toggleStrategy as toggleStrategyAPI } from '@/api/strategy'
+import { getUserSymbolPreferences } from '@/api/userPreference'
+import { formatDateTime } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
+
+const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+const symbolOptions = ref([...fallbackSymbols])
 
 // 策略列表
 const strategies = ref([])
@@ -313,62 +462,40 @@ const loadStrategies = async () => {
   }
 }
 
-// 默认策略列表(4个，含3个初始化策略)
-const getDefaultStrategies = () => {
-  return [
-    {
-      id: 1,
-      strategyName: 'BTC 价格暴涨监控',
-      strategyType: 'PRICE_SPIKE',
-      symbols: 'BTC-USDT',
-      parameters: { threshold: 5, timeWindow: 60 },
-      description: '当BTC价格1小时内涨幅超过5%时触发预警',
-      enabled: 1,
-      triggerCount: 0,
-      lastTriggerTime: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    },
-    {
-      id: 2,
-      strategyName: 'ETH 价格暴跌预警',
-      strategyType: 'PRICE_DROP',
-      symbols: 'ETH-USDT',
-      parameters: { threshold: 3, timeWindow: 30 },
-      description: '当ETH价格30分钟内跌幅超过3%时触发预警',
-      enabled: 1,
-      triggerCount: 0,
-      lastTriggerTime: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    },
-    {
-      id: 3,
-      strategyName: 'BNB 交易量异常检测',
-      strategyType: 'VOLUME_ANOMALY',
-      symbols: 'BNB-USDT',
-      parameters: { multiplier: 3, baseWindow: 24 },
-      description: '当BNB交易量超过24小时均值3倍时触发预警',
-      enabled: 1,
-      triggerCount: 0,
-      lastTriggerTime: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    },
-    {
-      id: 4,
-      strategyName: 'SOL 巨鲸交易监控',
-      strategyType: 'WHALE_TRADE',
-      symbols: 'SOL-USDT',
-      parameters: { minAmount: 100000 },
-      description: '当SOL单笔交易金额超过10万USDT时触发预警',
-      enabled: 1,
-      triggerCount: 0,
-      lastTriggerTime: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+const normalizeSymbol = (rawSymbol) => {
+  if (!rawSymbol || typeof rawSymbol !== 'string') {
+    return null
+  }
+  let normalized = rawSymbol.trim().toUpperCase().replace('_', '-')
+  if (!normalized.includes('-') && normalized.endsWith('USDT') && normalized.length > 4) {
+    normalized = `${normalized.slice(0, -4)}-USDT`
+  }
+  return normalized
+}
+
+const ensureSymbolOption = (rawSymbol) => {
+  const normalized = normalizeSymbol(rawSymbol)
+  if (!normalized || normalized === '*') {
+    return
+  }
+  if (!symbolOptions.value.includes(normalized)) {
+    symbolOptions.value = [...symbolOptions.value, normalized].sort()
+  }
+}
+
+const loadUserSymbols = async () => {
+  try {
+    const res = await getUserSymbolPreferences()
+    const selected = Array.isArray(res?.selectedSymbols)
+      ? res.selectedSymbols.map(normalizeSymbol).filter(Boolean)
+      : []
+    if (selected.length > 0) {
+      symbolOptions.value = selected
     }
-  ]
+    ensureSymbolOption(strategyForm.symbols)
+  } catch (error) {
+    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+  }
 }
 
 // 打开对话框
@@ -382,6 +509,7 @@ const openStrategyDialog = (mode, strategy = null) => {
     strategyForm.parameters = strategy.parameters ? { ...strategy.parameters } : {}
     strategyForm.description = strategy.description || ''
     strategyForm.enabled = strategy.enabled === 1 || strategy.enabled === true ? 1 : 0
+    ensureSymbolOption(strategyForm.symbols)
     
     // 如果参数为空，根据策略类型初始化
     if (!strategyForm.parameters || Object.keys(strategyForm.parameters).length === 0) {
@@ -545,19 +673,14 @@ const getStrategyTypeTag = (type) => {
 }
 
 const formatTime = (time) => {
-  if (!time) return '-'
-  return new Date(time).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  return formatDateTime(time, { showDate: true, showSeconds: false })
 }
 
 // 初始化
 onMounted(() => {
-  loadStrategies()
+  loadUserSymbols().finally(() => {
+    loadStrategies()
+  })
 })
 </script>
 

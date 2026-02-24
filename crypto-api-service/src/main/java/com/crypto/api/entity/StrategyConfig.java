@@ -88,6 +88,36 @@ public class StrategyConfig implements Serializable {
     private String description;
 
     /**
+     * 租户ID
+     */
+    @TableField("tenant_id")
+    private Long tenantId;
+
+    /**
+     * 用户ID
+     */
+    @TableField("user_id")
+    private Long userId;
+
+    /**
+     * 可见性
+     */
+    @TableField("visibility")
+    private String visibility;
+
+    /**
+     * 版本号
+     */
+    @TableField("version")
+    private Integer version;
+
+    /**
+     * 逻辑删除
+     */
+    @TableField("is_deleted")
+    private Integer isDeleted;
+
+    /**
      * 创建时间
      */
     @TableField("created_at")

@@ -16,7 +16,7 @@
 
 ## ✨ 功能特性
 
-- 🔄 **实时数据采集** - WebSocket连接OKX交易所，毫秒级数据获取
+- 🔄 **实时数据采集** - WebSocket连接OKX/Binance/Bybit，多源融合采集
 - ⚡ **流式数据处理** - Apache Flink实时计算K线、检测异常
 - 🚨 **多策略预警** - 价格暴涨/暴跌、交易量异常、巨鲸交易检测
 - 📊 **可视化界面** - Vue 3 + Element Plus构建的现代化Web界面
@@ -88,7 +88,7 @@ docker-compose ps
 
 | 服务 | 地址 |
 |------|------|
-| 前端界面 | http://localhost:3000 |
+| 前端界面 | http://localhost:38000 |
 | API服务 | http://localhost:18080 |
 | Flink Web UI | http://localhost:18081 |
 
@@ -112,13 +112,40 @@ docker-compose ps
 
 | 服务 | 端口 |
 |------|------|
-| Frontend | 3000 |
+| Frontend | 38000 |
 | API | 18080 |
 | Flink | 18081 |
 | Kafka | 19092 |
-| MySQL | 3307 |
-| ClickHouse | 8124 |
+| MySQL | 23307 |
+| ClickHouse | 8200 |
 | Redis | 6380 |
+
+## 🧹 存储治理（新）
+
+### 管理接口（需 `ROLE_ADMIN` 或 `ROLE_OPS`）
+
+- `GET /api/v2/admin/storage/overview`
+- `GET /api/v2/admin/storage/usage/trend`
+- `GET /api/v2/admin/lifecycle/policies`
+- `PUT /api/v2/admin/lifecycle/policies/{policyId}`
+- `POST /api/v2/admin/lifecycle/jobs/run`
+- `GET /api/v2/admin/lifecycle/jobs/{jobId}`
+
+### 交易对目录管理（需 `ROLE_ADMIN`）
+
+- `GET /api/v2/admin/symbols/catalog`
+- `POST /api/v2/admin/symbols/validate`
+- `POST /api/v2/admin/symbols/sync`
+
+### 运维脚本
+
+```powershell
+# 采集 DockerDesktopWSL 占用审计报告
+powershell -ExecutionPolicy Bypass -File deploy/scripts/Collect-DockerDesktopWslUsage.ps1
+
+# 安全清理（默认清理停止容器/悬空镜像/构建缓存）
+powershell -ExecutionPolicy Bypass -File deploy/scripts/Run-DockerSafeCleanup.ps1 -ConfirmAll
+```
 
 ## 📝 开发说明
 

@@ -1,6 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { getUserProfile } from '@/api/auth'
 
 const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/Login.vue'),
+    meta: { public: true }
+  },
   {
     path: '/',
     name: 'Layout',
@@ -48,6 +55,12 @@ const routes = [
         name: 'SymbolManagement',
         component: () => import('@/views/SymbolManagement.vue'),
         meta: { title: '交易对管理', icon: 'Coin' }
+      },
+      {
+        path: '/storage-governance',
+        name: 'StorageGovernance',
+        component: () => import('@/views/StorageGovernance.vue'),
+        meta: { title: '存储治理', icon: 'DataLine' }
       }
     ]
   }
@@ -56,6 +69,46 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes
+})
+
+router.beforeEach((to, from, next) => {
+  const token = localStorage.getItem('access_token') || localStorage.getItem('token')
+  if (to.meta?.public) {
+    if (to.path === '/login' && token) {
+      next('/dashboard')
+      return
+    }
+    next()
+    return
+  }
+  if (!token) {
+    next({ path: '/login', query: { redirect: to.fullPath } })
+    return
+  }
+
+  if (to.path === '/symbol-management') {
+    const profile = getUserProfile()
+    const roles = Array.isArray(profile?.roles) ? profile.roles : []
+    const isAdmin = roles.some(role => String(role).toUpperCase() === 'ROLE_ADMIN')
+    if (!isAdmin) {
+      next('/dashboard')
+      return
+    }
+  }
+
+  if (to.path === '/storage-governance') {
+    const profile = getUserProfile()
+    const roles = Array.isArray(profile?.roles) ? profile.roles : []
+    const allowed = roles.some(role => {
+      const normalized = String(role).toUpperCase()
+      return normalized === 'ROLE_ADMIN' || normalized === 'ROLE_OPS'
+    })
+    if (!allowed) {
+      next('/dashboard')
+      return
+    }
+  }
+  next()
 })
 
 export default router

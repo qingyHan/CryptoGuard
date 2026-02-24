@@ -61,6 +61,8 @@ public class ClickHouseConfig {
         config.setConnectionTimeout(pool.getConnectionTimeout());
         config.setIdleTimeout(pool.getIdleTimeout());
         config.setMaxLifetime(pool.getMaxLifetime());
+        // 避免启动瞬时依赖抖动导致服务直接退出，连接池后台重试建立连接
+        config.setInitializationFailTimeout(-1L);
 
         // ClickHouse特定配置
         config.addDataSourceProperty("socket_timeout", "300000");

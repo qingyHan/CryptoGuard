@@ -88,7 +88,7 @@ public class KafkaConsumerService {
                 webSocketPushService.pushAlert(alertRecord);
                 log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
             } else {
-                log.error("保存预警失败：{}", message);
+                log.debug("预警未落库（可能重复或无效），跳过推送：alertId={}", alertRecord.getAlertId());
             }
 
         } catch (Exception e) {

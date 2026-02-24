@@ -1,0 +1,710 @@
+package com.crypto.api.service;
+
+import com.alibaba.fastjson2.JSON;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.config.StorageGovernanceProperties;
+import com.crypto.api.entity.DataRetentionPolicy;
+import com.crypto.api.entity.LifecycleJobRun;
+import com.crypto.api.entity.StorageUsageSnapshot;
+import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.DataRetentionPolicyMapper;
+import com.crypto.api.repository.LifecycleJobRunMapper;
+import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.attribute.FileTime;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 存储治理服务
+ */
+@Slf4j
+@Service
+public class StorageGovernanceService {
+
+    private static final String JOB_STATUS_RUNNING = "RUNNING";
+    private static final String JOB_STATUS_SUCCESS = "SUCCESS";
+    private static final String JOB_STATUS_FAILED = "FAILED";
+    private static final String JOB_TYPE_RETENTION_CYCLE = "RETENTION_CYCLE";
+    private static final Set<String> JOB_STATUS_ACTIVE_OR_DONE = Set.of(JOB_STATUS_RUNNING, JOB_STATUS_SUCCESS);
+
+    private static final List<String> CLICKHOUSE_TRACKED_TABLES = List.of(
+            "trade_details",
+            "kline_data",
+            "ods_trade_raw",
+            "dwd_trade_norm",
+            "dws_fused_ticker_1s",
+            "dws_kline_1m",
+            "ads_feature_snapshot_1m",
+            "ads_model_signal_1m",
+            "ads_model_drift_1h",
+            "ads_dq_metrics_1m",
+            "ads_source_health_1m");
+
+    private final DataRetentionPolicyMapper dataRetentionPolicyMapper;
+    private final LifecycleJobRunMapper lifecycleJobRunMapper;
+    private final StorageUsageSnapshotMapper storageUsageSnapshotMapper;
+    private final ClickHouseRepository clickHouseRepository;
+    private final JdbcTemplate mysqlJdbcTemplate;
+    private final JdbcTemplate clickHouseJdbcTemplate;
+    private final StorageGovernanceProperties properties;
+
+    public StorageGovernanceService(DataRetentionPolicyMapper dataRetentionPolicyMapper,
+            LifecycleJobRunMapper lifecycleJobRunMapper,
+            StorageUsageSnapshotMapper storageUsageSnapshotMapper,
+            ClickHouseRepository clickHouseRepository,
+            @Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            StorageGovernanceProperties properties) {
+        this.dataRetentionPolicyMapper = dataRetentionPolicyMapper;
+        this.lifecycleJobRunMapper = lifecycleJobRunMapper;
+        this.storageUsageSnapshotMapper = storageUsageSnapshotMapper;
+        this.clickHouseRepository = clickHouseRepository;
+        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
+        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.properties = properties;
+    }
+
+    public List<DataRetentionPolicy> listPolicies() {
+        LambdaQueryWrapper<DataRetentionPolicy> wrapper = new LambdaQueryWrapper<>();
+        wrapper.orderByAsc(DataRetentionPolicy::getLayer);
+        return dataRetentionPolicyMapper.selectList(wrapper);
+    }
+
+    @Transactional
+    public DataRetentionPolicy updatePolicy(Long id,
+            Integer ttlDays,
+            String compressCodec,
+            Boolean archiveEnabled,
+            String activeWindow,
+            Boolean enabled,
+            Long updatedBy) {
+        DataRetentionPolicy policy = dataRetentionPolicyMapper.selectById(id);
+        if (policy == null) {
+            return null;
+        }
+        if (ttlDays != null && ttlDays > 0) {
+            policy.setTtlDays(ttlDays);
+        }
+        if (compressCodec != null && !compressCodec.isBlank()) {
+            policy.setCompressCodec(compressCodec.trim().toLowerCase());
+        }
+        if (archiveEnabled != null) {
+            policy.setArchiveEnabled(Boolean.TRUE.equals(archiveEnabled) ? 1 : 0);
+        }
+        if (activeWindow != null && !activeWindow.isBlank()) {
+            policy.setActiveWindow(activeWindow.trim());
+        }
+        if (enabled != null) {
+            policy.setEnabled(Boolean.TRUE.equals(enabled) ? 1 : 0);
+        }
+        policy.setUpdatedBy(updatedBy == null ? 0L : updatedBy);
+        policy.setUpdatedAt(LocalDateTime.now());
+        dataRetentionPolicyMapper.updateById(policy);
+
+        if (policy.getLayer() != null && policy.getLayer().startsWith("CLICKHOUSE_")) {
+            try {
+                applyClickHouseTtl(policy);
+            } catch (Exception ex) {
+                log.warn("Apply ClickHouse TTL failed, layer={}, err={}", policy.getLayer(), ex.getMessage());
+            }
+        }
+        return policy;
+    }
+
+    public LifecycleJobRun getJob(String jobId) {
+        if (jobId == null || jobId.isBlank()) {
+            return null;
+        }
+        LambdaQueryWrapper<LifecycleJobRun> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(LifecycleJobRun::getJobId, jobId).last("LIMIT 1");
+        return lifecycleJobRunMapper.selectOne(wrapper);
+    }
+
+    @Transactional
+    public LifecycleJobRun triggerLifecycleJob(String jobType,
+            String triggerMode,
+            Long createdBy,
+            boolean force,
+            boolean dryRun) {
+        String normalizedJobType = normalizeJobType(jobType);
+        String normalizedTrigger = normalizeTriggerMode(triggerMode);
+        LocalDateTime now = LocalDateTime.now();
+
+        if (!force) {
+            LifecycleJobRun existing = findTodayJob(normalizedJobType);
+            if (existing != null) {
+                return existing;
+            }
+        }
+
+        LifecycleJobRun run = LifecycleJobRun.builder()
+                .jobId(generateJobId())
+                .jobType(normalizedJobType)
+                .triggerMode(normalizedTrigger)
+                .status(JOB_STATUS_RUNNING)
+                .startAt(now)
+                .createdBy(createdBy)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        lifecycleJobRunMapper.insert(run);
+
+        UsageSnapshot before = collectUsageSnapshot();
+        run.setBytesBefore(before.totalBytes());
+        run.setUpdatedAt(LocalDateTime.now());
+        lifecycleJobRunMapper.updateById(run);
+
+        List<String> errors = new ArrayList<>();
+        long reclaimedBytesByDeletion = 0L;
+        try {
+            List<DataRetentionPolicy> enabledPolicies = listEnabledPolicies();
+            for (DataRetentionPolicy policy : enabledPolicies) {
+                if (policy == null || policy.getLayer() == null || policy.getTtlDays() == null) {
+                    continue;
+                }
+                try {
+                    reclaimedBytesByDeletion += applyPolicy(policy, dryRun);
+                } catch (Exception ex) {
+                    errors.add(policy.getLayer() + ": " + ex.getMessage());
+                }
+            }
+
+            UsageSnapshot after = collectUsageSnapshot();
+            run.setBytesAfter(after.totalBytes());
+            long reclaimed = Math.max(0L, run.getBytesBefore() - run.getBytesAfter());
+            if (reclaimed == 0L && reclaimedBytesByDeletion > 0L) {
+                reclaimed = reclaimedBytesByDeletion;
+            }
+            run.setReclaimedBytes(reclaimed);
+            run.setEndAt(LocalDateTime.now());
+            run.setStatus(errors.isEmpty() ? JOB_STATUS_SUCCESS : JOB_STATUS_FAILED);
+            run.setErrorSummary(errors.isEmpty() ? null : String.join("; ", errors));
+            run.setUpdatedAt(LocalDateTime.now());
+            lifecycleJobRunMapper.updateById(run);
+
+            if (properties.isSnapshotEnabled()) {
+                saveSnapshot(after, buildSnapshotMetadata(normalizedTrigger, run.getJobId()));
+            }
+        } catch (Exception ex) {
+            run.setStatus(JOB_STATUS_FAILED);
+            run.setEndAt(LocalDateTime.now());
+            run.setErrorSummary(ex.getMessage());
+            run.setUpdatedAt(LocalDateTime.now());
+            lifecycleJobRunMapper.updateById(run);
+            log.error("Lifecycle job failed: {}", ex.getMessage(), ex);
+        }
+
+        return run;
+    }
+
+    public Map<String, Object> getStorageOverview() {
+        UsageSnapshot usage = collectUsageSnapshot();
+        StorageUsageSnapshot latest = latestSnapshot();
+        long previousTotal = latest == null ? 0L : sumBytes(latest);
+        BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
+
+        Map<String, Object> policyStats = new LinkedHashMap<>();
+        List<DataRetentionPolicy> policies = listPolicies();
+        long enabledPolicies = policies.stream().filter(p -> p != null && Objects.equals(p.getEnabled(), 1)).count();
+        policyStats.put("total", policies.size());
+        policyStats.put("enabled", enabledPolicies);
+
+        LifecycleJobRun latestJob = latestJob();
+        Map<String, Object> latestJobInfo = new LinkedHashMap<>();
+        if (latestJob != null) {
+            latestJobInfo.put("jobId", latestJob.getJobId());
+            latestJobInfo.put("jobType", latestJob.getJobType());
+            latestJobInfo.put("status", latestJob.getStatus());
+            latestJobInfo.put("triggerMode", latestJob.getTriggerMode());
+            latestJobInfo.put("startAt", latestJob.getStartAt());
+            latestJobInfo.put("endAt", latestJob.getEndAt());
+            latestJobInfo.put("reclaimedBytes", latestJob.getReclaimedBytes());
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("mysqlBytes", usage.mysqlBytes());
+        payload.put("clickhouseBytes", usage.clickhouseBytes());
+        payload.put("kafkaBytes", usage.kafkaBytes());
+        payload.put("lakehouseBytes", usage.lakehouseBytes());
+        payload.put("dockerWslBytes", usage.dockerWslBytes());
+        payload.put("totalBytes", usage.totalBytes());
+        payload.put("growthRate", growthRate);
+        payload.put("policyStats", policyStats);
+        payload.put("latestJob", latestJobInfo);
+        payload.put("storageRisk", evaluateStorageRisk(usage));
+        payload.put("timestamp", System.currentTimeMillis());
+        return payload;
+    }
+
+    public List<Map<String, Object>> getStorageUsageTrend(Integer days) {
+        int safeDays = normalizeTrendDays(days);
+        LocalDateTime start = LocalDateTime.now().minusDays(safeDays);
+
+        LambdaQueryWrapper<StorageUsageSnapshot> wrapper = new LambdaQueryWrapper<>();
+        wrapper.ge(StorageUsageSnapshot::getTs, start)
+                .orderByAsc(StorageUsageSnapshot::getTs)
+                .last("LIMIT 3000");
+        List<StorageUsageSnapshot> snapshots = storageUsageSnapshotMapper.selectList(wrapper);
+        if (snapshots.isEmpty()) {
+            UsageSnapshot usage = collectUsageSnapshot();
+            StorageUsageSnapshot snapshot = saveSnapshot(usage, buildSnapshotMetadata("manual", "overview-seed"));
+            snapshots = snapshot == null ? List.of() : List.of(snapshot);
+        }
+
+        List<Map<String, Object>> trend = new ArrayList<>();
+        for (StorageUsageSnapshot item : snapshots) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("ts", item.getTs());
+            row.put("mysqlBytes", defaultLong(item.getMysqlBytes()));
+            row.put("clickhouseBytes", defaultLong(item.getClickhouseBytes()));
+            row.put("kafkaBytes", defaultLong(item.getKafkaBytes()));
+            row.put("lakehouseBytes", defaultLong(item.getLakehouseBytes()));
+            row.put("dockerWslBytes", defaultLong(item.getDockerWslBytes()));
+            row.put("totalBytes", sumBytes(item));
+            row.put("growthRate", item.getGrowthRate() == null ? BigDecimal.ZERO : item.getGrowthRate());
+            trend.add(row);
+        }
+        return trend;
+    }
+
+    public StorageUsageSnapshot captureSnapshot(String triggerMode, String note) {
+        UsageSnapshot usage = collectUsageSnapshot();
+        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note));
+    }
+
+    private String normalizeJobType(String jobType) {
+        if (jobType == null || jobType.isBlank()) {
+            return JOB_TYPE_RETENTION_CYCLE;
+        }
+        return jobType.trim().toUpperCase();
+    }
+
+    private String normalizeTriggerMode(String triggerMode) {
+        if (triggerMode == null || triggerMode.isBlank()) {
+            return "manual";
+        }
+        String normalized = triggerMode.trim().toLowerCase();
+        if (!"auto".equals(normalized) && !"manual".equals(normalized)) {
+            return "manual";
+        }
+        return normalized;
+    }
+
+    private LifecycleJobRun findTodayJob(String jobType) {
+        LocalDateTime begin = LocalDate.now().atStartOfDay();
+        LambdaQueryWrapper<LifecycleJobRun> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(LifecycleJobRun::getJobType, jobType)
+                .ge(LifecycleJobRun::getStartAt, begin)
+                .in(LifecycleJobRun::getStatus, JOB_STATUS_ACTIVE_OR_DONE)
+                .orderByDesc(LifecycleJobRun::getStartAt)
+                .last("LIMIT 1");
+        return lifecycleJobRunMapper.selectOne(wrapper);
+    }
+
+    private List<DataRetentionPolicy> listEnabledPolicies() {
+        LambdaQueryWrapper<DataRetentionPolicy> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(DataRetentionPolicy::getEnabled, 1)
+                .orderByAsc(DataRetentionPolicy::getLayer);
+        return dataRetentionPolicyMapper.selectList(wrapper);
+    }
+
+    private long applyPolicy(DataRetentionPolicy policy, boolean dryRun) {
+        String layer = policy.getLayer().toUpperCase();
+        int ttlDays = Math.max(1, policy.getTtlDays());
+
+        if (layer.startsWith("MYSQL_")) {
+            return cleanupMySqlLayer(layer, ttlDays, dryRun);
+        }
+        if (layer.startsWith("CLICKHOUSE_")) {
+            return cleanupClickHouseLayer(layer, ttlDays, dryRun);
+        }
+        if (layer.startsWith("LAKEHOUSE_")) {
+            return cleanupLakehouseLayer(layer, ttlDays, dryRun);
+        }
+        log.info("Skip unsupported policy layer: {}", layer);
+        return 0L;
+    }
+
+    private long cleanupMySqlLayer(String layer, int ttlDays, boolean dryRun) {
+        LayerTableMapping mapping = mysqlLayerMapping(layer);
+        if (mapping == null) {
+            return 0L;
+        }
+        if (dryRun) {
+            String countSql = "SELECT COUNT(*) FROM " + mapping.table() +
+                    " WHERE " + mapping.timeColumn() + " < DATE_SUB(NOW(), INTERVAL ? DAY)";
+            Long count = mysqlJdbcTemplate.queryForObject(countSql, Long.class, ttlDays);
+            return count == null ? 0L : count;
+        }
+        String deleteSql = "DELETE FROM " + mapping.table() +
+                " WHERE " + mapping.timeColumn() + " < DATE_SUB(NOW(), INTERVAL ? DAY)";
+        return mysqlJdbcTemplate.update(deleteSql, ttlDays);
+    }
+
+    private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
+        LayerTableMapping mapping = clickHouseLayerMapping(layer);
+        if (mapping == null) {
+            return 0L;
+        }
+        if (dryRun) {
+            String countSql = "SELECT count() FROM " + mapping.table() +
+                    " WHERE " + mapping.timeColumn() + " < subtractDays(now(), ?)";
+            Long count = clickHouseJdbcTemplate.queryForObject(countSql, Long.class, ttlDays);
+            return count == null ? 0L : count;
+        }
+        String deleteSql = "ALTER TABLE " + mapping.table() +
+                " DELETE WHERE " + mapping.timeColumn() + " < subtractDays(now(), ?)";
+        clickHouseJdbcTemplate.update(deleteSql, ttlDays);
+        return 0L;
+    }
+
+    private void applyClickHouseTtl(DataRetentionPolicy policy) {
+        LayerTableMapping mapping = clickHouseLayerMapping(policy.getLayer());
+        if (mapping == null || policy.getTtlDays() == null || policy.getTtlDays() <= 0) {
+            return;
+        }
+        String sql = "ALTER TABLE " + mapping.table() +
+                " MODIFY TTL " + mapping.timeColumn() + " + INTERVAL " + policy.getTtlDays() + " DAY";
+        clickHouseJdbcTemplate.execute(sql);
+    }
+
+    private long cleanupLakehouseLayer(String layer, int ttlDays, boolean dryRun) {
+        String root = switch (layer) {
+            case "LAKEHOUSE_ODS" -> properties.getLakehouseOdsPath();
+            case "LAKEHOUSE_DWD" -> properties.getLakehouseDwdPath();
+            case "LAKEHOUSE_PARQUET" -> properties.getLakehouseParquetPath();
+            default -> null;
+        };
+        if (root == null || root.isBlank()) {
+            return 0L;
+        }
+        Path path = Paths.get(root);
+        if (!Files.exists(path)) {
+            return 0L;
+        }
+
+        long reclaimed = 0L;
+        LocalDateTime expireBefore = LocalDateTime.now().minusDays(ttlDays);
+        try (var stream = Files.walk(path)) {
+            for (Path file : stream.filter(Files::isRegularFile).toList()) {
+                FileTime modifiedAt = Files.getLastModifiedTime(file);
+                LocalDateTime modifiedTime = LocalDateTime.ofInstant(modifiedAt.toInstant(), ZoneId.systemDefault());
+                if (modifiedTime.isAfter(expireBefore)) {
+                    continue;
+                }
+                long size = Files.size(file);
+                reclaimed += size;
+                if (!dryRun) {
+                    Files.deleteIfExists(file);
+                }
+            }
+        } catch (IOException ex) {
+            throw new IllegalStateException("lakehouse cleanup failed: " + ex.getMessage(), ex);
+        }
+        return reclaimed;
+    }
+
+    private UsageSnapshot collectUsageSnapshot() {
+        long mysqlBytes = queryMySqlBytes();
+        long clickhouseBytes = queryClickHouseBytes();
+        long kafkaBytes = queryKafkaBytesFromAuditReport();
+        long lakehouseBytes = queryLakehouseBytes();
+        long dockerWslBytes = queryDockerWslBytesFromAuditReport();
+        return new UsageSnapshot(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes, dockerWslBytes);
+    }
+
+    private long queryMySqlBytes() {
+        try {
+            String sql = "SELECT COALESCE(SUM(data_length + index_length), 0) " +
+                    "FROM information_schema.tables WHERE table_schema = DATABASE()";
+            Long value = mysqlJdbcTemplate.queryForObject(sql, Long.class);
+            return value == null ? 0L : value;
+        } catch (Exception ex) {
+            log.warn("Query MySQL bytes failed: {}", ex.getMessage());
+            return 0L;
+        }
+    }
+
+    private long queryClickHouseBytes() {
+        try {
+            List<Map<String, Object>> rows = clickHouseRepository.queryTableStorageStats(CLICKHOUSE_TRACKED_TABLES);
+            long total = 0L;
+            for (Map<String, Object> row : rows) {
+                total += toLong(row == null ? null : row.get("bytes_on_disk"));
+            }
+            return total;
+        } catch (Exception ex) {
+            log.warn("Query ClickHouse bytes failed: {}", ex.getMessage());
+            return 0L;
+        }
+    }
+
+    private long queryLakehouseBytes() {
+        long total = 0L;
+        total += folderSize(properties.getLakehouseOdsPath());
+        total += folderSize(properties.getLakehouseDwdPath());
+        total += folderSize(properties.getLakehouseParquetPath());
+        return total;
+    }
+
+    private long folderSize(String folder) {
+        if (folder == null || folder.isBlank()) {
+            return 0L;
+        }
+        Path path = Paths.get(folder);
+        if (!Files.exists(path)) {
+            return 0L;
+        }
+        try (var stream = Files.walk(path)) {
+            return stream.filter(Files::isRegularFile).mapToLong(file -> {
+                try {
+                    return Files.size(file);
+                } catch (IOException ex) {
+                    return 0L;
+                }
+            }).sum();
+        } catch (IOException ex) {
+            log.warn("Calculate folder size failed: path={}, err={}", folder, ex.getMessage());
+            return 0L;
+        }
+    }
+
+    private long queryKafkaBytesFromAuditReport() {
+        Map<String, Object> report = readDockerAuditReport();
+        Object value = report.get("kafkaBytes");
+        return toLong(value);
+    }
+
+    private long queryDockerWslBytesFromAuditReport() {
+        Map<String, Object> report = readDockerAuditReport();
+        Object value = report.get("dockerWslBytes");
+        return toLong(value);
+    }
+
+    private Map<String, Object> evaluateStorageRisk(UsageSnapshot usage) {
+        Map<String, Object> risk = new LinkedHashMap<>();
+        risk.put("enabled", properties.isRiskAlertEnabled());
+
+        long usedBytes = usage == null ? 0L : usage.dockerWslBytes();
+        Map<String, Object> report = readDockerAuditReport();
+        long totalBytes = toLong(report.get("dockerWslTotalBytes"));
+        double usageRate = toDouble(report.get("dockerWslUsageRate"));
+
+        if (usageRate <= 0.0 && totalBytes > 0 && usedBytes > 0) {
+            usageRate = (double) usedBytes / (double) totalBytes;
+        }
+        usageRate = Math.max(0.0, Math.min(usageRate, 1.0));
+
+        double warnRate = Math.max(0.0, properties.getDockerWslWarnRate());
+        double criticalRate = Math.max(warnRate, properties.getDockerWslCriticalRate());
+        long warnBytes = Math.max(0L, properties.getDockerWslWarnBytes());
+        long criticalBytes = Math.max(warnBytes, properties.getDockerWslCriticalBytes());
+
+        boolean critical = properties.isRiskAlertEnabled()
+                && ((criticalRate > 0.0 && usageRate >= criticalRate)
+                        || (criticalBytes > 0 && usedBytes >= criticalBytes));
+        boolean warning = properties.isRiskAlertEnabled()
+                && !critical
+                && ((warnRate > 0.0 && usageRate >= warnRate)
+                        || (warnBytes > 0 && usedBytes >= warnBytes));
+
+        String level = critical ? "CRITICAL" : (warning ? "WARN" : "HEALTHY");
+        String reason = critical ? "docker-wsl-over-critical-threshold"
+                : (warning ? "docker-wsl-over-warn-threshold" : "within-threshold");
+
+        risk.put("level", level);
+        risk.put("reason", reason);
+        risk.put("dockerWslUsedBytes", usedBytes);
+        risk.put("dockerWslTotalBytes", totalBytes);
+        risk.put("dockerWslUsageRate", BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP));
+        risk.put("warnRate", BigDecimal.valueOf(warnRate).setScale(4, RoundingMode.HALF_UP));
+        risk.put("criticalRate", BigDecimal.valueOf(criticalRate).setScale(4, RoundingMode.HALF_UP));
+        risk.put("warnBytes", warnBytes);
+        risk.put("criticalBytes", criticalBytes);
+        return risk;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readDockerAuditReport() {
+        String reportPath = properties.getDockerAuditReportPath();
+        if (reportPath == null || reportPath.isBlank()) {
+            return Map.of();
+        }
+        Path path = Paths.get(reportPath);
+        if (!Files.exists(path)) {
+            return Map.of();
+        }
+        try {
+            String content = Files.readString(path);
+            if (content == null || content.isBlank()) {
+                return Map.of();
+            }
+            Map<String, Object> parsed = JSON.parseObject(content, Map.class);
+            return parsed == null ? Map.of() : parsed;
+        } catch (Exception ex) {
+            log.warn("Read docker audit report failed: {}", ex.getMessage());
+            return Map.of();
+        }
+    }
+
+    private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata) {
+        if (usage == null) {
+            return null;
+        }
+        StorageUsageSnapshot latest = latestSnapshot();
+        long previousTotal = latest == null ? 0L : sumBytes(latest);
+        BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
+
+        StorageUsageSnapshot snapshot = StorageUsageSnapshot.builder()
+                .ts(LocalDateTime.now())
+                .mysqlBytes(usage.mysqlBytes())
+                .clickhouseBytes(usage.clickhouseBytes())
+                .kafkaBytes(usage.kafkaBytes())
+                .lakehouseBytes(usage.lakehouseBytes())
+                .dockerWslBytes(usage.dockerWslBytes())
+                .growthRate(growthRate)
+                .metadata(metadata)
+                .createdAt(LocalDateTime.now())
+                .build();
+        storageUsageSnapshotMapper.insert(snapshot);
+        return snapshot;
+    }
+
+    private StorageUsageSnapshot latestSnapshot() {
+        LambdaQueryWrapper<StorageUsageSnapshot> wrapper = new LambdaQueryWrapper<>();
+        wrapper.orderByDesc(StorageUsageSnapshot::getTs).last("LIMIT 1");
+        return storageUsageSnapshotMapper.selectOne(wrapper);
+    }
+
+    private LifecycleJobRun latestJob() {
+        LambdaQueryWrapper<LifecycleJobRun> wrapper = new LambdaQueryWrapper<>();
+        wrapper.orderByDesc(LifecycleJobRun::getStartAt).last("LIMIT 1");
+        return lifecycleJobRunMapper.selectOne(wrapper);
+    }
+
+    private int normalizeTrendDays(Integer days) {
+        int defaultDays = Math.max(1, properties.getTrendDaysDefault());
+        int safe = days == null ? defaultDays : days;
+        if (safe < 1) {
+            return 1;
+        }
+        return Math.min(safe, 180);
+    }
+
+    private String buildSnapshotMetadata(String triggerMode, String note) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("triggerMode", triggerMode == null ? "manual" : triggerMode);
+        metadata.put("note", note == null ? "" : note);
+        metadata.put("createdAt", LocalDateTime.now().toString());
+        return JSON.toJSONString(metadata);
+    }
+
+    private BigDecimal calculateGrowthRate(long previousTotal, long currentTotal) {
+        if (previousTotal <= 0L) {
+            return BigDecimal.ZERO;
+        }
+        return BigDecimal.valueOf(currentTotal - previousTotal)
+                .divide(BigDecimal.valueOf(previousTotal), 6, RoundingMode.HALF_UP);
+    }
+
+    private long sumBytes(StorageUsageSnapshot snapshot) {
+        return defaultLong(snapshot.getMysqlBytes())
+                + defaultLong(snapshot.getClickhouseBytes())
+                + defaultLong(snapshot.getKafkaBytes())
+                + defaultLong(snapshot.getLakehouseBytes())
+                + defaultLong(snapshot.getDockerWslBytes());
+    }
+
+    private long defaultLong(Long value) {
+        return value == null ? 0L : value;
+    }
+
+    private long toLong(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (Exception ex) {
+            return 0L;
+        }
+    }
+
+    private double toDouble(Object value) {
+        if (value == null) {
+            return 0.0;
+        }
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value));
+        } catch (Exception ex) {
+            return 0.0;
+        }
+    }
+
+    private String generateJobId() {
+        return "LCJ-" + LocalDateTime.now().toString().replace(":", "").replace("-", "") + "-"
+                + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private LayerTableMapping mysqlLayerMapping(String layer) {
+        return switch (layer) {
+            case "MYSQL_ALERT_RECORDS" -> new LayerTableMapping("alert_records", "created_at");
+            case "MYSQL_API_AUDIT_LOGS" -> new LayerTableMapping("api_audit_logs", "created_at");
+            case "MYSQL_BACKTEST_RUNS" -> new LayerTableMapping("backtest_runs", "created_at");
+            default -> null;
+        };
+    }
+
+    private LayerTableMapping clickHouseLayerMapping(String layer) {
+        return switch (layer) {
+            case "CLICKHOUSE_TRADE_DETAILS" -> new LayerTableMapping("trade_details", "event_time");
+            case "CLICKHOUSE_KLINE_DATA" -> new LayerTableMapping("kline_data", "open_time");
+            case "CLICKHOUSE_ODS_TRADE_RAW" -> new LayerTableMapping("ods_trade_raw", "event_time");
+            case "CLICKHOUSE_DWD_TRADE_NORM" -> new LayerTableMapping("dwd_trade_norm", "event_time");
+            case "CLICKHOUSE_DWS_FUSED_TICKER_1S" -> new LayerTableMapping("dws_fused_ticker_1s", "ts");
+            case "CLICKHOUSE_DWS_KLINE_1M" -> new LayerTableMapping("dws_kline_1m", "open_time");
+            case "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M" -> new LayerTableMapping("ads_feature_snapshot_1m", "ts");
+            case "CLICKHOUSE_ADS_MODEL_SIGNAL_1M" -> new LayerTableMapping("ads_model_signal_1m", "ts");
+            case "CLICKHOUSE_ADS_MODEL_DRIFT_1H" -> new LayerTableMapping("ads_model_drift_1h", "ts");
+            case "CLICKHOUSE_ADS_DQ_METRICS_1M" -> new LayerTableMapping("ads_dq_metrics_1m", "ts");
+            case "CLICKHOUSE_ADS_SOURCE_HEALTH_1M" -> new LayerTableMapping("ads_source_health_1m", "ts");
+            default -> null;
+        };
+    }
+
+    private record LayerTableMapping(String table, String timeColumn) {
+    }
+
+    private record UsageSnapshot(long mysqlBytes, long clickhouseBytes, long kafkaBytes, long lakehouseBytes,
+            long dockerWslBytes) {
+        long totalBytes() {
+            return mysqlBytes + clickhouseBytes + kafkaBytes + lakehouseBytes + dockerWslBytes;
+        }
+    }
+}

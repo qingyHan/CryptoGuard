@@ -117,3 +117,42 @@ export const getCorrelationAnalysis = (symbols, hours = 24) => {
     }
   })
 }
+
+/**
+ * v2: 获取回测归因分析
+ * @param {string} runId - 回测运行ID
+ */
+export const getBacktestAttributionV2 = (runId) => {
+  return request({
+    url: `/v2/analysis/attribution/${runId}`,
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 获取模型信号
+ * @param {string} symbol - 交易对
+ * @param {string} model - 模型名称（可选）
+ * @param {number} limit - 返回条数
+ */
+export const getModelSignals = (symbol, model = '', limit = 120) => {
+  return request({
+    url: '/v2/analysis/model/signals',
+    method: 'get',
+    params: { symbol, model, limit }
+  })
+}
+
+/**
+ * v2: 获取模型漂移
+ * @param {string} symbol - 交易对
+ * @param {string} model - 模型名称（可选）
+ * @param {number} limit - 返回条数
+ */
+export const getModelDrift = (symbol, model = '', limit = 48) => {
+  return request({
+    url: '/v2/analysis/model/drift',
+    method: 'get',
+    params: { symbol, model, limit }
+  })
+}

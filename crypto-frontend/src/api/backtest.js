@@ -12,6 +12,8 @@ import request from '@/utils/request'
  * @param {string} params.startTime - 开始时间 (ISO格式)
  * @param {string} params.endTime - 结束时间 (ISO格式)
  * @param {string} params.interval - K线周期，如 '1m', '5m', '1h'
+ * @param {string} params.dataSource - 数据源: KLINE | TRADE
+ * @param {string} params.engineMode - 引擎模式: BAR | TICK
  * @param {number} params.initialCapital - 初始资金
  * @param {number} params.fastPeriod - MACD快线周期，默认12
  * @param {number} params.slowPeriod - MACD慢线周期，默认26
@@ -32,6 +34,8 @@ export const runMACDBacktest = (params) => {
  * @param {string} params.startTime - 开始时间 (ISO格式)
  * @param {string} params.endTime - 结束时间 (ISO格式)
  * @param {string} params.interval - K线周期
+ * @param {string} params.dataSource - 数据源: KLINE | TRADE
+ * @param {string} params.engineMode - 引擎模式: BAR | TICK
  * @param {number} params.initialCapital - 初始资金
  * @param {number} params.rsiPeriod - RSI周期，默认14
  * @param {number} params.oversoldThreshold - 超卖阈值，默认30
@@ -53,4 +57,57 @@ export const getAvailableStrategies = () => {
     url: '/backtest/strategies',
     method: 'get'
   })
+}
+
+/**
+ * v2: 创建回测运行
+ */
+export const createBacktestRunV2 = (params) => {
+  return request({
+    url: '/v2/backtests/runs',
+    method: 'post',
+    data: params
+  })
+}
+
+/**
+ * v2: 获取回测运行详情
+ */
+export const getBacktestRunV2 = (runId) => {
+  return request({
+    url: `/v2/backtests/runs/${runId}`,
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 获取回测运行交易明细
+ */
+export const getBacktestRunTradesV2 = (runId) => {
+  return request({
+    url: `/v2/backtests/runs/${runId}/trades`,
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 获取回测运行权益曲线
+ */
+export const getBacktestRunEquityV2 = (runId) => {
+  return request({
+    url: `/v2/backtests/runs/${runId}/equity`,
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 便捷执行回测（创建运行 + 拉取结果）
+ */
+export const runBacktestV2 = async (params) => {
+  const run = await createBacktestRunV2(params)
+  const runId = run?.runId || run?.data?.runId
+  if (!runId) {
+    return run
+  }
+  return getBacktestRunV2(runId)
 }

@@ -190,9 +190,20 @@ public class BacktestService {
         result.setTrades(new ArrayList<>());
         result.setEquityCurve(new ArrayList<>());
 
-        BigDecimal cash = params.getInitialCash();
+        BigDecimal initialCash = params.getInitialCash() == null ? BigDecimal.valueOf(10000) : params.getInitialCash();
+        BigDecimal cash = initialCash;
+        BigDecimal feeRate = params.getFeeRate() == null ? new BigDecimal("0.001") : params.getFeeRate();
+        int slippageBps = params.getSlippageBps() == null ? 5 : params.getSlippageBps();
+        BigDecimal slippageRate = BigDecimal.valueOf(slippageBps).divide(new BigDecimal("10000"), 8, RoundingMode.HALF_UP);
+        BigDecimal positionSize = params.getPositionSize() == null ? new BigDecimal("0.95") : params.getPositionSize();
+        if (positionSize.compareTo(BigDecimal.ZERO) <= 0 || positionSize.compareTo(BigDecimal.ONE) > 0) {
+            positionSize = new BigDecimal("0.95");
+        }
         BigDecimal position = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;
+        BigDecimal positionCost = BigDecimal.ZERO;
+        BigDecimal totalFees = BigDecimal.ZERO;
+        BigDecimal totalSlippage = BigDecimal.ZERO;
 
         String previousSignal = "HOLD";
         List<BigDecimal> returns = new ArrayList<>();
@@ -222,16 +233,21 @@ public class BacktestService {
             // 执行交易逻辑
             if (signal.equals("BUY") && !previousSignal.equals("BUY") && cash.compareTo(BigDecimal.ZERO) > 0) {
                 // 买入信号
-                BigDecimal buyAmount = cash.multiply(BigDecimal.valueOf(0.95)); // 使用95%资金
-                quantity = buyAmount.divide(currentPrice, 8, RoundingMode.HALF_UP);
+                BigDecimal buyAmount = cash.multiply(positionSize);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.add(slippageRate));
+                quantity = buyAmount.divide(effectivePrice, 8, RoundingMode.HALF_UP);
                 position = position.add(quantity);
-                cash = cash.subtract(buyAmount);
+                BigDecimal fee = buyAmount.multiply(feeRate);
+                cash = cash.subtract(buyAmount).subtract(fee);
+                positionCost = positionCost.add(buyAmount).add(fee);
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(buyAmount.multiply(slippageRate));
 
                 Trade trade = new Trade();
                 trade.setTimestamp(
                         currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("BUY");
-                trade.setPrice(currentPrice);
+                trade.setPrice(effectivePrice);
                 trade.setQuantity(quantity);
                 trade.setSignal("MACD BUY");
                 result.getTrades().add(trade);
@@ -241,30 +257,32 @@ public class BacktestService {
             } else if (signal.equals("SELL") && !previousSignal.equals("SELL")
                     && position.compareTo(BigDecimal.ZERO) > 0) {
                 // 卖出信号
-                BigDecimal sellValue = position.multiply(currentPrice);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+                BigDecimal sellValue = position.multiply(effectivePrice);
+                BigDecimal slippageCost = currentPrice.multiply(position).multiply(slippageRate);
+                BigDecimal fee = sellValue.multiply(feeRate);
 
                 // 计算盈亏
-                BigDecimal profit = sellValue.subtract(
-                        result.getTrades().stream()
-                                .filter(t -> t.getType().equals("BUY"))
-                                .map(t -> t.getPrice().multiply(t.getQuantity()))
-                                .reduce(BigDecimal.ZERO, BigDecimal::add));
+                BigDecimal profit = sellValue.subtract(fee).subtract(positionCost);
 
-                cash = cash.add(sellValue);
+                cash = cash.add(sellValue).subtract(fee);
                 position = BigDecimal.ZERO;
+                positionCost = BigDecimal.ZERO;
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(slippageCost);
 
                 Trade trade = new Trade();
                 trade.setTimestamp(
                         currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("SELL");
-                trade.setPrice(currentPrice);
+                trade.setPrice(effectivePrice);
                 trade.setQuantity(quantity);
                 trade.setProfit(profit);
                 trade.setSignal("MACD SELL");
                 result.getTrades().add(trade);
 
                 // 计算收益率
-                BigDecimal returnRate = profit.divide(params.getInitialCash(), 8, RoundingMode.HALF_UP);
+                BigDecimal returnRate = profit.divide(initialCash, 8, RoundingMode.HALF_UP);
                 returns.add(returnRate);
 
                 log.debug("SELL: price={}, quantity={}, profit={}, cash={}",
@@ -279,13 +297,170 @@ public class BacktestService {
         // 计算最终资产(如果还有持仓,按最后价格卖出)
         if (position.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal lastPrice = klines.get(klines.size() - 1).getClose();
-            cash = cash.add(position.multiply(lastPrice));
+            BigDecimal effectivePrice = lastPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+            BigDecimal sellValue = position.multiply(effectivePrice);
+            BigDecimal slippageCost = lastPrice.multiply(position).multiply(slippageRate);
+            BigDecimal fee = sellValue.multiply(feeRate);
+            cash = cash.add(sellValue).subtract(fee);
+            totalFees = totalFees.add(fee);
+            totalSlippage = totalSlippage.add(slippageCost);
             position = BigDecimal.ZERO;
+            positionCost = BigDecimal.ZERO;
         }
 
         // 计算回测指标
-        calculateBacktestMetrics(result, params.getInitialCash(), cash, returns);
+        calculateBacktestMetrics(result, cash, returns, totalFees, totalSlippage);
 
+        return result;
+    }
+
+    /**
+     * 执行事件驱动 MACD 策略回测（Tick级）
+     */
+    public BacktestResult runMACDBacktestEventDriven(List<KlineData> series, BacktestParams params) {
+        if (series == null || series.size() < 35) {
+            throw new IllegalArgumentException("Insufficient data for MACD tick backtest");
+        }
+
+        BacktestResult result = new BacktestResult();
+        result.setStrategyName("MACD Cross Strategy (TICK)");
+        result.setTrades(new ArrayList<>());
+        result.setEquityCurve(new ArrayList<>());
+
+        BigDecimal initialCash = params.getInitialCash() == null ? BigDecimal.valueOf(10000) : params.getInitialCash();
+        BigDecimal cash = initialCash;
+        BigDecimal feeRate = params.getFeeRate() == null ? new BigDecimal("0.001") : params.getFeeRate();
+        int slippageBps = params.getSlippageBps() == null ? 5 : params.getSlippageBps();
+        BigDecimal slippageRate = BigDecimal.valueOf(slippageBps).divide(new BigDecimal("10000"), 8, RoundingMode.HALF_UP);
+        BigDecimal positionSize = params.getPositionSize() == null ? new BigDecimal("0.95") : params.getPositionSize();
+        if (positionSize.compareTo(BigDecimal.ZERO) <= 0 || positionSize.compareTo(BigDecimal.ONE) > 0) {
+            positionSize = new BigDecimal("0.95");
+        }
+        BigDecimal position = BigDecimal.ZERO;
+        BigDecimal quantity = BigDecimal.ZERO;
+        BigDecimal positionCost = BigDecimal.ZERO;
+        BigDecimal totalFees = BigDecimal.ZERO;
+        BigDecimal totalSlippage = BigDecimal.ZERO;
+
+        String previousSignal = "HOLD";
+        List<BigDecimal> returns = new ArrayList<>();
+
+        final int fastPeriod = 12;
+        final int slowPeriod = 26;
+        final int signalPeriod = 9;
+        double emaFast = averageClose(series, fastPeriod);
+        double emaSlow = averageClose(series, slowPeriod);
+        double fastMultiplier = 2.0 / (fastPeriod + 1);
+        double slowMultiplier = 2.0 / (slowPeriod + 1);
+        double signalMultiplier = 2.0 / (signalPeriod + 1);
+        double signalEma = 0.0;
+        boolean signalInitialized = false;
+
+        for (int i = slowPeriod; i < series.size(); i++) {
+            KlineData currentKline = series.get(i);
+            if (currentKline == null || currentKline.getClose() == null) {
+                continue;
+            }
+            BigDecimal currentPrice = currentKline.getClose();
+            double price = currentPrice.doubleValue();
+
+            emaFast = (price - emaFast) * fastMultiplier + emaFast;
+            emaSlow = (price - emaSlow) * slowMultiplier + emaSlow;
+            double macd = emaFast - emaSlow;
+            if (!signalInitialized) {
+                signalEma = macd;
+                signalInitialized = true;
+            } else {
+                signalEma = (macd - signalEma) * signalMultiplier + signalEma;
+            }
+            double histogram = macd - signalEma;
+
+            String signal;
+            if (histogram > 0 && macd > signalEma) {
+                signal = "BUY";
+            } else if (histogram < 0 && macd < signalEma) {
+                signal = "SELL";
+            } else {
+                signal = "HOLD";
+            }
+
+            BigDecimal positionValue = position.multiply(currentPrice);
+            BigDecimal totalEquity = cash.add(positionValue);
+
+            EquityPoint equityPoint = new EquityPoint();
+            equityPoint.setTimestamp(toEpochMillis(currentKline));
+            equityPoint.setEquity(totalEquity);
+            equityPoint.setCash(cash);
+            equityPoint.setPosition(positionValue);
+            result.getEquityCurve().add(equityPoint);
+
+            if (signal.equals("BUY") && !previousSignal.equals("BUY") && cash.compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal buyAmount = cash.multiply(positionSize);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.add(slippageRate));
+                quantity = buyAmount.divide(effectivePrice, 8, RoundingMode.HALF_UP);
+                position = position.add(quantity);
+                BigDecimal fee = buyAmount.multiply(feeRate);
+                cash = cash.subtract(buyAmount).subtract(fee);
+                positionCost = positionCost.add(buyAmount).add(fee);
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(buyAmount.multiply(slippageRate));
+
+                Trade trade = new Trade();
+                trade.setTimestamp(toEpochMillis(currentKline));
+                trade.setType("BUY");
+                trade.setPrice(effectivePrice);
+                trade.setQuantity(quantity);
+                trade.setSignal("MACD BUY");
+                result.getTrades().add(trade);
+
+            } else if (signal.equals("SELL") && !previousSignal.equals("SELL")
+                    && position.compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+                BigDecimal sellValue = position.multiply(effectivePrice);
+                BigDecimal slippageCost = currentPrice.multiply(position).multiply(slippageRate);
+                BigDecimal fee = sellValue.multiply(feeRate);
+
+                BigDecimal profit = sellValue.subtract(fee).subtract(positionCost);
+
+                cash = cash.add(sellValue).subtract(fee);
+                position = BigDecimal.ZERO;
+                positionCost = BigDecimal.ZERO;
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(slippageCost);
+
+                Trade trade = new Trade();
+                trade.setTimestamp(toEpochMillis(currentKline));
+                trade.setType("SELL");
+                trade.setPrice(effectivePrice);
+                trade.setQuantity(quantity);
+                trade.setProfit(profit);
+                trade.setSignal("MACD SELL");
+                result.getTrades().add(trade);
+
+                BigDecimal returnRate = profit.divide(initialCash, 8, RoundingMode.HALF_UP);
+                returns.add(returnRate);
+
+                quantity = BigDecimal.ZERO;
+            }
+
+            previousSignal = signal;
+        }
+
+        if (position.compareTo(BigDecimal.ZERO) > 0) {
+            KlineData lastKline = series.get(series.size() - 1);
+            BigDecimal lastPrice = lastKline.getClose();
+            BigDecimal effectivePrice = lastPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+            BigDecimal sellValue = position.multiply(effectivePrice);
+            BigDecimal slippageCost = lastPrice.multiply(position).multiply(slippageRate);
+            BigDecimal fee = sellValue.multiply(feeRate);
+            cash = cash.add(sellValue).subtract(fee);
+            totalFees = totalFees.add(fee);
+            totalSlippage = totalSlippage.add(slippageCost);
+            position = BigDecimal.ZERO;
+            positionCost = BigDecimal.ZERO;
+        }
+
+        calculateBacktestMetrics(result, cash, returns, totalFees, totalSlippage);
         return result;
     }
 
@@ -306,9 +481,20 @@ public class BacktestService {
         double oversoldThreshold = 30.0;
         double overboughtThreshold = 70.0;
 
-        BigDecimal cash = params.getInitialCash();
+        BigDecimal initialCash = params.getInitialCash() == null ? BigDecimal.valueOf(10000) : params.getInitialCash();
+        BigDecimal cash = initialCash;
+        BigDecimal feeRate = params.getFeeRate() == null ? new BigDecimal("0.001") : params.getFeeRate();
+        int slippageBps = params.getSlippageBps() == null ? 5 : params.getSlippageBps();
+        BigDecimal slippageRate = BigDecimal.valueOf(slippageBps).divide(new BigDecimal("10000"), 8, RoundingMode.HALF_UP);
+        BigDecimal positionSize = params.getPositionSize() == null ? new BigDecimal("0.95") : params.getPositionSize();
+        if (positionSize.compareTo(BigDecimal.ZERO) <= 0 || positionSize.compareTo(BigDecimal.ONE) > 0) {
+            positionSize = new BigDecimal("0.95");
+        }
         BigDecimal position = BigDecimal.ZERO;
         BigDecimal quantity = BigDecimal.ZERO;
+        BigDecimal positionCost = BigDecimal.ZERO;
+        BigDecimal totalFees = BigDecimal.ZERO;
+        BigDecimal totalSlippage = BigDecimal.ZERO;
 
         List<BigDecimal> returns = new ArrayList<>();
 
@@ -334,43 +520,50 @@ public class BacktestService {
             // RSI交易逻辑
             if (rsi < oversoldThreshold && position.compareTo(BigDecimal.ZERO) == 0) {
                 // 超卖,买入
-                BigDecimal buyAmount = cash.multiply(BigDecimal.valueOf(0.95));
-                quantity = buyAmount.divide(currentPrice, 8, RoundingMode.HALF_UP);
+                BigDecimal buyAmount = cash.multiply(positionSize);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.add(slippageRate));
+                quantity = buyAmount.divide(effectivePrice, 8, RoundingMode.HALF_UP);
                 position = position.add(quantity);
-                cash = cash.subtract(buyAmount);
+                BigDecimal fee = buyAmount.multiply(feeRate);
+                cash = cash.subtract(buyAmount).subtract(fee);
+                positionCost = positionCost.add(buyAmount).add(fee);
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(buyAmount.multiply(slippageRate));
 
                 Trade trade = new Trade();
                 trade.setTimestamp(
                         currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("BUY");
-                trade.setPrice(currentPrice);
+                trade.setPrice(effectivePrice);
                 trade.setQuantity(quantity);
                 trade.setSignal("RSI OVERSOLD (" + String.format("%.2f", rsi) + ")");
                 result.getTrades().add(trade);
 
             } else if (rsi > overboughtThreshold && position.compareTo(BigDecimal.ZERO) > 0) {
                 // 超买,卖出
-                BigDecimal sellValue = position.multiply(currentPrice);
-                BigDecimal buyValue = result.getTrades().stream()
-                        .filter(t -> t.getType().equals("BUY"))
-                        .map(t -> t.getPrice().multiply(t.getQuantity()))
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+                BigDecimal sellValue = position.multiply(effectivePrice);
+                BigDecimal slippageCost = currentPrice.multiply(position).multiply(slippageRate);
+                BigDecimal fee = sellValue.multiply(feeRate);
 
-                BigDecimal profit = sellValue.subtract(buyValue);
-                cash = cash.add(sellValue);
+                BigDecimal profit = sellValue.subtract(fee).subtract(positionCost);
+                cash = cash.add(sellValue).subtract(fee);
                 position = BigDecimal.ZERO;
+                positionCost = BigDecimal.ZERO;
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(slippageCost);
 
                 Trade trade = new Trade();
                 trade.setTimestamp(
                         currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
                 trade.setType("SELL");
-                trade.setPrice(currentPrice);
+                trade.setPrice(effectivePrice);
                 trade.setQuantity(quantity);
                 trade.setProfit(profit);
                 trade.setSignal("RSI OVERBOUGHT (" + String.format("%.2f", rsi) + ")");
                 result.getTrades().add(trade);
 
-                BigDecimal returnRate = profit.divide(params.getInitialCash(), 8, RoundingMode.HALF_UP);
+                BigDecimal returnRate = profit.divide(initialCash, 8, RoundingMode.HALF_UP);
                 returns.add(returnRate);
 
                 quantity = BigDecimal.ZERO;
@@ -380,25 +573,186 @@ public class BacktestService {
         // 平仓
         if (position.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal lastPrice = klines.get(klines.size() - 1).getClose();
-            cash = cash.add(position.multiply(lastPrice));
+            BigDecimal effectivePrice = lastPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+            BigDecimal sellValue = position.multiply(effectivePrice);
+            BigDecimal slippageCost = lastPrice.multiply(position).multiply(slippageRate);
+            BigDecimal fee = sellValue.multiply(feeRate);
+            cash = cash.add(sellValue).subtract(fee);
+            totalFees = totalFees.add(fee);
+            totalSlippage = totalSlippage.add(slippageCost);
             position = BigDecimal.ZERO;
+            positionCost = BigDecimal.ZERO;
         }
 
-        calculateBacktestMetrics(result, params.getInitialCash(), cash, returns);
+        calculateBacktestMetrics(result, cash, returns, totalFees, totalSlippage);
 
+        return result;
+    }
+
+    /**
+     * 执行事件驱动 RSI 策略回测（Tick级）
+     */
+    public BacktestResult runRSIBacktestEventDriven(List<KlineData> series, BacktestParams params) {
+        if (series == null || series.size() < 15) {
+            throw new IllegalArgumentException("Insufficient data for RSI tick backtest");
+        }
+
+        BacktestResult result = new BacktestResult();
+        result.setStrategyName("RSI Oversold/Overbought Strategy (TICK)");
+        result.setTrades(new ArrayList<>());
+        result.setEquityCurve(new ArrayList<>());
+
+        double oversoldThreshold = 30.0;
+        double overboughtThreshold = 70.0;
+
+        BigDecimal initialCash = params.getInitialCash() == null ? BigDecimal.valueOf(10000) : params.getInitialCash();
+        BigDecimal cash = initialCash;
+        BigDecimal feeRate = params.getFeeRate() == null ? new BigDecimal("0.001") : params.getFeeRate();
+        int slippageBps = params.getSlippageBps() == null ? 5 : params.getSlippageBps();
+        BigDecimal slippageRate = BigDecimal.valueOf(slippageBps).divide(new BigDecimal("10000"), 8, RoundingMode.HALF_UP);
+        BigDecimal positionSize = params.getPositionSize() == null ? new BigDecimal("0.95") : params.getPositionSize();
+        if (positionSize.compareTo(BigDecimal.ZERO) <= 0 || positionSize.compareTo(BigDecimal.ONE) > 0) {
+            positionSize = new BigDecimal("0.95");
+        }
+        BigDecimal position = BigDecimal.ZERO;
+        BigDecimal quantity = BigDecimal.ZERO;
+        BigDecimal positionCost = BigDecimal.ZERO;
+        BigDecimal totalFees = BigDecimal.ZERO;
+        BigDecimal totalSlippage = BigDecimal.ZERO;
+
+        List<BigDecimal> returns = new ArrayList<>();
+
+        final int period = 14;
+        double avgGain = 0.0;
+        double avgLoss = 0.0;
+        for (int i = 1; i <= period; i++) {
+            BigDecimal prev = series.get(i - 1).getClose();
+            BigDecimal curr = series.get(i).getClose();
+            if (prev == null || curr == null) {
+                continue;
+            }
+            double change = curr.subtract(prev).doubleValue();
+            if (change > 0) {
+                avgGain += change;
+            } else {
+                avgLoss += Math.abs(change);
+            }
+        }
+        avgGain /= period;
+        avgLoss /= period;
+
+        for (int i = period + 1; i < series.size(); i++) {
+            KlineData currentKline = series.get(i);
+            if (currentKline == null || currentKline.getClose() == null) {
+                continue;
+            }
+            BigDecimal currentPrice = currentKline.getClose();
+
+            BigDecimal prevPrice = series.get(i - 1).getClose();
+            if (prevPrice != null) {
+                double change = currentPrice.subtract(prevPrice).doubleValue();
+                double gain = Math.max(change, 0.0);
+                double loss = Math.max(-change, 0.0);
+                avgGain = (avgGain * (period - 1) + gain) / period;
+                avgLoss = (avgLoss * (period - 1) + loss) / period;
+            }
+
+            double rsi = avgLoss == 0 ? 100.0 : (100.0 - (100.0 / (1.0 + (avgGain / avgLoss))));
+
+            BigDecimal positionValue = position.multiply(currentPrice);
+            BigDecimal totalEquity = cash.add(positionValue);
+
+            EquityPoint equityPoint = new EquityPoint();
+            equityPoint.setTimestamp(toEpochMillis(currentKline));
+            equityPoint.setEquity(totalEquity);
+            equityPoint.setCash(cash);
+            equityPoint.setPosition(positionValue);
+            result.getEquityCurve().add(equityPoint);
+
+            if (rsi < oversoldThreshold && position.compareTo(BigDecimal.ZERO) == 0) {
+                BigDecimal buyAmount = cash.multiply(positionSize);
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.add(slippageRate));
+                quantity = buyAmount.divide(effectivePrice, 8, RoundingMode.HALF_UP);
+                position = position.add(quantity);
+                BigDecimal fee = buyAmount.multiply(feeRate);
+                cash = cash.subtract(buyAmount).subtract(fee);
+                positionCost = positionCost.add(buyAmount).add(fee);
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(buyAmount.multiply(slippageRate));
+
+                Trade trade = new Trade();
+                trade.setTimestamp(toEpochMillis(currentKline));
+                trade.setType("BUY");
+                trade.setPrice(effectivePrice);
+                trade.setQuantity(quantity);
+                trade.setSignal("RSI OVERSOLD (" + String.format("%.2f", rsi) + ")");
+                result.getTrades().add(trade);
+
+            } else if (rsi > overboughtThreshold && position.compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+                BigDecimal sellValue = position.multiply(effectivePrice);
+                BigDecimal slippageCost = currentPrice.multiply(position).multiply(slippageRate);
+                BigDecimal fee = sellValue.multiply(feeRate);
+
+                BigDecimal profit = sellValue.subtract(fee).subtract(positionCost);
+                cash = cash.add(sellValue).subtract(fee);
+                position = BigDecimal.ZERO;
+                positionCost = BigDecimal.ZERO;
+                totalFees = totalFees.add(fee);
+                totalSlippage = totalSlippage.add(slippageCost);
+
+                Trade trade = new Trade();
+                trade.setTimestamp(toEpochMillis(currentKline));
+                trade.setType("SELL");
+                trade.setPrice(effectivePrice);
+                trade.setQuantity(quantity);
+                trade.setProfit(profit);
+                trade.setSignal("RSI OVERBOUGHT (" + String.format("%.2f", rsi) + ")");
+                result.getTrades().add(trade);
+
+                BigDecimal returnRate = profit.divide(initialCash, 8, RoundingMode.HALF_UP);
+                returns.add(returnRate);
+
+                quantity = BigDecimal.ZERO;
+            }
+        }
+
+        if (position.compareTo(BigDecimal.ZERO) > 0) {
+            KlineData lastKline = series.get(series.size() - 1);
+            BigDecimal lastPrice = lastKline.getClose();
+            BigDecimal effectivePrice = lastPrice.multiply(BigDecimal.ONE.subtract(slippageRate));
+            BigDecimal sellValue = position.multiply(effectivePrice);
+            BigDecimal slippageCost = lastPrice.multiply(position).multiply(slippageRate);
+            BigDecimal fee = sellValue.multiply(feeRate);
+            cash = cash.add(sellValue).subtract(fee);
+            totalFees = totalFees.add(fee);
+            totalSlippage = totalSlippage.add(slippageCost);
+            position = BigDecimal.ZERO;
+            positionCost = BigDecimal.ZERO;
+        }
+
+        calculateBacktestMetrics(result, cash, returns, totalFees, totalSlippage);
         return result;
     }
 
     /**
      * 计算回测指标
      */
-    private void calculateBacktestMetrics(BacktestResult result, BigDecimal initialCash,
-            BigDecimal finalCash, List<BigDecimal> returns) {
+    private void calculateBacktestMetrics(BacktestResult result, BigDecimal finalCash,
+            List<BigDecimal> returns, BigDecimal totalFees, BigDecimal totalSlippage) {
+        BigDecimal initialCash = result.getEquityCurve().isEmpty()
+                ? BigDecimal.ZERO
+                : result.getEquityCurve().get(0).getEquity();
+        if (initialCash.compareTo(BigDecimal.ZERO) <= 0) {
+            initialCash = BigDecimal.valueOf(10000);
+        }
+        final BigDecimal initialCashFinal = initialCash;
         // 总收益率
         BigDecimal totalReturn = finalCash.subtract(initialCash)
                 .divide(initialCash, 8, RoundingMode.HALF_UP)
                 .multiply(BigDecimal.valueOf(100));
         result.setTotalReturn(totalReturn.doubleValue());
+        result.setFinalCapital(finalCash.doubleValue());
 
         // 统计交易
         long sellCount = result.getTrades().stream().filter(t -> t.getType().equals("SELL")).count();
@@ -423,7 +777,7 @@ public class BacktestService {
             double avgProfit = result.getTrades().stream()
                     .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
                             && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
-                    .mapToDouble(t -> t.getProfit().divide(initialCash, 8, RoundingMode.HALF_UP)
+                    .mapToDouble(t -> t.getProfit().divide(initialCashFinal, 8, RoundingMode.HALF_UP)
                             .multiply(BigDecimal.valueOf(100)).doubleValue())
                     .average()
                     .orElse(0.0);
@@ -431,7 +785,7 @@ public class BacktestService {
             double avgLoss = result.getTrades().stream()
                     .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
                             && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
-                    .mapToDouble(t -> t.getProfit().divide(initialCash, 8, RoundingMode.HALF_UP)
+                    .mapToDouble(t -> t.getProfit().divide(initialCashFinal, 8, RoundingMode.HALF_UP)
                             .multiply(BigDecimal.valueOf(100)).doubleValue())
                     .average()
                     .orElse(0.0);
@@ -477,5 +831,72 @@ public class BacktestService {
 
         // 年化收益率(假设数据为一年)
         result.setAnnualizedReturn(result.getTotalReturn());
+
+        // Sortino 比率
+        if (!returns.isEmpty()) {
+            double avg = returns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
+            double downside = returns.stream()
+                    .mapToDouble(r -> Math.min(0.0, r.doubleValue()))
+                    .map(r -> r * r)
+                    .average()
+                    .orElse(0.0);
+            double downsideDev = Math.sqrt(downside);
+            result.setSortinoRatio(downsideDev > 0 ? avg / downsideDev : 0.0);
+        } else {
+            result.setSortinoRatio(0.0);
+        }
+
+        // Calmar 比率
+        double maxDd = result.getMaxDrawdown() / 100.0;
+        result.setCalmarRatio(maxDd > 0 ? (result.getAnnualizedReturn() / 100.0) / maxDd : 0.0);
+
+        // Profit Factor
+        double grossProfit = result.getTrades().stream()
+                .filter(t -> "SELL".equalsIgnoreCase(t.getType()))
+                .map(Trade::getProfit)
+                .filter(Objects::nonNull)
+                .mapToDouble(p -> Math.max(0.0, p.doubleValue()))
+                .sum();
+        double grossLoss = result.getTrades().stream()
+                .filter(t -> "SELL".equalsIgnoreCase(t.getType()))
+                .map(Trade::getProfit)
+                .filter(Objects::nonNull)
+                .mapToDouble(p -> Math.min(0.0, p.doubleValue()))
+                .sum();
+        result.setProfitFactor(grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : 0.0);
+
+        result.setTotalFees(totalFees == null ? 0.0 : totalFees.doubleValue());
+        result.setTotalSlippage(totalSlippage == null ? 0.0 : totalSlippage.doubleValue());
+    }
+
+    private double averageClose(List<KlineData> series, int period) {
+        if (series == null || series.isEmpty()) {
+            return 0.0;
+        }
+        int limit = Math.min(period, series.size());
+        double sum = 0.0;
+        int count = 0;
+        for (int i = 0; i < limit; i++) {
+            KlineData kline = series.get(i);
+            if (kline == null || kline.getClose() == null) {
+                continue;
+            }
+            sum += kline.getClose().doubleValue();
+            count++;
+        }
+        return count == 0 ? 0.0 : sum / count;
+    }
+
+    private long toEpochMillis(KlineData kline) {
+        if (kline == null) {
+            return System.currentTimeMillis();
+        }
+        if (kline.getOpenTime() != null) {
+            return kline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        }
+        if (kline.getCloseTime() != null) {
+            return kline.getCloseTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        }
+        return System.currentTimeMillis();
     }
 }

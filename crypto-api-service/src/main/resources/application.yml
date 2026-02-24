@@ -111,7 +111,7 @@ mybatis-plus:
   global-config:
     db-config:
       id-type: auto # ID类型
-      logic-delete-field: deleted # 逻辑删除字段
+      logic-delete-field: is_deleted # 逻辑删除字段
       logic-delete-value: 1 # 逻辑删除值
       logic-not-delete-value: 0 # 逻辑未删除值
   configuration:
@@ -160,6 +160,46 @@ security-config:
   jwt:
     secret: ${JWT_SECRET:crypto-analysis-platform-secret-key-2026}
     expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
+    refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000} # 7天(毫秒)
+
+# 监控与DQ持久化配置
+crypto:
+  monitor:
+    dqPersistIntervalMs: ${DQ_PERSIST_INTERVAL_MS:60000}
+    sourcePersistIntervalMs: ${SOURCE_PERSIST_INTERVAL_MS:60000}
+  storage:
+    autoCron: "${STORAGE_AUTO_CRON:0 0 2 * * *}"
+    maxRetries: ${STORAGE_AUTO_MAX_RETRIES:2}
+    snapshotIntervalMs: ${STORAGE_SNAPSHOT_INTERVAL_MS:300000}
+    snapshotEnabled: ${STORAGE_SNAPSHOT_ENABLED:true}
+    riskAlertEnabled: ${STORAGE_RISK_ALERT_ENABLED:true}
+    dockerWslWarnRate: ${STORAGE_DOCKER_WSL_WARN_RATE:0.70}
+    dockerWslCriticalRate: ${STORAGE_DOCKER_WSL_CRITICAL_RATE:0.85}
+    dockerWslWarnBytes: ${STORAGE_DOCKER_WSL_WARN_BYTES:85899345920}
+    dockerWslCriticalBytes: ${STORAGE_DOCKER_WSL_CRITICAL_BYTES:107374182400}
+    trendDaysDefault: ${STORAGE_TREND_DAYS_DEFAULT:7}
+    lakehouseOdsPath: ${LAKEHOUSE_ODS_PATH:lakehouse/ods}
+    lakehouseDwdPath: ${LAKEHOUSE_DWD_PATH:lakehouse/dwd}
+    lakehouseParquetPath: ${LAKEHOUSE_PARQUET_PATH:lakehouse/parquet}
+    dockerAuditReportPath: ${DOCKER_AUDIT_REPORT_PATH:deploy/reports/docker-storage-latest.json}
+  model:
+    enabled: ${MODEL_ENABLED:true}
+    featureSnapshotEnabled: ${MODEL_FEATURE_SNAPSHOT_ENABLED:true}
+    featureSnapshotIntervalMs: ${MODEL_FEATURE_SNAPSHOT_INTERVAL_MS:60000}
+    featureLookbackBars: ${MODEL_FEATURE_LOOKBACK_BARS:120}
+    inferenceIntervalMs: ${MODEL_INFERENCE_INTERVAL_MS:60000}
+    driftIntervalMs: ${MODEL_DRIFT_INTERVAL_MS:3600000}
+    canaryRatio: ${MODEL_CANARY_RATIO:0.1}
+    baselineModelName: ${MODEL_BASELINE_NAME:stat-v1}
+    canaryModelName: ${MODEL_CANARY_NAME:dl-v1}
+    symbols: ${MODEL_SYMBOLS:BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT}
+    signal:
+      buyThreshold: ${MODEL_BUY_THRESHOLD:0.65}
+      sellThreshold: ${MODEL_SELL_THRESHOLD:0.35}
+    drift:
+      windowMinutes: ${MODEL_DRIFT_WINDOW_MINUTES:60}
+      warnThreshold: ${MODEL_DRIFT_WARN:1.5}
+      alertThreshold: ${MODEL_DRIFT_ALERT:2.5}
 
 # Actuator监控端点配置
 management:

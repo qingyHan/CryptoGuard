@@ -1,0 +1,192 @@
+package com.crypto.api.controller;
+
+import com.alibaba.fastjson2.JSON;
+import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.repository.ClickHouseRepository;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 监控接口 v2
+ */
+@RestController
+@RequestMapping("/api/v2/monitor")
+public class MonitorV2Controller {
+
+    private final RedisTemplate<String, Object> redisTemplate;
+    private final DataFlowMonitorController dataFlowMonitorController;
+    private final ClickHouseRepository clickHouseRepository;
+
+    public MonitorV2Controller(RedisTemplate<String, Object> redisTemplate,
+            DataFlowMonitorController dataFlowMonitorController,
+            ClickHouseRepository clickHouseRepository) {
+        this.redisTemplate = redisTemplate;
+        this.dataFlowMonitorController = dataFlowMonitorController;
+        this.clickHouseRepository = clickHouseRepository;
+    }
+
+    @GetMapping("/latency")
+    public ApiResponse<Map<String, Object>> latency() {
+        Map<String, Object> data = new HashMap<>();
+        data.put("sourceToFusedP95Ms", toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
+        data.put("sourceToAlertP95Ms", toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_alert:p95")));
+        data.put("timestamp", System.currentTimeMillis());
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/dq")
+    public ApiResponse<Map<String, Object>> dq() {
+        Map<String, Object> data = new HashMap<>();
+        double avgScore = toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
+        double missingRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
+        double outlierRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
+        double coverage = 1.0 - missingRate;
+        if (coverage < 0) {
+            coverage = 0.0;
+        } else if (coverage > 1.0) {
+            coverage = 1.0;
+        }
+        data.put("avgScore", avgScore);
+        data.put("missingRate", missingRate);
+        data.put("outlierRate", outlierRate);
+        data.put("coverage", coverage);
+        data.put("timestamp", System.currentTimeMillis());
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/dq/trend")
+    public ApiResponse<List<Map<String, Object>>> dqTrend(@RequestParam(defaultValue = "120") int limit) {
+        int safeLimit = Math.max(10, Math.min(limit, 500));
+        List<Map<String, Object>> rows = clickHouseRepository.queryDqMetrics(safeLimit);
+        return ApiResponse.success(rows);
+    }
+
+    @GetMapping("/pipeline")
+    public ApiResponse<Map<String, Object>> pipeline() {
+        return ApiResponse.success(dataFlowMonitorController.getDataFlowOverview());
+    }
+
+    @GetMapping("/sources")
+    public ApiResponse<Map<String, Object>> sources() {
+        Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
+        if (payload.isEmpty()) {
+            payload = new LinkedHashMap<>();
+            payload.put("trackedSymbols", 0);
+            payload.put("activeSymbols", 0);
+            payload.put("expectedSources", 3);
+            payload.put("healthySymbols", 0);
+            payload.put("degradedSymbols", 0);
+            payload.put("globalCoverage", toDouble(redisTemplate.opsForValue().get("monitor:source:coverage:global")));
+            payload.put("sourceActiveSymbols", Map.of("okx", 0, "binance", 0, "bybit", 0));
+            payload.put("updatedAt", System.currentTimeMillis());
+            payload.put("status", "STARTING");
+        } else {
+            int activeSymbols = toInt(payload.get("activeSymbols"));
+            int degradedSymbols = toInt(payload.get("degradedSymbols"));
+            double globalCoverage = toDouble(payload.get("globalCoverage"));
+            double minHealthyCoverage = toDouble(payload.get("minHealthyCoverage"));
+            double degradedRatio = activeSymbols > 0 ? (double) degradedSymbols / activeSymbols : 0.0;
+            double normalizedRatio = Math.round(degradedRatio * 10000.0d) / 10000.0d;
+
+            String status;
+            String statusReason;
+            if (activeSymbols <= 0) {
+                status = "STARTING";
+                statusReason = "no-active-symbols";
+            } else if (degradedSymbols <= 0) {
+                status = "HEALTHY";
+                statusReason = "all-symbols-healthy";
+            } else if (normalizedRatio <= 0.05d && globalCoverage + 1e-6d >= minHealthyCoverage) {
+                status = "HEALTHY";
+                statusReason = "minor-degraded-ratio";
+            } else {
+                status = "DEGRADED";
+                statusReason = "coverage-or-ratio-threshold-exceeded";
+            }
+            payload.put("degradedRatio", normalizedRatio);
+            payload.put("status", status);
+            payload.put("statusReason", statusReason);
+            payload.putIfAbsent("updatedAt", System.currentTimeMillis());
+        }
+        return ApiResponse.success(payload);
+    }
+
+    @GetMapping("/sources/trend")
+    public ApiResponse<List<Map<String, Object>>> sourceTrend(@RequestParam(defaultValue = "120") int limit) {
+        int safeLimit = Math.max(10, Math.min(limit, 500));
+        List<Map<String, Object>> rows = clickHouseRepository.querySourceHealthMetrics(safeLimit);
+        return ApiResponse.success(rows);
+    }
+
+    private long toLong(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private double toDouble(Object value) {
+        if (value == null) {
+            return 0.0;
+        }
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.parseDouble(value.toString());
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+
+    private int toInt(Object value) {
+        if (value == null) {
+            return 0;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(value.toString());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private Map<String, Object> toMap(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() == null) {
+                    continue;
+                }
+                result.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            return result;
+        }
+        if (value instanceof String str && !str.isBlank()) {
+            try {
+                Map<String, Object> parsed = JSON.parseObject(str, Map.class);
+                return parsed == null ? Map.of() : parsed;
+            } catch (Exception e) {
+                return Map.of();
+            }
+        }
+        return Map.of();
+    }
+}

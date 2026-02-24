@@ -1,7 +1,9 @@
 package com.crypto.api.service;
 
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,9 +24,12 @@ import java.util.stream.Collectors;
 public class AnalysisService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final ClickHouseRepository clickHouseRepository;
 
-    public AnalysisService(JdbcTemplate jdbcTemplate) {
+    public AnalysisService(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbcTemplate,
+            ClickHouseRepository clickHouseRepository) {
         this.jdbcTemplate = jdbcTemplate;
+        this.clickHouseRepository = clickHouseRepository;
     }
 
     /**
@@ -368,7 +373,7 @@ public class AnalysisService {
                 "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
                 "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
-                "ORDER BY close_time DESC";
+                "ORDER BY close_time ASC";
 
         List<KlineData> klines = jdbcTemplate.query(sql,
                 new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, window);
@@ -378,34 +383,71 @@ public class AnalysisService {
 
         if (klines.size() > 2) {
             BigDecimal avgVolume = calculateAvgVolume(klines);
+            double stdVolume = calculateVolumeStd(klines, avgVolume);
 
-            for (int i = 0; i < klines.size() - 1; i++) {
+            // EWMA价格异常
+            double lambda = 0.94;
+            double ewmaMean = 0.0;
+            double ewmaVar = 0.0;
+            double threshold = 4.0;
+
+            // CUSUM交易量异常
+            double k = stdVolume * 0.5;
+            double h = stdVolume * 5.0;
+            double pos = 0.0;
+            double neg = 0.0;
+
+            for (int i = 1; i < klines.size(); i++) {
+                KlineData previous = klines.get(i - 1);
                 KlineData current = klines.get(i);
-                KlineData previous = klines.get(i + 1);
+                if (previous.getClose() == null || current.getClose() == null) {
+                    continue;
+                }
 
-                // 价格突变检测
-                BigDecimal priceChange = current.getClose().subtract(previous.getClose())
-                        .divide(previous.getClose(), 8, RoundingMode.HALF_UP)
-                        .abs()
-                        .multiply(BigDecimal.valueOf(100));
+                BigDecimal prevClose = previous.getClose();
+                BigDecimal currClose = current.getClose();
+                if (prevClose.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
 
-                if (priceChange.compareTo(BigDecimal.valueOf(3)) > 0) {
+                double ret = currClose.subtract(prevClose)
+                        .divide(prevClose, 8, RoundingMode.HALF_UP)
+                        .doubleValue();
+
+                if (i == 1) {
+                    ewmaMean = ret;
+                } else {
+                    ewmaMean = lambda * ewmaMean + (1 - lambda) * ret;
+                }
+                double diff = ret - ewmaMean;
+                ewmaVar = lambda * ewmaVar + (1 - lambda) * diff * diff;
+                double ewmaStd = Math.sqrt(ewmaVar);
+
+                if (ewmaStd > 0 && Math.abs(diff) > threshold * ewmaStd) {
                     Map<String, Object> anomaly = new HashMap<>();
                     anomaly.put("timestamp", current.getCloseTime());
-                    anomaly.put("type", "价格突变");
-                    anomaly.put("priceChange", priceChange + "%");
+                    anomaly.put("type", "EWMA价格异常");
+                    anomaly.put("return", BigDecimal.valueOf(ret * 100).setScale(4, RoundingMode.HALF_UP) + "%");
+                    anomaly.put("zScore", BigDecimal.valueOf(diff / ewmaStd).setScale(2, RoundingMode.HALF_UP));
                     anomaly.put("price", current.getClose());
                     priceAnomalies.add(anomaly);
                 }
 
-                // 交易量异常检测
-                if (current.getVolume().compareTo(avgVolume.multiply(BigDecimal.valueOf(3))) > 0) {
+                // CUSUM交易量异常
+                double volume = current.getVolume() == null ? 0.0 : current.getVolume().doubleValue();
+                double meanVolume = avgVolume.doubleValue();
+                pos = Math.max(0.0, pos + (volume - meanVolume) - k);
+                neg = Math.min(0.0, neg + (volume - meanVolume) + k);
+                if (pos > h || neg < -h) {
                     Map<String, Object> anomaly = new HashMap<>();
                     anomaly.put("timestamp", current.getCloseTime());
-                    anomaly.put("type", "交易量激增");
+                    anomaly.put("type", "CUSUM交易量异常");
                     anomaly.put("volume", current.getVolume());
                     anomaly.put("avgVolume", avgVolume);
+                    anomaly.put("cusum", BigDecimal.valueOf(Math.max(pos, Math.abs(neg))).setScale(2, RoundingMode.HALF_UP));
                     volumeAnomalies.add(anomaly);
+                    pos = 0.0;
+                    neg = 0.0;
                 }
             }
         }
@@ -415,6 +457,8 @@ public class AnalysisService {
         result.put("priceAnomalies", priceAnomalies);
         result.put("volumeAnomalies", volumeAnomalies);
         result.put("totalAnomalies", priceAnomalies.size() + volumeAnomalies.size());
+        result.put("method", "EWMA/CUSUM");
+        result.put("windowMinutes", window);
 
         return result;
     }
@@ -644,6 +688,22 @@ public class AnalysisService {
     }
 
     /**
+     * 获取模型信号
+     */
+    public List<Map<String, Object>> getModelSignals(String symbol, String model, int limit) {
+        String dbSymbol = normalizeSymbol(symbol);
+        return clickHouseRepository.queryModelSignals(dbSymbol, model, limit);
+    }
+
+    /**
+     * 获取模型漂移
+     */
+    public List<Map<String, Object>> getModelDrift(String symbol, String model, int limit) {
+        String dbSymbol = normalizeSymbol(symbol);
+        return clickHouseRepository.queryModelDrifts(dbSymbol, model, limit);
+    }
+
+    /**
      * 计算皮尔逊相关系数
      */
     private double calculateCorrelation(List<BigDecimal> prices1, List<BigDecimal> prices2) {
@@ -801,6 +861,27 @@ public class AnalysisService {
         }
 
         return sum.divide(BigDecimal.valueOf(klines.size()), 8, RoundingMode.HALF_UP);
+    }
+
+    private double calculateVolumeStd(List<KlineData> klines, BigDecimal mean) {
+        if (klines == null || klines.isEmpty() || mean == null) {
+            return 0.0;
+        }
+        double meanVal = mean.doubleValue();
+        double variance = 0.0;
+        int count = 0;
+        for (KlineData kline : klines) {
+            if (kline == null || kline.getVolume() == null) {
+                continue;
+            }
+            double diff = kline.getVolume().doubleValue() - meanVal;
+            variance += diff * diff;
+            count++;
+        }
+        if (count == 0) {
+            return 0.0;
+        }
+        return Math.sqrt(variance / count);
     }
 
     private String assessRiskLevel(double volatility) {

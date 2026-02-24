@@ -4,10 +4,31 @@
     <div class="page-header">
       <div class="header-left">
         <h2>交易对管理</h2>
-        <el-tag type="info" size="large">{{ pagination.total }} 个交易对</el-tag>
+        <el-tag
+          type="info"
+          size="large"
+        >
+          {{ pagination.total }} 个交易对
+        </el-tag>
       </div>
       <div class="header-right">
-        <el-button type="primary" @click="openAddDialog">
+        <el-button
+          @click="openBatchImportDialog"
+        >
+          <el-icon><Upload /></el-icon>
+          候选池管理
+        </el-button>
+        <el-button
+          :loading="syncLoading"
+          @click="handleSyncCatalog"
+        >
+          <el-icon><Refresh /></el-icon>
+          同步交易所目录
+        </el-button>
+        <el-button
+          type="primary"
+          @click="openAddDialog"
+        >
           <el-icon><Plus /></el-icon>
           新增交易对
         </el-button>
@@ -26,7 +47,10 @@
             >
               批量删除 ({{ selectedIds.length }})
             </el-button>
-            <el-button @click="loadSymbolConfigs" :loading="loading">
+            <el-button
+              :loading="loading"
+              @click="loadSymbolConfigs"
+            >
               <el-icon><Refresh /></el-icon>
               刷新
             </el-button>
@@ -35,7 +59,11 @@
       </template>
 
       <!-- 筛选表单 -->
-      <el-form :inline="true" :model="queryForm" class="filter-form">
+      <el-form
+        :inline="true"
+        :model="queryForm"
+        class="filter-form"
+      >
         <el-form-item label="交易对">
           <el-input
             v-model="queryForm.symbol"
@@ -50,15 +78,33 @@
         </el-form-item>
 
         <el-form-item label="状态">
-          <el-select v-model="queryForm.isActive" placeholder="全部" clearable style="width: 120px">
-            <el-option label="启用" :value="true" />
-            <el-option label="禁用" :value="false" />
+          <el-select
+            v-model="queryForm.isActive"
+            placeholder="全部"
+            clearable
+            style="width: 120px"
+          >
+            <el-option
+              label="启用"
+              :value="true"
+            />
+            <el-option
+              label="禁用"
+              :value="false"
+            />
           </el-select>
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" @click="handleQuery">查询</el-button>
-          <el-button @click="resetQuery">重置</el-button>
+          <el-button
+            type="primary"
+            @click="handleQuery"
+          >
+            查询
+          </el-button>
+          <el-button @click="resetQuery">
+            重置
+          </el-button>
         </el-form-item>
       </el-form>
 
@@ -68,52 +114,120 @@
         stripe
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="55" />
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="symbol" label="交易对" width="150">
+        <el-table-column
+          type="selection"
+          width="55"
+        />
+        <el-table-column
+          prop="id"
+          label="ID"
+          width="80"
+        />
+        <el-table-column
+          prop="symbol"
+          label="交易对"
+          width="150"
+        >
           <template #default="{ row }">
             <span class="symbol-tag">{{ row.symbol }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="displayName" label="显示名称" width="150" />
-        <el-table-column prop="baseCurrency" label="基础货币" width="100" />
-        <el-table-column prop="quoteCurrency" label="计价货币" width="100" />
-        <el-table-column prop="isActive" label="状态" width="100">
+        <el-table-column
+          prop="displayName"
+          label="显示名称"
+          width="150"
+        />
+        <el-table-column
+          prop="baseCurrency"
+          label="基础货币"
+          width="100"
+        />
+        <el-table-column
+          prop="quoteCurrency"
+          label="计价货币"
+          width="100"
+        />
+        <el-table-column
+          prop="isActive"
+          label="状态"
+          width="100"
+        >
           <template #default="{ row }">
             <el-switch
               v-model="row.isActive"
-              @change="handleToggleStatus(row)"
               :loading="toggleLoading[row.id]"
+              @change="handleToggleStatus(row)"
             />
           </template>
         </el-table-column>
-        <el-table-column prop="collectEnabled" label="数据采集" width="100">
+        <el-table-column
+          prop="collectEnabled"
+          label="数据采集"
+          width="100"
+        >
           <template #default="{ row }">
-            <el-tag :type="row.collectEnabled ? 'success' : 'info'" size="small">
+            <el-tag
+              :type="row.collectEnabled ? 'success' : 'info'"
+              size="small"
+            >
               {{ row.collectEnabled ? '是' : '否' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="minPrice" label="最小价格" width="120">
+        <el-table-column
+          prop="minPrice"
+          label="最小价格"
+          width="120"
+        >
           <template #default="{ row }">
             {{ row.minPrice || '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="maxPrice" label="最大价格" width="120">
+        <el-table-column
+          prop="maxPrice"
+          label="最大价格"
+          width="120"
+        >
           <template #default="{ row }">
             {{ row.maxPrice || '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="pricePrecision" label="价格精度" width="100" />
-        <el-table-column prop="createdAt" label="创建时间" width="180" />
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column
+          prop="pricePrecision"
+          label="价格精度"
+          width="100"
+        />
+        <el-table-column
+          prop="createdAt"
+          label="创建时间"
+          width="180"
+        >
+          <template #default="{ row }">
+            {{ formatTime(row.createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="操作"
+          width="180"
+          fixed="right"
+        >
           <template #default="{ row }">
             <div class="action-buttons">
-              <el-button type="primary" size="small" @click="openEditDialog(row)" class="action-btn edit-btn">
+              <el-button
+                type="primary"
+                size="small"
+                class="action-btn edit-btn"
+                @click="openEditDialog(row)"
+              >
                 <el-icon><Edit /></el-icon>
                 编辑
               </el-button>
-              <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
+              <el-button
+                type="danger"
+                size="small"
+                class="action-btn delete-btn"
+                @click="handleDelete(row.id)"
+              >
                 <el-icon><Delete /></el-icon>
                 删除
               </el-button>
@@ -140,22 +254,68 @@
       :title="dialogMode === 'add' ? '新增交易对' : '编辑交易对'"
       width="600px"
     >
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
-        <el-form-item label="交易对符号" prop="symbol">
+      <el-form
+        ref="formRef"
+        :model="formData"
+        :rules="formRules"
+        label-width="100px"
+      >
+        <el-form-item
+          v-if="dialogMode === 'add'"
+          label="候选交易对"
+        >
+          <el-select
+            v-model="candidateSymbol"
+            filterable
+            clearable
+            placeholder="从交易所映射中心选择"
+            style="width: 100%"
+            @change="handleSelectCandidate"
+          >
+            <el-option
+              v-for="item in candidateSymbols"
+              :key="item.symbol"
+              :label="`${item.symbol} (${(item.exchanges || []).join('/')})`"
+              :value="item.symbol"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="交易对符号"
+          prop="symbol"
+        >
           <el-input
             v-model="formData.symbol"
             placeholder="例如: BTC-USDT"
             :disabled="dialogMode === 'edit'"
           />
         </el-form-item>
-        <el-form-item label="基础货币" prop="baseCurrency">
-          <el-input v-model="formData.baseCurrency" placeholder="例如: BTC" />
+        <el-form-item
+          label="基础货币"
+          prop="baseCurrency"
+        >
+          <el-input
+            v-model="formData.baseCurrency"
+            placeholder="例如: BTC"
+          />
         </el-form-item>
-        <el-form-item label="计价货币" prop="quoteCurrency">
-          <el-input v-model="formData.quoteCurrency" placeholder="例如: USDT" />
+        <el-form-item
+          label="计价货币"
+          prop="quoteCurrency"
+        >
+          <el-input
+            v-model="formData.quoteCurrency"
+            placeholder="例如: USDT"
+          />
         </el-form-item>
-        <el-form-item label="显示名称" prop="displayName">
-          <el-input v-model="formData.displayName" placeholder="例如: Bitcoin" />
+        <el-form-item
+          label="显示名称"
+          prop="displayName"
+        >
+          <el-input
+            v-model="formData.displayName"
+            placeholder="例如: Bitcoin"
+          />
         </el-form-item>
         <el-form-item label="启用状态">
           <el-switch v-model="formData.isActive" />
@@ -189,9 +349,142 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="submitLoading">
+        <el-button @click="dialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="submitLoading"
+          @click="handleSubmit"
+        >
           确定
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="batchImportDialogVisible"
+      title="候选交易对池管理"
+      width="920px"
+    >
+      <el-form
+        :inline="true"
+        :model="candidateFilter"
+        class="filter-form"
+      >
+        <el-form-item label="关键词">
+          <el-input
+            v-model="candidateFilter.keyword"
+            placeholder="symbol/base/quote"
+            clearable
+            style="width: 180px"
+          />
+        </el-form-item>
+        <el-form-item label="计价货币">
+          <el-select
+            v-model="candidateFilter.quoteCurrency"
+            clearable
+            placeholder="全部"
+            style="width: 140px"
+          >
+            <el-option
+              v-for="item in quoteCurrencyOptions"
+              :key="item.quoteCurrency"
+              :label="`${item.quoteCurrency} (${item.symbolCount})`"
+              :value="item.quoteCurrency"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="最小来源">
+          <el-input-number
+            v-model="candidateFilter.minExchangeCount"
+            :min="1"
+            :max="5"
+            :step="1"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-switch
+            v-model="candidateFilter.onlyMissing"
+            active-text="仅未入池"
+            inactive-text="全部候选"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button
+            :loading="candidateLoading"
+            @click="loadCandidatePoolForBatch"
+          >
+            刷新候选池
+          </el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-table
+        :data="candidatePoolRows"
+        stripe
+        :loading="candidateLoading"
+        max-height="420"
+        @selection-change="handleCandidateSelectionChange"
+      >
+        <el-table-column
+          type="selection"
+          width="50"
+        />
+        <el-table-column
+          prop="symbol"
+          label="交易对"
+          width="150"
+        />
+        <el-table-column
+          prop="quoteCurrency"
+          label="计价货币"
+          width="100"
+        />
+        <el-table-column
+          prop="exchangeCount"
+          label="活跃来源"
+          width="100"
+        />
+        <el-table-column
+          label="交易所"
+          min-width="260"
+        >
+          <template #default="{ row }">
+            <el-tag
+              v-for="exchange in row.activeExchanges || row.exchanges || []"
+              :key="`${row.symbol}-${exchange}`"
+              size="small"
+              style="margin-right: 6px"
+            >
+              {{ String(exchange).toUpperCase() }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="候选状态"
+          width="120"
+        >
+          <template #default="{ row }">
+            <el-switch
+              :model-value="!!row.enabled"
+              @change="(val) => handleCandidateStatusChange(row, val)"
+            />
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <template #footer>
+        <el-button @click="batchImportDialogVisible = false">
+          关闭
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="batchImportLoading"
+          :disabled="candidateSelectedSymbols.length === 0"
+          @click="handleBatchImportCandidates"
+        >
+          导入选中 ({{ candidateSelectedSymbols.length }})
         </el-button>
       </template>
     </el-dialog>
@@ -201,15 +494,23 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, Search, Edit, Delete } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Edit, Delete, Upload } from '@element-plus/icons-vue'
+import { formatDateTime } from '@/utils/datetime'
 import {
   querySymbolConfigs,
   addSymbolConfig,
   updateSymbolConfig,
   deleteSymbolConfig,
   toggleSymbolStatus,
-  batchDeleteSymbols
+  batchDeleteSymbols,
+  getSymbolCandidates,
+  getSupportedQuoteCurrencies,
+  batchImportSymbolCandidates,
+  updateCandidateSymbolStatus,
+  syncAdminSymbols
 } from '@/api/symbolConfig'
+
+const formatTime = (value) => formatDateTime(value, { showDate: true, showSeconds: true })
 
 const symbolList = ref([])
 const selectedIds = ref([])
@@ -219,10 +520,26 @@ const dialogMode = ref('add') // 'add' or 'edit'
 const submitLoading = ref(false)
 const toggleLoading = reactive({})
 const formRef = ref(null)
+const candidateSymbol = ref('')
+const candidateSymbols = ref([])
+const batchImportDialogVisible = ref(false)
+const candidatePoolRows = ref([])
+const candidateLoading = ref(false)
+const batchImportLoading = ref(false)
+const syncLoading = ref(false)
+const candidateSelectedSymbols = ref([])
+const quoteCurrencyOptions = ref([])
 
 const queryForm = reactive({
   symbol: '',
   isActive: null
+})
+
+const candidateFilter = reactive({
+  keyword: '',
+  quoteCurrency: '',
+  minExchangeCount: 1,
+  onlyMissing: true
 })
 
 const pagination = reactive({
@@ -290,6 +607,8 @@ const resetQuery = () => {
 const openAddDialog = () => {
   dialogMode.value = 'add'
   resetFormData()
+  candidateSymbol.value = ''
+  loadSymbolCandidates()
   dialogVisible.value = true
 }
 
@@ -323,6 +642,133 @@ const resetFormData = () => {
     maxPrice: null,
     pricePrecision: 2
   })
+}
+
+const loadSymbolCandidates = async () => {
+  try {
+    const res = await getSymbolCandidates({
+      onlyMissing: true,
+      enabledOnly: true,
+      minExchangeCount: 1
+    })
+    candidateSymbols.value = Array.isArray(res) ? res : []
+  } catch (error) {
+    console.warn('加载候选交易对失败:', error)
+    candidateSymbols.value = []
+  }
+}
+
+const loadQuoteCurrencies = async () => {
+  try {
+    const res = await getSupportedQuoteCurrencies(false)
+    quoteCurrencyOptions.value = Array.isArray(res) ? res : []
+  } catch (error) {
+    console.warn('加载计价货币列表失败:', error)
+    quoteCurrencyOptions.value = []
+  }
+}
+
+const handleSelectCandidate = (symbol) => {
+  if (!symbol) return
+  const selected = candidateSymbols.value.find(item => item.symbol === symbol)
+  if (!selected) return
+  formData.symbol = selected.symbol
+  formData.baseCurrency = selected.baseCurrency || formData.baseCurrency
+  formData.quoteCurrency = selected.quoteCurrency || formData.quoteCurrency
+  if (!formData.displayName) {
+    formData.displayName = selected.displayName || selected.symbol
+  }
+}
+
+const openBatchImportDialog = async () => {
+  batchImportDialogVisible.value = true
+  candidateSelectedSymbols.value = []
+  await Promise.all([loadQuoteCurrencies(), loadCandidatePoolForBatch()])
+}
+
+const loadCandidatePoolForBatch = async () => {
+  try {
+    candidateLoading.value = true
+    const res = await getSymbolCandidates({
+      onlyMissing: candidateFilter.onlyMissing,
+      enabledOnly: false,
+      keyword: candidateFilter.keyword || undefined,
+      quoteCurrency: candidateFilter.quoteCurrency || undefined,
+      minExchangeCount: candidateFilter.minExchangeCount || 1
+    })
+    candidatePoolRows.value = Array.isArray(res) ? res : []
+  } catch (error) {
+    console.error('加载候选池失败:', error)
+    ElMessage.error('候选池加载失败')
+    candidatePoolRows.value = []
+  } finally {
+    candidateLoading.value = false
+  }
+}
+
+const handleCandidateSelectionChange = (selection) => {
+  candidateSelectedSymbols.value = Array.isArray(selection)
+    ? selection.map(item => item.symbol).filter(Boolean)
+    : []
+}
+
+const handleBatchImportCandidates = async () => {
+  if (candidateSelectedSymbols.value.length === 0) {
+    ElMessage.warning('请先选择需要导入的候选交易对')
+    return
+  }
+  try {
+    batchImportLoading.value = true
+    const result = await batchImportSymbolCandidates(candidateSelectedSymbols.value, {
+      isActive: true,
+      collectEnabled: true
+    })
+    const importedCount = Number(result?.importedCount || 0)
+    const skippedCount = Number(result?.skippedCount || 0)
+    const invalidCount = Number(result?.invalidCount || 0)
+    ElMessage.success(`导入完成：新增 ${importedCount}，跳过 ${skippedCount}，失败 ${invalidCount}`)
+    candidateSelectedSymbols.value = []
+    await Promise.all([loadSymbolConfigs(), loadCandidatePoolForBatch(), loadSymbolCandidates()])
+  } catch (error) {
+    console.error('批量导入失败:', error)
+    ElMessage.error(error?.response?.data?.message || '批量导入失败')
+  } finally {
+    batchImportLoading.value = false
+  }
+}
+
+const handleCandidateStatusChange = async (row, enabled) => {
+  try {
+    await updateCandidateSymbolStatus(row.symbol, enabled)
+    row.enabled = enabled
+    ElMessage.success(enabled ? `已启用 ${row.symbol}` : `已禁用 ${row.symbol}`)
+    await Promise.all([loadCandidatePoolForBatch(), loadSymbolCandidates(), loadSymbolConfigs()])
+  } catch (error) {
+    console.error('更新候选状态失败:', error)
+    ElMessage.error(error?.response?.data?.message || '更新候选状态失败')
+    row.enabled = !enabled
+  }
+}
+
+const handleSyncCatalog = async () => {
+  try {
+    syncLoading.value = true
+    const result = await syncAdminSymbols({
+      exchanges: ['okx', 'binance', 'bybit'],
+      quoteCurrencies: ['USDT', 'USDC'],
+      limit: 2000
+    })
+    const inserted = Number(result?.inserted || 0)
+    const updated = Number(result?.updated || 0)
+    const skipped = Number(result?.skipped || 0)
+    ElMessage.success(`目录同步完成：新增 ${inserted}，更新 ${updated}，跳过 ${skipped}`)
+    await Promise.all([loadCandidatePoolForBatch(), loadSymbolCandidates(), loadSymbolConfigs(), loadQuoteCurrencies()])
+  } catch (error) {
+    console.error('同步交易所目录失败:', error)
+    ElMessage.error(error?.message || '同步交易所目录失败')
+  } finally {
+    syncLoading.value = false
+  }
 }
 
 const handleSubmit = async () => {
@@ -411,6 +857,8 @@ const handleSelectionChange = (selection) => {
 
 onMounted(() => {
   loadSymbolConfigs()
+  loadSymbolCandidates()
+  loadQuoteCurrencies()
 })
 </script>
 

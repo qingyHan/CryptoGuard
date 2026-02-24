@@ -101,6 +101,8 @@ public class RedisSink implements Sink<KlineData> {
                 jedis.set("monitor:flink:records_processed", "0");
                 jedis.set("monitor:flink:records_per_second", "0.0");
                 jedis.set("monitor:flink:status", "RUNNING");
+                jedis.set("monitor:throughput:latest", "0.0");
+                jedis.set("monitor:throughput:last_update", String.valueOf(now));
                 log.info("Flink监控统计已在Redis中初始化");
             } catch (Exception e) {
                 log.warn("初始化监控统计失败: {}", e.getMessage());
@@ -207,6 +209,9 @@ public class RedisSink implements Sink<KlineData> {
                 pipeline.set("monitor:flink:records_processed", String.valueOf(totalProcessed));
                 pipeline.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
                 pipeline.set("monitor:flink:status", "RUNNING");
+                pipeline.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
+                pipeline.set("monitor:throughput:last_update", String.valueOf(currentTime));
+                pipeline.setex("monitor:throughput:" + (currentTime / 1000), 300, String.format("%.2f", recordsPerSecond));
 
                 pipeline.sync();
 
@@ -261,6 +266,10 @@ public class RedisSink implements Sink<KlineData> {
                     if (timeElapsed > 1000) { // 每秒更新一次速率
                         double recordsPerSecond = (successCount * 1000.0) / timeElapsed;
                         jedis.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
+                        jedis.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
+                        jedis.set("monitor:throughput:last_update", String.valueOf(currentTime));
+                        jedis.setex("monitor:throughput:" + (currentTime / 1000), 300,
+                                String.format("%.2f", recordsPerSecond));
                         lastStatsUpdateTime = currentTime;
                     }
 

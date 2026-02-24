@@ -3,6 +3,8 @@ package com.crypto.api.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.PageResult;
+import com.crypto.api.dto.SymbolBatchImportRequest;
+import com.crypto.api.dto.SymbolValidationRequest;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.service.SymbolConfigService;
 import lombok.extern.slf4j.Slf4j;
@@ -10,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 交易对配置管理控制器
@@ -221,5 +224,85 @@ public class SymbolConfigController {
     public ApiResponse<List<SymbolConfig>> getCollectableSymbols() {
         List<SymbolConfig> symbols = symbolConfigService.getCollectableSymbols();
         return ApiResponse.success(symbols);
+    }
+
+    /**
+     * 获取可添加的候选交易对（来自 instrument_dim）
+     */
+    @GetMapping("/candidates")
+    public ApiResponse<List<Map<String, Object>>> getCandidateSymbols(
+            @RequestParam(defaultValue = "true") boolean onlyMissing,
+            @RequestParam(required = false) String quoteCurrency,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") Integer minExchangeCount,
+            @RequestParam(defaultValue = "true") Boolean enabledOnly) {
+        return ApiResponse.success(symbolConfigService.getCandidateSymbols(
+                onlyMissing,
+                quoteCurrency,
+                keyword,
+                minExchangeCount,
+                enabledOnly));
+    }
+
+    /**
+     * 获取候选池可用计价货币列表
+     */
+    @GetMapping("/quote-currencies")
+    public ApiResponse<List<Map<String, Object>>> getSupportedQuoteCurrencies(
+            @RequestParam(defaultValue = "true") boolean enabledOnly) {
+        return ApiResponse.success(symbolConfigService.getSupportedQuoteCurrencies(enabledOnly));
+    }
+
+    /**
+     * 校验交易对是否可添加
+     */
+    @PostMapping("/validate")
+    public ApiResponse<SymbolConfigService.SymbolValidationResult> validateSymbol(
+            @RequestBody SymbolValidationRequest request) {
+        if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()) {
+            return ApiResponse.badRequest("symbol 不能为空");
+        }
+        SymbolConfigService.SymbolValidationResult result = symbolConfigService.validateCandidateSymbol(
+                request.getSymbol(),
+                request.getQuoteCurrency());
+        if (!result.valid()) {
+            return ApiResponse.badRequest(result.message());
+        }
+        return ApiResponse.success(result);
+    }
+
+    /**
+     * 批量导入候选交易对
+     */
+    @PostMapping("/batch-import")
+    public ApiResponse<Map<String, Object>> batchImportSymbols(@RequestBody SymbolBatchImportRequest request) {
+        try {
+            Map<String, Object> result = symbolConfigService.batchImportCollectableSymbols(
+                    request == null ? List.of() : request.getSymbols(),
+                    request == null ? null : request.getQuoteCurrency(),
+                    request == null ? null : request.getIsActive(),
+                    request == null ? null : request.getCollectEnabled());
+            return ApiResponse.success(result);
+        } catch (IllegalArgumentException ex) {
+            return ApiResponse.badRequest(ex.getMessage());
+        }
+    }
+
+    /**
+     * 切换候选交易对在映射中心的启用状态
+     */
+    @PatchMapping("/candidates/{symbol}/status")
+    public ApiResponse<Map<String, Object>> updateCandidateStatus(
+            @PathVariable String symbol,
+            @RequestParam boolean enabled) {
+        try {
+            int affected = symbolConfigService.updateCandidateStatus(symbol, enabled);
+            return ApiResponse.success(Map.of(
+                    "symbol", symbol,
+                    "enabled", enabled,
+                    "affectedRows", affected));
+        } catch (IllegalArgumentException ex) {
+            return ApiResponse.badRequest(ex.getMessage());
+        }
     }
 }

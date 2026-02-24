@@ -8,8 +8,10 @@ import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,6 +65,15 @@ public class AlertServiceImpl implements AlertService {
         // 交易对符号模糊查询
         if (queryDTO.getSymbol() != null && !queryDTO.getSymbol().isEmpty()) {
             queryWrapper.like(AlertRecord::getSymbol, queryDTO.getSymbol());
+        }
+
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null) {
+            queryWrapper.eq(AlertRecord::getTenantId, tenantId);
+        }
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            queryWrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
         }
 
         // 预警类型
@@ -127,6 +138,9 @@ public class AlertServiceImpl implements AlertService {
         if (alert == null) {
             log.warn("预警记录不存在：id={}", id);
         }
+        if (alert != null && !isAuthorized(alert)) {
+            return null;
+        }
         return alert;
     }
 
@@ -141,6 +155,10 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean markAsRead(Long id) {
+        AlertRecord existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing)) {
+            return false;
+        }
         LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.eq(AlertRecord::getId, id)
                 .set(AlertRecord::getIsRead, true)
@@ -170,6 +188,7 @@ public class AlertServiceImpl implements AlertService {
         updateWrapper.in(AlertRecord::getId, ids)
                 .set(AlertRecord::getIsRead, true)
                 .set(AlertRecord::getUpdatedAt, LocalDateTime.now());
+        applyTenantFilter(updateWrapper);
 
         int count = alertRecordMapper.update(null, updateWrapper);
         log.info("批量标记预警为已读：成功{}条", count);
@@ -187,6 +206,10 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean deleteAlert(Long id) {
+        AlertRecord existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing)) {
+            return false;
+        }
         int deleted = alertRecordMapper.deleteById(id);
         log.debug("删除预警：id={}，结果={}", id, deleted > 0 ? "成功" : "失败");
         return deleted > 0;
@@ -207,28 +230,46 @@ public class AlertServiceImpl implements AlertService {
             return 0;
         }
 
-        int count = alertRecordMapper.deleteBatchIds(ids);
+        LambdaQueryWrapper<AlertRecord> wrapper = new LambdaQueryWrapper<>();
+        wrapper.in(AlertRecord::getId, ids);
+        applyTenantFilter(wrapper);
+        int count = alertRecordMapper.delete(wrapper);
         log.info("批量删除预警：成功删除{}条", count);
         return count;
     }
 
     @Override
     public Map<String, Object> getAlertStatistics(LocalDateTime startTime, LocalDateTime endTime) {
-        // Not yet implemented - to be added with custom SQL
-        log.debug("预警统计功能尚未实现");
-        return Map.of();
+        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Map<String, Object> result = alertRecordMapper.getAlertStatistics(safeStart, safeEnd, tenantId);
+        return result != null ? result : Map.of(
+                "total_count", 0,
+                "unread_count", 0,
+                "read_count", 0,
+                "critical_count", 0,
+                "high_count", 0,
+                "medium_count", 0,
+                "low_count", 0);
     }
 
     @Override
     public List<Map<String, Object>> countByType(LocalDateTime startTime, LocalDateTime endTime) {
-        // Not yet implemented - to be added with custom SQL
-        return List.of();
+        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        List<Map<String, Object>> result = alertRecordMapper.countByType(safeStart, safeEnd, tenantId);
+        return result != null ? result : List.of();
     }
 
     @Override
     public List<Map<String, Object>> countBySeverity(LocalDateTime startTime, LocalDateTime endTime) {
-        // Not yet implemented - to be added with custom SQL
-        return List.of();
+        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        List<Map<String, Object>> result = alertRecordMapper.countBySeverity(safeStart, safeEnd, tenantId);
+        return result != null ? result : List.of();
     }
 
     /**
@@ -242,6 +283,7 @@ public class AlertServiceImpl implements AlertService {
     public Long countUnread() {
         QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
         wrapper.eq("is_read", 0);
+        applyTenantFilter(wrapper);
         return alertRecordMapper.selectCount(wrapper);
     }
 
@@ -265,6 +307,7 @@ public class AlertServiceImpl implements AlertService {
         }
         QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
         wrapper.eq("symbol", symbol).orderByDesc("trigger_time").last("LIMIT " + limit);
+        applyTenantFilter(wrapper);
         return alertRecordMapper.selectList(wrapper);
     }
 
@@ -284,6 +327,13 @@ public class AlertServiceImpl implements AlertService {
             return false;
         }
 
+        if (alertRecord.getTenantId() == null) {
+            alertRecord.setTenantId(1L);
+        }
+        if (alertRecord.getSourceExchange() == null || alertRecord.getSourceExchange().isBlank()) {
+            alertRecord.setSourceExchange("okx");
+        }
+
         // 设置创建时间和更新时间（如果未设置）
         if (alertRecord.getCreatedAt() == null) {
             alertRecord.setCreatedAt(LocalDateTime.now());
@@ -297,10 +347,15 @@ public class AlertServiceImpl implements AlertService {
             alertRecord.setIsRead(false);
         }
 
-        int inserted = alertRecordMapper.insert(alertRecord);
-        log.debug("保存预警记录：id={}，交易对={}，类型={}",
-                alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
-        return inserted > 0;
+        try {
+            int inserted = alertRecordMapper.insert(alertRecord);
+            log.debug("保存预警记录：id={}，交易对={}，类型={}",
+                    alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
+            return inserted > 0;
+        } catch (DuplicateKeyException ex) {
+            log.debug("重复预警已忽略：alertId={}", alertRecord.getAlertId());
+            return false;
+        }
     }
 
     /**
@@ -315,26 +370,62 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public int deleteExpiredAlerts(int days) {
-        // 默认保留30天
-        if (days <= 0) {
-            days = 30;
-        }
+        int keepDays = days <= 0 ? 30 : days;
+        int count = alertRecordMapper.deleteExpiredAlerts(keepDays);
 
-        // 计算截止时间：当前时间减去保留天数
-        LocalDateTime cutoffTime = LocalDateTime.now().minusDays(days);
-
-        // 先统计要删除的数量
-        LambdaQueryWrapper<AlertRecord> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.lt(AlertRecord::getTriggerTime, cutoffTime);
-        long countLong = alertRecordMapper.selectCount(queryWrapper);
-        int count = (int) countLong;
-
-        // 执行删除操作
-        LambdaUpdateWrapper<AlertRecord> deleteWrapper = new LambdaUpdateWrapper<>();
-        deleteWrapper.lt(AlertRecord::getTriggerTime, cutoffTime);
-        alertRecordMapper.delete(deleteWrapper);
-
-        log.info("清理过期预警：删除{}条（保留{}天）", count, days);
+        log.info("清理过期预警：删除{}条（保留{}天）", count, keepDays);
         return count;
+    }
+
+    private void applyTenantFilter(QueryWrapper<AlertRecord> wrapper) {
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null) {
+            wrapper.eq("tenant_id", tenantId);
+        }
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
+        }
+    }
+
+    private void applyTenantFilter(LambdaQueryWrapper<AlertRecord> wrapper) {
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null) {
+            wrapper.eq(AlertRecord::getTenantId, tenantId);
+        }
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            wrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
+        }
+    }
+
+    private void applyTenantFilter(LambdaUpdateWrapper<AlertRecord> wrapper) {
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null) {
+            wrapper.eq(AlertRecord::getTenantId, tenantId);
+        }
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            wrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
+        }
+    }
+
+    private boolean isAuthorized(AlertRecord alertRecord) {
+        if (alertRecord == null) {
+            return false;
+        }
+        if (CurrentUserContext.isAdmin()) {
+            return true;
+        }
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null && alertRecord.getTenantId() != null
+                && !tenantId.equals(alertRecord.getTenantId())) {
+            return false;
+        }
+        Long userId = CurrentUserContext.userIdOrNull();
+        if (alertRecord.getUserId() == null) {
+            return true;
+        }
+        return userId != null && userId.equals(alertRecord.getUserId());
     }
 }

@@ -46,6 +46,33 @@ export const getMarketData = async (params) => {
 }
 
 /**
+ * v2: 获取市场数据列表（融合价格口径）
+ */
+export const getMarketDataV2 = async (params) => {
+  const cacheKey = `market_data_v2_${JSON.stringify(params || {})}`
+  const cached = getCached(cacheKey)
+  if (cached) {
+    return Promise.resolve(cached)
+  }
+
+  try {
+    const data = await request({
+      url: '/v2/market/list',
+      method: 'get',
+      params
+    })
+    setCache(cacheKey, data)
+    return data
+  } catch (error) {
+    if (cached) {
+      console.warn('Market data v2 request failed, using cached data')
+      return cached
+    }
+    throw error
+  }
+}
+
+/**
  * 获取数据流监控概览
  * 带错误处理和默认值
  */
@@ -169,8 +196,6 @@ export const getKlineData = async (symbol, interval, params) => {
       return { data: data.data, count: data.count || data.data.length }
     } else if (Array.isArray(data)) {
       return { data, count: data.length }
-    } else if (data && Array.isArray(data)) {
-      return { data, count: data.length }
     }
     
     return { data: [], count: 0 }
@@ -196,6 +221,16 @@ export const get24hStats = (symbol) => {
 export const getMarketOverview = () => {
   return request({
     url: '/market/overview',
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 获取市场概览统计
+ */
+export const getMarketOverviewV2 = () => {
+  return request({
+    url: '/v2/market/overview',
     method: 'get'
   })
 }
@@ -229,3 +264,88 @@ export const getRealTimePrice = (symbol) => {
  * 获取实时价格 (别名，兼容Dashboard)
  */
 export const getRealtimePrice = getRealTimePrice
+
+/**
+ * v2: 获取多源价格
+ */
+export const getMarketPriceV2 = (symbol, source = 'fused') => {
+  return request({
+    url: '/v2/market/price',
+    method: 'get',
+    params: { symbol, source }
+  })
+}
+
+/**
+ * v2: 获取多源K线
+ */
+export const getMarketKlineV2 = (symbol, interval = '1m', source = 'fused', limit = 100) => {
+  return request({
+    url: '/v2/market/kline',
+    method: 'get',
+    params: { symbol, interval, source, limit }
+  })
+}
+
+/**
+ * v2: 获取多源价差
+ */
+export const getMarketSpreadV2 = (symbol) => {
+  return request({
+    url: '/v2/market/spread',
+    method: 'get',
+    params: { symbol }
+  })
+}
+
+/**
+ * v2: 监控延迟
+ */
+export const getLatencyV2 = () => {
+  return request({
+    url: '/v2/monitor/latency',
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 数据质量指标
+ */
+export const getDqV2 = () => {
+  return request({
+    url: '/v2/monitor/dq',
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 获取DQ趋势
+ */
+export const getDqTrendV2 = (limit = 60) => {
+  return request({
+    url: '/v2/monitor/dq/trend',
+    method: 'get',
+    params: { limit }
+  })
+}
+
+/**
+ * v2: 多源覆盖率健康指标
+ */
+export const getSourceHealthV2 = () => {
+  return request({
+    url: '/v2/monitor/sources',
+    method: 'get'
+  })
+}
+
+/**
+ * v2: 多源覆盖率趋势
+ */
+export const getSourceTrendV2 = (limit = 60) => {
+  return request({
+    url: '/v2/monitor/sources/trend',
+    method: 'get',
+    params: { limit }
+  })
+}

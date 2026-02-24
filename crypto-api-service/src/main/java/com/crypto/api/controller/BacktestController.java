@@ -6,6 +6,7 @@ import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.service.BacktestService;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +36,7 @@ public class BacktestController {
     private final JdbcTemplate clickHouseJdbcTemplate;
 
     public BacktestController(BacktestService backtestService,
-            JdbcTemplate clickHouseJdbcTemplate) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.backtestService = backtestService;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }

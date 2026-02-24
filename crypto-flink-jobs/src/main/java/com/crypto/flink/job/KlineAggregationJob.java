@@ -19,6 +19,7 @@ import org.apache.flink.api.common.functions.FlatMapFunction;
 import org.apache.flink.api.common.functions.MapFunction;
 import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
@@ -28,11 +29,13 @@ import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsIni
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
+import org.apache.flink.util.Collector;
 
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * K线聚合 Flink 作业
@@ -70,6 +73,12 @@ public class KlineAggregationJob {
                                 System.getProperty("redis.host", "redis"));
                 int redisPort = params.getInt("redis.port",
                                 Integer.parseInt(System.getProperty("redis.port", "6379")));
+                String kafkaGroupId = params.get("kafka.group.id",
+                                System.getProperty("kafka.group.id", "flink-kline-aggregation-v3"));
+                String kafkaStartingOffsets = params.get("kafka.starting.offsets",
+                                System.getProperty("kafka.starting.offsets", "latest"));
+                boolean debugPrintEnabled = params.getBoolean("debug.print.enabled",
+                                Boolean.parseBoolean(System.getProperty("debug.print.enabled", "false")));
 
                 // 创建执行环境
                 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -99,8 +108,8 @@ public class KlineAggregationJob {
                 KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                             .setBootstrapServers(kafkaServers)  //kafka 服务器地址
                             .setTopics(KafkaTopics.CRYPTO_TRADES)
-                            .setGroupId("flink-kline-aggregation-earliest-v2")
-                            .setStartingOffsets(OffsetsInitializer.earliest())
+                            .setGroupId(kafkaGroupId)
+                            .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
                             .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                             .build();//构建Kafka Source
 
@@ -113,6 +122,7 @@ public class KlineAggregationJob {
 
                 // 过滤无效数据
                 DataStream<TradeEvent> validTradeStream = tradeStream
+                            .filter(Objects::nonNull)
                             .filter(TradeEvent::isValid)
                             .name("Filter Valid Trades");
 
@@ -159,9 +169,11 @@ public class KlineAggregationJob {
                             .name("Real-Time Analysis");
 
                 // 打印分析报告
-                analysisStream
-                            .map(AnalysisResult::generateReport)
-                            .print("Analysis Report");
+                if (debugPrintEnabled) {
+                        analysisStream
+                                        .map(AnalysisResult::generateReport)
+                                        .print("Analysis Report");
+                }
 
                 // 生成智能预警
                 DataStream<Alert> alertStream = analysisStream
@@ -179,23 +191,32 @@ public class KlineAggregationJob {
                                     }
                             })
                             .name("Alert Generation")
-                            .flatMap((FlatMapFunction<List<Alert>, Alert>) (alerts, out) -> {
-                                    for (Alert alert : alerts) {
-                                            out.collect(alert);
+                            .flatMap(new FlatMapFunction<List<Alert>, Alert>() {
+                                    @Override
+                                    public void flatMap(List<Alert> alerts, Collector<Alert> out) {
+                                            if (alerts == null || alerts.isEmpty()) {
+                                                    return;
+                                            }
+                                            for (Alert alert : alerts) {
+                                                    out.collect(alert);
+                                            }
                                     }
                             })
+                            .returns(TypeInformation.of(Alert.class))
                             .name("Flatten Alerts");
 
                 // 打印预警信息
-                alertStream
-                            .map(alert -> String.format("[%s] %s - %s: %s (评分: %d, 置信度: %.2f)",
-                                            alert.getTimestamp(),
-                                            alert.getSeverity().getLabel(),
-                                            alert.getSymbol(),
-                                            alert.getMessage(),
-                                            alert.getScore(),
-                                            alert.getConfidence()))
-                            .print("Smart Alert");
+                if (debugPrintEnabled) {
+                        alertStream
+                                        .map(alert -> String.format("[%s] %s - %s: %s (评分: %d, 置信度: %.2f)",
+                                                        alert.getTimestamp(),
+                                                        alert.getSeverity().getLabel(),
+                                                        alert.getSymbol(),
+                                                        alert.getMessage(),
+                                                        alert.getScore(),
+                                                        alert.getConfidence()))
+                                        .print("Smart Alert");
+                }
 
                 // ============ 数据存储（原有功能） ============
 
@@ -216,7 +237,7 @@ public class KlineAggregationJob {
                                 .name("Kafka Kline Sink");
 
                 // Sink到ClickHouse (Flink 2.0 API)
-                enrichedKlineStream.sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword))
+                enrichedKlineStream.sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword, redisHost, redisPort))
                                 .name("ClickHouse Sink");
 
                 // Sink到Redis (Flink 2.0 API)
@@ -224,9 +245,18 @@ public class KlineAggregationJob {
                                 .name("Redis Sink");
 
                 // 打印到控制台(调试用)
-                enrichedKlineStream.print("K-Line");
+                if (debugPrintEnabled) {
+                        enrichedKlineStream.print("K-Line");
+                }
 
                 // 执行作业
                 env.execute("Kline Aggregation Job");
+        }
+
+        private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
+                if ("earliest".equalsIgnoreCase(mode)) {
+                        return OffsetsInitializer.earliest();
+                }
+                return OffsetsInitializer.latest();
         }
 }

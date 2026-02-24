@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crypto-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: crypto-collector
+  template:
+    metadata:
+      labels:
+        app: crypto-collector
+    spec:
+      containers:
+        - name: crypto-collector
+          image: crypto-collector:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: crypto-config
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"

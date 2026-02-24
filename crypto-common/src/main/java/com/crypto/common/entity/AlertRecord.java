@@ -103,6 +103,26 @@ public class AlertRecord implements Serializable {
     private Long strategyId;
 
     /**
+     * 租户ID
+     */
+    private Long tenantId;
+
+    /**
+     * 用户ID
+     */
+    private Long userId;
+
+    /**
+     * 来源交易所
+     */
+    private String sourceExchange;
+
+    /**
+     * 数据质量分
+     */
+    private BigDecimal dqScore;
+
+    /**
      * 是否已读: 0-未读, 1-已读
      */
     private Boolean isRead;

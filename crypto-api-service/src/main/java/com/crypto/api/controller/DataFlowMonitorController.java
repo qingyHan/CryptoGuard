@@ -1,6 +1,8 @@
 package com.crypto.api.controller;
 
+import com.crypto.api.repository.ClickHouseRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -14,8 +16,10 @@ import org.springframework.web.client.RestTemplate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -47,14 +51,18 @@ import java.util.concurrent.TimeUnit;
 @RequestMapping("/api/monitor")
 @CrossOrigin(origins = { "http://localhost:3000", "http://127.0.0.1:3000" })
 public class DataFlowMonitorController {
+    private static final long KAFKA_MESSAGE_STALE_THRESHOLD_MS = 30_000L;
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final RestTemplate flinkRestTemplate;
+    private final ClickHouseRepository clickHouseRepository;
 
     public DataFlowMonitorController(RedisTemplate<String, Object> redisTemplate,
-            @org.springframework.beans.factory.annotation.Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate) {
+            @org.springframework.beans.factory.annotation.Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate,
+            ClickHouseRepository clickHouseRepository) {
         this.redisTemplate = redisTemplate;
         this.flinkRestTemplate = flinkRestTemplate;
+        this.clickHouseRepository = clickHouseRepository;
     }
 
     /**
@@ -92,13 +100,27 @@ public class DataFlowMonitorController {
                     ? (consumerLag instanceof Number ? ((Number) consumerLag).longValue()
                             : Long.parseLong(consumerLag.toString()))
                     : 0L;
+            long lastMessageTs = toLong(lastMessageTime);
+            if (lastMessageTs <= 0L) {
+                lastMessageTs = System.currentTimeMillis();
+            }
+            long lastMessageAgeMs = Math.max(0L, System.currentTimeMillis() - lastMessageTs);
+            boolean stale = received > 0 && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
 
             stats.put("messagesReceived", received);
             stats.put("messagesPerSecond", mps);
-            stats.put("lastMessageTime", lastMessageTime != null ? lastMessageTime : System.currentTimeMillis());
+            stats.put("lastMessageTime", lastMessageTs);
+            stats.put("lastMessageAgeMs", lastMessageAgeMs);
             stats.put("consumerLag", lag);
             stats.put("lag", lag); // 别名
-            stats.put("status", received > 0 ? "RUNNING" : "STARTING");
+            if (received > 0) {
+                stats.put("status", stale ? "DEGRADED" : "RUNNING");
+                if (stale) {
+                    stats.put("statusReason", "stale-no-new-messages");
+                }
+            } else {
+                stats.put("status", "STARTING");
+            }
             stats.put("topics", Arrays.asList("crypto-trades", "crypto-alerts"));
 
         } catch (Exception e) {
@@ -146,11 +168,25 @@ public class DataFlowMonitorController {
             String flinkUrl = "http://flink-jobmanager:8081/jobs/overview";
 
             String status = "STARTING";
-            long processed = 0L;
-            double rps = 0.0;
+            long processed = toLong(redisTemplate.opsForValue().get("monitor:flink:records_processed"));
+            double rps = toDouble(redisTemplate.opsForValue().get("monitor:flink:records_per_second"));
             int runningTasks = 0;
+            int parallelism = 0;
+            long checkpointCount = 0L;
+            long lastCheckpointTime = 0L;
             String jobName = "Kline Aggregation Job";
             long duration = 0L;
+            String jobId = null;
+            List<Map<String, Object>> jobList = new ArrayList<>();
+            Map<String, Integer> activeJobNameCount = new HashMap<>();
+            Set<String> requiredJobNames = Set.of(
+                    "Kline Aggregation Job",
+                    "Price Anomaly Detection Job",
+                    "Volume Analysis Job");
+            Set<String> runningRequiredJobs = new HashSet<>();
+            int runningJobCount = 0;
+            int restartingJobCount = 0;
+            int failedJobCount = 0;
 
             try {
                 ResponseEntity<Map> response = flinkRestTemplate.getForEntity(flinkUrl, Map.class);
@@ -159,38 +195,84 @@ public class DataFlowMonitorController {
                     List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
 
                     if (jobs != null && !jobs.isEmpty()) {
-                        // 遍历查找正在运行的作业
                         Map<String, Object> targetJob = jobs.get(0); // 默认取第一个
 
-                        log.info("找到{}个Flink作业", jobs.size());
                         for (Map<String, Object> job : jobs) {
-                            String state = (String) job.get("state");
-                            log.info("检查作业：名称={}，状态={}", job.get("name"), state);
-                            if ("RUNNING".equalsIgnoreCase(state)) {
+                            String state = String.valueOf(job.getOrDefault("state", "UNKNOWN"));
+                            String name = String.valueOf(job.getOrDefault("name", "Unknown Job"));
+                            Object currentJobIdObj = job.get("jid") != null ? job.get("jid") : job.get("id");
+                            String currentJobId = currentJobIdObj == null ? null : currentJobIdObj.toString();
+                            long currentDuration = toLong(job.get("duration"));
+                            int jobRunningTasks = 0;
+                            Map<String, Object> tasks = (Map<String, Object>) job.get("tasks");
+                            if (tasks != null) {
+                                jobRunningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
+                            }
+                            runningTasks += jobRunningTasks;
+
+                            if (isRunningState(state)) {
+                                runningJobCount++;
+                                if (requiredJobNames.contains(name)) {
+                                    runningRequiredJobs.add(name);
+                                }
+                            }
+                            if ("RESTARTING".equalsIgnoreCase(state)) {
+                                restartingJobCount++;
+                            }
+                            if ("FAILED".equalsIgnoreCase(state)) {
+                                failedJobCount++;
+                            }
+                            if (isActiveFlinkState(state)) {
+                                activeJobNameCount.merge(name, 1, Integer::sum);
+                            }
+
+                            Map<String, Object> item = new HashMap<>();
+                            if (currentJobId != null && !currentJobId.isBlank()) {
+                                item.put("jobId", currentJobId);
+                            }
+                            item.put("name", name);
+                            item.put("status", state);
+                            item.put("uptime", formatDuration(currentDuration));
+                            item.put("runningTasks", jobRunningTasks);
+                            item.put("recordsProcessed", processed);
+                            item.put("recordsPerSecond", rps);
+                            item.put("throughput", rps);
+                            item.put("totalProcessed", processed);
+                            jobList.add(item);
+
+                            if (isRunningState(state)) {
                                 targetJob = job;
-                                break;
                             }
                         }
 
                         String jobState = (String) targetJob.get("state");
+                        jobId = (String) (targetJob.get("jid") != null ? targetJob.get("jid") : targetJob.get("id"));
                         jobName = (String) targetJob.getOrDefault("name", "Kline Aggregation Job");
                         duration = ((Number) targetJob.getOrDefault("duration", 0)).longValue();
 
-                        Map<String, Object> tasks = (Map<String, Object>) targetJob.get("tasks");
-                        if (tasks != null) {
-                            runningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
-                        }
+                        boolean allRequiredRunning = runningRequiredJobs.containsAll(requiredJobNames);
+                        boolean hasDuplicateActiveJobs = activeJobNameCount.values().stream().anyMatch(count -> count > 1);
 
-                        // 直接使用Flink返回的状态
-                        if ("RUNNING".equalsIgnoreCase(jobState)) {
+                        // 同时满足“主作业全RUNNING + 无重复活跃作业 + 无重启”才算健康
+                        if (allRequiredRunning && !hasDuplicateActiveJobs && restartingJobCount == 0) {
                             status = "RUNNING";
-                        } else if ("FAILED".equalsIgnoreCase(jobState)) {
+                        } else if (failedJobCount > 0) {
                             status = "FAILED";
                         } else if ("CANCELED".equalsIgnoreCase(jobState)) {
                             status = "STOPPED";
+                        } else if (runningJobCount > 0) {
+                            status = "DEGRADED";
                         } else {
                             status = jobState != null ? jobState : "STARTING";
                         }
+
+                        stats.put("runningJobCount", runningJobCount);
+                        stats.put("restartingJobCount", restartingJobCount);
+                        stats.put("failedJobCount", failedJobCount);
+                        stats.put("requiredJobs", requiredJobNames);
+                        stats.put("runningRequiredJobs", runningRequiredJobs);
+                        stats.put("hasDuplicateActiveJobs", hasDuplicateActiveJobs);
+                        stats.put("activeJobNameCount", activeJobNameCount);
                     }
                 }
             } catch (Exception flinkEx) {
@@ -198,26 +280,41 @@ public class DataFlowMonitorController {
                 status = "DISCONNECTED";
             }
 
+            if (jobId != null && !"DISCONNECTED".equals(status)) {
+                parallelism = fetchFlinkParallelism(jobId);
+                Map<String, Object> checkpointStats = fetchFlinkCheckpointStats(jobId);
+                checkpointCount = toLong(checkpointStats.get("checkpointCount"));
+                lastCheckpointTime = toLong(checkpointStats.get("lastCheckpointTime"));
+            }
+            if (parallelism <= 0) {
+                parallelism = 4;
+            }
+
             stats.put("recordsProcessed", processed);
             stats.put("recordsPerSecond", rps);
-            stats.put("checkpointCount", 0L);
-            stats.put("lastCheckpointTime", System.currentTimeMillis());
-            stats.put("parallelism", 4);
+            stats.put("checkpointCount", checkpointCount);
+            stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : System.currentTimeMillis());
+            stats.put("parallelism", parallelism);
             stats.put("status", status);
             stats.put("runningTasks", runningTasks);
-
-            // 作业列表
-            List<Map<String, Object>> jobList = new ArrayList<>();
-            Map<String, Object> job1 = new HashMap<>();
-            job1.put("name", jobName);
-            job1.put("status", status);
-            job1.put("uptime", formatDuration(duration));
-            job1.put("recordsProcessed", processed);
-            job1.put("recordsPerSecond", rps);
-            job1.put("throughput", rps);
-            job1.put("totalProcessed", processed);
-            job1.put("runningTasks", runningTasks);
-            jobList.add(job1);
+            if (jobList.isEmpty()) {
+                Map<String, Object> job = new HashMap<>();
+                if (jobId != null) {
+                    job.put("jobId", jobId);
+                }
+                job.put("name", jobName);
+                job.put("status", status);
+                job.put("uptime", formatDuration(duration));
+                job.put("recordsProcessed", processed);
+                job.put("recordsPerSecond", rps);
+                job.put("throughput", rps);
+                job.put("totalProcessed", processed);
+                job.put("runningTasks", runningTasks);
+                job.put("parallelism", parallelism);
+                job.put("checkpointCount", checkpointCount);
+                job.put("lastCheckpointTime", lastCheckpointTime);
+                jobList.add(job);
+            }
 
             stats.put("jobs", jobList);
 
@@ -233,6 +330,21 @@ public class DataFlowMonitorController {
         return stats;
     }
 
+    private boolean isRunningState(String state) {
+        return "RUNNING".equalsIgnoreCase(state);
+    }
+
+    private boolean isActiveFlinkState(String state) {
+        if (state == null || state.isBlank()) {
+            return false;
+        }
+        return switch (state.toUpperCase()) {
+            case "RUNNING", "RESTARTING", "CREATED", "INITIALIZING", "DEPLOYING", "RECONCILING", "CANCELLING",
+                    "FAILING" -> true;
+            default -> false;
+        };
+    }
+
     private String formatDuration(long millis) {
         if (millis <= 0)
             return "0s";
@@ -245,6 +357,74 @@ public class DataFlowMonitorController {
             return minutes + "m " + (seconds % 60) + "s";
         }
         return seconds + "s";
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private int fetchFlinkParallelism(String jobId) {
+        try {
+            String url = "http://flink-jobmanager:8081/jobs/" + jobId + "/config";
+            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                return 0;
+            }
+            Map<String, Object> body = response.getBody();
+            Object direct = body.get("job-parallelism");
+            if (direct instanceof Number number) {
+                return number.intValue();
+            }
+            Object execConfigObj = body.get("execution-config");
+            if (execConfigObj instanceof Map<?, ?> execConfig) {
+                Object parallelismObj = execConfig.get("parallelism");
+                if (parallelismObj instanceof Number number) {
+                    return number.intValue();
+                }
+                try {
+                    return Integer.parseInt(String.valueOf(parallelismObj));
+                } catch (Exception ignore) {
+                    return 0;
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("获取Flink并行度失败: {}", ex.getMessage());
+        }
+        return 0;
+    }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private Map<String, Object> fetchFlinkCheckpointStats(String jobId) {
+        Map<String, Object> result = new HashMap<>();
+        try {
+            String url = "http://flink-jobmanager:8081/jobs/" + jobId + "/checkpoints";
+            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                return result;
+            }
+            Map<String, Object> body = response.getBody();
+            Map<String, Object> counts = body.get("counts") instanceof Map
+                    ? (Map<String, Object>) body.get("counts")
+                    : new HashMap<>();
+            long completed = toLong(counts.get("completed"));
+            result.put("checkpointCount", completed);
+
+            long lastCheckpointTime = 0L;
+            Object latestObj = body.get("latest");
+            if (latestObj instanceof Map<?, ?> latest) {
+                Object completedObj = latest.get("completed");
+                if (completedObj instanceof Map<?, ?> completedMap) {
+                    lastCheckpointTime = toLong(completedMap.get("latest_ack_timestamp"));
+                    if (lastCheckpointTime <= 0) {
+                        lastCheckpointTime = toLong(completedMap.get("ack_timestamp"));
+                    }
+                    if (lastCheckpointTime <= 0) {
+                        lastCheckpointTime = toLong(completedMap.get("timestamp"));
+                    }
+                }
+            }
+            result.put("lastCheckpointTime", lastCheckpointTime);
+        } catch (Exception ex) {
+            log.debug("获取Flink checkpoint信息失败: {}", ex.getMessage());
+        }
+        return result;
     }
 
     /**
@@ -295,12 +475,58 @@ public class DataFlowMonitorController {
             Object lastWriteTime = redisTemplate.opsForValue().get("monitor:clickhouse:last_write_time");
             Object tableSize = redisTemplate.opsForValue().get("monitor:clickhouse:table_size");
 
-            stats.put("recordsWritten", recordsWritten != null ? recordsWritten : 0L);
-            stats.put("writesPerSecond", writesPerSecond != null ? writesPerSecond : 0.0);
-            stats.put("lastWriteTime", lastWriteTime != null ? lastWriteTime : System.currentTimeMillis());
-            stats.put("tableSize", tableSize != null ? tableSize : "0 MB");
-            stats.put("status", "RUNNING");
-            stats.put("tables", Arrays.asList("kline_data", "alert_records", "trade_details"));
+            List<String> tables = Arrays.asList(
+                    "trade_details",
+                    "kline_data",
+                    "ods_trade_raw",
+                    "dwd_trade_norm",
+                    "dws_fused_ticker_1s",
+                    "dws_kline_1m",
+                    "ads_feature_snapshot_1m",
+                    "ads_model_signal_1m",
+                    "ads_model_drift_1h",
+                    "ads_dq_metrics_1m",
+                    "ads_source_health_1m");
+
+            long totalBytes = 0L;
+            long totalRows = 0L;
+            java.time.LocalDateTime lastWriteTs = null;
+            List<Map<String, Object>> tableStats = clickHouseRepository.queryTableStorageStats(tables);
+            for (Map<String, Object> row : tableStats) {
+                totalBytes += toLong(row.get("bytes_on_disk"));
+                totalRows += toLong(row.get("rows"));
+                java.time.LocalDateTime rowTime = toLocalDateTime(row.get("last_write_time"));
+                if (rowTime != null && (lastWriteTs == null || rowTime.isAfter(lastWriteTs))) {
+                    lastWriteTs = rowTime;
+                }
+            }
+
+            long recentKlines = clickHouseRepository.countRowsLastSeconds("kline_data", "insert_time", 60);
+            long recentTrades = clickHouseRepository.countRowsLastSeconds("trade_details", "insert_time", 60);
+            double wps = (recentKlines + recentTrades) / 60.0;
+
+            java.time.LocalDateTime lastKline = clickHouseRepository.queryMaxTime("kline_data", "insert_time");
+            java.time.LocalDateTime lastTrade = clickHouseRepository.queryMaxTime("trade_details", "insert_time");
+            java.time.LocalDateTime lastWriteCandidate = maxDateTime(lastWriteTs, lastKline, lastTrade);
+
+            long written = totalRows > 0 ? totalRows : toLong(recordsWritten);
+            if (wps <= 0) {
+                wps = toDouble(writesPerSecond);
+            }
+
+            long lastWrite = lastWriteCandidate != null ? toEpochMillis(lastWriteCandidate)
+                    : (lastWriteTime != null ? toLong(lastWriteTime) : 0L);
+            long now = System.currentTimeMillis();
+            boolean healthy = lastWrite > 0 && (now - lastWrite) < 120000;
+
+            stats.put("recordsWritten", written);
+            stats.put("writesPerSecond", wps);
+            stats.put("lastWriteTime", lastWrite > 0 ? lastWrite : now);
+            stats.put("tableSize", totalBytes > 0 ? formatBytes(totalBytes) : (tableSize != null ? tableSize : "N/A"));
+            stats.put("tableSizeBytes", totalBytes);
+            stats.put("tableStats", tableStats);
+            stats.put("status", healthy ? "RUNNING" : "STARTING");
+            stats.put("tables", tables);
 
         } catch (Exception e) {
             log.error("获取ClickHouse统计信息失败：{}", e.getMessage(), e);
@@ -332,16 +558,18 @@ public class DataFlowMonitorController {
             Object cacheMisses = redisTemplate.opsForValue().get("monitor:redis:cache_misses");
             Object keysCount = redisTemplate.opsForValue().get("monitor:redis:keys_count");
             Object memoryUsed = redisTemplate.opsForValue().get("monitor:redis:memory_used");
+            Long dbSize = redisTemplate.execute((RedisCallback<Long>) connection -> connection.dbSize());
 
-            stats.put("cacheHits", cacheHits != null ? cacheHits : 0L);
-            stats.put("cacheMisses", cacheMisses != null ? cacheMisses : 0L);
-            stats.put("keysCount", keysCount != null ? keysCount : 0L);
-            stats.put("memoryUsed", memoryUsed != null ? memoryUsed : "0 MB");
+            long hits = toLong(cacheHits);
+            long misses = toLong(cacheMisses);
+            long count = keysCount != null ? toLong(keysCount) : (dbSize == null ? 0L : dbSize);
+
+            stats.put("cacheHits", hits);
+            stats.put("cacheMisses", misses);
+            stats.put("keysCount", count);
+            stats.put("memoryUsed", memoryUsed != null ? memoryUsed : "N/A");
             stats.put("status", "RUNNING");
 
-            // 计算缓存命中率（命中数 / (命中数 + 未命中数) * 100%）
-            long hits = cacheHits != null ? ((Number) cacheHits).longValue() : 0L;
-            long misses = cacheMisses != null ? ((Number) cacheMisses).longValue() : 0L;
             double hitRate = (hits + misses) > 0 ? (double) hits / (hits + misses) * 100 : 0.0;
             stats.put("hitRate", String.format("%.2f%%", hitRate));
 
@@ -391,10 +619,18 @@ public class DataFlowMonitorController {
             String flinkStatus = (String) flinkStats.getOrDefault("status", "STARTING");
             String clickhouseStatus = (String) clickhouseStats.getOrDefault("status", "STARTING");
 
-            if ("RUNNING".equals(kafkaStatus) && "RUNNING".equals(flinkStatus) && "RUNNING".equals(clickhouseStatus)) {
-                overview.put("status", "HEALTHY");
-            } else if ("ERROR".equals(kafkaStatus) || "ERROR".equals(flinkStatus) || "ERROR".equals(clickhouseStatus)) {
+            if ("ERROR".equals(kafkaStatus) || "ERROR".equals(flinkStatus) || "ERROR".equals(clickhouseStatus)
+                    || "FAILED".equals(flinkStatus)) {
                 overview.put("status", "ERROR");
+            } else if ("RUNNING".equals(kafkaStatus)
+                    && "RUNNING".equals(flinkStatus)
+                    && "RUNNING".equals(clickhouseStatus)) {
+                overview.put("status", "HEALTHY");
+            } else if ("DEGRADED".equals(kafkaStatus)
+                    || "DEGRADED".equals(flinkStatus)
+                    || "DISCONNECTED".equals(flinkStatus)
+                    || "STOPPED".equals(flinkStatus)) {
+                overview.put("status", "DEGRADED");
             } else {
                 overview.put("status", "STARTING");
             }
@@ -442,13 +678,14 @@ public class DataFlowMonitorController {
 
                 Map<String, Object> point = new HashMap<>();
                 point.put("timestamp", timestamp);
-                point.put("value", value != null ? value : 0.0);
+                point.put("value", value != null ? toDouble(value) : 0.0);
                 throughputHistory.add(point);
             }
 
+            Object latest = redisTemplate.opsForValue().get("monitor:throughput:latest");
             data.put("history", throughputHistory);
-            data.put("current", throughputHistory.isEmpty() ? 0.0
-                    : throughputHistory.get(throughputHistory.size() - 1).get("value"));
+            data.put("current", latest != null ? toDouble(latest)
+                    : (throughputHistory.isEmpty() ? 0.0 : throughputHistory.get(throughputHistory.size() - 1).get("value")));
 
         } catch (Exception e) {
             log.error("获取吞吐量数据失败：{}", e.getMessage(), e);
@@ -534,5 +771,97 @@ public class DataFlowMonitorController {
         long minutes = TimeUnit.MILLISECONDS.toMinutes(uptime) % 60;
 
         return String.format("%dh %dm", hours, minutes);
+    }
+
+    private long toLong(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private double toDouble(Object value) {
+        if (value == null) {
+            return 0.0;
+        }
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.parseDouble(value.toString());
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+
+    private java.time.LocalDateTime toLocalDateTime(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof java.time.LocalDateTime time) {
+            return time;
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return timestamp.toLocalDateTime();
+        }
+        if (value instanceof java.util.Date date) {
+            return java.time.Instant.ofEpochMilli(date.getTime())
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toLocalDateTime();
+        }
+        try {
+            return java.time.LocalDateTime.parse(value.toString());
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    private java.time.LocalDateTime maxDateTime(java.time.LocalDateTime... times) {
+        java.time.LocalDateTime max = null;
+        if (times == null) {
+            return null;
+        }
+        for (java.time.LocalDateTime time : times) {
+            if (time == null) {
+                continue;
+            }
+            if (max == null || time.isAfter(max)) {
+                max = time;
+            }
+        }
+        return max;
+    }
+
+    private long toEpochMillis(java.time.LocalDateTime time) {
+        if (time == null) {
+            return 0L;
+        }
+        return time.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes < 0) {
+            return "N/A";
+        }
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format("%.2f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format("%.2f MB", mb);
+        }
+        double gb = mb / 1024.0;
+        return String.format("%.2f GB", gb);
     }
 }

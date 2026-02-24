@@ -57,11 +57,77 @@ okx:
     connection-timeout: 30
     reconnect-interval: 5
 
+# Binance WebSocket 配置
+binance:
+  ws:
+    enabled: ${BINANCE_ENABLED:true}
+    base-url: ${BINANCE_WS_BASE_URL:wss://stream.binance.com:9443}
+    fallback-base-urls:
+      - ${BINANCE_WS_FALLBACK_URL_0:wss://data-stream.binance.vision}
+      - ${BINANCE_WS_FALLBACK_URL_1:wss://stream.binance.us:9443}
+    endpoint-penalty-ms: ${BINANCE_WS_ENDPOINT_PENALTY_MS:300000}
+    symbol-endpoint-penalty-ms: ${BINANCE_WS_SYMBOL_ENDPOINT_PENALTY_MS:900000}
+    symbol-retry-backoff-base-ms: ${BINANCE_WS_SYMBOL_RETRY_BACKOFF_BASE_MS:30000}
+    symbol-retry-backoff-max-ms: ${BINANCE_WS_SYMBOL_RETRY_BACKOFF_MAX_MS:600000}
+    symbol-availability-stale-threshold: ${BINANCE_WS_SYMBOL_AVAILABILITY_STALE_THRESHOLD:3}
+    symbol-availability-suppress-ms: ${BINANCE_WS_SYMBOL_AVAILABILITY_SUPPRESS_MS:1800000}
+    symbols:
+      - BTC-USDT
+      - ETH-USDT
+      - BNB-USDT
+      - SOL-USDT
+    reconnect-interval: 5000
+    ping-interval: 30000
+
+# Bybit WebSocket 配置
+bybit:
+  ws:
+    enabled: ${BYBIT_ENABLED:true}
+    base-url: ${BYBIT_WS_BASE_URL:wss://stream.bybit.com/v5/public/spot}
+    symbols:
+      - BTC-USDT
+      - ETH-USDT
+      - BNB-USDT
+      - SOL-USDT
+    reconnect-interval: 5000
+
+# 交易所符号映射中心
+symbol-mapping:
+  enabled: ${SYMBOL_MAPPING_ENABLED:true}
+  api-url: ${SYMBOL_MAPPING_API_URL:http://localhost:8080/api/v2/market/mappings}
+  refresh-interval-ms: ${SYMBOL_MAPPING_REFRESH_MS:60000}
+  connect-timeout-ms: ${SYMBOL_MAPPING_CONNECT_TIMEOUT_MS:3000}
+  read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
+
 # Kafka自定义主题配置
 kafka-topics:
   trades: crypto-trades
   kline: crypto-kline
   alerts: crypto-alerts
+
+# Lakehouse 落地配置（ODS/DWD 文件归档）
+lakehouse:
+  enabled: ${LAKEHOUSE_ENABLED:false}
+  ods-path: ${LAKEHOUSE_ODS_PATH:lakehouse/ods}
+  dwd-path: ${LAKEHOUSE_DWD_PATH:lakehouse/dwd}
+  flush-interval-ms: ${LAKEHOUSE_FLUSH_INTERVAL_MS:5000}
+  buffer-size: ${LAKEHOUSE_BUFFER_SIZE:2000}
+  parquet-enabled: ${LAKEHOUSE_PARQUET_ENABLED:false}
+  parquet-path: ${LAKEHOUSE_PARQUET_PATH:lakehouse/parquet}
+  parquet-batch-size: ${LAKEHOUSE_PARQUET_BATCH_SIZE:1000}
+  parquet-flush-interval-ms: ${LAKEHOUSE_PARQUET_FLUSH_INTERVAL_MS:10000}
+
+# 多源健康与自动降级恢复策略
+collector:
+  source-health:
+    # 覆盖率低于该阈值将判定为降级
+    min-healthy-coverage: ${SOURCE_HEALTH_MIN_COVERAGE:0.666}
+    # 健康快照保留窗口（ms），过旧symbol将从聚合统计中移除
+    health-stale-ms: ${SOURCE_HEALTH_STALE_MS:180000}
+    # 超过该窗口未收到源数据则触发自动重连（ms）
+    reconnect-stale-ms: ${SOURCE_RECONNECT_STALE_MS:120000}
+    # Redis 不可用时的错误日志窗口（ms），避免逐条事件刷屏
+    redis-error-log-interval-ms: ${SOURCE_REDIS_ERROR_LOG_INTERVAL_MS:30000}
 
 # 日志配置
 logging:

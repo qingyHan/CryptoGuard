@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 交易量分析作业
@@ -60,6 +61,12 @@ public class VolumeAnalysisJob {
         // 解析命令行参数
         final org.apache.flink.util.ParameterTool params = org.apache.flink.util.ParameterTool.fromArgs(args);
         String kafkaServers = params.get("kafka.bootstrap.servers", "kafka:29092");
+        String kafkaGroupId = params.get("kafka.group.id",
+                System.getProperty("kafka.group.id", "flink-volume-analysis"));
+        String kafkaStartingOffsets = params.get("kafka.starting.offsets",
+                System.getProperty("kafka.starting.offsets", "latest"));
+        boolean debugPrintEnabled = params.getBoolean("debug.print.enabled",
+                Boolean.parseBoolean(System.getProperty("debug.print.enabled", "false")));
 
         // 创建执行环境
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -70,8 +77,8 @@ public class VolumeAnalysisJob {
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
-                .setGroupId("flink-volume-analysis")
-                .setStartingOffsets(OffsetsInitializer.latest())
+                .setGroupId(kafkaGroupId)
+                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
@@ -92,7 +99,9 @@ public class VolumeAnalysisJob {
         DataStream<AlertRecord> allAlerts = whaleTradeAlerts.union(volumeAnomalyAlerts);
 
         // 打印预警
-        allAlerts.print("VOLUME_ALERT");
+        if (debugPrintEnabled) {
+            allAlerts.print("VOLUME_ALERT");
+        }
 
         // Sink到Kafka
         KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
@@ -123,6 +132,7 @@ public class VolumeAnalysisJob {
      */
     private static DataStream<AlertRecord> detectWhaleTrades(DataStream<TradeEvent> tradeStream) {
         return tradeStream
+                .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
                 .filter(trade -> {
                     BigDecimal amount = trade.calculateAmount();
@@ -181,6 +191,7 @@ public class VolumeAnalysisJob {
         // 使用1小时滑动窗口计算交易量统计
         // 返回: Tuple4<symbol, currentVolume, avgVolume, tradeCount>
         DataStream<Tuple4<String, BigDecimal, BigDecimal, Long>> volumeStats = tradeStream
+                .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
                 .keyBy(TradeEvent::getSymbol)
                 .window(SlidingEventTimeWindows.of(Duration.ofHours(1), Duration.ofMinutes(10)))
@@ -243,5 +254,12 @@ public class VolumeAnalysisJob {
                             .createdAt(DateTimeUtil.now())
                             .build();
                 });
+    }
+
+    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
+        if ("earliest".equalsIgnoreCase(mode)) {
+            return OffsetsInitializer.earliest();
+        }
+        return OffsetsInitializer.latest();
     }
 }

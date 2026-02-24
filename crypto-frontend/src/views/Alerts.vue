@@ -3,7 +3,7 @@
     <!-- 预警统计栏 -->
     <div class="alert-stats-bar">
       <div class="stat-item">
-        <span class="live-dot active"></span>
+        <span class="live-dot active" />
         <span class="stat-label">预警监控</span>
         <span class="stat-value live">LIVE</span>
       </div>
@@ -32,17 +32,32 @@
         <div class="card-header">
           <span>预警管理</span>
           <div class="controls">
-            <el-button @click="markAllRead" :disabled="selectedAlerts.length === 0">
+            <el-button
+              :disabled="selectedAlerts.length === 0"
+              @click="markAllRead"
+            >
               批量标记已读 ({{ selectedAlerts.length }})
             </el-button>
-            <el-button type="danger" @click="batchDelete" :disabled="selectedAlerts.length === 0">
+            <el-button
+              type="danger"
+              :disabled="selectedAlerts.length === 0"
+              @click="batchDelete"
+            >
               <el-icon><Delete /></el-icon>
               批量删除 ({{ selectedAlerts.length }})
             </el-button>
-            <el-button type="warning" plain @click="cleanExpired">
+            <el-button
+              type="warning"
+              plain
+              @click="cleanExpired"
+            >
               清理过期预警
             </el-button>
-            <el-button type="primary" @click="loadAlerts" :loading="loading">
+            <el-button
+              type="primary"
+              :loading="loading"
+              @click="loadAlerts"
+            >
               <el-icon><Refresh /></el-icon>
               刷新
             </el-button>
@@ -51,49 +66,115 @@
       </template>
 
       <!-- 筛选条件 -->
-      <el-form :inline="true" :model="queryForm" class="filter-form">
+      <el-form
+        :inline="true"
+        :model="queryForm"
+        class="filter-form"
+      >
         <el-form-item label="交易对">
-          <el-select v-model="queryForm.symbol" placeholder="全部" clearable style="width: 130px">
-            <el-option label="BTC-USDT" value="BTC-USDT" />
-            <el-option label="ETH-USDT" value="ETH-USDT" />
-            <el-option label="BNB-USDT" value="BNB-USDT" />
-            <el-option label="SOL-USDT" value="SOL-USDT" />
+          <el-select
+            v-model="queryForm.symbol"
+            placeholder="全部"
+            clearable
+            style="width: 130px"
+          >
+            <el-option
+              v-for="symbol in userSymbols"
+              :key="symbol"
+              :label="symbol"
+              :value="symbol"
+            />
           </el-select>
         </el-form-item>
 
         <el-form-item label="预警类型">
-          <el-select v-model="queryForm.alertType" placeholder="全部" clearable style="width: 130px">
-            <el-option label="价格暴涨" value="PRICE_SPIKE" />
-            <el-option label="价格暴跌" value="PRICE_DROP" />
-            <el-option label="交易量异常" value="VOLUME_ANOMALY" />
-            <el-option label="巨鲸交易" value="WHALE_TRADE" />
+          <el-select
+            v-model="queryForm.alertType"
+            placeholder="全部"
+            clearable
+            style="width: 130px"
+          >
+            <el-option
+              label="价格暴涨"
+              value="PRICE_SPIKE"
+            />
+            <el-option
+              label="价格暴跌"
+              value="PRICE_DROP"
+            />
+            <el-option
+              label="交易量异常"
+              value="VOLUME_ANOMALY"
+            />
+            <el-option
+              label="巨鲸交易"
+              value="WHALE_TRADE"
+            />
           </el-select>
         </el-form-item>
 
         <el-form-item label="严重程度">
-          <el-select v-model="queryForm.severity" placeholder="全部" clearable style="width: 100px">
-            <el-option label="严重" value="CRITICAL" />
-            <el-option label="高" value="HIGH" />
-            <el-option label="中" value="MEDIUM" />
-            <el-option label="低" value="LOW" />
+          <el-select
+            v-model="queryForm.severity"
+            placeholder="全部"
+            clearable
+            style="width: 100px"
+          >
+            <el-option
+              label="严重"
+              value="CRITICAL"
+            />
+            <el-option
+              label="高"
+              value="HIGH"
+            />
+            <el-option
+              label="中"
+              value="MEDIUM"
+            />
+            <el-option
+              label="低"
+              value="LOW"
+            />
           </el-select>
         </el-form-item>
 
         <el-form-item label="阅读状态">
-          <el-select v-model="queryForm.isRead" placeholder="全部" clearable style="width: 100px">
-            <el-option label="未读" :value="false" />
-            <el-option label="已读" :value="true" />
+          <el-select
+            v-model="queryForm.isRead"
+            placeholder="全部"
+            clearable
+            style="width: 100px"
+          >
+            <el-option
+              label="未读"
+              :value="false"
+            />
+            <el-option
+              label="已读"
+              :value="true"
+            />
           </el-select>
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" @click="handleQuery">查询</el-button>
-          <el-button @click="resetQuery">重置</el-button>
+          <el-button
+            type="primary"
+            @click="handleQuery"
+          >
+            查询
+          </el-button>
+          <el-button @click="resetQuery">
+            重置
+          </el-button>
         </el-form-item>
       </el-form>
 
       <!-- 当前筛选条件显示 -->
-      <div class="active-filters" v-if="hasActiveFilters">
+      <div
+        v-if="hasActiveFilters"
+        class="active-filters"
+      >
         <span class="filter-label">当前筛选:</span>
         <el-tag
           v-if="queryForm.symbol"
@@ -105,28 +186,34 @@
         <el-tag
           v-if="queryForm.alertType"
           closable
-          @close="queryForm.alertType = ''; handleQuery()"
           type="success"
+          @close="queryForm.alertType = ''; handleQuery()"
         >
           类型: {{ getAlertTypeName(queryForm.alertType) }}
         </el-tag>
         <el-tag
           v-if="queryForm.severity"
           closable
-          @close="queryForm.severity = ''; handleQuery()"
           :type="getSeverityTagType(queryForm.severity)"
+          @close="queryForm.severity = ''; handleQuery()"
         >
           严重程度: {{ getSeverityName(queryForm.severity) }}
         </el-tag>
         <el-tag
           v-if="queryForm.isRead !== ''"
           closable
-          @close="queryForm.isRead = ''; handleQuery()"
           type="info"
+          @close="queryForm.isRead = ''; handleQuery()"
         >
           状态: {{ queryForm.isRead ? '已读' : '未读' }}
         </el-tag>
-        <el-button size="small" type="text" @click="resetQuery">清空所有筛选</el-button>
+        <el-button
+          size="small"
+          type="text"
+          @click="resetQuery"
+        >
+          清空所有筛选
+        </el-button>
       </div>
 
       <!-- 预警表格 -->
@@ -137,55 +224,118 @@
         :row-class-name="getRowClassName"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="55" />
-        <el-table-column prop="symbol" label="交易对" width="120">
+        <el-table-column
+          type="selection"
+          width="55"
+        />
+        <el-table-column
+          prop="symbol"
+          label="交易对"
+          width="120"
+        >
           <template #default="{ row }">
             <el-tag>{{ row.symbol }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="alertType" label="预警类型" width="140">
+        <el-table-column
+          prop="alertType"
+          label="预警类型"
+          width="140"
+        >
           <template #default="{ row }">
-            <el-tag :type="getAlertTypeTag(row.alertType)" size="small">
+            <el-tag
+              :type="getAlertTypeTag(row.alertType)"
+              size="small"
+            >
               {{ getAlertTypeName(row.alertType) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="message" label="预警信息" show-overflow-tooltip />
-        <el-table-column prop="severity" label="严重程度" width="100">
+        <el-table-column
+          prop="message"
+          label="预警信息"
+          show-overflow-tooltip
+        />
+        <el-table-column
+          prop="severity"
+          label="严重程度"
+          width="100"
+        >
           <template #default="{ row }">
-            <el-tag :type="getSeverityType(row.severity)" effect="dark">
+            <el-tag
+              :type="getSeverityType(row.severity)"
+              effect="dark"
+            >
               {{ getSeverityName(row.severity) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="currentPrice" label="当前价格" width="120">
+        <el-table-column
+          prop="currentPrice"
+          label="当前价格"
+          width="120"
+        >
           <template #default="{ row }">
             ${{ formatPrice(row.currentPrice) }}
           </template>
         </el-table-column>
-        <el-table-column prop="changePercent" label="涨跌幅" width="100">
+        <el-table-column
+          prop="changePercent"
+          label="涨跌幅"
+          width="100"
+        >
           <template #default="{ row }">
-            <span v-if="row.changePercent != null" :class="row.changePercent >= 0 ? 'price-up' : 'price-down'">
+            <span
+              v-if="row.changePercent != null"
+              :class="row.changePercent >= 0 ? 'price-up' : 'price-down'"
+            >
               {{ row.changePercent >= 0 ? '+' : '' }}{{ row.changePercent }}%
             </span>
-            <span v-else class="no-data">-</span>
+            <span
+              v-else
+              class="no-data"
+            >-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="triggerTime" label="触发时间" width="180">
+        <el-table-column
+          prop="triggerTime"
+          label="触发时间"
+          width="180"
+        >
           <template #default="{ row }">
             {{ formatTime(row.triggerTime) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column
+          label="操作"
+          width="200"
+          fixed="right"
+        >
           <template #default="{ row }">
             <div class="action-buttons">
-              <el-button v-if="!row.isRead" type="success" size="small" @click="markAsRead(row.id)" class="action-btn read-btn">
+              <el-button
+                v-if="!row.isRead"
+                type="success"
+                size="small"
+                class="action-btn read-btn"
+                @click="markAsRead(row.id)"
+              >
                 已读
               </el-button>
-              <el-button type="primary" size="small" @click="viewDetail(row)" class="action-btn detail-btn">
+              <el-button
+                type="primary"
+                size="small"
+                class="action-btn detail-btn"
+                @click="viewDetail(row)"
+              >
                 详情
               </el-button>
-              <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
+              <el-button
+                type="danger"
+                size="small"
+                class="action-btn delete-btn"
+                @click="handleDelete(row.id)"
+              >
                 删除
               </el-button>
             </div>
@@ -200,36 +350,68 @@
         :page-sizes="[20, 50, 100, 200]"
         :total="pagination.total"
         layout="total, sizes, prev, pager, next, jumper"
+        style="margin-top: 20px; justify-content: flex-end"
         @size-change="handleSizeChange"
         @current-change="handlePageChange"
-        style="margin-top: 20px; justify-content: flex-end"
       />
     </el-card>
 
     <!-- 预警详情对话框 -->
-    <el-dialog v-model="detailDialogVisible" title="预警详情" width="600px">
-      <el-descriptions :column="2" border v-if="currentAlert">
-        <el-descriptions-item label="交易对">{{ currentAlert.symbol }}</el-descriptions-item>
+    <el-dialog
+      v-model="detailDialogVisible"
+      title="预警详情"
+      width="600px"
+    >
+      <el-descriptions
+        v-if="currentAlert"
+        :column="2"
+        border
+      >
+        <el-descriptions-item label="交易对">
+          {{ currentAlert.symbol }}
+        </el-descriptions-item>
         <el-descriptions-item label="预警类型">
           <el-tag :type="getAlertTypeTag(currentAlert.alertType)">
             {{ getAlertTypeName(currentAlert.alertType) }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="严重程度">
-          <el-tag :type="getSeverityType(currentAlert.severity)" effect="dark">
+          <el-tag
+            :type="getSeverityType(currentAlert.severity)"
+            effect="dark"
+          >
             {{ getSeverityName(currentAlert.severity) }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="当前价格">${{ formatPrice(currentAlert.currentPrice) }}</el-descriptions-item>
+        <el-descriptions-item label="当前价格">
+          ${{ formatPrice(currentAlert.currentPrice) }}
+        </el-descriptions-item>
         <el-descriptions-item label="涨跌幅">
-          <span v-if="currentAlert.changePercent != null" :class="currentAlert.changePercent >= 0 ? 'price-up' : 'price-down'">
+          <span
+            v-if="currentAlert.changePercent != null"
+            :class="currentAlert.changePercent >= 0 ? 'price-up' : 'price-down'"
+          >
             {{ currentAlert.changePercent >= 0 ? '+' : '' }}{{ currentAlert.changePercent }}%
           </span>
-          <span v-else class="no-data">-</span>
+          <span
+            v-else
+            class="no-data"
+          >-</span>
         </el-descriptions-item>
-        <el-descriptions-item label="触发时间">{{ formatTime(currentAlert.triggerTime) }}</el-descriptions-item>
-        <el-descriptions-item label="预警信息" :span="2">{{ currentAlert.message }}</el-descriptions-item>
-        <el-descriptions-item label="元数据" :span="2" v-if="currentAlert.metadata">
+        <el-descriptions-item label="触发时间">
+          {{ formatTime(currentAlert.triggerTime) }}
+        </el-descriptions-item>
+        <el-descriptions-item
+          label="预警信息"
+          :span="2"
+        >
+          {{ currentAlert.message }}
+        </el-descriptions-item>
+        <el-descriptions-item
+          v-if="currentAlert.metadata"
+          label="元数据"
+          :span="2"
+        >
           <pre>{{ JSON.stringify(currentAlert.metadata, null, 2) }}</pre>
         </el-descriptions-item>
       </el-descriptions>
@@ -240,8 +422,13 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { getAlerts, markAlertAsRead, batchMarkAsRead, deleteAlert, batchDeleteAlerts, deleteExpiredAlerts } from '@/api/alert'
+import { getUserSymbolPreferences } from '@/api/userPreference'
+import { formatDateTime, parseDateTime } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Delete, Check, View } from '@element-plus/icons-vue'
+import { Refresh, Delete } from '@element-plus/icons-vue'
+
+const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
+const userSymbols = ref([...fallbackSymbols])
 
 // 查询表单
 const queryForm = reactive({
@@ -281,6 +468,34 @@ const currentAlert = ref(null)
 const hasActiveFilters = computed(() => {
   return queryForm.symbol || queryForm.alertType || queryForm.severity || queryForm.isRead !== ''
 })
+
+const normalizeSymbol = (rawSymbol) => {
+  if (!rawSymbol || typeof rawSymbol !== 'string') {
+    return null
+  }
+  let normalized = rawSymbol.trim().toUpperCase().replace('_', '-')
+  if (!normalized.includes('-') && normalized.endsWith('USDT') && normalized.length > 4) {
+    normalized = `${normalized.slice(0, -4)}-USDT`
+  }
+  return normalized
+}
+
+const loadUserSymbols = async () => {
+  try {
+    const res = await getUserSymbolPreferences()
+    const selected = Array.isArray(res?.selectedSymbols)
+      ? res.selectedSymbols.map(normalizeSymbol).filter(Boolean)
+      : []
+    if (selected.length > 0) {
+      userSymbols.value = selected
+    }
+    if (queryForm.symbol && !userSymbols.value.includes(queryForm.symbol)) {
+      queryForm.symbol = ''
+    }
+  } catch (error) {
+    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+  }
+}
 
 // 加载预警列表
 const loadAlerts = async () => {
@@ -324,7 +539,9 @@ const updateStats = (alerts) => {
   // 计算今日预警
   const today = new Date().setHours(0, 0, 0, 0)
   todayAlerts.value = alerts.filter(a => {
-    const alertDate = new Date(a.triggerTime).setHours(0, 0, 0, 0)
+    const parsed = parseDateTime(a.triggerTime)
+    if (!parsed) return false
+    const alertDate = parsed.setHours(0, 0, 0, 0)
     return alertDate === today
   }).length
   
@@ -527,20 +744,14 @@ const formatPrice = (price) => {
 }
 
 const formatTime = (time) => {
-  if (!time) return '-'
-  return new Date(time).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
+  return formatDateTime(time, { showDate: true, showSeconds: true })
 }
 
 // 初始化
 onMounted(() => {
-  loadAlerts()
+  loadUserSymbols().finally(() => {
+    loadAlerts()
+  })
 })
 </script>
 

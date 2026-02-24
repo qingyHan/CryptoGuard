@@ -12,6 +12,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import javax.sql.DataSource;
@@ -119,6 +121,15 @@ public class MysqlDataSourceConfig {
     @Primary
     public DataSourceTransactionManager mysqlTransactionManager(DataSource mysqlDataSource) {
         return new DataSourceTransactionManager(mysqlDataSource);
+    }
+
+    /**
+     * MySQL JdbcTemplate（供治理/统计类 SQL 使用）
+     */
+    @Bean(name = "mysqlJdbcTemplate")
+    @Primary
+    public JdbcTemplate mysqlJdbcTemplate(@Qualifier("mysqlDataSource") DataSource mysqlDataSource) {
+        return new JdbcTemplate(mysqlDataSource);
     }
 
     /**

@@ -5,9 +5,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
+import redis.clients.jedis.Jedis;
+import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.JedisPoolConfig;
 
 import java.io.IOException;
 import java.sql.*;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -37,15 +41,23 @@ public class ClickHouseSink implements Sink<KlineData> {
 
     private final String clickhouseUrl;
     private final String password;
+    private final String redisHost;
+    private final int redisPort;
 
     public ClickHouseSink(String clickhouseUrl, String password) {
+        this(clickhouseUrl, password, "redis", 6379);
+    }
+
+    public ClickHouseSink(String clickhouseUrl, String password, String redisHost, int redisPort) {
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
+        this.redisHost = redisHost;
+        this.redisPort = redisPort;
     }
 
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
-        return new ClickHouseSinkWriter(clickhouseUrl, password);
+        return new ClickHouseSinkWriter(clickhouseUrl, password, redisHost, redisPort);
     }
 
     /**
@@ -55,24 +67,50 @@ public class ClickHouseSink implements Sink<KlineData> {
 
         private final String clickhouseUrl;
         private final String password;
+        private final String redisHost;
+        private final int redisPort;
         private Connection connection;
         private PreparedStatement preparedStatement;
+        private JedisPool jedisPool;
         private List<KlineData> buffer;
         private long lastFlushTime;
+        private long totalWritten = 0L;
+        private long lastStatsUpdateTime = System.currentTimeMillis();
 
-        public ClickHouseSinkWriter(String clickhouseUrl, String password) {
+        public ClickHouseSinkWriter(String clickhouseUrl, String password, String redisHost, int redisPort) {
             this.clickhouseUrl = clickhouseUrl;
             this.password = password;
+            this.redisHost = redisHost;
+            this.redisPort = redisPort;
             this.buffer = new ArrayList<>(BATCH_SIZE);
             this.lastFlushTime = System.currentTimeMillis();
 
             try {
                 establishConnection();
+                initRedisMonitoring();
                 log.info("ClickHouse连接已建立，批量模式 (批次大小={}, 间隔={}ms): {}",
                         BATCH_SIZE, BATCH_INTERVAL_MS, clickhouseUrl);
             } catch (SQLException e) {
                 log.error("建立ClickHouse连接失败", e);
                 throw new RuntimeException("ClickHouse连接初始化失败", e);
+            }
+        }
+
+        private void initRedisMonitoring() {
+            JedisPoolConfig poolConfig = new JedisPoolConfig();
+            poolConfig.setMaxTotal(20);
+            poolConfig.setMaxIdle(10);
+            poolConfig.setMinIdle(2);
+            poolConfig.setTestOnBorrow(true);
+            poolConfig.setMaxWait(Duration.ofMillis(3000));
+            jedisPool = new JedisPool(poolConfig, redisHost, redisPort, 5000);
+            try (Jedis jedis = jedisPool.getResource()) {
+                long now = System.currentTimeMillis();
+                jedis.set("monitor:clickhouse:records_written", "0");
+                jedis.set("monitor:clickhouse:writes_per_second", "0.0");
+                jedis.set("monitor:clickhouse:last_write_time", String.valueOf(now));
+            } catch (Exception e) {
+                log.warn("初始化ClickHouse监控失败: {}", e.getMessage());
             }
         }
 
@@ -172,6 +210,8 @@ public class ClickHouseSink implements Sink<KlineData> {
 
                 int[] results = preparedStatement.executeBatch();
                 connection.commit();
+                long now = System.currentTimeMillis();
+                updateClickHouseMonitoring(results.length, now);
 
                 log.info("批量插入 {} 条K线记录到ClickHouse (实际: {})",
                         count, results.length);
@@ -198,7 +238,6 @@ public class ClickHouseSink implements Sink<KlineData> {
             log.warn("降级为单条插入模式");
             int successCount = 0;
             int failureCount = 0;
-
             for (KlineData klineData : buffer) {
                 try {
                     preparedStatement.setString(1, klineData.getSymbol());
@@ -230,7 +269,25 @@ public class ClickHouseSink implements Sink<KlineData> {
             }
 
             log.info("降级插入完成: 成功={}, 失败={}", successCount, failureCount);
+            updateClickHouseMonitoring(successCount, System.currentTimeMillis());
             buffer.clear();
+        }
+
+        private void updateClickHouseMonitoring(int written, long now) {
+            if (written <= 0 || jedisPool == null) {
+                return;
+            }
+            totalWritten += written;
+            long elapsed = now - lastStatsUpdateTime;
+            double rps = elapsed > 0 ? (written * 1000.0) / elapsed : 0.0;
+            lastStatsUpdateTime = now;
+            try (Jedis jedis = jedisPool.getResource()) {
+                jedis.set("monitor:clickhouse:records_written", String.valueOf(totalWritten));
+                jedis.set("monitor:clickhouse:writes_per_second", String.format("%.2f", rps));
+                jedis.set("monitor:clickhouse:last_write_time", String.valueOf(now));
+            } catch (Exception e) {
+                log.warn("更新ClickHouse监控失败: {}", e.getMessage());
+            }
         }
 
         @Override
@@ -242,6 +299,9 @@ public class ClickHouseSink implements Sink<KlineData> {
             }
             if (connection != null) {
                 connection.close();
+            }
+            if (jedisPool != null && !jedisPool.isClosed()) {
+                jedisPool.close();
             }
             log.info("ClickHouse连接已关闭");
         }

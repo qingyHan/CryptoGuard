@@ -2,7 +2,12 @@ package com.crypto.api.repository;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.crypto.api.entity.StrategyConfig;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 策略配置Mapper
@@ -14,4 +19,7 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public interface StrategyConfigMapper extends BaseMapper<StrategyConfig> {
+
+    @Select("SELECT strategy_type AS type, COUNT(*) AS count FROM strategy_config WHERE tenant_id = #{tenantId} GROUP BY strategy_type")
+    List<Map<String, Object>> countByType(@Param("tenantId") Long tenantId);
 }

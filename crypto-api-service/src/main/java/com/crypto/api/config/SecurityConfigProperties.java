@@ -24,5 +24,6 @@ public class SecurityConfigProperties {
     public static class JwtConfig {
         private String secret = "crypto-analysis-platform-secret-key-2026";
         private long expiration = 86400000L;  // 24小时(毫秒)
+        private long refreshExpiration = 604800000L; // 7天(毫秒)
     }
 }

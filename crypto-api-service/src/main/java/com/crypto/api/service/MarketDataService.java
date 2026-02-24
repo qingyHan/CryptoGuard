@@ -23,6 +23,15 @@ public interface MarketDataService {
     MarketDataDTO.PriceData getRealtimePrice(String symbol);
 
     /**
+     * 获取指定来源实时价格
+     *
+     * @param symbol 交易对
+     * @param source 来源: fused|okx|binance|bybit
+     * @return 价格数据
+     */
+    MarketDataDTO.PriceData getRealtimePrice(String symbol, String source);
+
+    /**
      * 获取K线数据
      *
      * @param request K线查询请求
@@ -88,4 +97,12 @@ public interface MarketDataService {
      * @return 市场统计信息
      */
     Map<String, Object> getMarketOverview();
+
+    /**
+     * 获取融合行情明细（包含来源价格/权重/置信度）
+     *
+     * @param symbol 交易对
+     * @return 融合行情明细
+     */
+    Map<String, Object> getFusedTicker(String symbol);
 }

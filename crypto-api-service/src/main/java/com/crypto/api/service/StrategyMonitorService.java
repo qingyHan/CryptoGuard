@@ -264,6 +264,9 @@ public class StrategyMonitorService {
                 .message(String.format("[%s] %s价格%d分钟内暴涨%.2f%% (阈值: %.2f%%)", 
                     strategy.getStrategyName(), symbol, timeWindow, change.doubleValue(), threshold))
                 .strategyId(strategy.getId())
+                .tenantId(strategy.getTenantId())
+                .userId(strategy.getUserId())
+                .sourceExchange("okx")
                 .isRead(false)
                 .createdAt(LocalDateTime.now())
                 .build();
@@ -312,6 +315,9 @@ public class StrategyMonitorService {
                 .message(String.format("[%s] %s价格%d分钟内暴跌%.2f%% (阈值: -%.2f%%)", 
                     strategy.getStrategyName(), symbol, timeWindow, Math.abs(change.doubleValue()), threshold))
                 .strategyId(strategy.getId())
+                .tenantId(strategy.getTenantId())
+                .userId(strategy.getUserId())
+                .sourceExchange("okx")
                 .isRead(false)
                 .createdAt(LocalDateTime.now())
                 .build();

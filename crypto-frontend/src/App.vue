@@ -1,6 +1,9 @@
 <template>
   <el-config-provider :locale="locale">
-    <div id="app" class="app-container">
+    <div
+      id="app"
+      class="app-container"
+    >
       <router-view />
     </div>
   </el-config-provider>

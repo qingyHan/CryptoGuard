@@ -1,45 +1,105 @@
 package com.crypto.api.config;
 
+import com.crypto.api.security.JwtAuthenticationFilter;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
  * Spring Security 安全配置类
- * 
- * <p>
- * 当前配置为开发模式：禁用所有认证，允许所有请求。
- * 已移除JWT相关依赖。
- * 
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-    /**
-     * Security过滤链配置
-     *
-     * @param http HttpSecurity
-     * @return SecurityFilterChain
-     */
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+    }
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            // 禁用CSRF
-            .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .formLogin(form -> form.disable())
+                .httpBasic(basic -> basic.disable())
+                .authorizeHttpRequests(authz -> authz
+                        // Public endpoints
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(
+                                "/api/v2/auth/login",
+                                "/api/v2/auth/refresh",
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/actuator/health",
+                                "/actuator/info")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/market/**", "/api/monitor/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v2/market/**", "/api/v2/monitor/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/backtest/strategies").permitAll()
 
-            // 设置会话管理策略为无状态
-            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-
-            // 配置授权规则：允许所有请求
-            .authorizeHttpRequests(authz -> authz
-                    .anyRequest().permitAll());
+                        // Protected endpoints
+                        .requestMatchers("/api/symbol-config/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v2/admin/storage/**", "/api/v2/admin/lifecycle/**")
+                        .hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers("/api/v2/admin/symbols/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v2/user/symbols/**").authenticated()
+                        .requestMatchers("/api/v2/user/preferences/**").authenticated()
+                        .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/backtest/**").authenticated()
+                        .requestMatchers("/api/v2/backtests/**", "/api/v2/analysis/**").authenticated()
+                        .requestMatchers("/api/v2/auth/logout", "/api/v2/auth/me").authenticated()
+                        .anyRequest().authenticated())
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(authenticationEntryPoint())
+                        .accessDeniedHandler(accessDeniedHandler()))
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(AuthenticationConfiguration authenticationConfiguration)
+            throws Exception {
+        return authenticationConfiguration.getAuthenticationManager();
+    }
+
+    @Bean
+    public AuthenticationEntryPoint authenticationEntryPoint() {
+        return (request, response, authException) -> {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.getWriter().write("{\"code\":401,\"message\":\"Unauthorized\"}");
+        };
+    }
+
+    @Bean
+    public AccessDeniedHandler accessDeniedHandler() {
+        return (request, response, accessDeniedException) -> {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.getWriter().write("{\"code\":403,\"message\":\"Forbidden\"}");
+        };
     }
 }

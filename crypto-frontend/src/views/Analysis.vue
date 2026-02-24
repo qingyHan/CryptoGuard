@@ -4,15 +4,32 @@
     <div class="page-header">
       <div class="header-left">
         <h2>数据分析中心</h2>
-        <el-tag :type="systemStatus === 'healthy' ? 'success' : 'warning'" size="small">
+        <el-tag
+          :type="systemStatus === 'healthy' ? 'success' : 'warning'"
+          size="small"
+        >
           {{ systemStatus === 'healthy' ? '数据正常' : '数据延迟' }}
         </el-tag>
       </div>
       <div class="header-right">
-        <el-select v-model="selectedSymbol" placeholder="选择交易对" style="width: 140px" @change="loadAnalysisData">
-          <el-option v-for="s in symbols" :key="s" :label="s" :value="s" />
+        <el-select
+          v-model="selectedSymbol"
+          placeholder="选择交易对"
+          style="width: 140px"
+          @change="loadAnalysisData"
+        >
+          <el-option
+            v-for="s in symbols"
+            :key="s"
+            :label="s"
+            :value="s"
+          />
         </el-select>
-        <el-button type="primary" @click="loadAnalysisData" :loading="loading">
+        <el-button
+          type="primary"
+          :loading="loading"
+          @click="loadAnalysisData"
+        >
           <el-icon><Refresh /></el-icon>
           刷新数据
         </el-button>
@@ -20,7 +37,10 @@
     </div>
 
     <!-- 综合分析报告卡片 -->
-    <el-row :gutter="16" class="report-section">
+    <el-row
+      :gutter="16"
+      class="report-section"
+    >
       <el-col :span="24">
         <el-card shadow="hover">
           <template #header>
@@ -31,13 +51,27 @@
           </template>
           <el-row :gutter="20">
             <!-- 趋势分析 -->
-            <el-col :xs="24" :sm="8">
+            <el-col
+              :xs="24"
+              :sm="8"
+            >
               <div class="report-item">
-                <div class="report-label">趋势方向</div>
-                <div class="report-value" :class="trendClass">
-                  <el-icon v-if="trendData.direction === 'UP'"><Top /></el-icon>
-                  <el-icon v-else-if="trendData.direction === 'DOWN'"><Bottom /></el-icon>
-                  <el-icon v-else><Minus /></el-icon>
+                <div class="report-label">
+                  趋势方向
+                </div>
+                <div
+                  class="report-value"
+                  :class="trendClass"
+                >
+                  <el-icon v-if="trendData.direction === 'UP'">
+                    <Top />
+                  </el-icon>
+                  <el-icon v-else-if="trendData.direction === 'DOWN'">
+                    <Bottom />
+                  </el-icon>
+                  <el-icon v-else>
+                    <Minus />
+                  </el-icon>
                   {{ trendText }}
                 </div>
                 <div class="report-detail">
@@ -47,10 +81,18 @@
               </div>
             </el-col>
             <!-- 市场情绪 -->
-            <el-col :xs="24" :sm="8">
+            <el-col
+              :xs="24"
+              :sm="8"
+            >
               <div class="report-item">
-                <div class="report-label">市场情绪</div>
-                <div class="report-value" :class="sentimentClass">
+                <div class="report-label">
+                  市场情绪
+                </div>
+                <div
+                  class="report-value"
+                  :class="sentimentClass"
+                >
                   {{ sentimentText }}
                 </div>
                 <div class="report-detail">
@@ -59,9 +101,14 @@
               </div>
             </el-col>
             <!-- 波动率 -->
-            <el-col :xs="24" :sm="8">
+            <el-col
+              :xs="24"
+              :sm="8"
+            >
               <div class="report-item">
-                <div class="report-label">波动率</div>
+                <div class="report-label">
+                  波动率
+                </div>
                 <div class="report-value">
                   {{ formatVolatility(volatilityData.current) }}
                 </div>
@@ -79,17 +126,32 @@
     </el-row>
 
     <!-- 技术指标详情 -->
-    <el-row :gutter="16" style="margin-top: 16px">
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
       <!-- RSI指标 -->
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card shadow="hover" class="indicator-card">
+      <el-col
+        :xs="24"
+        :sm="12"
+        :lg="6"
+      >
+        <el-card
+          shadow="hover"
+          class="indicator-card"
+        >
           <div class="indicator-header">
             <span class="indicator-name">RSI (14)</span>
-            <el-tag :type="getRSIStatus(indicators.rsi).type" size="small">
+            <el-tag
+              :type="getRSIStatus(indicators.rsi).type"
+              size="small"
+            >
               {{ getRSIStatus(indicators.rsi).text }}
             </el-tag>
           </div>
-          <div class="indicator-value">{{ formatNumber(indicators.rsi) }}</div>
+          <div class="indicator-value">
+            {{ formatNumber(indicators.rsi) }}
+          </div>
           <el-progress 
             :percentage="Math.min(indicators.rsi || 0, 100)" 
             :stroke-width="8"
@@ -103,11 +165,21 @@
       </el-col>
 
       <!-- MACD指标 -->
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card shadow="hover" class="indicator-card">
+      <el-col
+        :xs="24"
+        :sm="12"
+        :lg="6"
+      >
+        <el-card
+          shadow="hover"
+          class="indicator-card"
+        >
           <div class="indicator-header">
             <span class="indicator-name">MACD</span>
-            <el-tag :type="indicators.macd?.histogram > 0 ? 'success' : 'danger'" size="small">
+            <el-tag
+              :type="indicators.macd?.histogram > 0 ? 'success' : 'danger'"
+              size="small"
+            >
               {{ indicators.macd?.histogram > 0 ? '多头' : '空头' }}
             </el-tag>
           </div>
@@ -122,7 +194,10 @@
             </div>
             <div class="macd-item">
               <span class="label">柱</span>
-              <span class="value" :class="indicators.macd?.histogram > 0 ? 'text-success' : 'text-danger'">
+              <span
+                class="value"
+                :class="indicators.macd?.histogram > 0 ? 'text-success' : 'text-danger'"
+              >
                 {{ formatNumber(indicators.macd?.histogram) }}
               </span>
             </div>
@@ -131,11 +206,21 @@
       </el-col>
 
       <!-- 布林带 -->
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card shadow="hover" class="indicator-card">
+      <el-col
+        :xs="24"
+        :sm="12"
+        :lg="6"
+      >
+        <el-card
+          shadow="hover"
+          class="indicator-card"
+        >
           <div class="indicator-header">
             <span class="indicator-name">布林带 (20)</span>
-            <el-tag :type="getBollingerStatus(indicators.bollinger).type" size="small">
+            <el-tag
+              :type="getBollingerStatus(indicators.bollinger).type"
+              size="small"
+            >
               {{ getBollingerStatus(indicators.bollinger).text }}
             </el-tag>
           </div>
@@ -157,11 +242,21 @@
       </el-col>
 
       <!-- KDJ指标 -->
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card shadow="hover" class="indicator-card">
+      <el-col
+        :xs="24"
+        :sm="12"
+        :lg="6"
+      >
+        <el-card
+          shadow="hover"
+          class="indicator-card"
+        >
           <div class="indicator-header">
             <span class="indicator-name">KDJ (9,3,3)</span>
-            <el-tag :type="getKDJStatus(indicators.kdj).type" size="small">
+            <el-tag
+              :type="getKDJStatus(indicators.kdj).type"
+              size="small"
+            >
               {{ getKDJStatus(indicators.kdj).text }}
             </el-tag>
           </div>
@@ -176,7 +271,10 @@
             </div>
             <div class="kdj-item">
               <span class="label">J</span>
-              <span class="value" :class="indicators.kdj?.j > 80 ? 'text-danger' : indicators.kdj?.j < 20 ? 'text-success' : ''">
+              <span
+                class="value"
+                :class="indicators.kdj?.j > 80 ? 'text-danger' : indicators.kdj?.j < 20 ? 'text-success' : ''"
+              >
                 {{ formatNumber(indicators.kdj?.j) }}
               </span>
             </div>
@@ -186,8 +284,14 @@
     </el-row>
 
     <!-- 支撑位压力位 -->
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="12">
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
+      <el-col
+        :xs="24"
+        :lg="12"
+      >
         <el-card shadow="hover">
           <template #header>
             <div class="card-header">
@@ -196,8 +300,14 @@
           </template>
           <div class="levels-container">
             <div class="levels-section resistance">
-              <div class="levels-title">压力位 (阻力)</div>
-              <div class="level-item" v-for="(level, idx) in levels.resistance" :key="'r'+idx">
+              <div class="levels-title">
+                压力位 (阻力)
+              </div>
+              <div
+                v-for="(level, idx) in levels.resistance"
+                :key="'r'+idx"
+                class="level-item"
+              >
                 <span class="level-price">${{ formatPrice(typeof level === 'object' ? level.price : level) }}</span>
                 <el-progress 
                   :percentage="typeof level === 'object' ? (level.strength || 70) : 70" 
@@ -208,14 +318,25 @@
                 />
                 <span class="level-strength">{{ typeof level === 'object' ? level.strength : '强' }}</span>
               </div>
-              <div v-if="!levels.resistance?.length" class="no-data">暂无数据</div>
+              <div
+                v-if="!levels.resistance?.length"
+                class="no-data"
+              >
+                暂无数据
+              </div>
             </div>
             <div class="current-price">
               当前价格: <strong>${{ formatPrice(currentPrice) }}</strong>
             </div>
             <div class="levels-section support">
-              <div class="levels-title">支撑位</div>
-              <div class="level-item" v-for="(level, idx) in levels.support" :key="'s'+idx">
+              <div class="levels-title">
+                支撑位
+              </div>
+              <div
+                v-for="(level, idx) in levels.support"
+                :key="'s'+idx"
+                class="level-item"
+              >
                 <span class="level-price">${{ formatPrice(typeof level === 'object' ? level.price : level) }}</span>
                 <el-progress 
                   :percentage="typeof level === 'object' ? (level.strength || 70) : 70" 
@@ -226,14 +347,22 @@
                 />
                 <span class="level-strength">{{ typeof level === 'object' ? level.strength : '强' }}</span>
               </div>
-              <div v-if="!levels.support?.length" class="no-data">暂无数据</div>
+              <div
+                v-if="!levels.support?.length"
+                class="no-data"
+              >
+                暂无数据
+              </div>
             </div>
           </div>
         </el-card>
       </el-col>
 
       <!-- 相关性分析 -->
-      <el-col :xs="24" :lg="12">
+      <el-col
+        :xs="24"
+        :lg="12"
+      >
         <el-card shadow="hover">
           <template #header>
             <div class="card-header">
@@ -247,16 +376,29 @@
             <table class="correlation-table">
               <thead>
                 <tr>
-                  <th></th>
-                  <th v-for="s in symbols" :key="s">{{ s.replace('-USDT','') }}</th>
+                  <th />
+                  <th
+                    v-for="s in symbols"
+                    :key="s"
+                  >
+                    {{ s.replace('-USDT','') }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, i) in correlationMatrix" :key="i">
-                  <td class="row-header">{{ symbols[i]?.replace('-USDT','') }}</td>
-                  <td v-for="(val, j) in row" :key="j" 
-                      :class="getCorrelationClass(val)"
-                      :style="{ backgroundColor: getCorrelationColor(val) }">
+                <tr
+                  v-for="(row, i) in correlationMatrix"
+                  :key="i"
+                >
+                  <td class="row-header">
+                    {{ symbols[i]?.replace('-USDT','') }}
+                  </td>
+                  <td
+                    v-for="(val, j) in row"
+                    :key="j" 
+                    :class="getCorrelationClass(val)"
+                    :style="{ backgroundColor: getCorrelationColor(val) }"
+                  >
                     {{ val?.toFixed(2) || '-' }}
                   </td>
                 </tr>
@@ -264,34 +406,603 @@
             </table>
           </div>
           <div class="correlation-legend">
-            <span><span class="dot high"></span> 高相关 (&gt;0.8)</span>
-            <span><span class="dot medium"></span> 中相关 (0.5-0.8)</span>
-            <span><span class="dot low"></span> 低相关 (&lt;0.5)</span>
+            <span><span class="dot high" /> 高相关 (&gt;0.8)</span>
+            <span><span class="dot medium" /> 中相关 (0.5-0.8)</span>
+            <span><span class="dot low" /> 低相关 (&lt;0.5)</span>
           </div>
         </el-card>
       </el-col>
     </el-row>
 
+    <!-- 异常检测 (EWMA/CUSUM) -->
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
+      <el-col
+        :xs="24"
+        :lg="24"
+      >
+        <el-card shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span class="card-title">🚨 异常检测 (EWMA/CUSUM)</span>
+              <div class="header-right">
+                <el-tag
+                  size="small"
+                  type="info"
+                >
+                  方法: {{ anomalyData.method || 'EWMA/CUSUM' }}
+                </el-tag>
+                <el-tag
+                  size="small"
+                  type="warning"
+                >
+                  窗口: {{ anomalyData.windowMinutes || 0 }} 分钟
+                </el-tag>
+                <el-tag
+                  v-if="anomalyData.totalAnomalies > 0"
+                  size="small"
+                  type="danger"
+                >
+                  异常: {{ anomalyData.totalAnomalies }}
+                </el-tag>
+              </div>
+            </div>
+          </template>
+
+          <el-row :gutter="16">
+            <el-col
+              :xs="24"
+              :sm="12"
+            >
+              <el-card
+                shadow="never"
+                class="inner-card"
+              >
+                <template #header>
+                  <div class="card-header">
+                    <span class="card-title">价格异常</span>
+                  </div>
+                </template>
+                <el-table
+                  :data="(anomalyData.priceAnomalies || []).slice(-5).reverse()"
+                  height="220"
+                  stripe
+                >
+                  <el-table-column
+                    prop="timestamp"
+                    label="时间"
+                    min-width="140"
+                  >
+                    <template #default="{ row }">
+                      {{ formatTime(row.timestamp) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="type"
+                    label="类型"
+                    width="120"
+                  />
+                  <el-table-column
+                    prop="return"
+                    label="变化"
+                    width="120"
+                  />
+                  <el-table-column
+                    prop="zScore"
+                    label="Z分数"
+                    width="100"
+                  />
+                </el-table>
+              </el-card>
+            </el-col>
+            <el-col
+              :xs="24"
+              :sm="12"
+            >
+              <el-card
+                shadow="never"
+                class="inner-card"
+              >
+                <template #header>
+                  <div class="card-header">
+                    <span class="card-title">交易量异常</span>
+                  </div>
+                </template>
+                <el-table
+                  :data="(anomalyData.volumeAnomalies || []).slice(-5).reverse()"
+                  height="220"
+                  stripe
+                >
+                  <el-table-column
+                    prop="timestamp"
+                    label="时间"
+                    min-width="140"
+                  >
+                    <template #default="{ row }">
+                      {{ formatTime(row.timestamp) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="type"
+                    label="类型"
+                    width="140"
+                  />
+                  <el-table-column
+                    prop="volume"
+                    label="成交量"
+                    min-width="120"
+                  >
+                    <template #default="{ row }">
+                      {{ formatNumber(row.volume) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="avgVolume"
+                    label="均值"
+                    min-width="100"
+                  >
+                    <template #default="{ row }">
+                      {{ formatNumber(row.avgVolume) }}
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </el-card>
+            </el-col>
+          </el-row>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- 模型信号与漂移监控 -->
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
+      <el-col
+        :xs="24"
+        :lg="24"
+      >
+        <el-card shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span class="card-title">🧠 模型信号与漂移监控</span>
+              <div class="header-right">
+                <el-tag
+                  size="small"
+                  type="info"
+                >
+                  信号
+                </el-tag>
+                <el-tag
+                  size="small"
+                  type="warning"
+                >
+                  漂移
+                </el-tag>
+              </div>
+            </div>
+          </template>
+
+          <el-row :gutter="16">
+            <el-col
+              :xs="24"
+              :sm="12"
+            >
+              <el-card
+                shadow="never"
+                class="inner-card"
+              >
+                <template #header>
+                  <div class="card-header">
+                    <span class="card-title">模型信号</span>
+                  </div>
+                </template>
+                <el-table
+                  :data="(modelSignals || []).slice(0, 12)"
+                  height="260"
+                  stripe
+                >
+                  <el-table-column
+                    prop="ts"
+                    label="时间"
+                    min-width="140"
+                  >
+                    <template #default="{ row }">
+                      {{ formatTime(row.ts || row.timestamp) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="model_name"
+                    label="模型"
+                    width="120"
+                  >
+                    <template #default="{ row }">
+                      {{ row.model_name || row.modelName || '-' }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="signal"
+                    label="信号"
+                    width="90"
+                  >
+                    <template #default="{ row }">
+                      <el-tag :type="getSignalTagType(row.signal)">
+                        {{ row.signal || '-' }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="score"
+                    label="评分"
+                    width="100"
+                  >
+                    <template #default="{ row }">
+                      {{ formatNumber(row.score) }}
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <el-empty
+                  v-if="!modelSignals || modelSignals.length === 0"
+                  description="暂无模型信号"
+                />
+              </el-card>
+            </el-col>
+            <el-col
+              :xs="24"
+              :sm="12"
+            >
+              <el-card
+                shadow="never"
+                class="inner-card"
+              >
+                <template #header>
+                  <div class="card-header">
+                    <span class="card-title">漂移监控</span>
+                  </div>
+                </template>
+                <el-table
+                  :data="(modelDrifts || []).slice(0, 12)"
+                  height="260"
+                  stripe
+                >
+                  <el-table-column
+                    prop="ts"
+                    label="时间"
+                    min-width="140"
+                  >
+                    <template #default="{ row }">
+                      {{ formatTime(row.ts || row.timestamp) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="model_name"
+                    label="模型"
+                    width="120"
+                  >
+                    <template #default="{ row }">
+                      {{ row.model_name || row.modelName || '-' }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="drift_score"
+                    label="漂移分"
+                    width="90"
+                  >
+                    <template #default="{ row }">
+                      {{ formatNumber(row.drift_score || row.driftScore) }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="status"
+                    label="状态"
+                    width="90"
+                  >
+                    <template #default="{ row }">
+                      <el-tag :type="getDriftTagType(row.status)">
+                        {{ row.status || '-' }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <el-empty
+                  v-if="!modelDrifts || modelDrifts.length === 0"
+                  description="暂无漂移数据"
+                />
+              </el-card>
+            </el-col>
+          </el-row>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- 回测归因分析 -->
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
+      <el-col
+        :xs="24"
+        :lg="24"
+      >
+        <el-card shadow="hover">
+          <template #header>
+            <div class="card-header">
+              <span class="card-title">🧭 回测归因分析</span>
+              <div class="header-right">
+                <el-input
+                  v-model="attributionRunId"
+                  size="small"
+                  placeholder="输入回测 Run ID"
+                  style="width: 220px; margin-right: 8px"
+                />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="attributionLoading"
+                  @click="loadAttribution"
+                >
+                  加载归因
+                </el-button>
+              </div>
+            </div>
+          </template>
+
+          <div v-if="attributionData">
+            <el-row :gutter="16">
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    总收益率
+                  </div>
+                  <div
+                    class="stat-value"
+                    :class="attributionData.totalReturn >= 0 ? 'up' : 'down'"
+                  >
+                    {{ formatPercentValue(attributionData.totalReturn) }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    最大回撤
+                  </div>
+                  <div class="stat-value down">
+                    {{ formatPercentValue(attributionData.maxDrawdown) }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    胜率
+                  </div>
+                  <div class="stat-value">
+                    {{ formatPercentValue(attributionData.winRate) }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    Profit Factor
+                  </div>
+                  <div class="stat-value">
+                    {{ formatNumber(attributionData.profitFactor) }}
+                  </div>
+                </div>
+              </el-col>
+            </el-row>
+
+            <el-row
+              :gutter="16"
+              style="margin-top: 12px"
+            >
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    交易次数
+                  </div>
+                  <div class="stat-value">
+                    {{ attributionData.tradeCount }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    总手续费
+                  </div>
+                  <div class="stat-value">
+                    {{ formatNumber(attributionData.totalFees) }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    总滑点成本
+                  </div>
+                  <div class="stat-value">
+                    {{ formatNumber(attributionData.totalSlippage) }}
+                  </div>
+                </div>
+              </el-col>
+              <el-col
+                :xs="12"
+                :sm="6"
+              >
+                <div class="stat-card">
+                  <div class="stat-label">
+                    Sharpe
+                  </div>
+                  <div class="stat-value">
+                    {{ formatNumber(attributionData.sharpeRatio) }}
+                  </div>
+                </div>
+              </el-col>
+            </el-row>
+
+            <el-row
+              :gutter="16"
+              style="margin-top: 12px"
+            >
+              <el-col
+                :xs="24"
+                :sm="12"
+              >
+                <el-card
+                  shadow="never"
+                  class="inner-card"
+                >
+                  <template #header>
+                    <div class="card-header">
+                      <span class="card-title">盈亏分布</span>
+                    </div>
+                  </template>
+                  <div class="pnl-grid">
+                    <div class="pnl-item">
+                      <span class="label">P50</span>
+                      <span class="value">{{ formatNumber(attributionData.pnlStats?.p50) }}</span>
+                    </div>
+                    <div class="pnl-item">
+                      <span class="label">P90</span>
+                      <span class="value">{{ formatNumber(attributionData.pnlStats?.p90) }}</span>
+                    </div>
+                    <div class="pnl-item">
+                      <span class="label">最小</span>
+                      <span class="value">{{ formatNumber(attributionData.pnlStats?.min) }}</span>
+                    </div>
+                    <div class="pnl-item">
+                      <span class="label">最大</span>
+                      <span class="value">{{ formatNumber(attributionData.pnlStats?.max) }}</span>
+                    </div>
+                  </div>
+                </el-card>
+              </el-col>
+              <el-col
+                :xs="24"
+                :sm="12"
+              >
+                <el-card
+                  shadow="never"
+                  class="inner-card"
+                >
+                  <template #header>
+                    <div class="card-header">
+                      <span class="card-title">信号贡献</span>
+                    </div>
+                  </template>
+                  <el-table
+                    :data="attributionData.profitBySignal || []"
+                    height="220"
+                    stripe
+                  >
+                    <el-table-column
+                      prop="signal"
+                      label="信号"
+                      min-width="140"
+                    />
+                    <el-table-column
+                      prop="count"
+                      label="次数"
+                      width="80"
+                    />
+                    <el-table-column
+                      prop="profit"
+                      label="利润"
+                      min-width="120"
+                    >
+                      <template #default="{ row }">
+                        <span :class="row.profit >= 0 ? 'text-success' : 'text-danger'">
+                          {{ formatNumber(row.profit) }}
+                        </span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      prop="winRate"
+                      label="胜率"
+                      width="100"
+                    >
+                      <template #default="{ row }">
+                        {{ formatPercentValue(row.winRate) }}
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </el-card>
+              </el-col>
+            </el-row>
+          </div>
+
+          <el-empty
+            v-else
+            description="输入回测 Run ID 获取归因分析"
+          />
+        </el-card>
+      </el-col>
+    </el-row>
+
     <!-- 价格走势对比 -->
-    <el-row :gutter="16" style="margin-top: 16px">
+    <el-row
+      :gutter="16"
+      style="margin-top: 16px"
+    >
       <el-col :span="24">
         <el-card shadow="hover">
           <template #header>
             <div class="card-header">
               <div class="header-left">
                 <span class="card-title">📈 多币种价格走势对比</span>
-                <el-tag size="small" type="info">以首点价格为基准100%</el-tag>
+                <el-tag
+                  size="small"
+                  type="info"
+                >
+                  以首点价格为基准100%
+                </el-tag>
               </div>
               <div class="header-right">
-                <el-checkbox-group v-model="selectedCompareSymbols" size="small">
-                  <el-checkbox-button v-for="s in symbols" :key="s" :value="s">
+                <el-checkbox-group
+                  v-model="selectedCompareSymbols"
+                  size="small"
+                >
+                  <el-checkbox-button
+                    v-for="s in symbols"
+                    :key="s"
+                    :value="s"
+                  >
                     {{ s.replace('-USDT','') }}
                   </el-checkbox-button>
                 </el-checkbox-group>
               </div>
             </div>
           </template>
-          <div ref="priceChartRef" style="height: 400px"></div>
+          <div
+            ref="priceChartRef"
+            style="height: 400px"
+          />
         </el-card>
       </el-col>
     </el-row>
@@ -300,27 +1011,37 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Refresh, Top, Bottom, Minus, QuestionFilled } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
+import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { 
   getTrendAnalysis, 
   getTechnicalIndicators, 
   getSupportResistanceLevels,
   getMarketSentiment,
   getVolatilityAnalysis,
-  getCorrelationAnalysis 
+  getCorrelationAnalysis,
+  detectAnomalies,
+  getBacktestAttributionV2,
+  getModelSignals,
+  getModelDrift
 } from '@/api/analysis'
 import { getKlineData } from '@/api/market'
+import { getUserSymbolPreferences } from '@/api/userPreference'
 
 // 状态
 const loading = ref(false)
 const systemStatus = ref('healthy')
 const selectedSymbol = ref('BTC-USDT')
 // 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
-const symbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
-const selectedCompareSymbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
+const symbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
+const selectedCompareSymbols = ref([...symbols.value])
 const lastUpdateTime = ref(new Date())
 const currentPrice = ref(0)
+const attributionRunId = ref('')
+const attributionLoading = ref(false)
+const attributionData = ref(null)
 
 // 分析数据
 const trendData = reactive({ direction: '', strength: '', priceChange: 0 })
@@ -330,6 +1051,15 @@ const indicators = reactive({ rsi: 0, macd: {}, bollinger: {}, kdj: {} })
 const levels = reactive({ support: [], resistance: [] })
 const correlationMatrix = ref([])
 const priceCompareData = ref({})
+const anomalyData = reactive({
+  method: '',
+  windowMinutes: 0,
+  totalAnomalies: 0,
+  priceAnomalies: [],
+  volumeAnomalies: []
+})
+const modelSignals = ref([])
+const modelDrifts = ref([])
 
 // 图表
 const priceChartRef = ref(null)
@@ -368,13 +1098,17 @@ const sentimentText = computed(() => {
 
 // 方法
 const formatTime = (date) => {
-  if (!date) return '-'
-  return new Date(date).toLocaleString('zh-CN')
+  return formatDateTime(date, { showDate: true, showSeconds: true })
 }
 
 const formatPercent = (val) => {
   if (val === null || val === undefined) return '-'
   return (val * 100).toFixed(2) + '%'
+}
+
+const formatPercentValue = (val) => {
+  if (val === null || val === undefined) return '-'
+  return Number(val).toFixed(2) + '%'
 }
 
 const formatVolatility = (val) => {
@@ -436,18 +1170,33 @@ const getCorrelationColor = (val) => {
   return 'rgba(59, 130, 246, 0.05)'
 }
 
+const getSignalTagType = (signal) => {
+  if (signal === 'BUY') return 'success'
+  if (signal === 'SELL') return 'danger'
+  return 'info'
+}
+
+const getDriftTagType = (status) => {
+  if (status === 'ALERT') return 'danger'
+  if (status === 'WARNING') return 'warning'
+  return 'success'
+}
+
 // 加载分析数据
 const loadAnalysisData = async () => {
   loading.value = true
   try {
     // 并行请求所有分析数据
-    const [trendRes, indicatorsRes, levelsRes, sentimentRes, volatilityRes, correlationRes] = await Promise.allSettled([
+    const [trendRes, indicatorsRes, levelsRes, sentimentRes, volatilityRes, correlationRes, anomalyRes, modelSignalsRes, modelDriftRes] = await Promise.allSettled([
       getTrendAnalysis(selectedSymbol.value, 60),
       getTechnicalIndicators(selectedSymbol.value),
       getSupportResistanceLevels(selectedSymbol.value, 24),
       getMarketSentiment(selectedSymbol.value),
       getVolatilityAnalysis(selectedSymbol.value, 24),
-      getCorrelationAnalysis(symbols, 24)
+      getCorrelationAnalysis(symbols.value, 24),
+      detectAnomalies(selectedSymbol.value, 60),
+      getModelSignals(selectedSymbol.value),
+      getModelDrift(selectedSymbol.value)
     ])
 
     // 处理趋势数据 - request拦截器已解包，value直接是数据
@@ -506,9 +1255,28 @@ const loadAnalysisData = async () => {
         correlationMatrix.value = data.matrix
       } else if (data.correlations) {
         // 构建矩阵
-        const matrix = symbols.map(() => symbols.map(() => 1))
+        const matrix = symbols.value.map(() => symbols.value.map(() => 1))
         correlationMatrix.value = matrix
       }
+    }
+
+    if (anomalyRes.status === 'fulfilled' && anomalyRes.value) {
+      const data = anomalyRes.value.data || anomalyRes.value
+      anomalyData.method = data.method || 'EWMA/CUSUM'
+      anomalyData.windowMinutes = data.windowMinutes || 0
+      anomalyData.totalAnomalies = data.totalAnomalies || 0
+      anomalyData.priceAnomalies = data.priceAnomalies || []
+      anomalyData.volumeAnomalies = data.volumeAnomalies || []
+    }
+
+    if (modelSignalsRes.status === 'fulfilled' && modelSignalsRes.value) {
+      const data = modelSignalsRes.value.data || modelSignalsRes.value
+      modelSignals.value = data.items || data.signals || data || []
+    }
+
+    if (modelDriftRes.status === 'fulfilled' && modelDriftRes.value) {
+      const data = modelDriftRes.value.data || modelDriftRes.value
+      modelDrifts.value = data.items || data.drifts || data || []
     }
 
     lastUpdateTime.value = new Date()
@@ -518,6 +1286,32 @@ const loadAnalysisData = async () => {
     systemStatus.value = 'warning'
   } finally {
     loading.value = false
+  }
+}
+
+// 加载回测归因
+const loadAttribution = async () => {
+  const runId = attributionRunId.value?.trim()
+  if (!runId) {
+    ElMessage.warning('请输入回测 Run ID')
+    return
+  }
+  attributionLoading.value = true
+  try {
+    const res = await getBacktestAttributionV2(runId)
+    const data = res?.data || res
+    if (!data) {
+      ElMessage.warning('未找到回测归因数据')
+      attributionData.value = null
+      return
+    }
+    attributionData.value = data
+  } catch (error) {
+    console.warn('加载回测归因失败:', error)
+    ElMessage.error('加载回测归因失败')
+    attributionData.value = null
+  } finally {
+    attributionLoading.value = false
   }
 }
 
@@ -567,8 +1361,10 @@ const renderPriceChart = () => {
 
     if (xAxisData.length === 0) {
       xAxisData = klines.map(k => {
-        const time = new Date(k.openTime || k.time)
-        return time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        return formatTimeOnly(parseDateTime(k.openTime || k.time), {
+          showSeconds: false,
+          fallback: '--:--'
+        })
       })
     }
 
@@ -618,9 +1414,28 @@ watch(selectedCompareSymbols, () => {
 // 定时刷新
 let refreshTimer = null
 
+const loadUserSymbols = async () => {
+  try {
+    const res = await getUserSymbolPreferences()
+    const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
+    if (selected.length === 0) {
+      return
+    }
+    symbols.value = selected
+    if (!symbols.value.includes(selectedSymbol.value)) {
+      selectedSymbol.value = symbols.value[0]
+    }
+    selectedCompareSymbols.value = [...symbols.value]
+  } catch (error) {
+    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+  }
+}
+
 onMounted(() => {
-  loadAnalysisData()
-  loadPriceCompareData()
+  loadUserSymbols().finally(() => {
+    loadAnalysisData()
+    loadPriceCompareData()
+  })
   refreshTimer = setInterval(loadAnalysisData, 60000) // 每分钟刷新
   
   // 监听窗口大小变化
@@ -668,6 +1483,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .card-header {
@@ -714,6 +1531,65 @@ onUnmounted(() => {
   font-size: 12px;
   color: #94a3b8;
   margin-top: 8px;
+}
+
+/* 归因统计卡片 */
+.stat-card {
+  text-align: center;
+  padding: 14px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.stat-value.up {
+  color: #10b981;
+}
+
+.stat-value.down {
+  color: #ef4444;
+}
+
+.inner-card {
+  background: #f8fafc;
+  border: 1px solid #eef2f7;
+}
+
+.pnl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pnl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+}
+
+.pnl-item .label {
+  color: #64748b;
+}
+
+.pnl-item .value {
+  font-weight: 600;
+  color: #1e293b;
 }
 
 /* 指标卡片 */
@@ -911,9 +1787,14 @@ onUnmounted(() => {
     gap: 12px;
   }
   
+  .header-left {
+    width: 100%;
+    justify-content: space-between;
+  }
+
   .header-right {
     width: 100%;
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
 }
 </style>

@@ -1,0 +1,128 @@
+package com.crypto.api.security;
+
+import com.crypto.api.config.SecurityConfigProperties;
+import com.crypto.api.dto.auth.AuthUserProfile;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.stereotype.Component;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Date;
+import java.util.List;
+
+/**
+ * JWT 令牌提供者
+ */
+@Component
+public class JwtTokenProvider {
+
+    public static final String CLAIM_TOKEN_TYPE = "type";
+    public static final String CLAIM_USER_ID = "userId";
+    public static final String CLAIM_TENANT_ID = "tenantId";
+    public static final String CLAIM_ROLES = "roles";
+    public static final String TOKEN_TYPE_ACCESS = "access";
+    public static final String TOKEN_TYPE_REFRESH = "refresh";
+
+    private final SecurityConfigProperties properties;
+
+    public JwtTokenProvider(SecurityConfigProperties properties) {
+        this.properties = properties;
+    }
+
+    public String createAccessToken(AuthUserProfile user) {
+        Date now = new Date();
+        long expiration = properties.getJwt().getExpiration();
+        Date expiry = new Date(now.getTime() + expiration);
+
+        return Jwts.builder()
+                .subject(user.getUsername())
+                .issuedAt(now)
+                .expiration(expiry)
+                .claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
+                .claim(CLAIM_USER_ID, user.getUserId())
+                .claim(CLAIM_TENANT_ID, user.getTenantId())
+                .claim(CLAIM_ROLES, user.getRoles())
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    public String createRefreshToken(AuthUserProfile user) {
+        Date now = new Date();
+        long refreshExpiration = properties.getJwt().getRefreshExpiration();
+        Date expiry = new Date(now.getTime() + refreshExpiration);
+
+        return Jwts.builder()
+                .subject(user.getUsername())
+                .issuedAt(now)
+                .expiration(expiry)
+                .claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_REFRESH)
+                .claim(CLAIM_USER_ID, user.getUserId())
+                .claim(CLAIM_TENANT_ID, user.getTenantId())
+                .claim(CLAIM_ROLES, user.getRoles())
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    public boolean validateToken(String token) {
+        try {
+            parseClaims(token);
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    public Claims parseClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
+
+    public String getUsername(String token) {
+        return parseClaims(token).getSubject();
+    }
+
+    @SuppressWarnings("unchecked")
+    public List<String> getRoles(String token) {
+        Object roles = parseClaims(token).get(CLAIM_ROLES);
+        if (roles instanceof List<?>) {
+            return ((List<?>) roles).stream().map(String::valueOf).toList();
+        }
+        return List.of();
+    }
+
+    public String getTokenType(String token) {
+        return parseClaims(token).get(CLAIM_TOKEN_TYPE, String.class);
+    }
+
+    public Long getUserId(String token) {
+        Object value = parseClaims(token).get(CLAIM_USER_ID);
+        return value == null ? null : Long.parseLong(String.valueOf(value));
+    }
+
+    public Long getTenantId(String token) {
+        Object value = parseClaims(token).get(CLAIM_TENANT_ID);
+        return value == null ? null : Long.parseLong(String.valueOf(value));
+    }
+
+    public LocalDateTime getExpiration(String token) {
+        Date expiration = parseClaims(token).getExpiration();
+        return LocalDateTime.ofInstant(expiration.toInstant(), ZoneId.systemDefault());
+    }
+
+    public long getAccessTokenTtlSeconds() {
+        return properties.getJwt().getExpiration() / 1000L;
+    }
+
+    private SecretKey getSigningKey() {
+        String secret = properties.getJwt().getSecret();
+        return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    }
+}
+

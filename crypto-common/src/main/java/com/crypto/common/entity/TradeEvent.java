@@ -49,6 +49,18 @@ public class TradeEvent implements Serializable {
     private String symbol;
 
     /**
+     * 来源交易所
+     */
+    @JsonProperty("x")
+    private String sourceExchange;
+
+    /**
+     * 交易所原始symbol
+     */
+    @JsonProperty("ss")
+    private String sourceSymbol;
+
+    /**
      * 交易ID
      */
     @JsonProperty("t")
@@ -89,6 +101,18 @@ public class TradeEvent implements Serializable {
      */
     @JsonProperty("m")
     private Boolean isBuyerMaker;
+
+    /**
+     * 数据链路延迟(毫秒)
+     */
+    @JsonProperty("L")
+    private Long latencyMs;
+
+    /**
+     * 数据质量评分(0-1)
+     */
+    @JsonProperty("dq")
+    private BigDecimal dqScore;
 
     /**
      * 计算成交金额

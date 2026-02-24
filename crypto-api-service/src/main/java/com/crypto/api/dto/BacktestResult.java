@@ -91,4 +91,34 @@ public class BacktestResult implements Serializable {
      */
     @Builder.Default
     private List<EquityPoint> equityCurve = new ArrayList<>();
+
+    /**
+     * 最终资金
+     */
+    private double finalCapital;
+
+    /**
+     * Sortino 比率
+     */
+    private double sortinoRatio;
+
+    /**
+     * Calmar 比率
+     */
+    private double calmarRatio;
+
+    /**
+     * Profit Factor
+     */
+    private double profitFactor;
+
+    /**
+     * 总手续费
+     */
+    private double totalFees;
+
+    /**
+     * 总滑点成本
+     */
+    private double totalSlippage;
 }

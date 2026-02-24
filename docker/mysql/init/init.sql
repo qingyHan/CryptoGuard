@@ -85,6 +85,303 @@ CREATE TABLE IF NOT EXISTS symbol_config (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '交易对配置表';
 
 -- ========================================
+-- 3.1 交易所符号映射中心（instrument_dim）
+-- ========================================
+CREATE TABLE IF NOT EXISTS instrument_dim (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    exchange VARCHAR(20) NOT NULL COMMENT '交易所',
+    source_symbol VARCHAR(32) NOT NULL COMMENT '交易所原始symbol',
+    std_symbol VARCHAR(32) NOT NULL COMMENT '标准化symbol',
+    base_currency VARCHAR(16) COMMENT '基础币种',
+    quote_currency VARCHAR(16) COMMENT '计价币种',
+    status TINYINT(1) DEFAULT 1 COMMENT '状态',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_exchange_symbol (exchange, source_symbol),
+    INDEX idx_std_symbol (std_symbol),
+    INDEX idx_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '交易所符号映射中心';
+
+-- ========================================
+-- 4. 工程化扩展字段（兼容迁移）
+-- ========================================
+DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
+DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
+
+DELIMITER //
+CREATE PROCEDURE sp_add_column_if_missing(
+    IN p_table_name VARCHAR(64),
+    IN p_column_name VARCHAR(64),
+    IN p_column_definition TEXT
+)
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = p_table_name
+          AND COLUMN_NAME = p_column_name
+    ) THEN
+        SET @ddl = CONCAT('ALTER TABLE `', p_table_name, '` ADD COLUMN ', p_column_definition);
+        PREPARE stmt FROM @ddl;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+    END IF;
+END //
+
+CREATE PROCEDURE sp_add_index_if_missing(
+    IN p_table_name VARCHAR(64),
+    IN p_index_name VARCHAR(64),
+    IN p_index_definition TEXT
+)
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = p_table_name
+          AND INDEX_NAME = p_index_name
+    ) THEN
+        SET @ddl = CONCAT('ALTER TABLE `', p_table_name, '` ADD ', p_index_definition);
+        PREPARE stmt FROM @ddl;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+    END IF;
+END //
+DELIMITER ;
+
+CALL sp_add_column_if_missing('strategy_config', 'tenant_id', '`tenant_id` BIGINT DEFAULT 1 COMMENT ''租户ID''');
+CALL sp_add_column_if_missing('strategy_config', 'user_id', '`user_id` BIGINT COMMENT ''用户ID''');
+CALL sp_add_column_if_missing('strategy_config', 'visibility', '`visibility` VARCHAR(16) DEFAULT ''PRIVATE'' COMMENT ''可见性''');
+CALL sp_add_column_if_missing('strategy_config', 'version', '`version` INT DEFAULT 1 COMMENT ''版本号''');
+CALL sp_add_column_if_missing('strategy_config', 'is_deleted', '`is_deleted` TINYINT(1) DEFAULT 0 COMMENT ''逻辑删除''');
+CALL sp_add_index_if_missing('strategy_config', 'idx_tenant_user', 'INDEX `idx_tenant_user` (`tenant_id`, `user_id`)');
+CALL sp_add_index_if_missing('strategy_config', 'idx_visibility', 'INDEX `idx_visibility` (`visibility`)');
+
+CALL sp_add_column_if_missing('alert_records', 'tenant_id', '`tenant_id` BIGINT COMMENT ''租户ID''');
+CALL sp_add_column_if_missing('alert_records', 'user_id', '`user_id` BIGINT COMMENT ''用户ID''');
+CALL sp_add_column_if_missing('alert_records', 'source_exchange', '`source_exchange` VARCHAR(20) DEFAULT ''okx'' COMMENT ''来源交易所''');
+CALL sp_add_column_if_missing('alert_records', 'dq_score', '`dq_score` DECIMAL(5,4) DEFAULT 1.0000 COMMENT ''数据质量分''');
+CALL sp_add_index_if_missing('alert_records', 'idx_tenant_user', 'INDEX `idx_tenant_user` (`tenant_id`, `user_id`)');
+
+CALL sp_add_column_if_missing('symbol_config', 'exchange', '`exchange` VARCHAR(20) DEFAULT ''okx'' COMMENT ''交易所''');
+CALL sp_add_column_if_missing('symbol_config', 'source_symbol', '`source_symbol` VARCHAR(32) COMMENT ''交易所原始symbol''');
+CALL sp_add_column_if_missing('symbol_config', 'std_symbol', '`std_symbol` VARCHAR(32) COMMENT ''标准化symbol''');
+CALL sp_add_column_if_missing('symbol_config', 'status', '`status` TINYINT(1) DEFAULT 1 COMMENT ''状态''');
+CALL sp_add_index_if_missing('symbol_config', 'idx_exchange_symbol', 'INDEX `idx_exchange_symbol` (`exchange`, `source_symbol`)');
+CALL sp_add_index_if_missing('symbol_config', 'idx_std_symbol', 'INDEX `idx_std_symbol` (`std_symbol`)');
+
+-- ========================================
+-- 5. 认证与租户模型
+-- ========================================
+CREATE TABLE IF NOT EXISTS tenants (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_code VARCHAR(64) NOT NULL UNIQUE COMMENT '租户编码',
+    tenant_name VARCHAR(128) NOT NULL COMMENT '租户名称',
+    status TINYINT(1) DEFAULT 1 COMMENT '状态',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '租户表';
+
+CREATE TABLE IF NOT EXISTS users (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    username VARCHAR(64) NOT NULL UNIQUE COMMENT '用户名',
+    password_hash VARCHAR(255) NOT NULL COMMENT '密码哈希',
+    display_name VARCHAR(128) COMMENT '显示名',
+    email VARCHAR(128) COMMENT '邮箱',
+    status TINYINT(1) DEFAULT 1 COMMENT '状态',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_tenant_id (tenant_id),
+    INDEX idx_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户表';
+
+CREATE TABLE IF NOT EXISTS roles (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    role_code VARCHAR(64) NOT NULL UNIQUE COMMENT '角色编码',
+    role_name VARCHAR(128) NOT NULL COMMENT '角色名称',
+    description VARCHAR(255) COMMENT '描述',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '角色表';
+
+CREATE TABLE IF NOT EXISTS user_roles (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    user_id BIGINT NOT NULL COMMENT '用户ID',
+    role_id BIGINT NOT NULL COMMENT '角色ID',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_user_role (user_id, role_id),
+    INDEX idx_role_id (role_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户角色关联';
+
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    user_id BIGINT NOT NULL COMMENT '用户ID',
+    token VARCHAR(1024) NOT NULL COMMENT 'Refresh Token',
+    expires_at DATETIME NOT NULL COMMENT '过期时间',
+    revoked TINYINT(1) DEFAULT 0 COMMENT '是否吊销',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_user_id (user_id),
+    INDEX idx_expires_at (expires_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '刷新令牌';
+
+CREATE TABLE IF NOT EXISTS user_symbol_preferences (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT NOT NULL COMMENT '用户ID',
+    symbol VARCHAR(32) NOT NULL COMMENT '交易对',
+    sort_order INT DEFAULT 0 COMMENT '排序',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_tenant_user_symbol (tenant_id, user_id, symbol),
+    INDEX idx_tenant_user_sort (tenant_id, user_id, sort_order)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户交易对偏好';
+
+-- ========================================
+-- 6. 回测与审计模型
+-- ========================================
+CREATE TABLE IF NOT EXISTS backtest_runs (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    run_id VARCHAR(64) NOT NULL UNIQUE COMMENT '回测运行ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT NOT NULL COMMENT '用户ID',
+    strategy_type VARCHAR(64) NOT NULL COMMENT '策略类型',
+    symbol VARCHAR(32) NOT NULL COMMENT '交易对',
+    interval_val VARCHAR(16) NOT NULL COMMENT '周期',
+    start_time DATETIME NOT NULL COMMENT '开始时间',
+    end_time DATETIME NOT NULL COMMENT '结束时间',
+    initial_cash DECIMAL(20, 8) NOT NULL COMMENT '初始资金',
+    final_cash DECIMAL(20, 8) COMMENT '最终资金',
+    total_return DECIMAL(12, 6) COMMENT '收益率%',
+    max_drawdown DECIMAL(12, 6) COMMENT '最大回撤%',
+    sharpe_ratio DECIMAL(12, 6) COMMENT '夏普',
+    params_json TEXT COMMENT '回测参数快照(JSON)',
+    data_snapshot TEXT COMMENT '数据快照元信息(JSON)',
+    code_version VARCHAR(64) COMMENT '代码版本',
+    status VARCHAR(32) DEFAULT 'SUCCESS' COMMENT '状态',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_tenant_user (tenant_id, user_id),
+    INDEX idx_created_at (created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '回测运行记录';
+
+CREATE TABLE IF NOT EXISTS backtest_run_tags (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    run_id VARCHAR(64) NOT NULL COMMENT '回测运行ID',
+    tag_key VARCHAR(64) NOT NULL COMMENT '标签键',
+    tag_value VARCHAR(255) NOT NULL COMMENT '标签值',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_run_id (run_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '回测运行标签';
+
+CREATE TABLE IF NOT EXISTS api_audit_logs (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT COMMENT '租户ID',
+    user_id BIGINT COMMENT '用户ID',
+    endpoint VARCHAR(255) NOT NULL COMMENT '接口路径',
+    method VARCHAR(16) NOT NULL COMMENT 'HTTP方法',
+    request_id VARCHAR(64) COMMENT '请求ID',
+    client_ip VARCHAR(64) COMMENT '客户端IP',
+    status_code INT COMMENT '响应状态码',
+    duration_ms BIGINT COMMENT '耗时毫秒',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_tenant_user (tenant_id, user_id),
+    INDEX idx_endpoint (endpoint),
+    INDEX idx_created_at (created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'API审计日志';
+
+-- ========================================
+-- 7. 存储治理模型
+-- ========================================
+CREATE TABLE IF NOT EXISTS data_retention_policies (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    layer VARCHAR(64) NOT NULL UNIQUE COMMENT '数据层标识',
+    ttl_days INT NOT NULL COMMENT '保留天数',
+    compress_codec VARCHAR(32) DEFAULT 'zstd' COMMENT '压缩编码',
+    archive_enabled TINYINT(1) DEFAULT 1 COMMENT '是否归档',
+    active_window VARCHAR(32) DEFAULT '02:00-04:00' COMMENT '执行窗口',
+    enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+    updated_by BIGINT COMMENT '更新人',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '数据保留策略';
+
+CREATE TABLE IF NOT EXISTS lifecycle_job_runs (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    job_id VARCHAR(64) NOT NULL UNIQUE COMMENT '作业运行ID',
+    job_type VARCHAR(32) NOT NULL COMMENT '作业类型',
+    trigger_mode VARCHAR(16) NOT NULL COMMENT '触发模式:auto/manual',
+    status VARCHAR(32) NOT NULL COMMENT '运行状态',
+    start_at DATETIME NOT NULL COMMENT '开始时间',
+    end_at DATETIME COMMENT '结束时间',
+    bytes_before BIGINT DEFAULT 0 COMMENT '执行前占用字节',
+    bytes_after BIGINT DEFAULT 0 COMMENT '执行后占用字节',
+    reclaimed_bytes BIGINT DEFAULT 0 COMMENT '释放字节',
+    error_summary VARCHAR(1000) COMMENT '错误摘要',
+    created_by BIGINT COMMENT '触发用户',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_job_type_start (job_type, start_at),
+    INDEX idx_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '生命周期作业运行记录';
+
+CREATE TABLE IF NOT EXISTS storage_usage_snapshots (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    ts DATETIME NOT NULL COMMENT '采样时间',
+    mysql_bytes BIGINT DEFAULT 0 COMMENT 'MySQL占用字节',
+    clickhouse_bytes BIGINT DEFAULT 0 COMMENT 'ClickHouse占用字节',
+    kafka_bytes BIGINT DEFAULT 0 COMMENT 'Kafka占用字节',
+    lakehouse_bytes BIGINT DEFAULT 0 COMMENT 'Lakehouse占用字节',
+    docker_wsl_bytes BIGINT DEFAULT 0 COMMENT 'DockerDesktopWSL占用字节',
+    growth_rate DECIMAL(12, 6) DEFAULT 0 COMMENT '增长率',
+    metadata JSON COMMENT '扩展元数据',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ts (ts)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '存储使用快照';
+
+-- 默认租户与角色
+INSERT INTO tenants (tenant_code, tenant_name, status)
+VALUES ('default', 'Default Tenant', 1)
+ON DUPLICATE KEY UPDATE
+    tenant_name = VALUES(tenant_name),
+    status = VALUES(status),
+    updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO roles (role_code, role_name, description)
+VALUES ('ROLE_ADMIN', '管理员', '系统管理员'),
+       ('ROLE_OPS', '运维人员', '平台运维与存储治理'),
+       ('ROLE_USER', '普通用户', '普通用户')
+ON DUPLICATE KEY UPDATE
+    role_name = VALUES(role_name),
+    description = VALUES(description),
+    updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO data_retention_policies
+    (layer, ttl_days, compress_codec, archive_enabled, active_window, enabled, updated_by)
+VALUES
+    ('MYSQL_ALERT_RECORDS', 30, 'zstd', 0, '02:00-04:00', 1, 0),
+    ('MYSQL_API_AUDIT_LOGS', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('MYSQL_BACKTEST_RUNS', 365, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ODS_TRADE_RAW', 15, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWD_TRADE_NORM', 45, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWS_FUSED_TICKER_1S', 30, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWS_KLINE_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ADS_MODEL_SIGNAL_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('LAKEHOUSE_ODS', 730, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('LAKEHOUSE_DWD', 730, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('LAKEHOUSE_PARQUET', 730, 'zstd', 1, '02:00-04:00', 1, 0)
+ON DUPLICATE KEY UPDATE
+    ttl_days = VALUES(ttl_days),
+    compress_codec = VALUES(compress_codec),
+    archive_enabled = VALUES(archive_enabled),
+    active_window = VALUES(active_window),
+    enabled = VALUES(enabled),
+    updated_at = CURRENT_TIMESTAMP;
+
+-- ========================================
 -- 插入初始数据
 -- ========================================
 -- INSERT INTO
@@ -168,6 +465,56 @@ ON DUPLICATE KEY UPDATE
     collect_enabled = VALUES(collect_enabled),
     updated_at = CURRENT_TIMESTAMP;
 
+-- 插入默认映射（OKX/Binance/Bybit）
+INSERT INTO instrument_dim (exchange, source_symbol, std_symbol, base_currency, quote_currency, status)
+VALUES
+    ('okx', 'BTC-USDT', 'BTC-USDT', 'BTC', 'USDT', 1),
+    ('okx', 'ETH-USDT', 'ETH-USDT', 'ETH', 'USDT', 1),
+    ('okx', 'BNB-USDT', 'BNB-USDT', 'BNB', 'USDT', 1),
+    ('okx', 'SOL-USDT', 'SOL-USDT', 'SOL', 'USDT', 1),
+    ('binance', 'BTCUSDT', 'BTC-USDT', 'BTC', 'USDT', 1),
+    ('binance', 'ETHUSDT', 'ETH-USDT', 'ETH', 'USDT', 1),
+    ('binance', 'BNBUSDT', 'BNB-USDT', 'BNB', 'USDT', 1),
+    ('binance', 'SOLUSDT', 'SOL-USDT', 'SOL', 'USDT', 1),
+    ('bybit', 'BTCUSDT', 'BTC-USDT', 'BTC', 'USDT', 1),
+    ('bybit', 'ETHUSDT', 'ETH-USDT', 'ETH', 'USDT', 1),
+    ('bybit', 'BNBUSDT', 'BNB-USDT', 'BNB', 'USDT', 1),
+    ('bybit', 'SOLUSDT', 'SOL-USDT', 'SOL', 'USDT', 1),
+    -- 非 USDT 计价货币（用于多计价扩展与用户自定义）
+    ('okx', 'BTC-USDC', 'BTC-USDC', 'BTC', 'USDC', 1),
+    ('okx', 'ETH-USDC', 'ETH-USDC', 'ETH', 'USDC', 1),
+    ('okx', 'BNB-USDC', 'BNB-USDC', 'BNB', 'USDC', 1),
+    ('okx', 'SOL-USDC', 'SOL-USDC', 'SOL', 'USDC', 1),
+    ('okx', 'ETH-BTC', 'ETH-BTC', 'ETH', 'BTC', 1),
+    ('okx', 'BNB-BTC', 'BNB-BTC', 'BNB', 'BTC', 1),
+    ('okx', 'SOL-BTC', 'SOL-BTC', 'SOL', 'BTC', 1),
+    ('okx', 'BNB-ETH', 'BNB-ETH', 'BNB', 'ETH', 1),
+    ('okx', 'SOL-ETH', 'SOL-ETH', 'SOL', 'ETH', 1),
+    ('binance', 'BTCUSDC', 'BTC-USDC', 'BTC', 'USDC', 1),
+    ('binance', 'ETHUSDC', 'ETH-USDC', 'ETH', 'USDC', 1),
+    ('binance', 'BNBUSDC', 'BNB-USDC', 'BNB', 'USDC', 1),
+    ('binance', 'SOLUSDC', 'SOL-USDC', 'SOL', 'USDC', 1),
+    ('binance', 'ETHBTC', 'ETH-BTC', 'ETH', 'BTC', 1),
+    ('binance', 'BNBBTC', 'BNB-BTC', 'BNB', 'BTC', 1),
+    ('binance', 'SOLBTC', 'SOL-BTC', 'SOL', 'BTC', 1),
+    ('binance', 'BNBETH', 'BNB-ETH', 'BNB', 'ETH', 1),
+    ('binance', 'SOLETH', 'SOL-ETH', 'SOL', 'ETH', 1),
+    ('bybit', 'BTCUSDC', 'BTC-USDC', 'BTC', 'USDC', 1),
+    ('bybit', 'ETHUSDC', 'ETH-USDC', 'ETH', 'USDC', 1),
+    ('bybit', 'BNBUSDC', 'BNB-USDC', 'BNB', 'USDC', 1),
+    ('bybit', 'SOLUSDC', 'SOL-USDC', 'SOL', 'USDC', 1),
+    ('bybit', 'ETHBTC', 'ETH-BTC', 'ETH', 'BTC', 1),
+    ('bybit', 'BNBBTC', 'BNB-BTC', 'BNB', 'BTC', 1),
+    ('bybit', 'SOLBTC', 'SOL-BTC', 'SOL', 'BTC', 1),
+    ('bybit', 'BNBETH', 'BNB-ETH', 'BNB', 'ETH', 1),
+    ('bybit', 'SOLETH', 'SOL-ETH', 'SOL', 'ETH', 1)
+ON DUPLICATE KEY UPDATE
+    std_symbol = VALUES(std_symbol),
+    base_currency = VALUES(base_currency),
+    quote_currency = VALUES(quote_currency),
+    status = VALUES(status),
+    updated_at = CURRENT_TIMESTAMP;
+
 -- 插入默认预警策略配置（4个主流币种 - 与前端默认策略一致）
 INSERT INTO
     strategy_config (
@@ -237,10 +584,9 @@ ORDER BY latest_trigger_time DESC;
 -- ========================================
 -- 创建存储过程 - 清理历史预警
 -- ========================================
-DELIMITER /
-/
-
-CREATE PROCEDURE IF NOT EXISTS sp_cleanup_old_alerts(IN days INT)
+DELIMITER //
+DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts //
+CREATE PROCEDURE sp_cleanup_old_alerts(IN days INT)
 BEGIN
     DELETE FROM alert_records
     WHERE created_at < DATE_SUB(NOW(), INTERVAL days DAY);
@@ -248,6 +594,28 @@ BEGIN
     SELECT CONCAT('Deleted alerts older than ', days, ' days') as result;
 END //
 
+DROP PROCEDURE IF EXISTS sp_cleanup_storage_data //
+CREATE PROCEDURE sp_cleanup_storage_data(IN p_alert_days INT, IN p_audit_days INT, IN p_backtest_days INT)
+BEGIN
+    DELETE FROM alert_records
+    WHERE created_at < DATE_SUB(NOW(), INTERVAL p_alert_days DAY);
+
+    DELETE FROM api_audit_logs
+    WHERE created_at < DATE_SUB(NOW(), INTERVAL p_audit_days DAY);
+
+    DELETE FROM backtest_runs
+    WHERE created_at < DATE_SUB(NOW(), INTERVAL p_backtest_days DAY);
+
+    SELECT CONCAT(
+        'cleanup finished: alert=', p_alert_days,
+        ',audit=', p_audit_days,
+        ',backtest=', p_backtest_days
+    ) AS result;
+END //
+
 DELIMITER ;
+
+DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
+DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
 
 SELECT 'MySQL database initialized successfully!' as status;
