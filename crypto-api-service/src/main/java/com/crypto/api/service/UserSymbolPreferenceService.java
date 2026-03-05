@@ -1,6 +1,5 @@
 package com.crypto.api.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.crypto.api.entity.SymbolConfig;
@@ -19,9 +18,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import lombok.extern.slf4j.Slf4j;
+
 /**
  * 用户交易对偏好服务
  */
+@Slf4j
 @Service
 public class UserSymbolPreferenceService {
 
@@ -261,6 +263,7 @@ public class UserSymbolPreferenceService {
                     .sorted((a, b) -> Integer.compare(b.length(), a.length()))
                     .toList();
         } catch (Exception ex) {
+            log.warn("获取报价币种失败, 返回默认值: {}", ex.getMessage());
             return defaults;
         }
     }

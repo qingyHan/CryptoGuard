@@ -60,15 +60,27 @@ public class PriceChangeCalculator implements
         PriceChangeAccumulator merged = new PriceChangeAccumulator();
         merged.symbol = a.symbol;
 
-        // 选择更早的第一条K线
-        merged.firstKline = (a.firstKline.getOpenTime().isBefore(b.firstKline.getOpenTime()))
-                ? a.firstKline
-                : b.firstKline;
+        // 空值安全处理：选择更早的第一条K线
+        if (a.firstKline == null) {
+            merged.firstKline = b.firstKline;
+        } else if (b.firstKline == null) {
+            merged.firstKline = a.firstKline;
+        } else {
+            merged.firstKline = (a.firstKline.getOpenTime().isBefore(b.firstKline.getOpenTime()))
+                    ? a.firstKline
+                    : b.firstKline;
+        }
 
-        // 选择更晚的最后一条K线
-        merged.lastKline = (a.lastKline.getCloseTime().isAfter(b.lastKline.getCloseTime()))
-                ? a.lastKline
-                : b.lastKline;
+        // 空值安全处理：选择更晚的最后一条K线
+        if (a.lastKline == null) {
+            merged.lastKline = b.lastKline;
+        } else if (b.lastKline == null) {
+            merged.lastKline = a.lastKline;
+        } else {
+            merged.lastKline = (a.lastKline.getCloseTime().isAfter(b.lastKline.getCloseTime()))
+                    ? a.lastKline
+                    : b.lastKline;
+        }
 
         return merged;
     }

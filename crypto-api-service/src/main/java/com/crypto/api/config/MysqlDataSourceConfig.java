@@ -35,8 +35,8 @@ import java.util.Objects;
 public class MysqlDataSourceConfig {
 
     private String url = "jdbc:mysql://localhost:3306/crypto_analysis";
-    private String username = "root";
-    private String password = "";
+    private String username;
+    private String password;
     private String driverClassName = "com.mysql.cj.jdbc.Driver";
 
     /**
@@ -119,6 +119,7 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlTransactionManager")
     @Primary
+    @SuppressWarnings("null")
     public DataSourceTransactionManager mysqlTransactionManager(DataSource mysqlDataSource) {
         return new DataSourceTransactionManager(mysqlDataSource);
     }
@@ -128,6 +129,7 @@ public class MysqlDataSourceConfig {
      */
     @Bean(name = "mysqlJdbcTemplate")
     @Primary
+    @SuppressWarnings("null")
     public JdbcTemplate mysqlJdbcTemplate(@Qualifier("mysqlDataSource") DataSource mysqlDataSource) {
         return new JdbcTemplate(mysqlDataSource);
     }

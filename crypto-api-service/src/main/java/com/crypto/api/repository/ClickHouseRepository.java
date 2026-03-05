@@ -1,29 +1,17 @@
 package com.crypto.api.repository;
 
-import com.crypto.api.dto.FeatureSnapshotRecord;
-import com.crypto.api.dto.ModelDriftRecord;
-import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Repository;
 
-import java.math.BigDecimal;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.format.DateTimeFormatter;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * ClickHouse查询Repository
@@ -51,28 +39,6 @@ import java.util.regex.Pattern;
 public class ClickHouseRepository {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
-
-    private static final Set<String> ALLOWED_TABLES = Set.of(
-            "trade_details",
-            "kline_data",
-            "ods_trade_raw",
-            "dwd_trade_norm",
-            "dws_fused_ticker_1s",
-            "dws_kline_1m",
-            "ads_feature_snapshot_1m",
-            "ads_model_signal_1m",
-            "ads_model_drift_1h",
-            "ads_dq_metrics_1m",
-            "ads_source_health_1m");
-
-    private static final Set<String> ALLOWED_TIME_COLUMNS = Set.of(
-            "insert_time",
-            "event_time",
-            "open_time",
-            "ts");
-    private static final Pattern SAFE_SYMBOL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,40}$");
-    private static final Pattern SAFE_MODEL_PATTERN = Pattern.compile("^[A-Za-z0-9._\\-:]{1,64}$");
-    private static final DateTimeFormatter CLICKHOUSE_DT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
@@ -143,6 +109,7 @@ public class ClickHouseRepository {
                 params = new Object[] { dbSymbol, interval };
             }
 
+            @SuppressWarnings("null")
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
             log.debug("查询K线数据：交易对={}，周期={}，返回{}条", dbSymbol, interval, result.size());
             return result;
@@ -267,7 +234,7 @@ public class ClickHouseRepository {
      * @return 交易对列表
      */
     public List<String> querySymbolList() {
-        String sql = "SELECT DISTINCT symbol FROM kline_data ORDER BY symbol";
+        String sql = "SELECT DISTINCT symbol FROM kline_data ORDER BY symbol LIMIT 500";
 
         try {
             List<String> result = clickHouseJdbcTemplate.queryForList(sql, String.class);
@@ -349,342 +316,7 @@ public class ClickHouseRepository {
         }
     }
 
-    /**
-     * 查询最新的特征快照
-     */
-    public List<Map<String, Object>> queryLatestFeatureSnapshots(List<String> symbols) {
-        if (symbols == null || symbols.isEmpty()) {
-            return List.of();
-        }
-        String placeholders = String.join(",", Collections.nCopies(symbols.size(), "?"));
-        String sql = "SELECT std_symbol, " +
-                "argMax(rsi, ts) AS rsi, " +
-                "argMax(macd, ts) AS macd, " +
-                "argMax(vol, ts) AS vol, " +
-                "argMax(trend, ts) AS trend, " +
-                "max(ts) AS latest_ts " +
-                "FROM ads_feature_snapshot_1m " +
-                "WHERE std_symbol IN (" + placeholders + ") " +
-                "GROUP BY std_symbol";
-        try {
-            return clickHouseJdbcTemplate.queryForList(sql, symbols.toArray());
-        } catch (Exception e) {
-            log.warn("查询特征快照失败: {}", e.getMessage());
-            return List.of();
-        }
-    }
 
-    /**
-     * 查询特征快照区间
-     */
-    public List<Map<String, Object>> queryFeatureSnapshots(List<String> symbols, LocalDateTime start,
-            LocalDateTime end) {
-        if (symbols == null || symbols.isEmpty() || start == null || end == null) {
-            return List.of();
-        }
-        List<String> safeSymbols = sanitizeSymbols(symbols);
-        if (safeSymbols.isEmpty()) {
-            return List.of();
-        }
-        String symbolsClause = String.join(",", safeSymbols.stream()
-                .map(symbol -> "'" + symbol.replace("'", "''") + "'")
-                .toList());
-        String startTime = start.format(CLICKHOUSE_DT_FORMATTER);
-        String endTime = end.format(CLICKHOUSE_DT_FORMATTER);
-        String sql = "SELECT std_symbol, ts, rsi, macd, vol " +
-                "FROM ads_feature_snapshot_1m " +
-                "WHERE ts >= toDateTime('" + startTime + "') " +
-                "AND ts < toDateTime('" + endTime + "') " +
-                "AND std_symbol IN (" + symbolsClause + ") " +
-                "ORDER BY std_symbol, ts";
-        try {
-            return clickHouseJdbcTemplate.queryForList(sql);
-        } catch (Exception e) {
-            log.warn("查询特征快照区间失败: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    /**
-     * 写入特征快照
-     */
-    public void insertFeatureSnapshots(List<FeatureSnapshotRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) " +
-                "VALUES (?, ?, ?, ?, ?, ?)";
-        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
-                FeatureSnapshotRecord record = records.get(i);
-                ps.setString(1, record.stdSymbol());
-                ps.setObject(2, record.ts());
-                ps.setBigDecimal(3, record.rsi() == null ? BigDecimal.ZERO : record.rsi());
-                ps.setBigDecimal(4, record.macd() == null ? BigDecimal.ZERO : record.macd());
-                ps.setBigDecimal(5, record.vol() == null ? BigDecimal.ZERO : record.vol());
-                ps.setString(6, record.trend() == null ? "FLAT" : record.trend());
-            }
-
-            @Override
-            public int getBatchSize() {
-                return records.size();
-            }
-        });
-    }
-
-    /**
-     * 判断指定时间点特征快照是否已存在（用于避免重复写入）
-     */
-    public boolean existsFeatureSnapshot(String stdSymbol, LocalDateTime ts) {
-        if (stdSymbol == null || stdSymbol.isBlank() || ts == null) {
-            return false;
-        }
-        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
-        if (safeSymbols.isEmpty()) {
-            return false;
-        }
-        String safeSymbol = safeSymbols.get(0).replace("'", "''");
-        String time = ts.format(CLICKHOUSE_DT_FORMATTER);
-        String sql = "SELECT count() FROM ads_feature_snapshot_1m " +
-                "WHERE std_symbol = '" + safeSymbol + "' " +
-                "AND ts = toDateTime('" + time + "')";
-        try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
-            return count != null && count > 0;
-        } catch (Exception e) {
-            log.debug("查询特征快照是否存在失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
-            return false;
-        }
-    }
-
-    /**
-     * 判断模型信号是否已存在（用于避免重复写入）
-     */
-    public boolean existsModelSignal(String stdSymbol, String modelName, LocalDateTime ts) {
-        if (stdSymbol == null || stdSymbol.isBlank() || modelName == null || modelName.isBlank() || ts == null) {
-            return false;
-        }
-        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
-        if (safeSymbols.isEmpty() || !SAFE_MODEL_PATTERN.matcher(modelName).matches()) {
-            return false;
-        }
-        String safeSymbol = safeSymbols.get(0).replace("'", "''");
-        String safeModel = modelName.replace("'", "''");
-        String time = ts.format(CLICKHOUSE_DT_FORMATTER);
-        String sql = "SELECT count() FROM ads_model_signal_1m " +
-                "WHERE std_symbol = '" + safeSymbol + "' " +
-                "AND model_name = '" + safeModel + "' " +
-                "AND ts = toDateTime('" + time + "')";
-        try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
-            return count != null && count > 0;
-        } catch (Exception e) {
-            log.debug("查询模型信号是否存在失败: symbol={}, model={}, ts={}, err={}", stdSymbol, modelName, ts, e.getMessage());
-            return false;
-        }
-    }
-
-    /**
-     * 写入模型信号
-     */
-    public void insertModelSignals(List<ModelSignalRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO ads_model_signal_1m (std_symbol, ts, model_name, signal, score) " +
-                "VALUES (?, ?, ?, ?, ?)";
-        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
-                ModelSignalRecord record = records.get(i);
-                ps.setString(1, record.stdSymbol());
-                ps.setObject(2, record.ts());
-                ps.setString(3, record.modelName());
-                ps.setString(4, record.signal());
-                ps.setBigDecimal(5, record.score() == null ? BigDecimal.ZERO : record.score());
-            }
-
-            @Override
-            public int getBatchSize() {
-                return records.size();
-            }
-        });
-    }
-
-    /**
-     * 写入模型漂移记录
-     */
-    public void insertModelDrifts(List<ModelDriftRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO ads_model_drift_1h " +
-                "(std_symbol, ts, model_name, drift_score, rsi_shift, macd_shift, vol_shift, status) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
-        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
-                ModelDriftRecord record = records.get(i);
-                ps.setString(1, record.stdSymbol());
-                ps.setObject(2, record.ts());
-                ps.setString(3, record.modelName());
-                ps.setBigDecimal(4, record.driftScore() == null ? BigDecimal.ZERO : record.driftScore());
-                ps.setBigDecimal(5, record.rsiShift() == null ? BigDecimal.ZERO : record.rsiShift());
-                ps.setBigDecimal(6, record.macdShift() == null ? BigDecimal.ZERO : record.macdShift());
-                ps.setBigDecimal(7, record.volShift() == null ? BigDecimal.ZERO : record.volShift());
-                ps.setString(8, record.status());
-            }
-
-            @Override
-            public int getBatchSize() {
-                return records.size();
-            }
-        });
-    }
-
-    /**
-     * 查询模型信号
-     */
-    public List<Map<String, Object>> queryModelSignals(String symbol, String modelName, int limit) {
-        if (symbol == null || symbol.isBlank()) {
-            return List.of();
-        }
-        int safeLimit = Math.max(1, Math.min(limit, 500));
-        StringBuilder sql = new StringBuilder("SELECT std_symbol, ts, model_name, signal, score " +
-                "FROM ads_model_signal_1m WHERE std_symbol = ? ");
-        List<Object> params = new ArrayList<>();
-        params.add(symbol);
-        if (modelName != null && !modelName.isBlank()) {
-            sql.append("AND model_name = ? ");
-            params.add(modelName);
-        }
-        sql.append("ORDER BY ts DESC LIMIT ?");
-        params.add(safeLimit);
-        try {
-            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-        } catch (Exception e) {
-            log.warn("查询模型信号失败: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    /**
-     * 查询模型漂移
-     */
-    public List<Map<String, Object>> queryModelDrifts(String symbol, String modelName, int limit) {
-        if (symbol == null || symbol.isBlank()) {
-            return List.of();
-        }
-        int safeLimit = Math.max(1, Math.min(limit, 500));
-        StringBuilder sql = new StringBuilder("SELECT std_symbol, ts, model_name, drift_score, " +
-                "rsi_shift, macd_shift, vol_shift, status " +
-                "FROM ads_model_drift_1h WHERE std_symbol = ? ");
-        List<Object> params = new ArrayList<>();
-        params.add(symbol);
-        if (modelName != null && !modelName.isBlank()) {
-            sql.append("AND model_name = ? ");
-            params.add(modelName);
-        }
-        sql.append("ORDER BY ts DESC LIMIT ?");
-        params.add(safeLimit);
-        try {
-            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
-        } catch (Exception e) {
-            log.warn("查询模型漂移失败: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    /**
-     * 查询ClickHouse表存储统计
-     *
-     * @param tables 表名列表
-     * @return 表统计列表（table, bytes_on_disk, rows, last_write_time）
-     */
-    public List<Map<String, Object>> queryTableStorageStats(List<String> tables) {
-        List<String> safeTables = filterAllowedTables(tables);
-        if (safeTables.isEmpty()) {
-            return List.of();
-        }
-        String placeholders = String.join(",", safeTables.stream().map(t -> "?").toList());
-        String sql = "SELECT table, sum(bytes_on_disk) AS bytes_on_disk, sum(rows) AS rows, " +
-                "max(modification_time) AS last_write_time " +
-                "FROM system.parts " +
-                "WHERE active = 1 AND database = currentDatabase() AND table IN (" + placeholders + ") " +
-                "GROUP BY table";
-        try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeTables.toArray());
-        } catch (Exception e) {
-            log.warn("查询ClickHouse表存储统计失败: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    /**
-     * 统计指定表最近N秒写入行数
-     */
-    public long countRowsLastSeconds(String table, String timeColumn, int seconds) {
-        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || seconds <= 0) {
-            return 0L;
-        }
-        String sql = "SELECT count() FROM " + table +
-                " WHERE " + timeColumn + " >= subtractSeconds(now(), ?)";
-        try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, seconds);
-            return count == null ? 0L : count;
-        } catch (Exception e) {
-            log.debug("统计{}最近{}秒写入失败: {}", table, seconds, e.getMessage());
-            return 0L;
-        }
-    }
-
-    /**
-     * 查询指定表最大时间戳
-     */
-    public LocalDateTime queryMaxTime(String table, String timeColumn) {
-        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn)) {
-            return null;
-        }
-        String sql = "SELECT max(" + timeColumn + ") FROM " + table;
-        try {
-            return clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
-        } catch (Exception e) {
-            log.debug("查询{}最大时间失败: {}", table, e.getMessage());
-            return null;
-        }
-    }
-
-    private boolean isAllowedTable(String table) {
-        return table != null && ALLOWED_TABLES.contains(table);
-    }
-
-    private boolean isAllowedTimeColumn(String column) {
-        return column != null && ALLOWED_TIME_COLUMNS.contains(column);
-    }
-
-    private List<String> filterAllowedTables(List<String> tables) {
-        if (tables == null || tables.isEmpty()) {
-            return List.of();
-        }
-        List<String> safe = new ArrayList<>();
-        for (String table : tables) {
-            if (isAllowedTable(table)) {
-                safe.add(table);
-            }
-        }
-        return safe;
-    }
-
-    private List<String> sanitizeSymbols(List<String> symbols) {
-        List<String> safe = new ArrayList<>();
-        for (String symbol : symbols) {
-            if (symbol != null && SAFE_SYMBOL_PATTERN.matcher(symbol).matches()) {
-                safe.add(symbol);
-            }
-        }
-        return safe;
-    }
 
     /**
      * K线数据RowMapper

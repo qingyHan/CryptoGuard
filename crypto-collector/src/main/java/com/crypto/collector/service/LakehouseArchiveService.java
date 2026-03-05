@@ -196,8 +196,8 @@ public class LakehouseArchiveService {
                 }
                 pending = 0;
                 lastFlush = System.currentTimeMillis();
-            } catch (Exception ignore) {
-                // ignore
+            } catch (java.io.IOException e) {
+                log.error("Lakehouse flush失败, 可能丢失{}条数据: {}", pending, e.getMessage());
             }
         }
 
@@ -207,8 +207,8 @@ public class LakehouseArchiveService {
                     writer.flush();
                     writer.close();
                 }
-            } catch (Exception ignore) {
-                // ignore
+            } catch (java.io.IOException e) {
+                log.warn("Lakehouse writer关闭失败: {}", e.getMessage());
             } finally {
                 writer = null;
                 currentPath = null;

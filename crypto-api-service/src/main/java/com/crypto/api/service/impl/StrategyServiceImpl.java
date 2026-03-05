@@ -107,20 +107,8 @@ public class StrategyServiceImpl implements StrategyService {
             throw new DataValidationException("Invalid symbols: " + strategyDTO.getSymbols());
         }
 
-        // 兼容处理：前端传参可能是 Boolean, Integer(0/1) 或 String
-        Object enabledObj = strategyDTO.getEnabled();
-        Boolean enabled = false;
-        if (enabledObj == null) {
-            enabled = false;
-        } else if (enabledObj instanceof Boolean) {
-            enabled = (Boolean) enabledObj;
-        } else if (enabledObj instanceof Integer) {
-            enabled = ((Integer) enabledObj) == 1;
-        } else if (enabledObj instanceof Number) {
-            enabled = ((Number) enabledObj).intValue() == 1;
-        } else {
-            enabled = Boolean.parseBoolean(enabledObj.toString());
-        }
+        // enabled 字段：DTO 已声明为 Boolean，直接使用
+        Boolean enabled = strategyDTO.getEnabled() != null ? strategyDTO.getEnabled() : false;
         
         // 转换为实体
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
@@ -181,20 +169,9 @@ public class StrategyServiceImpl implements StrategyService {
         existing.setDescription(strategyDTO.getDescription());
         existing.setUpdatedAt(LocalDateTime.now());
 
-        // 转换enabled字段：前端可能传1/0，后端需要Boolean
+        // enabled 字段：DTO 已声明为 Boolean，直接使用
         if (strategyDTO.getEnabled() != null) {
-            Object enabledObj = strategyDTO.getEnabled();
-            Boolean enabled = false;
-            if (enabledObj instanceof Boolean) {
-                enabled = (Boolean) enabledObj;
-            } else if (enabledObj instanceof Integer) {
-                enabled = ((Integer) enabledObj) == 1;
-            } else if (enabledObj instanceof Number) {
-                enabled = ((Number) enabledObj).intValue() == 1;
-            } else {
-                enabled = Boolean.parseBoolean(enabledObj.toString());
-            }
-            existing.setEnabled(enabled);
+            existing.setEnabled(strategyDTO.getEnabled());
         }
 
         int updated = strategyConfigMapper.updateById(existing);

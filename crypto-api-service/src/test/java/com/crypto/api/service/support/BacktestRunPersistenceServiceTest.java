@@ -1,0 +1,257 @@
+package com.crypto.api.service.support;
+
+import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.entity.BacktestRun;
+import com.crypto.api.repository.BacktestRunMapper;
+import com.crypto.api.repository.BacktestRunTagMapper;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.service.BuildInfoService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.context.SecurityContextImpl;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import org.mockito.quality.Strictness;
+import org.mockito.junit.jupiter.MockitoSettings;
+/**
+ * 单元测试：BacktestRunPersistenceService
+ *
+ * <p>覆盖持久化核心路径：参数快照生成、Hash 计算、Mapper 调用、标签写入、访问控制。</p>
+ */
+@DisplayName("BacktestRunPersistenceService")
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class BacktestRunPersistenceServiceTest {
+
+    @Mock
+    private BacktestRunMapper backtestRunMapper;
+    @Mock
+    private BacktestRunTagMapper backtestRunTagMapper;
+    @Mock
+    private BuildInfoService buildInfoService;
+    @InjectMocks
+    private BacktestRunPersistenceService service;
+
+    /** 使用真实 ObjectMapper，确保序列化路径被执行 */
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() throws Exception {
+        // 注入真实 ObjectMapper（@InjectMocks 选构造函数 → 需手动覆盖 @Mock 的 field）
+        var field = BacktestRunPersistenceService.class.getDeclaredField("objectMapper");
+        field.setAccessible(true);
+        field.set(service, objectMapper);
+
+        when(buildInfoService.getCodeVersion()).thenReturn("v1.0-test");
+        when(buildInfoService.getBuildTime()).thenReturn("2026-02-28");
+        setupUserContext(42L, 7L, false);
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // ─── persistRun ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("persistRun: 正常路径 → BacktestRunMapper.insert 被调用一次")
+    void persistRun_happy_insertsCalled() {
+        service.persistRun("run-001", minimalParams(), minimalResult(), null);
+
+        verify(backtestRunMapper, times(1)).insert(any(BacktestRun.class));
+    }
+
+    @Test
+    @DisplayName("persistRun: BacktestRun 字段正确填充")
+    void persistRun_correctFields() {
+        ArgumentCaptor<BacktestRun> captor = ArgumentCaptor.forClass(BacktestRun.class);
+
+        service.persistRun("run-XYZ", minimalParams(), minimalResult(), null);
+
+        verify(backtestRunMapper).insert(captor.capture());
+        BacktestRun run = captor.getValue();
+        assertThat(run.getRunId()).isEqualTo("run-XYZ");
+        assertThat(run.getSymbol()).isEqualTo("BTC-USDT");
+        assertThat(run.getStrategyType()).isEqualTo("MACD");
+        assertThat(run.getStatus()).isEqualTo("SUCCESS");
+        assertThat(run.getTenantId()).isEqualTo(42L);
+        assertThat(run.getUserId()).isEqualTo(7L);
+        assertThat(run.getCodeVersion()).isEqualTo("v1.0-test");
+    }
+
+    @Test
+    @DisplayName("persistRun: 含 dataMeta → paramsSnapshot 与 dataSnapshot 被写入 dataMeta")
+    void persistRun_withMeta_snapshotPopulated() {
+        BacktestRunPersistenceService.BacktestDataMeta meta = new BacktestRunPersistenceService.BacktestDataMeta();
+        meta.engineMode = "kline";
+        meta.dataSource = "clickhouse";
+        meta.interval = "1m";
+        meta.dataCount = 500;
+
+        service.persistRun("run-002", minimalParams(), minimalResult(), meta);
+
+        assertThat(meta.paramsSnapshot).isNotBlank();
+        assertThat(meta.dataSnapshot).isNotBlank();
+        assertThat(meta.paramsHash).isNotBlank().hasSize(16);
+        assertThat(meta.codeVersion).isEqualTo("v1.0-test");
+    }
+
+    @Test
+    @DisplayName("persistRun: 含 dataMeta → 标签写入 ≥ 5 次")
+    void persistRun_withMeta_tagsInserted() {
+        BacktestRunPersistenceService.BacktestDataMeta meta = new BacktestRunPersistenceService.BacktestDataMeta();
+        meta.engineMode = "kline";
+        meta.dataSource = "clickhouse";
+        meta.interval = "1m";
+        meta.dataCount = 500;
+        meta.dataStart = LocalDateTime.now().minusDays(7);
+        meta.dataEnd = LocalDateTime.now();
+        meta.dataVersion = "v2";
+
+        service.persistRun("run-003", minimalParams(), minimalResult(), meta);
+
+        verify(backtestRunTagMapper, atLeast(5)).insert(any());
+    }
+
+    @Test
+    @DisplayName("persistRun: dataMeta=null → 不抛出异常")
+    void persistRun_nullMeta_noException() {
+        assertThatCode(() ->
+                service.persistRun("run-004", minimalParams(), minimalResult(), null))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("persistRun: params.strategyParams 非空 → strategy_params 标签被写入")
+    void persistRun_strategyParams_tagWritten() {
+        BacktestParams params = BacktestParams.builder()
+                .symbol("BTC-USDT")
+                .startTime(1_700_000_000_000L)
+                .endTime(1_700_100_000_000L)
+                .initialCash(new BigDecimal("10000"))
+                .strategyType("MACD")
+                .strategyParams(Map.of("fast", 12, "slow", 26))
+                .build();
+
+        service.persistRun("run-005", params, minimalResult(), null);
+
+        verify(backtestRunTagMapper, atLeastOnce()).insert(any());
+    }
+
+    @Test
+    @DisplayName("persistRun: mapper 抛出异常 → 被吞掉，不对外传播")
+    void persistRun_mapperThrows_exceptionSwallowed() {
+        when(backtestRunMapper.insert(any())).thenThrow(new RuntimeException("DB error"));
+
+        assertThatCode(() ->
+                service.persistRun("run-006", minimalParams(), minimalResult(), null))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("persistRun: paramsHash 长度恰好 16 字符")
+    void persistRun_paramsHash_is16Chars() {
+        BacktestRunPersistenceService.BacktestDataMeta meta = new BacktestRunPersistenceService.BacktestDataMeta();
+        meta.engineMode = "kline";
+        meta.dataSource = "ch";
+        meta.interval = "1m";
+
+        service.persistRun("run-007", minimalParams(), minimalResult(), meta);
+
+        assertThat(meta.paramsHash).hasSize(16);
+    }
+
+    @Test
+    @DisplayName("persistRun: 两次相同参数 → paramsHash 幂等相同")
+    void persistRun_sameParams_sameHash() {
+        BacktestRunPersistenceService.BacktestDataMeta meta1 = new BacktestRunPersistenceService.BacktestDataMeta();
+        meta1.engineMode = "kline"; meta1.dataSource = "ch"; meta1.interval = "1m";
+        BacktestRunPersistenceService.BacktestDataMeta meta2 = new BacktestRunPersistenceService.BacktestDataMeta();
+        meta2.engineMode = "kline"; meta2.dataSource = "ch"; meta2.interval = "1m";
+
+        BacktestParams p = minimalParams();
+        service.persistRun("run-A", p, minimalResult(), meta1);
+        service.persistRun("run-B", p, minimalResult(), meta2);
+
+        assertThat(meta1.paramsHash).isEqualTo(meta2.paramsHash);
+    }
+
+    // ─── canAccessRun ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("canAccessRun: mapper 抛异常 → 返回 false（静默降级）")
+    void canAccessRun_mapperThrows_returnsFalse() {
+        when(backtestRunMapper.selectOne(any())).thenThrow(new RuntimeException("DB down"));
+
+        assertThat(service.canAccessRun("run-XYZ")).isFalse();
+    }
+
+    @Test
+    @DisplayName("canAccessRun: mapper 返回 null → 返回 false")
+    void canAccessRun_notFound_returnsFalse() {
+        when(backtestRunMapper.selectOne(any())).thenReturn(null);
+
+        assertThat(service.canAccessRun("run-MISSING")).isFalse();
+    }
+
+    @Test
+    @DisplayName("canAccessRun: mapper 返回记录 → 返回 true")
+    void canAccessRun_found_returnsTrue() {
+        when(backtestRunMapper.selectOne(any())).thenReturn(new BacktestRun());
+
+        assertThat(service.canAccessRun("run-FOUND")).isTrue();
+    }
+
+    // ─── helpers ────────────────────────────────────────────────────────────
+
+    private BacktestParams minimalParams() {
+        return BacktestParams.builder()
+                .symbol("BTC-USDT")
+                .startTime(1_700_000_000_000L)
+                .endTime(1_700_100_000_000L)
+                .initialCash(new BigDecimal("10000"))
+                .strategyType("MACD")
+                .build();
+    }
+
+    private BacktestResult minimalResult() {
+        return BacktestResult.builder()
+                .totalReturn(12.5)
+                .maxDrawdown(3.2)
+                .sharpeRatio(1.8)
+                .finalCapital(11250.0)
+                .build();
+    }
+
+    private void setupUserContext(Long tenantId, Long userId, boolean isAdmin) {
+        AuthContext authCtx = new AuthContext();
+        authCtx.setTenantId(tenantId);
+        authCtx.setUserId(userId);
+        authCtx.setRoles(isAdmin
+                ? java.util.List.of("ROLE_ADMIN")
+                : java.util.List.of("ROLE_USER"));
+        UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken("user", null, java.util.List.of());
+        auth.setDetails(authCtx);
+        SecurityContextHolder.setContext(new SecurityContextImpl(auth));
+    }
+}

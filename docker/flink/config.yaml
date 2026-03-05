@@ -1,0 +1,47 @@
+# ============================================================
+# Flink 2.0 Unified Configuration (config.yaml)
+# ============================================================
+# 唯一配置来源。通过 volume 挂载到 JM/TM 容器。
+# docker-compose.yml 中的 FLINK_PROPERTIES 已清理。
+# ============================================================
+
+jobmanager:
+  rpc:
+    address: flink-jobmanager
+  memory:
+    process:
+      size: 768m
+
+taskmanager:
+  numberOfTaskSlots: 4
+  memory:
+    process:
+      size: 1536m
+    jvm-metaspace:
+      size: 256m
+
+parallelism:
+  default: 1
+
+state:
+  backend:
+    type: hashmap
+    incremental: false
+  checkpoints:
+    dir: file:///opt/flink/checkpoints
+  savepoints:
+    dir: file:///opt/flink/savepoints
+
+restart-strategy:
+  type: fixed-delay
+  fixed-delay:
+    attempts: 10
+    delay: 30s
+
+execution:
+  checkpointing:
+    interval: 120000
+    timeout: 120000
+    min-pause: 60000
+    max-concurrent-checkpoints: 1
+    externalized-checkpoint-retention: RETAIN_ON_CANCELLATION

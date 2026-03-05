@@ -12,6 +12,7 @@ import com.crypto.api.repository.RefreshTokenMapper;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.JwtTokenProvider;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -22,18 +23,29 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.crypto.api.dto.auth.RegisterRequest;
+import com.crypto.api.entity.Tenant;
+import com.crypto.api.entity.UserRole;
+import com.crypto.api.repository.UserRoleMapper;
+import com.crypto.api.repository.TenantMapper;
+
 import java.time.LocalDateTime;
 import java.util.List;
+
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * 认证服务
  */
+@Slf4j
 @Service
 public class AuthService {
 
     private final AuthenticationManager authenticationManager;
     private final UserMapper userMapper;
     private final RoleMapper roleMapper;
+    private final UserRoleMapper userRoleMapper;
+    private final TenantMapper tenantMapper;
     private final RefreshTokenMapper refreshTokenMapper;
     private final JwtTokenProvider jwtTokenProvider;
     private final PasswordEncoder passwordEncoder;
@@ -41,15 +53,70 @@ public class AuthService {
     public AuthService(AuthenticationManager authenticationManager,
             UserMapper userMapper,
             RoleMapper roleMapper,
+            UserRoleMapper userRoleMapper,
+            TenantMapper tenantMapper,
             RefreshTokenMapper refreshTokenMapper,
             JwtTokenProvider jwtTokenProvider,
             PasswordEncoder passwordEncoder) {
         this.authenticationManager = authenticationManager;
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
+        this.userRoleMapper = userRoleMapper;
+        this.tenantMapper = tenantMapper;
         this.refreshTokenMapper = refreshTokenMapper;
         this.jwtTokenProvider = jwtTokenProvider;
         this.passwordEncoder = passwordEncoder;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public AuthUserProfile register(RegisterRequest request) {
+        log.info("开始处理用户注册请求: username={}", request.getUsername());
+        
+        // 1. 严格检查用户名冲突
+        User existing = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getUsername, request.getUsername()));
+        if (existing != null) {
+            log.warn("注册失败：用户名 {} 已存在", request.getUsername());
+            throw new IllegalArgumentException("该用户名已被占用，请尝试其他名称");
+        }
+
+        // 2. 获取默认租户（确保基础数据健壮性）
+        Tenant tenant = tenantMapper.selectOne(new LambdaQueryWrapper<Tenant>().eq(Tenant::getTenantCode, "default"));
+        Long tenantId = tenant != null ? tenant.getId() : 1L;
+
+        // 3. 构造并持久化用户
+        LocalDateTime now = LocalDateTime.now();
+        User user = User.builder()
+                .tenantId(tenantId)
+                .username(request.getUsername())
+                .passwordHash(passwordEncoder.encode(request.getPassword()))
+                .displayName(request.getDisplayName() != null && !request.getDisplayName().isBlank() ? request.getDisplayName() : request.getUsername())
+                .email(request.getEmail())
+                .status(1)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        
+        int rows = userMapper.insert(user);
+        if (rows <= 0) {
+            throw new RuntimeException("数据库写入失败，请联系管理员");
+        }
+
+        // 4. 分配权限角色 (ROLE_USER)
+        Role userRole = roleMapper.selectOne(new LambdaQueryWrapper<Role>().eq(Role::getRoleCode, "ROLE_USER"));
+        if (userRole == null) {
+            log.error("系统配置错误：找不到 ROLE_USER 角色定义");
+            throw new RuntimeException("系统角色配置异常");
+        }
+
+        UserRole ur = UserRole.builder()
+                .userId(user.getId())
+                .roleId(userRole.getId())
+                .createdAt(now)
+                .build();
+        userRoleMapper.insert(ur);
+
+        log.info("用户 {} 注册成功，已存入数据库，ID: {}", user.getUsername(), user.getId());
+        return toProfile(user, List.of("ROLE_USER"));
     }
 
     @Transactional
@@ -166,6 +233,26 @@ public class AuthService {
         refreshTokenMapper.update(null, wrapper);
     }
 
+    /**
+     * 定时清理过期/已吊销的刷新令牌（每天凌晨2点执行）
+     * <p>
+     * 删除已过期超过7天的令牌记录，防止refresh_tokens表无限增长
+     */
+    @Scheduled(cron = "0 0 2 * * ?")
+    @Transactional
+    public void cleanupExpiredRefreshTokens() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(7);
+        LambdaQueryWrapper<RefreshToken> wrapper = new LambdaQueryWrapper<>();
+        wrapper.lt(RefreshToken::getExpiresAt, cutoff)
+                .or()
+                .eq(RefreshToken::getRevoked, 1)
+                .lt(RefreshToken::getUpdatedAt, cutoff);
+        int deleted = refreshTokenMapper.delete(wrapper);
+        if (deleted > 0) {
+            log.info("已清理 {} 条过期/吊销的刷新令牌", deleted);
+        }
+    }
+
     public AuthUserProfile currentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || authentication.getName() == null) {
@@ -230,12 +317,17 @@ public class AuthService {
             return false;
         }
         // 历史版本可能把明文存到了 password_hash 字段
-        if (!password.equals(user.getPasswordHash())) {
+        // 使用常量时间比较防止时序攻击
+        if (!java.security.MessageDigest.isEqual(
+                password.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                user.getPasswordHash().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             return false;
         }
+        // 自动迁移为 bcrypt 哈希
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setUpdatedAt(LocalDateTime.now());
         userMapper.updateById(user);
+        log.info("已自动迁移用户 {} 的明文密码为 bcrypt 哈希", username);
         return true;
     }
 }

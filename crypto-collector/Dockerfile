@@ -10,8 +10,13 @@ RUN apk add --no-cache tzdata && \
 # 创建应用目录
 WORKDIR /app
 
-# 复制已构建的 FAT JAR 包
-COPY crypto-collector/target/crypto-collector-1.0.0.jar app.jar
+# 复制已构建的 FAT JAR 包（使用通配符避免版本硬编码）
+COPY target/crypto-collector-*.jar app.jar
+
+# 创建非root用户
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN chown -R appuser:appgroup /app
+USER appuser
 
 # 暴露端口（可选，collector不需要暴露端口）
 # EXPOSE 8081

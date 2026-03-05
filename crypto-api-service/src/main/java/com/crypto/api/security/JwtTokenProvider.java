@@ -88,7 +88,6 @@ public class JwtTokenProvider {
         return parseClaims(token).getSubject();
     }
 
-    @SuppressWarnings("unchecked")
     public List<String> getRoles(String token) {
         Object roles = parseClaims(token).get(CLAIM_ROLES);
         if (roles instanceof List<?>) {

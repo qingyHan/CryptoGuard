@@ -144,6 +144,6 @@ public class AlertRecord implements Serializable {
      * 格式: alert-{timestamp}-{random}
      */
     public static String generateAlertId() {
-        return "alert-" + System.currentTimeMillis() + "-" + (int) (Math.random() * 10000);
+        return "alert-" + java.util.UUID.randomUUID();
     }
 }

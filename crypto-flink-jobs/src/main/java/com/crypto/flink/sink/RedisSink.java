@@ -43,6 +43,19 @@ public class RedisSink implements Sink<KlineData> {
     private static final int BATCH_SIZE = 50;
     private static final long BATCH_INTERVAL_MS = 500;
 
+    // Redis连接池配置
+    private static final int POOL_MAX_TOTAL = 50;
+    private static final int POOL_MAX_IDLE = 20;
+    private static final int POOL_MIN_IDLE = 10;
+    private static final long POOL_MAX_WAIT_MS = 3000L;
+    private static final int JEDIS_CONNECT_TIMEOUT_MS = 5000;
+
+    // 监控心跳配置
+    private static final long HEARTBEAT_INTERVAL_MS = 5000L;
+    private static final long IDLE_DATA_TIMEOUT_MS = 60_000L;
+    private static final int THROUGHPUT_TTL_SECONDS = 300;
+    private static final long RATE_UPDATE_INTERVAL_MS = 1000L;
+
     private final String redisHost;
     private final int redisPort;
 
@@ -61,31 +74,24 @@ public class RedisSink implements Sink<KlineData> {
      */
     private static class RedisSinkWriter implements SinkWriter<KlineData> {
 
-        @SuppressWarnings("unused")
-        private final String redisHost;
-        @SuppressWarnings("unused")
-        private final int redisPort;
         private JedisPool jedisPool;
         private List<KlineData> buffer;
         private long lastFlushTime;
-        private long totalProcessed = 0;
-        private long lastStatsUpdateTime = 0;
+        private volatile long totalProcessed = 0;
+        private volatile long lastStatsUpdateTime = 0;
         private Thread heartbeatThread;
 
         public RedisSinkWriter(String redisHost, int redisPort) {
-            this.redisHost = redisHost;
-            this.redisPort = redisPort;
-
             JedisPoolConfig poolConfig = new JedisPoolConfig();
-            poolConfig.setMaxTotal(50);
-            poolConfig.setMaxIdle(20);
-            poolConfig.setMinIdle(10);
+            poolConfig.setMaxTotal(POOL_MAX_TOTAL);
+            poolConfig.setMaxIdle(POOL_MAX_IDLE);
+            poolConfig.setMinIdle(POOL_MIN_IDLE);
             poolConfig.setTestOnBorrow(true);
             poolConfig.setTestOnReturn(false);
             poolConfig.setTestWhileIdle(true);
-            poolConfig.setMaxWait(Duration.ofMillis(3000));
+            poolConfig.setMaxWait(Duration.ofMillis(POOL_MAX_WAIT_MS));
 
-            jedisPool = new JedisPool(poolConfig, redisHost, redisPort, 5000);
+            jedisPool = new JedisPool(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
 
             buffer = new ArrayList<>(BATCH_SIZE);
             lastFlushTime = System.currentTimeMillis();
@@ -98,7 +104,7 @@ public class RedisSink implements Sink<KlineData> {
             try (Jedis jedis = jedisPool.getResource()) {
                 long now = System.currentTimeMillis();
                 jedis.set("monitor:flink:last_update", String.valueOf(now));
-                jedis.set("monitor:flink:records_processed", "0");
+                // 不重置累计计数器，使用 INCRBY 保持多并行实例一致性
                 jedis.set("monitor:flink:records_per_second", "0.0");
                 jedis.set("monitor:flink:status", "RUNNING");
                 jedis.set("monitor:throughput:latest", "0.0");
@@ -112,14 +118,14 @@ public class RedisSink implements Sink<KlineData> {
             heartbeatThread = new Thread(() -> {
                 while (!Thread.currentThread().isInterrupted()) {
                     try {
-                        Thread.sleep(5000); // 每5秒更新一次
+                        Thread.sleep(HEARTBEAT_INTERVAL_MS);
                         try (Jedis jedis = jedisPool.getResource()) {
                             long now = System.currentTimeMillis();
                             jedis.set("monitor:flink:last_update", String.valueOf(now));
 
                             // 如果长时间没有数据，更新状态为等待数据
                             long timeSinceLastData = now - lastStatsUpdateTime;
-                            if (timeSinceLastData > 60000 && totalProcessed == 0) {
+                            if (timeSinceLastData > IDLE_DATA_TIMEOUT_MS && totalProcessed == 0) {
                                 jedis.set("monitor:flink:status", "WAITING_FOR_DATA");
                                 jedis.set("monitor:flink:records_per_second", "0.0");
                             } else if (totalProcessed > 0) {
@@ -206,12 +212,12 @@ public class RedisSink implements Sink<KlineData> {
 
                 // 更新Redis监控统计
                 pipeline.set("monitor:flink:last_update", String.valueOf(currentTime));
-                pipeline.set("monitor:flink:records_processed", String.valueOf(totalProcessed));
+                pipeline.incrBy("monitor:flink:records_processed", count);
                 pipeline.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
                 pipeline.set("monitor:flink:status", "RUNNING");
                 pipeline.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
                 pipeline.set("monitor:throughput:last_update", String.valueOf(currentTime));
-                pipeline.setex("monitor:throughput:" + (currentTime / 1000), 300, String.format("%.2f", recordsPerSecond));
+                pipeline.setex("monitor:throughput:" + (currentTime / 1000), THROUGHPUT_TTL_SECONDS, String.format("%.2f", recordsPerSecond));
 
                 pipeline.sync();
 
@@ -259,16 +265,16 @@ public class RedisSink implements Sink<KlineData> {
                     // 更新监控统计
                     totalProcessed++;
                     jedis.set("monitor:flink:last_update", String.valueOf(currentTime));
-                    jedis.set("monitor:flink:records_processed", String.valueOf(totalProcessed));
+                    jedis.incrBy("monitor:flink:records_processed", 1);
 
                     // 计算速率
                     long timeElapsed = currentTime - lastStatsUpdateTime;
-                    if (timeElapsed > 1000) { // 每秒更新一次速率
+                    if (timeElapsed > RATE_UPDATE_INTERVAL_MS) {
                         double recordsPerSecond = (successCount * 1000.0) / timeElapsed;
                         jedis.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
                         jedis.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
                         jedis.set("monitor:throughput:last_update", String.valueOf(currentTime));
-                        jedis.setex("monitor:throughput:" + (currentTime / 1000), 300,
+                        jedis.setex("monitor:throughput:" + (currentTime / 1000), THROUGHPUT_TTL_SECONDS,
                                 String.format("%.2f", recordsPerSecond));
                         lastStatsUpdateTime = currentTime;
                     }

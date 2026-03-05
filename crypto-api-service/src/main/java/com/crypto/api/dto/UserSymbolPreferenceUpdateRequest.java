@@ -1,5 +1,6 @@
 package com.crypto.api.dto;
 
+import jakarta.validation.constraints.NotEmpty;
 import lombok.Data;
 
 import java.util.List;
@@ -9,5 +10,6 @@ import java.util.List;
  */
 @Data
 public class UserSymbolPreferenceUpdateRequest {
+    @NotEmpty(message = "交易对列表不能为空")
     private List<String> symbols;
 }

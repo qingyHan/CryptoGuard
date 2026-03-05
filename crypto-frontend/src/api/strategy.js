@@ -64,3 +64,26 @@ export const toggleStrategy = (strategyId, enabled) => {
     params: { enabled }  // 使用 params 而非 data，作为 URL 查询参数
   })
 }
+
+/**
+ * 校验策略参数是否合法
+ * @param {Object} data - 策略配置
+ */
+export const validateStrategy = (data) => {
+  return request({
+    url: '/strategies/validate',
+    method: 'post',
+    data
+  })
+}
+
+/**
+ * 获取策略运行统计（触发次数、胜率等）
+ * @param {number} strategyId
+ */
+export const getStrategyStatistics = (strategyId) => {
+  return request({
+    url: `/strategies/${strategyId}/statistics`,
+    method: 'get'
+  })
+}

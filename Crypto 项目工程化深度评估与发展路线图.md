@@ -640,3 +640,66 @@
    - 回滚手册：`document/other/fault-injection-runbook.md`
 4. 当前待继续拉升项：在低峰窗口增加 DockerDesktopWSL VHD 自动压缩流程（需管理员权限），把 `dockerWslBytes` 从 WARN 区间继续压降到阈值以下。
 
+---
+
+## 执行进度增量（截至 2026-02-28）
+
+> 本轮在 `code_review_report.md` 全面审查后，对「立即修复（红色）」与「近期优化（黄色）」优先级问题完成了代码落地，共计修改/新增 12 个文件，消除 11 项已知缺陷。详细记录见 `code_review_report.md` 第五部分。
+
+### 数据正确性修复
+
+71. D1 回测收益率除数错误修正：`executeSell()` 中在 `positionCost` 清零前先取 `costBasis`，将 `profit.divide(initialCash, …)` 改为 `profit.divide(costBasis > 0 ? costBasis : initialCash, …)`，消除 positionSize < 1 时约 50% 的系统性低估。
+    - 证据：`crypto-api-service/src/main/java/com/crypto/api/service/support/BacktestTradingEngine.java`
+72. D2 DWS K 线时间戳时区统一：`DwsKlineClickHouseSink.toTimestamp()` 从 `ZoneId.of("Asia/Shanghai")` 改为 `ZoneId.of("UTC")`，同步修正 `submit-jobs.sh` 与 `docker-compose.yml` 中 `CLICKHOUSE_URL` 的 `serverTimezone` 参数，消除数据仓库四层之间 ±8 小时时间戳错位风险。
+    - 证据：`crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java`
+    - 证据：`docker/flink/submit-jobs.sh`
+    - 证据：`docker-compose.yml`（行 279）
+
+### 安全性修复
+
+73. 回测接口异常信息脱敏：`BacktestV2Controller.createRun()` 捕获异常后由直接拼接 `e.getMessage()` 改为返回通用中文提示 `"回测执行失败，请检查参数后重试"`，防止内部堆栈细节外泄。
+    - 证据：`crypto-api-service/src/main/java/com/crypto/api/controller/BacktestV2Controller.java`
+74. N1 WebSocket 匿名连接拦截：`WebSocketConfig` 的 STOMP CONNECT 拦截器 `else` 分支由静默放行改为抛出 `MessageDeliveryException("WebSocket connection requires JWT authentication")`，所有 STOMP 连接强制 JWT 鉴权。
+    - 证据：`crypto-api-service/src/main/java/com/crypto/api/config/WebSocketConfig.java`
+
+### 性能与可靠性修复
+
+75. P2 HistoryBackfillJob 废弃 API 升级：`env.fromCollection(rows, TypeInformation.of(Row.class))` 替换为 Flink 2.0 推荐的 `env.fromData(rows, TypeInformation.of(Row.class))`，消除编译警告并兼容未来 API 移除。
+    - 证据：`crypto-flink-jobs/src/main/java/com/crypto/flink/job/HistoryBackfillJob.java`
+76. P3 BacktestRunStore 改为真正 LRU 语义：`ConcurrentHashMap` + 随机 `findFirst()` 淘汰方案重写为 `Collections.synchronizedMap(new LinkedHashMap<>(MAX+1, 0.75f, true) { removeEldestEntry → size() > MAX_ENTRIES })`，`accessOrder=true` 保证按访问顺序淘汰最久未用条目；TTL 定时清理逻辑保留。
+    - 证据：`crypto-api-service/src/main/java/com/crypto/api/service/BacktestRunStore.java`
+77. N2 FlinkCheckpointUtils 显式 CheckpointStorage 配置：新增 `CheckpointingOptions`/`Configuration`/`StateBackendOptions` 依赖，读取 `state.backend`、`state.checkpoints.dir`、`state.savepoints.dir` 参数（本地回退 `/tmp/flink-checkpoints`/`/tmp/flink-savepoints`），并通过 `env.configure(flinkConf)` 注入，同时开启增量检查点 `INCREMENTAL_CHECKPOINTS=true`，消除生产环境检查点路径不确定风险。
+    - 证据：`crypto-flink-jobs/src/main/java/com/crypto/flink/config/FlinkCheckpointUtils.java`
+
+### 工程规范修复
+
+78. N3 FastJSON2 → Jackson（collector 层）：`OkxWebSocketClient` 与 `BybitWebSocketClient` 完整迁移至 Jackson；替换全部 `import com.alibaba.fastjson2.*`，`JSON.parseObject()` → `MAPPER.readTree()`，`JSONObject.getString()` → `node.get().asText()`，`new JSONObject()` → `MAPPER.createObjectNode()`；两文件中 fastjson2 依赖清零。
+    - 证据：`crypto-collector/src/main/java/com/crypto/collector/client/OkxWebSocketClient.java`
+    - 证据：`crypto-collector/src/main/java/com/crypto/collector/client/BybitWebSocketClient.java`
+79. A2 DWD→DWS 补偿路径新增：新建 `DwdToKlineAggJob`（Flink BATCH 模式），从 `dwd_trade_norm` 读取清洗后数据，按 `(symbol, toStartOfMinute(event_time))` 聚合 OHLCV 写入 `dws_kline_1m`；支持 `--lookback.minutes`（默认 5）与 `--backfill.mode true` 全量回填。已加入 `submit-jobs.sh` 提交流程（`--lookback.minutes 10`）。Flink 作业总数由 7 升为 **8**。
+    - 证据：`crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdToKlineAggJob.java`
+    - 证据：`docker/flink/submit-jobs.sh`
+
+### 测试覆盖补齐
+
+80. E2 BacktestTradingEngine 单元测试补齐：新建 `BacktestTradingEngineTest`，12 个测试用例，覆盖：无信号权益曲线记录、盈利/亏损路径、D1 回归验证（positionSize=0.5 时 returnRate ≈ 50% 而非修复前约 25%）、手续费累计、滑点影响、平仓幂等、连续买入去重、多轮完整交易周期、权益曲线追加、结果元数据。
+    - 证据：`crypto-api-service/src/test/java/com/crypto/api/service/support/BacktestTradingEngineTest.java`
+
+### 统计数据修正
+
+| 指标 | 原值 | 修正值 |
+|------|------|--------|
+| ClickHouse 表数量 | 13 | **12**（4 层 DW）|
+| Flink 作业数量 | 7 | **8**（含新增 DwdToKlineAggJob）|
+| 总代码量 | ~39,000+ LOC | **~40,000+ LOC** |
+
+### 本轮未覆盖项（下一迭代）
+
+| 优先级 | 项目 | 估时 |
+|--------|------|------|
+| 🟡 中 | N3 FastJSON2 → Jackson 服务层（7 文件：`ExchangeSymbolSyncService`、`MarketDataServiceImpl`、`KafkaConsumerService`、`OkxApiFallbackService`、`SourceHealthMetricsScheduler`、`StorageGovernanceService`、`MonitorV2Controller` + 对应 test） | 3–4 h |
+| 🟡 中 | A1 BacktestV2Controller 业务逻辑下沉（5 private SQL 方法移至 BacktestService） | 1–2 d |
+| 🟢 低 | E1 Analysis/Dashboard/Market.vue 组件拆分（单文件 > 400 行） | 1 w |
+| 🟢 低 | E3 DataLineage.vue 静态数据改后端动态 API | 2–3 d |
+| 🟢 低 | D3 ModelInferenceScheduler 命名语义修正（sigmoid/tanh ≠ ML 推断） | 0.5 h |
+

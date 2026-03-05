@@ -1,5 +1,7 @@
 package com.crypto.api.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
@@ -49,8 +51,12 @@ public class RedisConfig {
         template.setKeySerializer(stringRedisSerializer);
         template.setHashKeySerializer(stringRedisSerializer);
 
-        // 设置Value的序列化方式（JSON）
-        GenericJackson2JsonRedisSerializer genericSerializer = new GenericJackson2JsonRedisSerializer();
+        // 设置Value的序列化方式（JSON，支持 Java Time）
+        ObjectMapper redisObjectMapper = new ObjectMapper();
+        redisObjectMapper.findAndRegisterModules();
+        redisObjectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        GenericJackson2JsonRedisSerializer genericSerializer =
+            new GenericJackson2JsonRedisSerializer(redisObjectMapper);
         template.setValueSerializer(genericSerializer);
         template.setHashValueSerializer(genericSerializer);
 

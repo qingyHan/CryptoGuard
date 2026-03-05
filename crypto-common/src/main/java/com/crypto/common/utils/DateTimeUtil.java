@@ -121,7 +121,7 @@ public final class DateTimeUtil {
      * @return LocalDateTime
      */
     public static LocalDateTime now() {
-        return LocalDateTime.now();
+        return LocalDateTime.now(SHANGHAI_ZONE);
     }
 
     /**
@@ -134,7 +134,7 @@ public final class DateTimeUtil {
         if (date == null) {
             return null;
         }
-        return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+        return date.toInstant().atZone(SHANGHAI_ZONE).toLocalDateTime();
     }
 
     /**
@@ -147,7 +147,7 @@ public final class DateTimeUtil {
         if (localDateTime == null) {
             return null;
         }
-        return Date.from(localDateTime.atZone(ZoneId.systemDefault()).toInstant());
+        return Date.from(localDateTime.atZone(SHANGHAI_ZONE).toInstant());
     }
 
     /**

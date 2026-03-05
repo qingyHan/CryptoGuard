@@ -1,8 +1,10 @@
 package com.crypto.api.controller;
 
-import com.alibaba.fastjson2.JSON;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.common.utils.MonitoringUtils;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,30 +26,44 @@ public class MonitorV2Controller {
     private final RedisTemplate<String, Object> redisTemplate;
     private final DataFlowMonitorController dataFlowMonitorController;
     private final ClickHouseRepository clickHouseRepository;
+    private final LatencyMonitorService latencyMonitorService;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public MonitorV2Controller(RedisTemplate<String, Object> redisTemplate,
             DataFlowMonitorController dataFlowMonitorController,
-            ClickHouseRepository clickHouseRepository) {
+            ClickHouseRepository clickHouseRepository,
+            LatencyMonitorService latencyMonitorService) {
         this.redisTemplate = redisTemplate;
         this.dataFlowMonitorController = dataFlowMonitorController;
         this.clickHouseRepository = clickHouseRepository;
+        this.latencyMonitorService = latencyMonitorService;
     }
 
     @GetMapping("/latency")
     public ApiResponse<Map<String, Object>> latency() {
         Map<String, Object> data = new HashMap<>();
-        data.put("sourceToFusedP95Ms", toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
-        data.put("sourceToAlertP95Ms", toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_alert:p95")));
+        data.put("sourceToFusedP95Ms", MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_fused:p95")));
+        data.put("sourceToAlertP95Ms", MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:latency:source_to_alert:p95")));
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
+    }
+
+    /**
+     * 管道数据新鲜度端点
+     * 报告各层表（ODS/DWS/ADS）的数据延迟和状态
+     */
+    @GetMapping("/freshness")
+    public ApiResponse<Map<String, LatencyMonitorService.LatencySnapshot>> freshness() {
+        return ApiResponse.success(latencyMonitorService.getLatencySnapshots());
     }
 
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        double avgScore = toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
-        double missingRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
-        double outlierRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
+        double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
+        double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
+        double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
         double coverage = 1.0 - missingRate;
         if (coverage < 0) {
             coverage = 0.0;
@@ -84,15 +100,15 @@ public class MonitorV2Controller {
             payload.put("expectedSources", 3);
             payload.put("healthySymbols", 0);
             payload.put("degradedSymbols", 0);
-            payload.put("globalCoverage", toDouble(redisTemplate.opsForValue().get("monitor:source:coverage:global")));
+            payload.put("globalCoverage", MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:source:coverage:global")));
             payload.put("sourceActiveSymbols", Map.of("okx", 0, "binance", 0, "bybit", 0));
             payload.put("updatedAt", System.currentTimeMillis());
             payload.put("status", "STARTING");
         } else {
             int activeSymbols = toInt(payload.get("activeSymbols"));
             int degradedSymbols = toInt(payload.get("degradedSymbols"));
-            double globalCoverage = toDouble(payload.get("globalCoverage"));
-            double minHealthyCoverage = toDouble(payload.get("minHealthyCoverage"));
+            double globalCoverage = MonitoringUtils.toDouble(payload.get("globalCoverage"));
+            double minHealthyCoverage = MonitoringUtils.toDouble(payload.get("minHealthyCoverage"));
             double degradedRatio = activeSymbols > 0 ? (double) degradedSymbols / activeSymbols : 0.0;
             double normalizedRatio = Math.round(degradedRatio * 10000.0d) / 10000.0d;
 
@@ -126,34 +142,6 @@ public class MonitorV2Controller {
         return ApiResponse.success(rows);
     }
 
-    private long toLong(Object value) {
-        if (value == null) {
-            return 0L;
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        try {
-            return Long.parseLong(value.toString());
-        } catch (Exception e) {
-            return 0L;
-        }
-    }
-
-    private double toDouble(Object value) {
-        if (value == null) {
-            return 0.0;
-        }
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (Exception e) {
-            return 0.0;
-        }
-    }
-
     private int toInt(Object value) {
         if (value == null) {
             return 0;
@@ -181,7 +169,8 @@ public class MonitorV2Controller {
         }
         if (value instanceof String str && !str.isBlank()) {
             try {
-                Map<String, Object> parsed = JSON.parseObject(str, Map.class);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> parsed = MAPPER.readValue(str, Map.class);
                 return parsed == null ? Map.of() : parsed;
             } catch (Exception e) {
                 return Map.of();

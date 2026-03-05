@@ -6,7 +6,7 @@ FLINK_CLI="${FLINK_CLI:-/opt/flink/bin/flink}"
 FLINK_JOBMANAGER="${FLINK_JOBMANAGER:-flink-jobmanager:8081}"
 FLINK_JAR_PATH="${FLINK_JAR_PATH:-/opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar}"
 KAFKA_BOOTSTRAP_SERVERS="${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}"
-CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=Asia/Shanghai}"
+CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
 CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-123456}"
 REDIS_HOST="${REDIS_HOST:-redis}"
 REDIS_PORT="${REDIS_PORT:-6379}"
@@ -76,6 +76,13 @@ main() {
   wait_for_jobmanager
   wait_for_taskmanager
 
+  # ===================================================================
+  # 核心作业（必须启动）
+  # ===================================================================
+
+  # 1. K 线聚合 + 技术分析 + 智能预警（超级作业）
+  #    内含 RealTimeAnalyzer + EnhancedAlertEngine，已覆盖价格/量能/趋势检测
+  #    输出: ClickHouse ODS/DWS/ADS + Redis + Kafka (kline/alerts/market-stats)
   submit_job_if_needed "Kline Aggregation Job" \
     --class com.crypto.flink.job.KlineAggregationJob \
     "${FLINK_JAR_PATH}" \
@@ -84,27 +91,61 @@ main() {
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
-    --parallelism 4 \
-    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
-    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
-
-  submit_job_if_needed "Price Anomaly Detection Job" \
-    --class com.crypto.flink.job.PriceAnomalyDetectionJob \
-    "${FLINK_JAR_PATH}" \
-    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
     --parallelism 2 \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
 
-  submit_job_if_needed "Volume Analysis Job" \
-    --class com.crypto.flink.job.VolumeAnalysisJob \
+  # 2. 原始交易数据落盘 ODS（回测和离线分析的唯一数据来源）
+  submit_job_if_needed "Trade Ingest Job" \
+    --class com.crypto.flink.job.TradeIngestJob \
     "${FLINK_JAR_PATH}" \
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
-    --parallelism 4 \
-    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
-    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+    --clickhouse.url "${CLICKHOUSE_URL}" \
+    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --parallelism 1 \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
-  log "Submit workflow completed."
+  # 3. ODS→DWD 清洗去重（数据仓库分层的关键环节）
+  submit_job_if_needed "DWD ETL Job" \
+    --class com.crypto.flink.job.DwdEtlJob \
+    "${FLINK_JAR_PATH}" \
+    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --clickhouse.url "${CLICKHOUSE_URL}" \
+    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --parallelism 1 \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
+
+  # ===================================================================
+  # 可选作业（按需取消注释启用）
+  # ===================================================================
+
+  # 4. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
+  #    初期流量较低，可根据需要启用。启用后额外占用 1 slot。
+  # submit_job_if_needed "Cross Exchange Arbitrage Job" \
+  #   --class com.crypto.flink.job.CrossExchangeArbitrageJob \
+  #   "${FLINK_JAR_PATH}" \
+  #   --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+  #   --clickhouse.url "${CLICKHOUSE_URL}" \
+  #   --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+  #   --arbitrage.spread.threshold 0.003 \
+  #   --arbitrage.min.duration.ms 5000 \
+  #   --parallelism 1 \
+  #   --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
+
+  # ===================================================================
+  # 已停用作业（勿取消注释，功能已被核心作业覆盖或非必要）
+  # ===================================================================
+
+  # ❌ PriceAnomalyDetectionJob — 功能完全被 KlineAggregationJob 内置 EnhancedAlertEngine 覆盖
+  # ❌ VolumeAnalysisJob         — 源码自承"仅用于演示流处理数据流转"，量能异常逻辑不正确
+  # ❌ PriceCepAlertJob          — 与 KlineAgg AlertEngine 功能重叠，CEP 状态机开销高
+  # ❌ DwdToKlineAggJob          — 批量补偿作业，不应常驻。需要时手动执行:
+  #      flink run --class com.crypto.flink.job.DwdToKlineAggJob \
+  #        crypto-flink-jobs-1.0.0-shaded.jar \
+  #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
+  # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
+
+  log "Submit workflow completed. (3 core jobs)"
   log "Current jobs:"
   fetch_jobs_json || true
 }

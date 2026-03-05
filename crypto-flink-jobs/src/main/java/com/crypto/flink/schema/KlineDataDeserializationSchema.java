@@ -40,11 +40,9 @@ public class KlineDataDeserializationSchema implements DeserializationSchema<Kli
         }
 
         try {
-            return JsonUtil.getObjectMapper().readValue(payload, KlineData.class);
+            return JsonUtil.fromJson(payload, KlineData.class);
         } catch (Exception ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Skip malformed kline payload: {}", abbreviate(payload));
-            }
+            log.warn("Skip malformed kline payload: {}", abbreviate(payload));
             return null;
         }
     }

@@ -55,15 +55,27 @@ public final class RedisKeys {
 
     /**
      * 构建实时价格键
+     *
+     * @param symbol 交易对符号，不可为空
+     * @throws IllegalArgumentException 当 symbol 为空时
      */
     public static String buildPriceKey(String symbol) {
+        validateSymbol(symbol);
         return PRICE_PREFIX + symbol;
     }
 
     /**
      * 构建K线键
+     *
+     * @param symbol   交易对符号，不可为空
+     * @param interval K线周期，不可为空
+     * @throws IllegalArgumentException 当参数为空时
      */
     public static String buildKlineKey(String symbol, String interval) {
+        validateSymbol(symbol);
+        if (interval == null || interval.isBlank()) {
+            throw new IllegalArgumentException("interval must not be blank");
+        }
         return KLINE_PREFIX + symbol + ":" + interval + ":latest";
     }
 
@@ -71,6 +83,10 @@ public final class RedisKeys {
      * 构建统计数据键
      */
     public static String buildStatsKey(String symbol, String timeWindow) {
+        validateSymbol(symbol);
+        if (timeWindow == null || timeWindow.isBlank()) {
+            throw new IllegalArgumentException("timeWindow must not be blank");
+        }
         return STATS_PREFIX + symbol + ":" + timeWindow;
     }
 
@@ -78,6 +94,16 @@ public final class RedisKeys {
      * 构建交易量移动平均键
      */
     public static String buildVolumeMaKey(String symbol, String period) {
+        validateSymbol(symbol);
+        if (period == null || period.isBlank()) {
+            throw new IllegalArgumentException("period must not be blank");
+        }
         return VOLUME_MA_PREFIX + symbol + ":" + period;
+    }
+
+    private static void validateSymbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("symbol must not be blank");
+        }
     }
 }

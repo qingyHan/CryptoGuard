@@ -24,7 +24,7 @@ spring:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
     generator:
-      write_bigdecimal_as_plain: true # 强制BigDecimal序列化为普通数字字符串(避免科学计数法)
+      "[write_bigdecimal_as_plain]": true # 强制BigDecimal序列化为普通数字字符串(避免科学计数法)
     serialization:
       write-dates-as-timestamps: false # 是否将日期时间序列化为时间戳
 
@@ -37,9 +37,9 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource # 数据源类型
     driver-class-name: com.mysql.cj.jdbc.Driver # 驱动类名
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&connectionCollation=utf8mb4_unicode_ci
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=${MYSQL_USE_SSL:false}&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY:true}&connectionCollation=utf8mb4_unicode_ci
     username: ${MYSQL_USER:root}
-    password: ${MYSQL_PASSWORD:123456}
+    password: ${MYSQL_PASSWORD:}
 
     # Druid连接池配置
     druid:
@@ -53,6 +53,12 @@ spring:
       test-while-idle: true # 连接空闲时进行验证
       test-on-borrow: false # 获取连接时进行验证
       test-on-return: false # 归还连接时进行验证
+
+      # Druid 监控页面配置（生产环境请通过环境变量配置密码）
+      stat-view-servlet:
+        enabled: true
+        login-username: ${DRUID_MONITOR_USER:admin}
+        login-password: ${DRUID_MONITOR_PASSWORD:}
 
       # 过滤器配置
       filter:
@@ -158,7 +164,7 @@ app-config:
 # Security安全配置
 security-config:
   jwt:
-    secret: ${JWT_SECRET:crypto-analysis-platform-secret-key-2026}
+    secret: ${JWT_SECRET:}
     expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
     refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000} # 7天(毫秒)
 
@@ -214,3 +220,12 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+
+# Swagger/OpenAPI — disable in production: springdoc.swagger-ui.enabled=false
+springdoc:
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+
+# WebSocket允许来源 — 生产环境请设置为实际域名
+websocket:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:80}

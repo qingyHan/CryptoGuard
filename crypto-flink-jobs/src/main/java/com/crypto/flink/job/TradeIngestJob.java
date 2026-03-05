@@ -2,6 +2,7 @@ package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.TradeClickHouseSink;
 import lombok.extern.slf4j.Slf4j;
@@ -36,8 +37,8 @@ public class TradeIngestJob {
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
-        env.setParallelism(params.getInt("parallelism", 2));
-        env.enableCheckpointing(params.getLong("checkpoint.interval", 60000));
+        env.setParallelism(params.getInt("parallelism", 1));
+        FlinkCheckpointUtils.configure(env, params);
 
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
@@ -50,7 +51,8 @@ public class TradeIngestJob {
         DataStream<TradeEvent> tradeStream = env.fromSource(
                 source,
                 WatermarkStrategy.<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                        .withTimestampAssigner((event, timestamp) -> event.getEventTime() == null ? 0L : event.getEventTime()),
+                        .withTimestampAssigner((event, timestamp) -> event.getEventTime() == null ? 0L : event.getEventTime())
+                        .withIdleness(Duration.ofMinutes(1)),
                 "Kafka Trade Source");
 
         tradeStream.filter(Objects::nonNull)

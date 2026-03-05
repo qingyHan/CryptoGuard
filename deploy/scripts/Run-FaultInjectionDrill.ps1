@@ -245,7 +245,7 @@ function Test-ClickHouseRecovered {
         return $false
     }
     try {
-        Invoke-RestMethod -Uri "http://localhost:8200/ping" -TimeoutSec 8 | Out-Null
+        Invoke-RestMethod -Uri "http://localhost:8793/ping" -TimeoutSec 8 | Out-Null
     } catch {
         return $false
     }

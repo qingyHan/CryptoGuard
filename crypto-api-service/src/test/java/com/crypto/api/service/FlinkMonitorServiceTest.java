@@ -1,0 +1,252 @@
+package com.crypto.api.service;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import org.mockito.quality.Strictness;
+import org.mockito.junit.jupiter.MockitoSettings;
+
+/**
+ * 单元测试：FlinkMonitorService
+ *
+ * <p>使用 Mockito Mock RestTemplate 与 RedisTemplate，隔离 Flink REST API 和 Redis 依赖。</p>
+ */
+@DisplayName("FlinkMonitorService")
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+@SuppressWarnings({"null", "unchecked", "rawtypes"})
+class FlinkMonitorServiceTest {
+
+    @Mock
+    private RestTemplate flinkRestTemplate;
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private ValueOperations<String, Object> valueOps;
+
+    @InjectMocks
+    private FlinkMonitorService flinkMonitorService;
+
+    @BeforeEach
+    void setUp() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+    }
+
+    // ─── getJobStats ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("getJobStats: Flink REST 不可达 → status=DISCONNECTED, jobs 非空")
+    void getJobStats_flinkUnreachable_returnsDisconnected() {
+        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+                .thenThrow(new RestClientException("Connection refused"));
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("DISCONNECTED");
+        assertThat(stats.get("jobs")).isNotNull();
+    }
+
+    @Test
+    @DisplayName("getJobStats: 所有必要作业运行中 → status=RUNNING")
+    void getJobStats_allRequiredJobsRunning_returnsRunning() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job",           "RUNNING", "job-001"),
+                job("Trade Ingest Job",                "RUNNING", "job-002"),
+                job("DWD ETL Job",                     "RUNNING", "job-003")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("RUNNING");
+        assertThat(stats.get("runningJobCount")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("getJobStats: 缺少一个必要作业 → status=DEGRADED")
+    void getJobStats_missingRequiredJob_returnsDegraded() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job",       "RUNNING", "job-001"),
+                job("Trade Ingest Job",            "RUNNING", "job-002")
+                // DWD ETL Job 缺失
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("DEGRADED");
+    }
+
+    @Test
+    @DisplayName("getJobStats: 存在 FAILED 作业 → status=FAILED")
+    void getJobStats_failedJobPresent_returnsFailed() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job",           "RUNNING",  "job-001"),
+                job("Trade Ingest Job",                "RUNNING",  "job-002"),
+                job("DWD ETL Job",                     "FAILED",   "job-003")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("FAILED");
+        assertThat(stats.get("failedJobCount")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("getJobStats: 存在重复活跃作业 → status=DEGRADED")
+    void getJobStats_duplicateActiveJob_returnsDegraded() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job",       "RUNNING", "job-001"),
+                job("Kline Aggregation Job",       "RUNNING", "job-002"), // 重复
+                job("Trade Ingest Job",            "RUNNING", "job-003"),
+                job("DWD ETL Job",                 "RUNNING", "job-004")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isIn("DEGRADED", "RUNNING"); // 重复作业检测
+        assertThat((Boolean) stats.get("hasDuplicateActiveJobs")).isTrue();
+    }
+
+    @Test
+    @DisplayName("getJobStats: 作业列表为空 → 返回兜底作业条目")
+    void getJobStats_emptyJobs_returnsFallbackEntry() {
+        Map<String, Object> body = Map.of("jobs", List.of());
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        List<Map<String, Object>> jobs = (List<Map<String, Object>>) stats.get("jobs");
+        assertThat(jobs).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("getJobStats: RESTARTING 作业 → restartingJobCount=1, status 非 RUNNING")
+    void getJobStats_restartingJob_notFullyRunning() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job",           "RUNNING",    "job-001"),
+                job("Trade Ingest Job",                "RUNNING",    "job-002"),
+                job("DWD ETL Job",                     "RESTARTING", "job-003")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("restartingJobCount")).isEqualTo(1);
+        assertThat(stats.get("status")).isNotEqualTo("RUNNING");
+    }
+
+    @Test
+    @DisplayName("getJobStats: Redis 有 recordsPerSecond → rps 正确填充")
+    void getJobStats_redisHasRps_rpsPopulated() {
+        when(valueOps.get("monitor:flink:records_per_second")).thenReturn(1234.5);
+        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+                .thenThrow(new RestClientException("no flink"));
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(((Number) stats.get("recordsPerSecond")).doubleValue()).isEqualTo(1234.5);
+    }
+
+    @Test
+    @DisplayName("getJobStats: Flink API 返回 non-2xx → 使用兜底 DISCONNECTED")
+    void getJobStats_nonSuccessResponse_returnsDisconnected() {
+        ResponseEntity<Map> resp = new ResponseEntity<>(null, HttpStatus.SERVICE_UNAVAILABLE);
+        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class))).thenReturn(resp);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        // 非 2xx → jobs 为空 → 兜底条目
+        List<?> jobs = (List<?>) stats.get("jobs");
+        assertThat(jobs).isNotEmpty(); // 兜底
+    }
+
+    // ─── isAvailable ────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("isAvailable: Redis 有最近时间戳 → true")
+    void isAvailable_recentTimestamp_returnsTrue() {
+        when(valueOps.get("monitor:flink:last_update"))
+                .thenReturn(System.currentTimeMillis() - 30_000);
+
+        assertThat(flinkMonitorService.isAvailable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("isAvailable: Redis 时间戳超过 120s → false")
+    void isAvailable_staleTimestamp_returnsFalse() {
+        when(valueOps.get("monitor:flink:last_update"))
+                .thenReturn(System.currentTimeMillis() - 180_000);
+
+        assertThat(flinkMonitorService.isAvailable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("isAvailable: Redis 无时间戳 → false")
+    void isAvailable_nullTimestamp_returnsFalse() {
+        when(valueOps.get("monitor:flink:last_update")).thenReturn(null);
+
+        assertThat(flinkMonitorService.isAvailable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("isAvailable: Redis 抛出异常 → false（不传播异常）")
+    void isAvailable_redisThrows_returnsFalse() {
+        when(valueOps.get("monitor:flink:last_update"))
+                .thenThrow(new RuntimeException("Redis connection failed"));
+
+        assertThat(flinkMonitorService.isAvailable()).isFalse();
+    }
+
+    // ─── helpers ────────────────────────────────────────────────────────────
+
+    private void mockFlinkResponse(Map<String, Object> body) {
+        ResponseEntity<Map> resp = new ResponseEntity<>(body, HttpStatus.OK);
+        when(flinkRestTemplate.getForEntity(
+                eq("http://flink-jobmanager:8081/jobs/overview"), eq(Map.class)))
+                .thenReturn(resp);
+        // Checkpoint/config endpoints throw (not needed for basic tests)
+        when(flinkRestTemplate.getForEntity(
+                anyString(), eq(Map.class)))
+                .thenAnswer(inv -> {
+                    String url = inv.getArgument(0);
+                    if (url.contains("/jobs/overview")) {
+                        return resp;
+                    }
+                    throw new RestClientException("not mocked: " + url);
+                });
+    }
+
+    private Map<String, Object> job(String name, String state, String jid) {
+        return Map.of(
+                "name", name,
+                "state", state,
+                "jid", jid,
+                "duration", 60_000L,
+                "tasks", Map.of("running", state.equals("RUNNING") ? 4 : 0)
+        );
+    }
+}

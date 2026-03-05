@@ -25,7 +25,14 @@ import java.util.Properties;
 public class TradeClickHouseSink implements Sink<TradeEvent> {
 
     private static final long serialVersionUID = 1L;
-    private static final int BATCH_SIZE = 200;
+    private static final int BATCH_SIZE = 1000;
+    private static final long FLUSH_INTERVAL_MS = 5000;
+    // ClickHouse JDBC Decimal64SerDe: scaled value must be in (-1e18, 1e18)
+    // Decimal(18,8): max unscaled = 10^18 - 1 → max value ≈ 9999999999.99999999 (10 integer digits)
+    // Decimal(20,8): despite 20 precision, JDBC still uses Decimal64 → same 1e18 limit
+    //   max safe value = (10^18 - 1) / 10^8 ≈ 9999999999.99999999 (same as 18,8)
+    private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
+    private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("9999999999.99999999");
 
     private final String clickhouseUrl;
     private final String password;
@@ -48,6 +55,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         private PreparedStatement tradeDetailsStmt;
         private PreparedStatement odsStmt;
         private final List<TradeEvent> buffer = new ArrayList<>(BATCH_SIZE);
+        private long lastFlushTime = System.currentTimeMillis();
 
         public TradeClickHouseSinkWriter(String clickhouseUrl, String password) {
             this.clickhouseUrl = clickhouseUrl;
@@ -65,7 +73,8 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
                 return;
             }
             buffer.add(element);
-            if (buffer.size() >= BATCH_SIZE) {
+            long now = System.currentTimeMillis();
+            if (buffer.size() >= BATCH_SIZE || (now - lastFlushTime) >= FLUSH_INTERVAL_MS) {
                 flush();
             }
         }
@@ -77,26 +86,26 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
         private void flush() throws IOException {
             if (buffer.isEmpty()) {
+                lastFlushTime = System.currentTimeMillis();
                 return;
             }
             try {
                 establishConnection();
                 for (TradeEvent event : buffer) {
+                    if (!isPersistable(event)) {
+                        continue;
+                    }
                     appendTradeDetails(event);
                     appendOds(event);
                 }
                 tradeDetailsStmt.executeBatch();
                 odsStmt.executeBatch();
-                connection.commit();
+                // ClickHouse 不支持事务，无需 commit/rollback
                 buffer.clear();
+                lastFlushTime = System.currentTimeMillis();
             } catch (Exception e) {
-                try {
-                    if (connection != null) {
-                        connection.rollback();
-                    }
-                } catch (Exception ignore) {
-                    // ignore
-                }
+                // 失败时重置连接以便下次重连
+                closeQuietly();
                 throw new IOException("flush trade batch failed", e);
             }
         }
@@ -146,7 +155,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             }
             Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
             connection = DriverManager.getConnection(clickhouseUrl, props);
-            connection.setAutoCommit(false);
+            // ClickHouse 不支持事务，保持 autoCommit = true
 
             String tradeSql = "INSERT INTO trade_details " +
                     "(event_time, symbol, trade_id, price, quantity, amount, is_buyer_maker, insert_time) " +
@@ -172,18 +181,36 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             return value == null ? "" : value;
         }
 
+        private boolean isPersistable(TradeEvent event) {
+            if (event.getPrice() == null || event.getQuantity() == null) {
+                return false;
+            }
+            BigDecimal price = event.getPrice().abs();
+            BigDecimal quantity = event.getQuantity().abs();
+            BigDecimal amount = price.multiply(quantity);
+            if (price.compareTo(MAX_DECIMAL_18_8) > 0
+                    || quantity.compareTo(MAX_DECIMAL_18_8) > 0
+                    || amount.compareTo(MAX_DECIMAL_20_8) > 0) {
+                log.warn("Skip out-of-range trade event, symbol={}, tradeId={}, price={}, qty={}",
+                        event.getSymbol(), event.getTradeId(), event.getPrice(), event.getQuantity());
+                return false;
+            }
+            return true;
+        }
+
         @Override
         public void close() throws Exception {
             flush();
-            if (tradeDetailsStmt != null) {
-                tradeDetailsStmt.close();
-            }
-            if (odsStmt != null) {
-                odsStmt.close();
-            }
-            if (connection != null) {
-                connection.close();
-            }
+            closeQuietly();
+        }
+
+        private void closeQuietly() {
+            try { if (tradeDetailsStmt != null) tradeDetailsStmt.close(); } catch (Exception ignore) { /* ignore */ }
+            try { if (odsStmt != null) odsStmt.close(); } catch (Exception ignore) { /* ignore */ }
+            try { if (connection != null) connection.close(); } catch (Exception ignore) { /* ignore */ }
+            tradeDetailsStmt = null;
+            odsStmt = null;
+            connection = null;
         }
     }
 }

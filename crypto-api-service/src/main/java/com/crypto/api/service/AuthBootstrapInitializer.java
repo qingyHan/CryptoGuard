@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -33,7 +34,7 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
     @Value("${app-config.bootstrap.admin.username:admin}")
     private String adminUsername;
 
-    @Value("${app-config.bootstrap.admin.password:admin123456}")
+    @Value("${app-config.bootstrap.admin.password:#{null}}")
     private String adminPassword;
 
     @Value("${app-config.bootstrap.admin.email:admin@crypto.local}")
@@ -52,7 +53,13 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
     }
 
     @Override
+    @Transactional
     public void run(String... args) {
+        if (adminPassword == null || adminPassword.isBlank()) {
+            log.warn("app-config.bootstrap.admin.password not set — skipping admin bootstrap. "
+                    + "Set the environment variable to enable auto-provisioning.");
+            return;
+        }
         try {
             Tenant tenant = ensureDefaultTenant();
             Role adminRole = ensureRole("ROLE_ADMIN", "管理员");

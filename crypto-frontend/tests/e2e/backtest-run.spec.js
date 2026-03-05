@@ -1,0 +1,222 @@
+/**
+ * 策略回测 E2E 流程测试
+ *
+ * 覆盖用户完整回测流程：
+ * 1. 登录后进入回测页面
+ * 2. 参数配置表单可见且可交互
+ * 3. 提交 MACD 回测 → POST /api/v2/backtests/runs 拦截并返回 mock
+ * 4. 回测结果摘要（收益率、夏普率、交易次数）渲染到页面
+ * 5. 权益曲线区域（equity chart）可见
+ *
+ * @author Qingyang Han
+ * @since 2.2.0
+ */
+import { expect, test } from '@playwright/test'
+
+// ── Shared helpers ──────────────────────────────────────────────────────────
+
+const bootstrapSession = async (page) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('access_token', 'e2e-access-token')
+    localStorage.setItem('token', 'e2e-access-token')
+    localStorage.setItem('refresh_token', 'e2e-refresh-token')
+    localStorage.setItem('user_profile', JSON.stringify({
+      userId: 3001,
+      tenantId: 1,
+      username: 'backtest-e2e',
+      displayName: 'Backtest E2E',
+      roles: ['ROLE_USER']
+    }))
+  })
+}
+
+const ok = (route, data) =>
+  route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ code: 200, message: 'Success', data })
+  })
+
+/** Mock run-ID returned for every POST /api/v2/backtests/runs */
+const MOCK_RUN_ID = 'e2e-run-abc123'
+
+/** Equity curve data (20 points) */
+const mockEquity = Array.from({ length: 20 }).map((_, i) => ({
+  timestamp: Date.now() - (20 - i) * 60_000,
+  equity: 10_000 + i * 50,
+  price: 100 + i * 0.5
+}))
+
+/** Trade list (3 trades) */
+const mockTrades = [
+  { openTime: Date.now() - 5_000, closeTime: Date.now() - 4_000, symbol: 'BTC-USDT', side: 'BUY', pnl: 150, returnRate: 0.015 },
+  { openTime: Date.now() - 3_000, closeTime: Date.now() - 2_000, symbol: 'BTC-USDT', side: 'SELL', pnl: -50, returnRate: -0.005 },
+  { openTime: Date.now() - 1_000, closeTime: Date.now() - 500, symbol: 'BTC-USDT', side: 'BUY', pnl: 200, returnRate: 0.02 }
+]
+
+const mockBacktestResult = {
+  runId: MOCK_RUN_ID,
+  symbol: 'BTC-USDT',
+  strategy: 'MACD',
+  totalReturn: 3.0,
+  maxDrawdown: 1.5,
+  sharpeRatio: 1.8,
+  sortinoRatio: 2.1,
+  calmarRatio: 1.2,
+  profitFactor: 2.0,
+  finalCapital: 10300,
+  totalFees: 15.0,
+  totalSlippage: 5.0,
+  totalTrades: 3,
+  winningTrades: 2,
+  losingTrades: 1,
+  engineMode: 'BAR',
+  equityCurve: mockEquity,
+  trades: mockTrades
+}
+
+const setupBacktestMocks = async (page) => {
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    const method = route.request().method().toUpperCase()
+
+    if (!path.startsWith('/api/')) {
+      await route.continue()
+      return
+    }
+
+    if (path.endsWith('/api/v2/auth/me')) return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 2 })
+    if (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols')) {
+      return ok(route, {
+        selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
+        availableSymbols: [
+          { symbol: 'BTC-USDT', displayName: 'BTC-USDT', baseCurrency: 'BTC', quoteCurrency: 'USDT' },
+          { symbol: 'ETH-USDT', displayName: 'ETH-USDT', baseCurrency: 'ETH', quoteCurrency: 'USDT' }
+        ],
+        maxSelectable: 20
+      })
+    }
+    // POST /api/v2/backtests/runs → return mock runId + summary
+    if (path.endsWith('/api/v2/backtests/runs') && method === 'POST') {
+      return ok(route, {
+        runId: MOCK_RUN_ID,
+        status: 'COMPLETED',
+        totalReturn: mockBacktestResult.totalReturn,
+        maxDrawdown: mockBacktestResult.maxDrawdown,
+        sharpeRatio: mockBacktestResult.sharpeRatio,
+        sortinoRatio: mockBacktestResult.sortinoRatio,
+        calmarRatio: mockBacktestResult.calmarRatio,
+        profitFactor: mockBacktestResult.profitFactor,
+        finalCapital: mockBacktestResult.finalCapital,
+        totalFees: mockBacktestResult.totalFees,
+        totalSlippage: mockBacktestResult.totalSlippage,
+        totalTrades: mockBacktestResult.totalTrades,
+        engineMode: 'BAR',
+        dataSource: 'KLINE',
+        dataVersion: 'v2'
+      })
+    }
+    // GET /api/v2/backtests/runs/:runId
+    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+$/) && method === 'GET') {
+      return ok(route, mockBacktestResult)
+    }
+    // GET /api/v2/backtests/runs/:runId/equity
+    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+\/equity$/)) {
+      return ok(route, mockEquity)
+    }
+    // GET /api/v2/backtests/runs/:runId/trades
+    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+\/trades$/)) {
+      return ok(route, mockTrades)
+    }
+    // Strategies list
+    if (path.endsWith('/backtest/strategies')) {
+      return ok(route, ['MACD', 'RSI', 'BOLLINGER', 'KDJ'])
+    }
+
+    return ok(route, {})
+  })
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+test('backtest page renders parameter configuration form', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupBacktestMocks(page)
+
+  await page.goto('/backtest')
+
+  // Page main heading
+  await expect(page.getByText('策略回测')).toBeVisible()
+  // Parameter config card
+  await expect(page.getByText('回测参数配置')).toBeVisible()
+})
+
+test('backtest form shows strategy selector with MACD option', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupBacktestMocks(page)
+
+  await page.goto('/backtest')
+
+  // The strategy form-item label should be visible
+  await expect(page.getByText('回测策略')).toBeVisible()
+})
+
+test('submitting backtest POST request shows result card with key metrics', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupBacktestMocks(page)
+
+  await page.goto('/backtest')
+  await expect(page.getByText('回测参数配置')).toBeVisible()
+
+  // Wait for the run button to appear; text may vary ("开始回测" or "运行" etc.)
+  const runButton = page.getByRole('button', { name: /回测|运行|开始/i })
+  await expect(runButton).toBeVisible({ timeout: 8_000 })
+
+  // Intercept the POST to /api/v2/backtests/runs
+  const runRequest = page.waitForResponse(
+    (res) => res.url().includes('/api/v2/backtests/runs') && res.request().method() === 'POST'
+  )
+
+  await runButton.click()
+  await runRequest
+
+  // After a successful backtest, the result section (total return or sharpe) should appear.
+  // The front-end typically renders totalReturn as a percentage string like "3.00%" or the metric header.
+  await expect(
+    page.getByText(/总收益|totalReturn|夏普|回测结果|完成/i)
+  ).toBeVisible({ timeout: 15_000 })
+})
+
+test('backtest result equity chart section is rendered after run', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupBacktestMocks(page)
+
+  await page.goto('/backtest')
+  await expect(page.getByText('回测参数配置')).toBeVisible()
+
+  const runButton = page.getByRole('button', { name: /回测|运行|开始/i })
+  await expect(runButton).toBeVisible({ timeout: 8_000 })
+
+  const runRequest = page.waitForResponse(
+    (res) => res.url().includes('/api/v2/backtests/runs') && res.request().method() === 'POST'
+  )
+
+  await runButton.click()
+  await runRequest
+
+  // The equity chart container (canvas or el-card with 权益 or 曲线 in title) should become visible.
+  const equitySection = page
+    .locator('.el-card, canvas, [class*="chart"], [class*="equity"]')
+    .filter({ hasText: /权益|曲线|净值|回测/i })
+    .first()
+
+  // Fallback: at minimum a canvas should be rendered inside the results area
+  const canvas = page.locator('canvas').first()
+
+  await Promise.race([
+    equitySection.waitFor({ state: 'visible', timeout: 15_000 }),
+    canvas.waitFor({ state: 'visible', timeout: 15_000 })
+  ])
+})

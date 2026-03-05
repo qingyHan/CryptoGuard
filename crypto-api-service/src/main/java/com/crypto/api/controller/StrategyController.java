@@ -8,6 +8,7 @@ import com.crypto.api.service.StrategyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.validation.Valid;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -145,7 +146,7 @@ public class StrategyController {
      * @return 创建的策略对象
      */
     @PostMapping
-    public ApiResponse<StrategyConfig> createStrategy(@RequestBody StrategyDTO strategyDTO) {
+    public ApiResponse<StrategyConfig> createStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
         log.info("创建策略：名称={}，类型={}", strategyDTO.getStrategyName(), strategyDTO.getStrategyType());
 
         try {
@@ -153,7 +154,7 @@ public class StrategyController {
             return ApiResponse.success("Strategy created successfully", strategy);
         } catch (Exception e) {
             log.error("创建策略失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to create strategy: " + e.getMessage());
+            return ApiResponse.error("创建策略失败，请稍后重试");
         }
     }
 
@@ -173,7 +174,7 @@ public class StrategyController {
     @PutMapping("/{id}")
     public ApiResponse<StrategyConfig> updateStrategy(
             @PathVariable Long id,
-            @RequestBody StrategyDTO strategyDTO) {
+            @Valid @RequestBody StrategyDTO strategyDTO) {
 
         log.info("更新策略：id={}，名称={}", id, strategyDTO.getStrategyName());
 
@@ -182,7 +183,7 @@ public class StrategyController {
             return ApiResponse.success("Strategy updated successfully", strategy);
         } catch (Exception e) {
             log.error("更新策略失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to update strategy: " + e.getMessage());
+            return ApiResponse.error("更新策略失败，请稍后重试");
         }
     }
 
@@ -307,7 +308,7 @@ public class StrategyController {
      * @return 验证结果，包含验证是否通过的信息
      */
     @PostMapping("/validate")
-    public ApiResponse<Map<String, Object>> validateStrategy(@RequestBody StrategyDTO strategyDTO) {
+    public ApiResponse<Map<String, Object>> validateStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
         log.debug("验证策略配置：名称={}", strategyDTO.getStrategyName());
 
         boolean valid = strategyService.validateStrategy(strategyDTO);

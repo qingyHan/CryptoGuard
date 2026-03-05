@@ -5,15 +5,16 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.service.BacktestService;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.validation.Valid;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -29,7 +30,6 @@ import java.util.Map;
 @Slf4j
 @RestController
 @RequestMapping("/api/backtest")
-@CrossOrigin(origins = { "http://localhost:3000", "http://127.0.0.1:3000" })
 public class BacktestController {
 
     private final BacktestService backtestService;
@@ -45,7 +45,7 @@ public class BacktestController {
      * 执行MACD策略回测
      */
     @PostMapping("/macd")
-    public ApiResponse<BacktestResult> runMACDBacktest(@RequestBody BacktestParams params) {
+    public ApiResponse<BacktestResult> runMACDBacktest(@Valid @RequestBody BacktestParams params) {
         try {
             // 从ClickHouse查询历史K线数据
             List<KlineData> klines = loadHistoricalKlines(params);
@@ -68,7 +68,7 @@ public class BacktestController {
      * 执行RSI策略回测
      */
     @PostMapping("/rsi")
-    public ApiResponse<BacktestResult> runRSIBacktest(@RequestBody BacktestParams params) {
+    public ApiResponse<BacktestResult> runRSIBacktest(@Valid @RequestBody BacktestParams params) {
         try {
             List<KlineData> klines = loadHistoricalKlines(params);
 
@@ -107,24 +107,13 @@ public class BacktestController {
      * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
      */
     private String normalizeSymbol(String symbol) {
-        if (symbol == null)
-            return null;
-        if (symbol.contains("-"))
-            return symbol;
-        if (symbol.endsWith("USDT"))
-            return symbol.replace("USDT", "-USDT");
-        if (symbol.endsWith("BTC"))
-            return symbol.replace("BTC", "-BTC");
-        if (symbol.endsWith("ETH"))
-            return symbol.replace("ETH", "-ETH");
-        return symbol;
+        return SymbolUtils.normalizeSymbol(symbol);
     }
 
     /**
      * 从ClickHouse加载历史K线数据
      * 只映射KlineData实体类中存在的字段
      */
-    @SuppressWarnings("deprecation")
     private List<KlineData> loadHistoricalKlines(BacktestParams params) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
 
@@ -146,11 +135,6 @@ public class BacktestController {
 
         return clickHouseJdbcTemplate.query(
                 sql,
-                new Object[] {
-                        dbSymbol,
-                        startStr,
-                        endStr
-                },
                 (rs, rowNum) -> {
                     KlineData kline = new KlineData();
                     kline.setSymbol(rs.getString("symbol"));
@@ -182,6 +166,9 @@ public class BacktestController {
                     }
 
                     return kline;
-                });
+                },
+                dbSymbol,
+                startStr,
+                endStr);
     }
 }

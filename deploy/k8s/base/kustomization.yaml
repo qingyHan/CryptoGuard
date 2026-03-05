@@ -4,9 +4,17 @@ namespace: crypto
 resources:
   - namespace.yaml
   - configmap.yaml
+  - secret.yaml
+  - network-policy.yaml
   - api-deployment.yaml
   - api-service.yaml
+  - api-pdb.yaml
+  - api-hpa.yaml
   - collector-deployment.yaml
+  - collector-hpa.yaml
+  - collector-pdb.yaml
   - frontend-deployment.yaml
   - frontend-service.yaml
+  - frontend-hpa.yaml
+  - frontend-pdb.yaml
   - ingress.yaml

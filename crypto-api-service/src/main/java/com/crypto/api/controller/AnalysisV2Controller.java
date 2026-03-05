@@ -154,6 +154,7 @@ public class AnalysisV2Controller {
         return sorted.get(index);
     }
 
+    @SuppressWarnings("unused")
     private static class SignalStats {
         int count = 0;
         int winCount = 0;

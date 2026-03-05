@@ -41,11 +41,9 @@ public class TradeEventDeserializationSchema implements DeserializationSchema<Tr
         }
 
         try {
-            return JsonUtil.getObjectMapper().readValue(payload, TradeEvent.class);
+            return JsonUtil.fromJson(payload, TradeEvent.class);
         } catch (Exception ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Skip malformed trade payload: {}", abbreviate(payload));
-            }
+            log.warn("Skip malformed trade payload: {}", abbreviate(payload));
             return null;
         }
     }

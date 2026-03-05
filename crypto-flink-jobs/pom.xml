@@ -57,7 +57,14 @@
             <version>${flink-connector.version}</version>
         </dependency>
 
-        <!-- Flink CEP -->
+        <!-- Flink RocksDB State Backend -->
+        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-statebackend-rocksdb</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- Flink CEP - Complex Event Processing -->
         <dependency>
             <groupId>org.apache.flink</groupId>
             <artifactId>flink-cep</artifactId>
@@ -219,7 +226,6 @@
                                     <exclude>org.apache.flink:flink-table-api-bridge-base</exclude>
                                     <exclude>org.apache.flink:flink-table-common</exclude>
                                     <exclude>org.apache.flink:flink-table-planner-loader</exclude>
-                                    <exclude>org.apache.flink:flink-cep</exclude>
                                     <exclude>org.apache.flink:flink-annotations</exclude>
                                     <exclude>org.apache.flink:flink-metrics-core</exclude>
                                     <exclude>org.apache.flink:flink-rpc-core</exclude>

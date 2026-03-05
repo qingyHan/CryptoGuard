@@ -135,6 +135,7 @@ public class TradeEvent implements Serializable {
         return symbol != null && !symbol.isEmpty() // 交易对不能为空
                 && price != null && price.compareTo(BigDecimal.ZERO) > 0 // 价格必须大于0
                 && quantity != null && quantity.compareTo(BigDecimal.ZERO) > 0 // 数量必须大于0
-                && eventTime != null && eventTime > 0; // 时间戳必须有效
+                && eventTime != null && eventTime > 0 // 事件时间戳必须有效
+                && tradeTime != null && tradeTime > 0; // 交易时间戳必须有效
     }
 }

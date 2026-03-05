@@ -76,21 +76,24 @@
             <el-table-column
               prop="layer"
               label="Layer"
-              min-width="220"
+              min-width="160"
             />
             <el-table-column
               prop="ttlDays"
               label="TTL(天)"
-              width="100"
+              width="75"
+              align="center"
             />
             <el-table-column
               prop="compressCodec"
               label="压缩"
-              width="100"
+              width="70"
+              align="center"
             />
             <el-table-column
               label="归档"
-              width="90"
+              width="60"
+              align="center"
             >
               <template #default="{ row }">
                 <el-tag
@@ -103,7 +106,8 @@
             </el-table-column>
             <el-table-column
               label="启用"
-              width="90"
+              width="60"
+              align="center"
             >
               <template #default="{ row }">
                 <el-tag
@@ -116,8 +120,8 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              width="90"
-              fixed="right"
+              width="65"
+              align="center"
             >
               <template #default="{ row }">
                 <el-button
@@ -292,7 +296,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime } from '@/utils/datetime'
 import {
   getLifecyclePolicies,
@@ -326,8 +330,7 @@ const metricCards = computed(() => [
   { label: 'MySQL', value: overview.value.mysqlBytes || 0 },
   { label: 'ClickHouse', value: overview.value.clickhouseBytes || 0 },
   { label: 'Kafka', value: overview.value.kafkaBytes || 0 },
-  { label: 'Lakehouse', value: overview.value.lakehouseBytes || 0 },
-  { label: 'DockerWSL', value: overview.value.dockerWslBytes || 0 }
+  { label: 'Lakehouse', value: overview.value.lakehouseBytes || 0 }
 ])
 
 const formatBytes = (value) => {
@@ -374,6 +377,17 @@ const refreshAll = async () => {
 }
 
 const runCleanup = async (dryRun) => {
+  if (!dryRun) {
+    try {
+      await ElMessageBox.confirm(
+        '确定要执行数据清理吗？此操作不可撤销，将按照当前策略删除过期数据。',
+        '执行确认',
+        { confirmButtonText: '确定执行', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch {
+      return // 用户取消
+    }
+  }
   runningJob.value = true
   try {
     const runResult = await runLifecycleJob({

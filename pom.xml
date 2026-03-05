@@ -27,7 +27,7 @@
         <maven.compiler.target>21</maven.compiler.target>
 
         <!-- Spring Boot -->
-        <spring-boot.version>3.5.8</spring-boot.version>
+        <spring-boot.version>3.5.11</spring-boot.version>
 
         <!-- Apache Flink 2.0 - 官方支持Java 21 -->
         <flink.version>2.0.0</flink.version>
@@ -62,8 +62,9 @@
         <slf4j.version>2.0.16</slf4j.version>
         <logback.version>1.5.12</logback.version>
 
-        <!-- Testing -->
-        <junit.version>5.11.3</junit.version>
+        <!-- Testing — aligned with Spring Boot 3.5.x managed JUnit 5.12.x
+               VS Code Test Runner needs junit-platform-engine >= 1.12.0 (OutputDirectoryCreator) -->
+        <junit.version>5.12.2</junit.version>
         <byte-buddy.version>1.17.8</byte-buddy.version>
 
         <!-- Plugins -->
@@ -105,10 +106,17 @@
                 <version>${flink.version}</version>
             </dependency>
 
-            <!-- Flink CEP -->
+            <!-- Flink CEP - Complex Event Processing -->
             <dependency>
                 <groupId>org.apache.flink</groupId>
                 <artifactId>flink-cep</artifactId>
+                <version>${flink.version}</version>
+            </dependency>
+
+            <!-- Flink RocksDB State Backend -->
+            <dependency>
+                <groupId>org.apache.flink</groupId>
+                <artifactId>flink-statebackend-rocksdb</artifactId>
                 <version>${flink.version}</version>
             </dependency>
 
@@ -282,6 +290,32 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
+            </plugin>
+            <!-- P1-7: 依赖收敛强约束 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>enforce-dependency-convergence</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <dependencyConvergence/>
+                                <requireMavenVersion>
+                                    <version>[3.8,)</version>
+                                </requireMavenVersion>
+                                <requireJavaVersion>
+                                    <version>[21,)</version>
+                                </requireJavaVersion>
+                            </rules>
+                            <fail>false</fail>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

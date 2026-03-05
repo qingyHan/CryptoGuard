@@ -1,6 +1,6 @@
 package com.crypto.api.service;
 
-import com.alibaba.fastjson2.JSON;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.common.constants.KafkaTopics;
@@ -41,13 +41,16 @@ public class KafkaConsumerService {
     private final AlertService alertService;
     private final StrategyService strategyService;
     private final WebSocketPushService webSocketPushService;
+    private final ObjectMapper objectMapper;
 
     public KafkaConsumerService(AlertService alertService, 
                                  StrategyService strategyService,
-                                 WebSocketPushService webSocketPushService) {
+                                 WebSocketPushService webSocketPushService,
+                                 ObjectMapper objectMapper) {
         this.alertService = alertService;
         this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -65,7 +68,7 @@ public class KafkaConsumerService {
             log.debug("收到预警消息：{}", message);
 
             // 解析预警消息为AlertRecord对象
-            AlertRecord alertRecord = JSON.parseObject(message, AlertRecord.class);
+            AlertRecord alertRecord = objectMapper.readValue(message, AlertRecord.class);
 
             if (alertRecord == null) {
                 log.warn("解析预警消息失败：{}", message);
@@ -163,7 +166,7 @@ public class KafkaConsumerService {
 
             // 解析统计数据
             @SuppressWarnings("unchecked")
-            java.util.Map<String, Object> stats = JSON.parseObject(message, java.util.Map.class);
+            java.util.Map<String, Object> stats = objectMapper.readValue(message, java.util.Map.class);
 
             if (stats != null && !stats.isEmpty()) {
                 // 通过WebSocket广播市场统计

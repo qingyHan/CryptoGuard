@@ -1,7 +1,6 @@
 package com.crypto.common.exception;
 
 import lombok.Getter;
-import lombok.Setter;
 
 import java.io.Serial;
 
@@ -12,7 +11,6 @@ import java.io.Serial;
  * @since 1.0.0
  */
 
-@Setter
 @Getter
 public class CryptoException extends RuntimeException {
 

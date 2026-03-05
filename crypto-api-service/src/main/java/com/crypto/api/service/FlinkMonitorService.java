@@ -1,0 +1,287 @@
+package com.crypto.api.service;
+
+import com.crypto.common.utils.MonitoringUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.*;
+
+/**
+ * Flink 作业监控服务。
+ * <p>
+ * 封装与 Flink JobManager REST API 的交互逻辑，
+ * 从 {@code DataFlowMonitorController} 中提取以遵循单一职责原则。
+ * </p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@Slf4j
+@Service
+@SuppressWarnings({"null", "unchecked", "rawtypes"})
+public class FlinkMonitorService {
+
+    private static final String FLINK_JOBS_URL = "http://flink-jobmanager:8081/jobs/overview";
+    private static final String FLINK_JOB_CONFIG_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/config";
+    private static final String FLINK_CHECKPOINT_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/checkpoints";
+
+    private static final Set<String> REQUIRED_JOB_NAMES = Set.of(
+            "Kline Aggregation Job",
+            "Trade Ingest Job",
+            "DWD ETL Job");
+
+    private final RestTemplate flinkRestTemplate;
+    private final RedisTemplate<String, Object> redisTemplate;
+
+    public FlinkMonitorService(
+            @Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate,
+            RedisTemplate<String, Object> redisTemplate) {
+        this.flinkRestTemplate = flinkRestTemplate;
+        this.redisTemplate = redisTemplate;
+    }
+
+    /**
+     * 获取 Flink 所有作业的综合统计信息。
+     */
+    public Map<String, Object> getJobStats() {
+        Map<String, Object> stats = new HashMap<>();
+
+        try {
+            String status = "STARTING";
+            long processed = MonitoringUtils.toLong(
+                    redisTemplate.opsForValue().get("monitor:flink:records_processed"));
+            double rps = MonitoringUtils.toDouble(
+                    redisTemplate.opsForValue().get("monitor:flink:records_per_second"));
+            int runningTasks = 0;
+            int parallelism = 0;
+            long checkpointCount = 0L;
+            long lastCheckpointTime = 0L;
+            String jobName = "Kline Aggregation Job";
+            long duration = 0L;
+            String jobId = null;
+            List<Map<String, Object>> jobList = new ArrayList<>();
+            Map<String, Integer> activeJobNameCount = new HashMap<>();
+            Set<String> runningRequiredJobs = new HashSet<>();
+            int runningJobCount = 0;
+            int restartingJobCount = 0;
+            int failedJobCount = 0;
+
+            try {
+                ResponseEntity<Map> response = flinkRestTemplate.getForEntity(FLINK_JOBS_URL, Map.class);
+                Map<String, Object> body = response.getBody();
+                if (response.getStatusCode().is2xxSuccessful() && body != null) {
+                    List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
+
+                    if (jobs != null && !jobs.isEmpty()) {
+                        Map<String, Object> targetJob = jobs.get(0);
+
+                        for (Map<String, Object> job : jobs) {
+                            String state = String.valueOf(job.getOrDefault("state", "UNKNOWN"));
+                            String name = String.valueOf(job.getOrDefault("name", "Unknown Job"));
+                            Object currentJobIdObj = job.get("jid") != null ? job.get("jid") : job.get("id");
+                            String currentJobId = currentJobIdObj == null ? null : currentJobIdObj.toString();
+                            long currentDuration = MonitoringUtils.toLong(job.get("duration"));
+                            int jobRunningTasks = 0;
+                            Map<String, Object> tasks = (Map<String, Object>) job.get("tasks");
+                            if (tasks != null) {
+                                jobRunningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
+                            }
+                            runningTasks += jobRunningTasks;
+
+                            if (isRunningState(state)) {
+                                runningJobCount++;
+                                // 使用前缀匹配，作业名可能包含后缀描述
+                                for (String requiredName : REQUIRED_JOB_NAMES) {
+                                    if (name.startsWith(requiredName)) {
+                                        runningRequiredJobs.add(requiredName);
+                                        break;
+                                    }
+                                }
+                            }
+                            if ("RESTARTING".equalsIgnoreCase(state)) restartingJobCount++;
+                            if ("FAILED".equalsIgnoreCase(state)) failedJobCount++;
+                            if (isActiveFlinkState(state)) {
+                                activeJobNameCount.merge(name, 1, Integer::sum);
+                            }
+
+                            Map<String, Object> item = new HashMap<>();
+                            if (currentJobId != null && !currentJobId.isBlank()) {
+                                item.put("jobId", currentJobId);
+                            }
+                            item.put("name", name);
+                            item.put("status", state);
+                            item.put("uptime", MonitoringUtils.formatDuration(currentDuration));
+                            item.put("runningTasks", jobRunningTasks);
+                            item.put("recordsProcessed", processed);
+                            item.put("recordsPerSecond", rps);
+                            item.put("throughput", rps);
+                            item.put("totalProcessed", processed);
+                            jobList.add(item);
+
+                            if (isRunningState(state)) targetJob = job;
+                        }
+
+                        String jobState = (String) targetJob.get("state");
+                        jobId = (String) (targetJob.get("jid") != null ? targetJob.get("jid") : targetJob.get("id"));
+                        jobName = (String) targetJob.getOrDefault("name", "Kline Aggregation Job");
+                        duration = ((Number) targetJob.getOrDefault("duration", 0)).longValue();
+
+                        boolean allRequiredRunning = runningRequiredJobs.containsAll(REQUIRED_JOB_NAMES);
+                        boolean hasDuplicateActiveJobs =
+                                activeJobNameCount.values().stream().anyMatch(count -> count > 1);
+
+                        if (allRequiredRunning && !hasDuplicateActiveJobs && restartingJobCount == 0) {
+                            status = "RUNNING";
+                        } else if (failedJobCount > 0) {
+                            status = "FAILED";
+                        } else if ("CANCELED".equalsIgnoreCase(jobState)) {
+                            status = "STOPPED";
+                        } else if (runningJobCount > 0) {
+                            status = "DEGRADED";
+                        } else {
+                            status = jobState != null ? jobState : "STARTING";
+                        }
+
+                        stats.put("runningJobCount", runningJobCount);
+                        stats.put("restartingJobCount", restartingJobCount);
+                        stats.put("failedJobCount", failedJobCount);
+                        stats.put("requiredJobs", REQUIRED_JOB_NAMES);
+                        stats.put("runningRequiredJobs", runningRequiredJobs);
+                        stats.put("hasDuplicateActiveJobs", hasDuplicateActiveJobs);
+                        stats.put("activeJobNameCount", activeJobNameCount);
+                    }
+                }
+            } catch (Exception flinkEx) {
+                log.warn("无法连接Flink REST API: {}", flinkEx.getMessage());
+                status = "DISCONNECTED";
+            }
+
+            if (jobId != null && !"DISCONNECTED".equals(status)) {
+                parallelism = fetchParallelism(jobId);
+                Map<String, Object> ckStats = fetchCheckpointStats(jobId);
+                checkpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
+                lastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
+            }
+            if (parallelism <= 0) parallelism = 4;
+
+            stats.put("recordsProcessed", processed);
+            stats.put("recordsPerSecond", rps);
+            stats.put("checkpointCount", checkpointCount);
+            stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : System.currentTimeMillis());
+            stats.put("parallelism", parallelism);
+            stats.put("status", status);
+            stats.put("runningTasks", runningTasks);
+            if (jobList.isEmpty()) {
+                Map<String, Object> job = new HashMap<>();
+                if (jobId != null) job.put("jobId", jobId);
+                job.put("name", jobName);
+                job.put("status", status);
+                job.put("uptime", MonitoringUtils.formatDuration(duration));
+                job.put("recordsProcessed", processed);
+                job.put("recordsPerSecond", rps);
+                job.put("throughput", rps);
+                job.put("totalProcessed", processed);
+                job.put("runningTasks", runningTasks);
+                job.put("parallelism", parallelism);
+                job.put("checkpointCount", checkpointCount);
+                job.put("lastCheckpointTime", lastCheckpointTime);
+                jobList.add(job);
+            }
+            stats.put("jobs", jobList);
+
+        } catch (Exception e) {
+            log.error("获取Flink作业统计信息失败：{}", e.getMessage(), e);
+            stats.put("status", "ERROR");
+            stats.put("recordsProcessed", 0L);
+            stats.put("recordsPerSecond", 0.0);
+            stats.put("jobs", new ArrayList<>());
+            stats.put("error", e.getMessage());
+        }
+        return stats;
+    }
+
+    /**
+     * 检查 Flink 是否可用（最近 2 分钟内有更新）。
+     */
+    public boolean isAvailable() {
+        try {
+            Object lastUpdateTime = redisTemplate.opsForValue().get("monitor:flink:last_update");
+            if (lastUpdateTime != null) {
+                long lastUpdate = ((Number) lastUpdateTime).longValue();
+                return (System.currentTimeMillis() - lastUpdate) < 120_000;
+            }
+            return false;
+        } catch (Exception e) {
+            log.warn("检查Flink可用性失败：{}", e.getMessage());
+            return false;
+        }
+    }
+
+    // ── Private helpers ──────────────────────────────────────────────
+
+    private int fetchParallelism(String jobId) {
+        try {
+            String url = String.format(FLINK_JOB_CONFIG_URL_TEMPLATE, jobId);
+            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return 0;
+            Map<String, Object> body = response.getBody();
+            Object direct = body.get("job-parallelism");
+            if (direct instanceof Number number) return number.intValue();
+            Object execConfigObj = body.get("execution-config");
+            if (execConfigObj instanceof Map<?, ?> execConfig) {
+                Object parallelismObj = execConfig.get("parallelism");
+                if (parallelismObj instanceof Number number) return number.intValue();
+                try { return Integer.parseInt(String.valueOf(parallelismObj)); } catch (Exception ignore) { return 0; }
+            }
+        } catch (Exception ex) {
+            log.warn("获取Flink并行度失败: {}", ex.getMessage());
+        }
+        return 0;
+    }
+
+    private Map<String, Object> fetchCheckpointStats(String jobId) {
+        Map<String, Object> result = new HashMap<>();
+        try {
+            String url = String.format(FLINK_CHECKPOINT_URL_TEMPLATE, jobId);
+            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return result;
+            Map<String, Object> body = response.getBody();
+            Map<String, Object> counts = body.get("counts") instanceof Map
+                    ? (Map<String, Object>) body.get("counts") : new HashMap<>();
+            long completed = MonitoringUtils.toLong(counts.get("completed"));
+            result.put("checkpointCount", completed);
+
+            long lastCkTime = 0L;
+            Object latestObj = body.get("latest");
+            if (latestObj instanceof Map<?, ?> latest) {
+                Object completedObj = latest.get("completed");
+                if (completedObj instanceof Map<?, ?> completedMap) {
+                    lastCkTime = MonitoringUtils.toLong(completedMap.get("latest_ack_timestamp"));
+                    if (lastCkTime <= 0) lastCkTime = MonitoringUtils.toLong(completedMap.get("ack_timestamp"));
+                    if (lastCkTime <= 0) lastCkTime = MonitoringUtils.toLong(completedMap.get("timestamp"));
+                }
+            }
+            result.put("lastCheckpointTime", lastCkTime);
+        } catch (Exception ex) {
+            log.warn("获取Flink checkpoint信息失败: {}", ex.getMessage());
+        }
+        return result;
+    }
+
+    private boolean isRunningState(String state) {
+        return "RUNNING".equalsIgnoreCase(state);
+    }
+
+    private boolean isActiveFlinkState(String state) {
+        if (state == null || state.isBlank()) return false;
+        return switch (state.toUpperCase()) {
+            case "RUNNING", "RESTARTING", "CREATED", "INITIALIZING", "DEPLOYING",
+                 "RECONCILING", "CANCELLING", "FAILING" -> true;
+            default -> false;
+        };
+    }
+}

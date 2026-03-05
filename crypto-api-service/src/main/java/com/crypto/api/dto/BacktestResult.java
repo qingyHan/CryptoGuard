@@ -113,6 +113,11 @@ public class BacktestResult implements Serializable {
     private double profitFactor;
 
     /**
+     * 信息比率 (Information Ratio)
+     */
+    private double informationRatio;
+
+    /**
      * 总手续费
      */
     private double totalFees;

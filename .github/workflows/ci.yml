@@ -18,6 +18,8 @@ jobs:
           cache: maven
       - name: Compile backend
         run: mvn -B -DskipTests compile
+      - name: Run backend tests
+        run: mvn -B test
 
   frontend:
     runs-on: ubuntu-latest
@@ -32,6 +34,9 @@ jobs:
       - name: Install frontend deps
         working-directory: crypto-frontend
         run: npm ci
+      - name: Run unit tests
+        working-directory: crypto-frontend
+        run: npx vitest run
       - name: Build frontend
         working-directory: crypto-frontend
         run: npm run build

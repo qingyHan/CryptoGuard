@@ -8,6 +8,7 @@ import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.function.VolumeStatisticsAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
@@ -71,7 +72,7 @@ public class VolumeAnalysisJob {
         // 创建执行环境
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(params.getInt("parallelism", 2));
-        env.enableCheckpointing(60000);
+        FlinkCheckpointUtils.configure(env, params);
 
         // 创建Kafka Source读取交易数据
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
@@ -86,7 +87,9 @@ public class VolumeAnalysisJob {
         DataStream<TradeEvent> tradeStream = env
                 .fromSource(source, WatermarkStrategy
                         .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                        .withTimestampAssigner((trade, timestamp) -> trade.getEventTime()),
+                        .withTimestampAssigner((trade, timestamp) ->
+                                trade.getEventTime() != null ? trade.getEventTime() : 0L)
+                        .withIdleness(Duration.ofMinutes(1)),
                         "Kafka Trade Source");
 
         // 1. 巨鲸交易检测（单笔交易金额超过阈值）
@@ -115,6 +118,7 @@ public class VolumeAnalysisJob {
                             }
                         })
                         .build())
+                .setTransactionalIdPrefix("volume-alert-sink")
                 .build();
 
         allAlerts.sinkTo(kafkaSink);

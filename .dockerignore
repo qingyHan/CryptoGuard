@@ -1,0 +1,12 @@
+**/target/
+**/node_modules/
+**/.git/
+**/.idea/
+**/.vscode/
+**/logs/
+**/*.log
+.env
+*.md
+document/
+deploy/reports/
+test-results/

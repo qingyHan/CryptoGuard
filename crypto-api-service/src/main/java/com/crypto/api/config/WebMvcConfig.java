@@ -24,9 +24,12 @@ import java.util.List;
 public class WebMvcConfig implements WebMvcConfigurer {
 
     private final ApiAuditLogInterceptor apiAuditLogInterceptor;
+    private final RateLimitInterceptor rateLimitInterceptor;
 
-    public WebMvcConfig(ApiAuditLogInterceptor apiAuditLogInterceptor) {
+    public WebMvcConfig(ApiAuditLogInterceptor apiAuditLogInterceptor,
+                        RateLimitInterceptor rateLimitInterceptor) {
         this.apiAuditLogInterceptor = apiAuditLogInterceptor;
+        this.rateLimitInterceptor = rateLimitInterceptor;
     }
 
     /**
@@ -36,6 +39,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
      * @param converters 消息转换器列表
      */
     @Override
+    @SuppressWarnings("null")
     public void configureMessageConverters(@NonNull List<HttpMessageConverter<?>> converters) {
         // 配置String消息转换器，使用UTF-8编码
         StringHttpMessageConverter stringConverter = new StringHttpMessageConverter(StandardCharsets.UTF_8);
@@ -53,9 +57,15 @@ public class WebMvcConfig implements WebMvcConfigurer {
     }
 
     @Override
-    public void addInterceptors(InterceptorRegistry registry) {
+    @SuppressWarnings("null")
+    public void addInterceptors(@NonNull InterceptorRegistry registry) {
+        // Rate limiting runs first — reject before audit logging
+        registry.addInterceptor(rateLimitInterceptor)
+                .addPathPatterns("/api/**")
+                .order(0);
         registry.addInterceptor(apiAuditLogInterceptor)
-                .addPathPatterns("/api/**", "/api/v2/**");
+                .addPathPatterns("/api/**")
+                .order(1);
     }
 }
 

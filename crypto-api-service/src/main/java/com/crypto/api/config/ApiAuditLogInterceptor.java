@@ -1,11 +1,12 @@
 package com.crypto.api.config;
 
 import com.crypto.api.entity.ApiAuditLog;
-import com.crypto.api.repository.ApiAuditLogMapper;
 import com.crypto.api.security.CurrentUserContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.lang.NonNull;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -14,6 +15,7 @@ import java.util.UUID;
 
 /**
  * API 审计日志拦截器
+ * <p>使用 {@link AuditLogPersistService} 异步落库，避免在请求链路上同步写 DB 引入尾延迟。</p>
  */
 @Slf4j
 @Component
@@ -21,21 +23,21 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
 
     private static final String ATTR_START = "audit_start_time";
 
-    private final ApiAuditLogMapper apiAuditLogMapper;
+    private final AuditLogPersistService auditLogPersistService;
 
-    public ApiAuditLogInterceptor(ApiAuditLogMapper apiAuditLogMapper) {
-        this.apiAuditLogMapper = apiAuditLogMapper;
+    public ApiAuditLogInterceptor(AuditLogPersistService auditLogPersistService) {
+        this.auditLogPersistService = auditLogPersistService;
     }
 
     @Override
-    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+    public boolean preHandle(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull Object handler) {
         request.setAttribute(ATTR_START, System.currentTimeMillis());
         return true;
     }
 
     @Override
-    public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
-            Object handler, Exception ex) {
+    public void afterCompletion(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response,
+            @NonNull Object handler, @Nullable Exception ex) {
         String uri = request.getRequestURI();
         if (skip(uri)) {
             return;
@@ -59,9 +61,9 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
                     .durationMs(duration)
                     .createdAt(LocalDateTime.now())
                     .build();
-            apiAuditLogMapper.insert(logRecord);
+            auditLogPersistService.persistAsync(logRecord);
         } catch (Exception e) {
-            log.debug("audit log insert failed: {}", e.getMessage());
+            log.debug("audit log build failed: {}", e.getMessage());
         }
     }
 

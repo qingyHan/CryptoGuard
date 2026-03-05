@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
-import com.alibaba.fastjson2.JSON;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -21,6 +22,8 @@ public class SourceHealthMetricsScheduler {
     private final RedisTemplate<String, Object> redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public SourceHealthMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.redisTemplate = redisTemplate;
@@ -36,7 +39,7 @@ public class SourceHealthMetricsScheduler {
             }
 
             Map<String, Object> sourceActive = toMap(payload.get("sourceActiveSymbols"));
-            double globalCoverage = toDouble(payload.get("globalCoverage"));
+            double globalCoverage = MonitoringUtils.toDouble(payload.get("globalCoverage"));
             int healthySymbols = toInt(payload.get("healthySymbols"));
             int degradedSymbols = toInt(payload.get("degradedSymbols"));
             int activeSymbols = toInt(payload.get("activeSymbols"));
@@ -80,20 +83,6 @@ public class SourceHealthMetricsScheduler {
         }
     }
 
-    private double toDouble(Object value) {
-        if (value == null) {
-            return 0.0;
-        }
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (Exception e) {
-            return 0.0;
-        }
-    }
-
     @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
@@ -101,7 +90,8 @@ public class SourceHealthMetricsScheduler {
         }
         if (value instanceof String str && !str.isBlank()) {
             try {
-                Map<String, Object> parsed = JSON.parseObject(str, Map.class);
+                Map<String, Object> parsed = MAPPER.readValue(str,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 return parsed == null ? Map.of() : parsed;
             } catch (Exception e) {
                 return Map.of();

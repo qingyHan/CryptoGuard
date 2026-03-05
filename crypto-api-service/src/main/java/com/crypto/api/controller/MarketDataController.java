@@ -220,7 +220,7 @@ public class MarketDataController {
             return ApiResponse.success("Price cache refreshed successfully", null);
         } catch (Exception e) {
             log.error("刷新价格缓存失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to refresh price cache: " + e.getMessage());
+            return ApiResponse.error("刷新价格缓存失败，请稍后重试");
         }
     }
 
@@ -242,7 +242,7 @@ public class MarketDataController {
             return ApiResponse.success(marketDataList);
         } catch (Exception e) {
             log.error("获取市场行情数据列表失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to get market data list: " + e.getMessage());
+            return ApiResponse.error("获取市场行情失败，请稍后重试");
         }
     }
 
@@ -264,7 +264,7 @@ public class MarketDataController {
             return ApiResponse.success(overview);
         } catch (Exception e) {
             log.error("获取市场概览统计失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to get market overview: " + e.getMessage());
+            return ApiResponse.error("获取市场概览失败，请稍后重试");
         }
     }
 }

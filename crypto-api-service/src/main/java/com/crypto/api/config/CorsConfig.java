@@ -34,8 +34,13 @@ public class CorsConfig {
         // 允许凭证
         config.setAllowCredentials(true);
 
-        // 允许所有域名（未做限制!）
-        config.addAllowedOriginPattern("*");
+        // 允许的来源（从环境变量读取，默认允许本地开发端口）
+        // 生产环境应设置 CORS_ALLOWED_ORIGINS=https://your-domain.com
+        String allowedOrigins = System.getenv().getOrDefault(
+                "CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000,http://localhost:80,http://localhost:38000");
+        for (String origin : allowedOrigins.split(",")) {
+            config.addAllowedOriginPattern(origin.trim());
+        }
 
         // 允许所有请求头
         config.addAllowedHeader("*");
@@ -53,7 +58,7 @@ public class CorsConfig {
         // 对所有路径应用CORS配置
         source.registerCorsConfiguration("/**", config);
 
-        log.info("CORS过滤器配置完成（允许所有来源：*）");
+        log.info("CORS过滤器配置完成（允许来源: {}）", allowedOrigins);
         return new CorsFilter(source);
     }
 }

@@ -1,0 +1,214 @@
+{
+  "properties": [
+    {
+      "name": "okx.api.ws-url",
+      "type": "java.lang.String",
+      "description": "OKX WebSocket URL"
+    },
+    {
+      "name": "okx.api.base-url",
+      "type": "java.lang.String",
+      "description": "OKX REST API base URL"
+    },
+    {
+      "name": "okx.api.symbols",
+      "type": "java.util.List",
+      "description": "OKX trading symbols"
+    },
+    {
+      "name": "okx.api.connection-timeout",
+      "type": "java.lang.Integer",
+      "description": "OKX connection timeout (seconds)"
+    },
+    {
+      "name": "okx.api.reconnect-interval",
+      "type": "java.lang.Integer",
+      "description": "OKX reconnect interval (seconds)"
+    },
+    {
+      "name": "binance.ws.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable Binance WebSocket collector"
+    },
+    {
+      "name": "binance.ws.base-url",
+      "type": "java.lang.String",
+      "description": "Binance primary WebSocket URL"
+    },
+    {
+      "name": "binance.ws.fallback-base-urls",
+      "type": "java.util.List",
+      "description": "Binance fallback WebSocket URLs"
+    },
+    {
+      "name": "binance.ws.endpoint-penalty-ms",
+      "type": "java.lang.Long",
+      "description": "Binance endpoint penalty duration (ms)"
+    },
+    {
+      "name": "binance.ws.symbol-endpoint-penalty-ms",
+      "type": "java.lang.Long",
+      "description": "Binance symbol-endpoint penalty (ms)"
+    },
+    {
+      "name": "binance.ws.symbol-retry-backoff-base-ms",
+      "type": "java.lang.Long",
+      "description": "Binance retry backoff base (ms)"
+    },
+    {
+      "name": "binance.ws.symbol-retry-backoff-max-ms",
+      "type": "java.lang.Long",
+      "description": "Binance retry backoff max (ms)"
+    },
+    {
+      "name": "binance.ws.symbol-availability-stale-threshold",
+      "type": "java.lang.Integer",
+      "description": "Stale cycle threshold"
+    },
+    {
+      "name": "binance.ws.symbol-availability-suppress-ms",
+      "type": "java.lang.Long",
+      "description": "Symbol availability suppression (ms)"
+    },
+    {
+      "name": "binance.ws.symbols",
+      "type": "java.util.List",
+      "description": "Binance trading symbols"
+    },
+    {
+      "name": "binance.ws.reconnect-interval",
+      "type": "java.lang.Integer",
+      "description": "Binance reconnect interval (ms)"
+    },
+    {
+      "name": "binance.ws.ping-interval",
+      "type": "java.lang.Integer",
+      "description": "Binance ping interval (ms)"
+    },
+    {
+      "name": "bybit.ws.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable Bybit WebSocket collector"
+    },
+    {
+      "name": "bybit.ws.base-url",
+      "type": "java.lang.String",
+      "description": "Bybit WebSocket URL"
+    },
+    {
+      "name": "bybit.ws.symbols",
+      "type": "java.util.List",
+      "description": "Bybit trading symbols"
+    },
+    {
+      "name": "bybit.ws.reconnect-interval",
+      "type": "java.lang.Integer",
+      "description": "Bybit reconnect interval (ms)"
+    },
+    {
+      "name": "symbol-mapping.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable symbol mapping sync"
+    },
+    {
+      "name": "symbol-mapping.api-url",
+      "type": "java.lang.String",
+      "description": "Symbol mapping API URL"
+    },
+    {
+      "name": "symbol-mapping.refresh-interval-ms",
+      "type": "java.lang.Long",
+      "description": "Symbol mapping refresh interval (ms)"
+    },
+    {
+      "name": "symbol-mapping.connect-timeout-ms",
+      "type": "java.lang.Long",
+      "description": "Symbol mapping connect timeout (ms)"
+    },
+    {
+      "name": "symbol-mapping.read-timeout-ms",
+      "type": "java.lang.Long",
+      "description": "Symbol mapping read timeout (ms)"
+    },
+    {
+      "name": "kafka-topics.trades",
+      "type": "java.lang.String",
+      "description": "Kafka topic for trades"
+    },
+    {
+      "name": "kafka-topics.kline",
+      "type": "java.lang.String",
+      "description": "Kafka topic for K-line data"
+    },
+    {
+      "name": "kafka-topics.alerts",
+      "type": "java.lang.String",
+      "description": "Kafka topic for alerts"
+    },
+    {
+      "name": "lakehouse.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable lakehouse file archiving"
+    },
+    {
+      "name": "lakehouse.ods-path",
+      "type": "java.lang.String",
+      "description": "ODS layer file path"
+    },
+    {
+      "name": "lakehouse.dwd-path",
+      "type": "java.lang.String",
+      "description": "DWD layer file path"
+    },
+    {
+      "name": "lakehouse.flush-interval-ms",
+      "type": "java.lang.Long",
+      "description": "Flush interval (ms)"
+    },
+    {
+      "name": "lakehouse.buffer-size",
+      "type": "java.lang.Integer",
+      "description": "Buffer size"
+    },
+    {
+      "name": "lakehouse.parquet-enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable Parquet output"
+    },
+    {
+      "name": "lakehouse.parquet-path",
+      "type": "java.lang.String",
+      "description": "Parquet file path"
+    },
+    {
+      "name": "lakehouse.parquet-batch-size",
+      "type": "java.lang.Integer",
+      "description": "Parquet batch size"
+    },
+    {
+      "name": "lakehouse.parquet-flush-interval-ms",
+      "type": "java.lang.Long",
+      "description": "Parquet flush interval (ms)"
+    },
+    {
+      "name": "collector.source-health.min-healthy-coverage",
+      "type": "java.lang.Double",
+      "description": "Minimum coverage for healthy status"
+    },
+    {
+      "name": "collector.source-health.health-stale-ms",
+      "type": "java.lang.Long",
+      "description": "Health snapshot stale window (ms)"
+    },
+    {
+      "name": "collector.source-health.reconnect-stale-ms",
+      "type": "java.lang.Long",
+      "description": "Reconnect stale threshold (ms)"
+    },
+    {
+      "name": "collector.source-health.redis-error-log-interval-ms",
+      "type": "java.lang.Long",
+      "description": "Redis error log interval (ms)"
+    }
+  ]
+}

@@ -1,9 +1,8 @@
 package com.crypto.collector.client;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
 import com.crypto.common.entity.TradeEvent;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
@@ -30,6 +29,7 @@ import java.util.function.Consumer;
 @Slf4j
 public class OkxWebSocketClient extends WebSocketClient {
     private static final long HEARTBEAT_INTERVAL_SECONDS = 20L;
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final String symbol;                        // 交易对，如 BTC-USDT
     private final Consumer<TradeEvent> messageHandler;  // 消息处理回调
@@ -97,24 +97,24 @@ public class OkxWebSocketClient extends WebSocketClient {
         }
         // 解析并处理消息
         try {
-            JSONObject json = JSON.parseObject(message);
+            JsonNode json = MAPPER.readTree(message);
 
             // 处理订阅响应
-            if (json.containsKey("event")) {
-                String event = json.getString("event");
+            if (json.has("event")) {
+                String event = json.get("event").asText();
                 if ("subscribe".equals(event)) {
-                    log.info("Successfully subscribed: {}", json.getString("arg"));
+                    log.info("Successfully subscribed: {}", json.has("arg") ? json.get("arg").toString() : "");
                 } else if ("error".equals(event)) {
-                    log.error("Subscription error: {}", json.getString("msg"));
+                    log.error("Subscription error: {}", json.has("msg") ? json.get("msg").asText() : "");
                 }
                 return;
             }
 
             // 处理交易数据
-            if (json.containsKey("data")) {
-                JSONArray dataArray = json.getJSONArray("data");
+            if (json.has("data") && json.get("data").isArray()) {
+                JsonNode dataArray = json.get("data");
                 for (int i = 0; i < dataArray.size(); i++) {
-                    JSONObject trade = dataArray.getJSONObject(i);
+                    JsonNode trade = dataArray.get(i);
                     TradeEvent tradeEvent = parseOkxTrade(trade);
                     if (tradeEvent != null && tradeEvent.isValid()) {
                         messageHandler.accept(tradeEvent);
@@ -141,7 +141,7 @@ public class OkxWebSocketClient extends WebSocketClient {
      *   <li>{@code side} &rarr; isBuyerMaker (buy=false, sell=true)</li>
      * </ul>
      */
-    private TradeEvent parseOkxTrade(JSONObject trade) {
+    private TradeEvent parseOkxTrade(JsonNode trade) {
         // OKX 返回的交易数据格式：
         // {
         //   "instId": "BTC-USDT",    ← 交易对
@@ -153,23 +153,23 @@ public class OkxWebSocketClient extends WebSocketClient {
         // }
     
         try {
-            long tradeTs = Long.parseLong(trade.getString("ts"));
+            long tradeTs = Long.parseLong(trade.get("ts").asText());
             long now = Instant.now().toEpochMilli();
             TradeEvent event = new TradeEvent();
             event.setSymbol(symbol);
             event.setSourceExchange("okx");
-            event.setSourceSymbol(trade.getString("instId"));
-            event.setTradeId(Long.parseLong(trade.getString("tradeId")));
-            event.setPrice(new BigDecimal(trade.getString("px")));
-            event.setQuantity(new BigDecimal(trade.getString("sz")));
+            event.setSourceSymbol(trade.has("instId") ? trade.get("instId").asText() : symbol);
+            event.setTradeId(Long.parseLong(trade.get("tradeId").asText()));
+            event.setPrice(new BigDecimal(trade.get("px").asText()));
+            event.setQuantity(new BigDecimal(trade.get("sz").asText()));
             event.setTradeTime(tradeTs);
             event.setEventTime(tradeTs);
             event.setLatencyMs(Math.max(0L, now - tradeTs));
-            event.setDqScore(new BigDecimal("1.0000"));
+            // dqScore由DataCollectorService.computeDqScore()根据延迟等指标动态计算
             event.setEventType("trade");
 
             // OKX的side: buy/sell → isBuyerMaker
-            String side = trade.getString("side");
+            String side = trade.has("side") ? trade.get("side").asText() : "";
             event.setIsBuyerMaker("sell".equals(side));
 
             return event;

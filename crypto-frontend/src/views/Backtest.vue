@@ -67,18 +67,11 @@
               label="交易对"
               prop="symbol"
             >
-              <el-select
+              <SymbolSelector
                 v-model="backtestForm.symbol"
-                placeholder="选择交易对"
-                style="width: 100%"
-              >
-                <el-option
-                  v-for="s in symbols"
-                  :key="s"
-                  :label="s"
-                  :value="s"
-                />
-              </el-select>
+                size="default"
+                width="100%"
+              />
             </el-form-item>
 
             <!-- 时间范围 -->
@@ -643,21 +636,34 @@
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoPlay, TrendCharts } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+// ECharts tree-shaken imports
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { LineChart } from 'echarts/charts'
+import {
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkLineComponent
+} from 'echarts/components'
+
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent])
 import { createBacktestRunV2, getBacktestRunV2, getAvailableStrategies } from '@/api/backtest'
-import { getUserSymbolPreferences } from '@/api/userPreference'
 import { formatDateTime } from '@/utils/datetime'
+import { formatPrice, formatNumber } from '@/utils/formatters'
+import { useECharts } from '@/composables/useECharts'
+import SymbolSelector from '@/components/SymbolSelector.vue'
 
 // 策略选项
 const strategies = ref([
   { label: 'MACD 策略', value: 'MACD', disabled: false },
   { label: 'RSI 策略', value: 'RSI', disabled: false },
-  { label: '布林带策略', value: 'BOLLINGER', disabled: true },
-  { label: 'KDJ 策略', value: 'KDJ', disabled: true }
+  { label: '布林带策略', value: 'BOLLINGER', disabled: false },
+  { label: 'KDJ 策略', value: 'KDJ', disabled: false }
 ])
 
 // 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
-const symbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
+// symbols 由 SymbolSelector 组件自动加载，不在此管理
 
 // 表单
 const formRef = ref(null)
@@ -699,12 +705,8 @@ const formRules = {
 const backtestResult = ref(null)
 const currentRunId = ref('')
 
-// 图表
-const equityChartRef = ref(null)
-let equityChart = null
-const handleResize = () => {
-  equityChart?.resize()
-}
+// 图表（使用 useECharts 组合式函数）
+const { chartRef: equityChartRef, setOption: setEquityOption, resize: resizeEquityChart } = useECharts()
 
 // 格式化方法
 const formatPercent = (val) => {
@@ -712,15 +714,7 @@ const formatPercent = (val) => {
   return Number(val).toFixed(2) + '%'
 }
 
-const formatNumber = (val) => {
-  if (val === null || val === undefined) return '-'
-  return Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-const formatPrice = (val) => {
-  if (val === null || val === undefined) return '-'
-  return Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
+// formatPrice, formatNumber 由 @/utils/formatters 提供
 
 const formatQuantity = (val) => {
   if (val === null || val === undefined) return '-'
@@ -802,10 +796,6 @@ const runBacktest = async () => {
 // 渲染收益曲线
 const renderEquityChart = () => {
   if (!equityChartRef.value || !backtestResult.value?.equityCurve) return
-
-  if (!equityChart) {
-    equityChart = echarts.init(equityChartRef.value)
-  }
 
   const equityCurve = backtestResult.value.equityCurve || []
   const initialCapital = backtestForm.initialCapital
@@ -897,7 +887,7 @@ const renderEquityChart = () => {
     ]
   }
 
-  equityChart.setOption(option)
+  setEquityOption(option)
 }
 
 const normalizeBacktestResponse = (response) => {
@@ -935,30 +925,12 @@ const loadStrategies = async () => {
   }
 }
 
-const loadUserSymbols = async () => {
-  try {
-    const res = await getUserSymbolPreferences()
-    const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
-    if (selected.length > 0) {
-      symbols.value = selected
-      if (!symbols.value.includes(backtestForm.symbol)) {
-        backtestForm.symbol = symbols.value[0]
-      }
-    }
-  } catch (error) {
-    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
-  }
-}
-
 onMounted(() => {
-  loadUserSymbols()
   loadStrategies()
-  window.addEventListener('resize', handleResize)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
-  equityChart?.dispose()
+  // useECharts handles cleanup automatically
 })
 </script>
 

@@ -156,3 +156,38 @@ export const getModelDrift = (symbol, model = '', limit = 48) => {
     params: { symbol, model, limit }
   })
 }
+
+/**
+ * v2: 获取数据质量报告（跨交易对汇总）
+ * @param {Object} params - 查询参数 { symbols, range }
+ */
+export const getQualityReport = (params = {}) => {
+  return request({
+    url: '/v2/analysis/quality-report',
+    method: 'get',
+    params
+  })
+}
+
+/**
+ * v2: 获取因子分析（特征重要性排名）
+ * @param {string} symbol - 交易对
+ * @param {string} model - 模型名称（可选）
+ */
+export const getFactorAnalysis = (symbol, model = '') => {
+  return request({
+    url: '/v2/analysis/factors',
+    method: 'get',
+    params: { symbol, model }
+  })
+}
+
+/**
+ * v2: 获取数据流管道状态
+ */
+export const getPipelineStatus = () => {
+  return request({
+    url: '/v2/monitor/pipeline',
+    method: 'get'
+  })
+}

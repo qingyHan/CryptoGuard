@@ -20,30 +20,47 @@ export const getUserProfile = () => {
   }
 }
 
+/**
+ * 登录
+ */
 export const login = async (username, password) => {
   const res = await request({
     url: '/v2/auth/login',
     method: 'post',
     data: { username, password }
   })
-  if (res?.accessToken) {
-    setAuthTokens(res.accessToken, res.refreshToken)
-    setUserProfile(res.user || null)
+  
+  // 后端返回的是 ApiResponse 结构，其数据在 data 字段中
+  const authData = res?.data || res
+  
+  if (authData?.accessToken) {
+    setAuthTokens(authData.accessToken, authData.refreshToken)
+    setUserProfile(authData.user || null)
+    return authData
   }
+  
   return res
 }
 
+/**
+ * 获取个人信息
+ */
 export const fetchMe = async () => {
-  const profile = await request({
+  const res = await request({
     url: '/v2/auth/me',
     method: 'get'
   })
-  if (profile) {
+  
+  const profile = res?.data || res
+  if (profile && profile.userId) {
     setUserProfile(profile)
   }
   return profile
 }
 
+/**
+ * 登出
+ */
 export const logout = async () => {
   const refreshToken = localStorage.getItem('refresh_token')
   try {
@@ -56,4 +73,29 @@ export const logout = async () => {
     clearAuthTokens()
     setUserProfile(null)
   }
+}
+
+/**
+ * 刷新令牌
+ */
+export const refreshToken = async () => {
+  const currentRefreshToken = localStorage.getItem('refresh_token')
+  if (!currentRefreshToken) {
+    throw new Error('No refresh token available')
+  }
+  
+  const res = await request({
+    url: '/v2/auth/refresh',
+    method: 'post',
+    data: { refreshToken: currentRefreshToken }
+  })
+  
+  const authData = res?.data || res
+  if (authData?.accessToken) {
+    setAuthTokens(authData.accessToken, authData.refreshToken)
+    setUserProfile(authData.user || null)
+    return authData
+  }
+  
+  return res
 }

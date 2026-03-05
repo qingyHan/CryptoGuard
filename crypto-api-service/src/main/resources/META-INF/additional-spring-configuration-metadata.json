@@ -1,0 +1,19 @@
+{
+  "properties": [
+    {
+      "name": "crypto.monitor.dqPersistIntervalMs",
+      "type": "java.lang.Long",
+      "description": "DQ metrics persist interval (ms)"
+    },
+    {
+      "name": "crypto.monitor.sourcePersistIntervalMs",
+      "type": "java.lang.Long",
+      "description": "Source health persist interval (ms)"
+    },
+    {
+      "name": "websocket.allowed-origins",
+      "type": "java.lang.String",
+      "description": "Comma-separated allowed origins for WebSocket CORS"
+    }
+  ]
+}

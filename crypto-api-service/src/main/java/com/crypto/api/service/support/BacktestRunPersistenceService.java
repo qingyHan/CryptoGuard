@@ -1,0 +1,275 @@
+package com.crypto.api.service.support;
+
+import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.entity.BacktestRun;
+import com.crypto.api.entity.BacktestRunTag;
+import com.crypto.api.repository.BacktestRunMapper;
+import com.crypto.api.repository.BacktestRunTagMapper;
+import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.service.BuildInfoService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 回测运行持久化服务
+ * <p>
+ * 负责将回测运行结果、参数快照和标签写入 MySQL，
+ * 并提供跨租户访问控制校验。
+ * </p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@Slf4j
+@Service
+public class BacktestRunPersistenceService {
+
+    private final BacktestRunMapper backtestRunMapper;
+    private final BacktestRunTagMapper backtestRunTagMapper;
+    private final BuildInfoService buildInfoService;
+    private final ObjectMapper objectMapper;
+
+    public BacktestRunPersistenceService(BacktestRunMapper backtestRunMapper,
+                                          BacktestRunTagMapper backtestRunTagMapper,
+                                          BuildInfoService buildInfoService,
+                                          ObjectMapper objectMapper) {
+        this.backtestRunMapper = backtestRunMapper;
+        this.backtestRunTagMapper = backtestRunTagMapper;
+        this.buildInfoService = buildInfoService;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 持久化回测运行结果
+     */
+    public void persistRun(String runId, BacktestParams params, BacktestResult result, BacktestDataMeta dataMeta) {
+        try {
+            Long tenantId = CurrentUserContext.tenantIdOrDefault();
+            Long userId = CurrentUserContext.userIdOrNull();
+            LocalDateTime start = toDateTime(params.getStartTime());
+            LocalDateTime end = toDateTime(params.getEndTime());
+            BigDecimal initialCash = params.getInitialCash() == null
+                    ? BigDecimal.valueOf(10000)
+                    : params.getInitialCash();
+            BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
+            String paramsSnapshot = buildParamsSnapshot(params);
+            String dataSnapshot = buildDataSnapshot(params, dataMeta);
+            String codeVersion = buildInfoService.getCodeVersion();
+            String buildTime = buildInfoService.getBuildTime();
+            String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
+            if (dataMeta != null) {
+                dataMeta.paramsSnapshot = paramsSnapshot;
+                dataMeta.dataSnapshot = dataSnapshot;
+                dataMeta.codeVersion = codeVersion;
+                dataMeta.buildTime = buildTime;
+                dataMeta.paramsHash = paramsHash;
+            }
+
+            BacktestRun run = BacktestRun.builder()
+                    .runId(runId)
+                    .tenantId(tenantId)
+                    .userId(userId)
+                    .strategyType(params.getStrategyType())
+                    .symbol(params.getSymbol())
+                    .intervalVal(dataMeta != null ? dataMeta.interval : null)
+                    .startTime(start)
+                    .endTime(end)
+                    .initialCash(initialCash)
+                    .finalCash(finalCash)
+                    .totalReturn(BigDecimal.valueOf(result.getTotalReturn()))
+                    .maxDrawdown(BigDecimal.valueOf(result.getMaxDrawdown()))
+                    .sharpeRatio(BigDecimal.valueOf(result.getSharpeRatio()))
+                    .paramsJson(paramsSnapshot)
+                    .dataSnapshot(dataSnapshot)
+                    .codeVersion(codeVersion)
+                    .status("SUCCESS")
+                    .createdAt(LocalDateTime.now())
+                    .updatedAt(LocalDateTime.now())
+                    .build();
+            backtestRunMapper.insert(run);
+            persistRunTags(runId, params, dataMeta);
+        } catch (Exception ex) {
+            log.warn("Persist backtest run failed: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 校验当前用户是否有权限访问指定的回测运行
+     */
+    public boolean canAccessRun(String runId) {
+        try {
+            Long tenantId = CurrentUserContext.tenantIdOrDefault();
+            Long userId = CurrentUserContext.userIdOrNull();
+            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+            wrapper.eq(BacktestRun::getRunId, runId).eq(BacktestRun::getTenantId, tenantId);
+            if (!CurrentUserContext.isAdmin()) {
+                wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
+            }
+            return backtestRunMapper.selectOne(wrapper) != null;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    // ---- private helpers ----
+
+    private void persistRunTags(String runId, BacktestParams params, BacktestDataMeta dataMeta) {
+        if (params == null) {
+            return;
+        }
+        try {
+            LocalDateTime now = LocalDateTime.now();
+            if (dataMeta != null) {
+                insertTagIfPresent(runId, "data_version", dataMeta.dataVersion, now);
+                insertTag(runId, "engine_mode", dataMeta.engineMode, now);
+                insertTag(runId, "data_source", dataMeta.dataSource, now);
+                insertTag(runId, "data_count", String.valueOf(dataMeta.dataCount), now);
+                if (dataMeta.rawCount > 0) {
+                    insertTag(runId, "raw_count", String.valueOf(dataMeta.rawCount), now);
+                }
+                if (dataMeta.dataStart != null) {
+                    insertTag(runId, "data_start", formatDateTime(dataMeta.dataStart), now);
+                }
+                if (dataMeta.dataEnd != null) {
+                    insertTag(runId, "data_end", formatDateTime(dataMeta.dataEnd), now);
+                }
+                insertTagIfPresent(runId, "code_version", dataMeta.codeVersion, now);
+                insertTagIfPresent(runId, "build_time", dataMeta.buildTime, now);
+                insertTagIfPresent(runId, "params_hash", dataMeta.paramsHash, now);
+            }
+            if (params.getStrategyParams() != null && !params.getStrategyParams().isEmpty()) {
+                String json = safeToJson(params.getStrategyParams());
+                insertTag(runId, "strategy_params", json, now);
+            }
+            if (params.getFeeRate() != null) {
+                insertTag(runId, "fee_rate", params.getFeeRate().toPlainString(), now);
+            }
+            if (params.getSlippageBps() != null) {
+                insertTag(runId, "slippage_bps", String.valueOf(params.getSlippageBps()), now);
+            }
+            if (params.getPositionSize() != null) {
+                insertTag(runId, "position_size", params.getPositionSize().toPlainString(), now);
+            }
+        } catch (Exception ex) {
+            log.debug("Persist run tags failed: {}", ex.getMessage());
+        }
+    }
+
+    private void insertTag(String runId, String key, String value, LocalDateTime createdAt) {
+        backtestRunTagMapper.insert(BacktestRunTag.builder()
+                .runId(runId)
+                .tagKey(key)
+                .tagValue(value)
+                .createdAt(createdAt)
+                .build());
+    }
+
+    private void insertTagIfPresent(String runId, String key, String value, LocalDateTime createdAt) {
+        if (value != null && !value.isBlank()) {
+            insertTag(runId, key, value, createdAt);
+        }
+    }
+
+    private String buildParamsSnapshot(BacktestParams params) {
+        if (params == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("symbol", params.getSymbol());
+        snapshot.put("startTime", params.getStartTime());
+        snapshot.put("endTime", params.getEndTime());
+        snapshot.put("interval", params.getInterval());
+        snapshot.put("engineMode", params.getEngineMode());
+        snapshot.put("dataSource", params.getDataSource());
+        snapshot.put("initialCash", params.getInitialCash());
+        snapshot.put("strategyType", params.getStrategyType());
+        snapshot.put("strategyParams", params.getStrategyParams());
+        snapshot.put("feeRate", params.getFeeRate());
+        snapshot.put("slippageBps", params.getSlippageBps());
+        snapshot.put("positionSize", params.getPositionSize());
+        return safeToJson(snapshot);
+    }
+
+    private String buildDataSnapshot(BacktestParams params, BacktestDataMeta meta) {
+        if (params == null || meta == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("symbol", params.getSymbol());
+        snapshot.put("interval", meta.interval);
+        snapshot.put("engineMode", meta.engineMode);
+        snapshot.put("dataSource", meta.dataSource);
+        snapshot.put("dataCount", meta.dataCount);
+        snapshot.put("rawCount", meta.rawCount);
+        snapshot.put("dataStart", meta.dataStart == null ? null : formatDateTime(meta.dataStart));
+        snapshot.put("dataEnd", meta.dataEnd == null ? null : formatDateTime(meta.dataEnd));
+        snapshot.put("dataVersion", meta.dataVersion);
+        return safeToJson(snapshot);
+    }
+
+    private String safeToJson(Object obj) {
+        if (obj == null) return null;
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            log.warn("JSON serialization failed: {}", e.getMessage());
+            return obj.toString();
+        }
+    }
+
+    private String computeParamsHash(String paramsSnapshot, String dataSnapshot, String codeVersion) {
+        try {
+            String seed = String.join("|", safe(paramsSnapshot), safe(dataSnapshot), safe(codeVersion));
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hashed = digest.digest(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hashed) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.substring(0, 16);
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
+    private String formatDateTime(LocalDateTime time) {
+        return time == null ? null : time.toString();
+    }
+
+    private String safe(String value) {
+        return value == null ? "" : value;
+    }
+
+    private LocalDateTime toDateTime(long timestamp) {
+        return java.time.Instant.ofEpochMilli(timestamp)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toLocalDateTime();
+    }
+
+    /**
+     * 回测数据元信息（数据来源、引擎模式、数据版本等）
+     */
+    public static class BacktestDataMeta {
+        public String engineMode;
+        public String dataSource;
+        public String interval;
+        public int dataCount;
+        public int rawCount;
+        public LocalDateTime dataStart;
+        public LocalDateTime dataEnd;
+        public String dataVersion;
+        public String paramsSnapshot;
+        public String dataSnapshot;
+        public String codeVersion;
+        public String buildTime;
+        public String paramsHash;
+    }
+}

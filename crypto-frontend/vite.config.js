@@ -58,6 +58,12 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     minify: 'terser',
+    terserOptions: {
+      compress: {
+        drop_console: true,
+        drop_debugger: true
+      }
+    },
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
@@ -67,6 +73,14 @@ export default defineConfig({
           'network-vendor': ['axios', '@stomp/stompjs', 'sockjs-client']
         }
       }
+    }
+  },
+  test: {
+    environment: 'happy-dom',
+    include: ['src/**/*.{test,spec}.{js,ts}'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary']
     }
   }
 })

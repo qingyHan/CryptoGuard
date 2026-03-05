@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -28,11 +29,11 @@ public class DqMetricsScheduler {
     @Scheduled(fixedRateString = "${crypto.monitor.dqPersistIntervalMs:60000}")
     public void persistSnapshot() {
         try {
-            double avgScore = toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
-            double missingRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
-            double outlierRate = toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
-            long totalEvents = toLong(redisTemplate.opsForValue().get("monitor:dq:total"));
-            long outliers = toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
+            double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
+            double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
+            double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
+            long totalEvents = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:total"));
+            long outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
 
             double coverage = 1.0 - missingRate;
             if (coverage < 0) {
@@ -57,31 +58,4 @@ public class DqMetricsScheduler {
         }
     }
 
-    private double toDouble(Object value) {
-        if (value == null) {
-            return 0.0;
-        }
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        try {
-            return Double.parseDouble(value.toString());
-        } catch (Exception e) {
-            return 0.0;
-        }
-    }
-
-    private long toLong(Object value) {
-        if (value == null) {
-            return 0L;
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        try {
-            return Long.parseLong(value.toString());
-        } catch (Exception e) {
-            return 0L;
-        }
-    }
 }

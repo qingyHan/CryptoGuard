@@ -1,5 +1,8 @@
 package com.crypto.common.constants;
 
+import java.math.BigDecimal;
+import java.util.List;
+
 /**
  * 系统常量
  * <p>
@@ -23,19 +26,19 @@ public final class SystemConstants {
     public static final String TIME_FORMAT = "HH:mm:ss";
 
     /**
-     * 支持的交易对
+     * 支持的交易对（不可变列表）
      */
-    public static final String[] SUPPORTED_SYMBOLS = {
+    public static final List<String> SUPPORTED_SYMBOLS = List.of(
             "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",
             "ADAUSDT", "DOGEUSDT", "XRPUSDT", "DOTUSDT"
-    };
+    );
 
     /**
-     * 支持的K线周期
+     * 支持的K线周期（不可变列表）
      */
-    public static final String[] SUPPORTED_INTERVALS = {
+    public static final List<String> SUPPORTED_INTERVALS = List.of(
             "1m", "5m", "15m", "1h", "4h", "1d"
-    };
+    );
 
     /**
      * 预警阈值配置
@@ -45,13 +48,10 @@ public final class SystemConstants {
         public static final double PRICE_CHANGE_THRESHOLD = 3.0;
 
         // 巨鲸交易金额阈值(USD)
-        public static final java.math.BigDecimal WHALE_TRADE_THRESHOLD = new java.math.BigDecimal("1000000.0");
+        public static final BigDecimal WHALE_TRADE_THRESHOLD = new BigDecimal("1000000.0");
 
         // 交易量异常倍数阈值
-        public static final java.math.BigDecimal VOLUME_MULTIPLIER_THRESHOLD = new java.math.BigDecimal("3.0");
-
-        // 交易量异常倍数(兼容double类型)
-        public static final double VOLUME_ANOMALY_MULTIPLIER = 3.0;
+        public static final BigDecimal VOLUME_MULTIPLIER_THRESHOLD = new BigDecimal("3.0");
 
         // 波动率异常阈值
         public static final double VOLATILITY_THRESHOLD = 5.0;

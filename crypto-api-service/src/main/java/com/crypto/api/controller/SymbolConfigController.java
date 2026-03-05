@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
 
@@ -119,7 +120,7 @@ public class SymbolConfigController {
      * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @PostMapping
-    public ApiResponse<String> addSymbolConfig(@RequestBody SymbolConfig config) {
+    public ApiResponse<String> addSymbolConfig(@Valid @RequestBody SymbolConfig config) {
         // 参数校验：检查必填字段
         if (config.getSymbol() == null || config.getSymbol().isEmpty()) {
             return ApiResponse.error("交易对符号不能为空");
@@ -156,7 +157,7 @@ public class SymbolConfigController {
     @PutMapping("/{id}")
     public ApiResponse<String> updateSymbolConfig(
             @PathVariable Long id,
-            @RequestBody SymbolConfig config) {
+            @Valid @RequestBody SymbolConfig config) {
 
         config.setId(id);
         boolean success = symbolConfigService.updateSymbolConfig(config);
@@ -258,7 +259,7 @@ public class SymbolConfigController {
      */
     @PostMapping("/validate")
     public ApiResponse<SymbolConfigService.SymbolValidationResult> validateSymbol(
-            @RequestBody SymbolValidationRequest request) {
+            @Valid @RequestBody SymbolValidationRequest request) {
         if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()) {
             return ApiResponse.badRequest("symbol 不能为空");
         }
@@ -275,7 +276,7 @@ public class SymbolConfigController {
      * 批量导入候选交易对
      */
     @PostMapping("/batch-import")
-    public ApiResponse<Map<String, Object>> batchImportSymbols(@RequestBody SymbolBatchImportRequest request) {
+    public ApiResponse<Map<String, Object>> batchImportSymbols(@Valid @RequestBody SymbolBatchImportRequest request) {
         try {
             Map<String, Object> result = symbolConfigService.batchImportCollectableSymbols(
                     request == null ? List.of() : request.getSymbols(),

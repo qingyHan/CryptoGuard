@@ -241,159 +241,25 @@
       </template>
 
       <!-- 市场概览 -->
-      <div class="market-overview">
-        <el-row :gutter="20">
-          <el-col
-            v-for="item in filteredMarketData"
-            :key="item.symbol"
-            :xs="24"
-            :sm="12"
-            :md="8"
-            :lg="6"
-          >
-            <div 
-              class="market-card" 
-              :class="[
-                (item.change24h || 0) >= 0 ? 'up-border' : 'down-border',
-                { 'price-flash': item.priceFlash }
-              ]"
-            >
-              <div class="card-top">
-                <div class="symbol-name">
-                  <span class="symbol-icon">{{ item.symbol.slice(0, 1) }}</span>
-                  {{ item.symbol }}
-                </div>
-                <el-tag
-                  :type="(item.change24h || 0) >= 0 ? 'success' : 'danger'"
-                  size="small"
-                  effect="dark"
-                >
-                  {{ (item.change24h || 0) >= 0 ? '+' : '' }}{{ (item.change24h || 0).toFixed(2) }}%
-                </el-tag>
-              </div>
-              
-              <div class="price-section">
-                <div
-                  class="current-price"
-                  :class="item.priceDirection"
-                >
-                  $ {{ formatPrice(item.lastPrice) }}
-                  <span
-                    v-if="item.priceDirection"
-                    class="price-arrow"
-                  >
-                    <el-icon v-if="item.priceDirection === 'up'"><Top /></el-icon>
-                    <el-icon v-else><Bottom /></el-icon>
-                  </span>
-                </div>
-                <div
-                  class="price-change"
-                  :class="(item.change24h || 0) >= 0 ? 'up' : 'down'"
-                >
-                  <el-icon v-if="(item.change24h || 0) >= 0">
-                    <CaretTop />
-                  </el-icon>
-                  <el-icon v-else>
-                    <CaretBottom />
-                  </el-icon>
-                  {{ Math.abs(item.change24h || 0).toFixed(2) }}%
-                </div>
-              </div>
-              
-              <div class="stats-grid">
-                <div class="stat-item">
-                  <span class="stat-label">24H最高</span>
-                  <span class="stat-value high">{{ formatPrice(item.high24h || item.lastPrice * 1.02) }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">24H最低</span>
-                  <span class="stat-value low">{{ formatPrice(item.low24h || item.lastPrice * 0.98) }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">24H成交量</span>
-                  <span class="stat-value">{{ formatVolume(item.volume24h) }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">成交额</span>
-                  <span class="stat-value">{{ formatVolume((item.volume24h || 0) * (item.lastPrice || 0)) }}</span>
-                </div>
-              </div>
-              
-              <div class="mini-chart">
-                <div
-                  class="spark-line"
-                  :class="(item.change24h || 0) >= 0 ? 'up-line' : 'down-line'"
-                />
-              </div>
-              
-              <el-button
-                type="primary"
-                text
-                class="detail-btn"
-                @click="viewDetail(item.symbol)"
-              >
-                <el-icon><TrendCharts /></el-icon>
-                查看K线图
-              </el-button>
-            </div>
-          </el-col>
-        </el-row>
-      </div>
+      <MarketTickerGrid
+        :items="filteredMarketData"
+        :loading="initialLoading"
+        :error="loadError"
+        :visible-count="visibleCardCount"
+        @retry="refreshData"
+        @view-detail="viewDetail"
+        @load-more="showMoreCards"
+      />
     </el-card>
 
     <!-- K线图 -->
-    <el-card class="kline-card">
-      <template #header>
-        <div class="card-header">
-          <span>K线图 - {{ currentSymbol }}</span>
-          <div class="controls">
-            <el-select
-              v-model="currentSymbol"
-              size="small"
-              style="width: 150px; margin-right: 10px;"
-            >
-              <el-option
-                v-for="item in marketData"
-                :key="item.symbol"
-                :label="item.symbol"
-                :value="item.symbol"
-              />
-            </el-select>
-            <el-select
-              v-model="klineInterval"
-              size="small"
-              style="width: 120px;"
-            >
-              <el-option
-                label="1分钟"
-                value="1m"
-              />
-              <el-option
-                label="5分钟"
-                value="5m"
-              />
-              <el-option
-                label="15分钟"
-                value="15m"
-              />
-              <el-option
-                label="1小时"
-                value="1h"
-              />
-              <el-option
-                label="1天"
-                value="1d"
-              />
-            </el-select>
-          </div>
-        </div>
-      </template>
-      <VChart
-        :option="klineChartOption"
-        style="height: 500px"
-        autoresize
-      />
-    </el-card>
+    <MarketKlineChart
+      v-model:symbol="currentSymbol"
+      v-model:interval="klineInterval"
+      :symbol-options="marketData.map(i => i.symbol)"
+      :loading="klineLoading"
+      :chart-option="klineChartOption"
+    />
 
     <el-dialog
       v-model="preferenceDialogVisible"
@@ -461,18 +327,46 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, watch, computed } from 'vue'
-import VChart from 'vue-echarts'
-import 'echarts'
+// ECharts tree-shaken imports — only needed for klineChartOption construction
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { CandlestickChart, BarChart } from 'echarts/charts'
+import {
+  GridComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  AxisPointerComponent,
+  LegendComponent
+} from 'echarts/components'
+
+use([
+  CanvasRenderer,
+  CandlestickChart,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  AxisPointerComponent,
+  LegendComponent
+])
 import { ElMessage } from 'element-plus'
+import { useMarketStore } from '@/stores'
 import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2 } from '@/api/market'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
+import { formatPrice, formatVolume } from '@/utils/formatters'
 import {
   getUserSymbolPreferences,
   updateUserSymbolPreferences,
   addCustomUserSymbolPreference,
   getUserSupportedQuoteCurrencies
 } from '@/api/userPreference'
-import { Clock, Refresh, VideoPlay, VideoPause, Search, Top, Bottom, TrendCharts, CaretTop, CaretBottom, Setting } from '@element-plus/icons-vue'
+import { Clock, Refresh, VideoPlay, VideoPause, Search, Setting } from '@element-plus/icons-vue'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
+import MarketTickerGrid from '@/components/MarketTickerGrid.vue'
+import MarketKlineChart from '@/components/MarketKlineChart.vue'
+import TimeRangeSelector from '@/components/TimeRangeSelector.vue'
+
+const marketStore = useMarketStore()
 
 const marketData = ref([])
 const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
@@ -480,15 +374,25 @@ const userSelectedSymbols = ref([...fallbackSymbols])
 const availableSymbolOptions = ref(
   fallbackSymbols.map(symbol => ({ symbol, displayName: symbol, baseCurrency: '', quoteCurrency: '' }))
 )
-const currentSymbol = ref(fallbackSymbols[0])
-const klineInterval = ref('1m') // 默认1分钟K线
+// Two-way bind to Pinia store for cross-view state sharing
+const currentSymbol = computed({
+  get: () => marketStore.selectedSymbol,
+  set: (val) => marketStore.setSelectedSymbol(val)
+})
+const klineInterval = computed({
+  get: () => marketStore.klineInterval,
+  set: (val) => marketStore.setKlineInterval(val)
+})
 const loading = ref(false)
+const initialLoading = ref(true)
+const loadError = ref(false)
 const autoRefresh = ref(true)
 const isLive = ref(false)
 const lastUpdateTime = ref('')
 const refreshCountdown = ref(10)
 const searchKeyword = ref('')
 const sortBy = ref('default')
+const visibleCardCount = ref(20) // virtual windowing: initial visible limit
 const klineLoading = ref(false)
 const compareSymbol = ref(fallbackSymbols[0])
 const compareLoading = ref(false)
@@ -540,6 +444,14 @@ const normalizeSymbol = (rawSymbol) => {
 const upCount = computed(() => marketData.value.filter(item => (item.change24h || 0) >= 0).length)
 const downCount = computed(() => marketData.value.filter(item => (item.change24h || 0) < 0).length)
 const totalVolume = computed(() => marketData.value.reduce((sum, item) => sum + (item.volume24h || 0), 0))
+const upPercent = computed(() => {
+  const total = marketData.value.length
+  return total > 0 ? (upCount.value / total) * 100 : null
+})
+const downPercent = computed(() => {
+  const total = marketData.value.length
+  return total > 0 ? (downCount.value / total) * 100 : null
+})
 
 const filteredMarketData = computed(() => {
   let result = [...marketData.value]
@@ -569,6 +481,11 @@ const filteredMarketData = computed(() => {
   return result
 })
 
+// Virtual windowing: only render first N cards, reveal more on demand
+const visibleMarketData = computed(() => filteredMarketData.value.slice(0, visibleCardCount.value))
+const hasMoreCards = computed(() => filteredMarketData.value.length > visibleCardCount.value)
+const showMoreCards = () => { visibleCardCount.value += 20 }
+
 const compareSymbolOptions = computed(() => {
   const symbols = marketData.value.map(item => item.symbol).filter(Boolean)
   return symbols.length > 0 ? symbols : userSelectedSymbols.value
@@ -594,8 +511,8 @@ const klineChartOption = ref({
       let result = '<strong>' + params[0].axisValue + '</strong><br/>'
       params.forEach(param => {
         if (param.seriesName === 'K线' && param.data) {
-          // 格式化价格函数：根据价格大小决定小数位数
-          const formatPrice = (price) => {
+          // 格式化价格函数：根据价格大小决定小数位数（仅 tooltip 使用）
+          const fmtPrice = (price) => {
             if (price === null || price === undefined || isNaN(price)) return '-'
             const num = parseFloat(price)
             if (num >= 10000) return num.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -611,10 +528,10 @@ const klineChartOption = ref({
           const close = data[2]
           const low = data[3]
           const high = data[4]
-          result += `开: $${formatPrice(open)}<br/>`
-          result += `收: $${formatPrice(close)}<br/>`
-          result += `低: $${formatPrice(low)}<br/>`
-          result += `高: $${formatPrice(high)}<br/>`
+          result += `开: $${fmtPrice(open)}<br/>`
+          result += `收: $${fmtPrice(close)}<br/>`
+          result += `低: $${fmtPrice(low)}<br/>`
+          result += `高: $${fmtPrice(high)}<br/>`
         } else if (param.seriesName === '成交量') {
           const vol = param.data?.value || param.data || 0
           // 格式化成交量，添加单位说明
@@ -761,17 +678,7 @@ const klineChartOption = ref({
   ]
 })
 
-const formatPrice = (price) => {
-  return price?.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-const formatVolume = (volume) => {
-  if (!volume) return '0'
-  if (volume >= 1e9) return (volume / 1e9).toFixed(2) + 'B'
-  if (volume >= 1e6) return (volume / 1e6).toFixed(2) + 'M'
-  if (volume >= 1e3) return (volume / 1e3).toFixed(2) + 'K'
-  return volume.toFixed(2)
-}
+// formatPrice, formatVolume imported from @/utils/formatters
 
 const updateLastUpdateTime = () => {
   lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
@@ -942,6 +849,7 @@ const savePreferenceSymbols = async () => {
 
 const refreshData = async () => {
   loading.value = true
+  loadError.value = false
   try {
     let data = []
     
@@ -1019,8 +927,8 @@ const refreshData = async () => {
         lastPrice: currentPrice,  // 确保使用 lastPrice 字段
         change24h: parseFloat(item.change24h || 0),
         volume24h: parseFloat(item.volume24h || item.volume || 0),
-        high24h: parseFloat(item.high24h || currentPrice * 1.02 || 0),
-        low24h: parseFloat(item.low24h || currentPrice * 0.98 || 0),
+        high24h: item.high24h ? parseFloat(item.high24h) : null,
+        low24h: item.low24h ? parseFloat(item.low24h) : null,
         priceDirection,
         priceFlash
       }
@@ -1048,6 +956,7 @@ const refreshData = async () => {
 
   } catch (error) {
     console.error('Failed to fetch market data:', error)
+    loadError.value = error.message || '市场数据加载失败'
     isLive.value = false
   } finally {
     loading.value = false
@@ -1200,13 +1109,19 @@ watch(compareSymbol, () => {
   loadCompareData()
 })
 
-onMounted(() => {
-  Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()]).finally(() => {
-    refreshData()
+onMounted(async () => {
+  try {
+    await Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()])
+    await refreshData()
     fetchKlineData()
     loadCompareData()
     startAutoRefresh()
-  })
+  } catch (e) {
+    console.error('Market initial load failed:', e)
+    loadError.value = e.message || '市场数据加载失败'
+  } finally {
+    initialLoading.value = false
+  }
 })
 
 onUnmounted(() => {
@@ -1294,7 +1209,7 @@ onUnmounted(() => {
   font-weight: 500;
 }
 
-/* 市场统计概览 */
+/* 市场统计概览 - 浅色简洁样式 */
 .market-summary {
   display: flex;
   gap: 20px;
@@ -1309,6 +1224,12 @@ onUnmounted(() => {
   text-align: center;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
   border-left: 3px solid #1890ff;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.summary-item:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 
 .summary-item.up {
@@ -1421,198 +1342,7 @@ onUnmounted(() => {
   padding: 10px 0;
 }
 
-/* 市场卡片 */
-.market-card {
-  background: white;
-  padding: 20px;
-  border-radius: 12px;
-  transition: all 0.3s ease;
-  border-left: 4px solid #1890ff;
-  margin-bottom: 20px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
-  position: relative;
-  overflow: hidden;
-}
-
-.market-card.up-border {
-  border-left-color: #10b981;
-}
-
-.market-card.down-border {
-  border-left-color: #ef4444;
-}
-
-.market-card.price-flash {
-  animation: priceFlash 0.5s ease;
-}
-
-@keyframes priceFlash {
-  0%, 100% { background-color: white; }
-  50% { background-color: rgba(24, 144, 255, 0.1); }
-}
-
-.market-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.12);
-}
-
-.card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-}
-
-.symbol-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: bold;
-  color: #1a1a2e;
-}
-
-.symbol-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #1890ff, #722ed1);
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: bold;
-}
-
-.price-section {
-  margin-bottom: 15px;
-}
-
-.current-price {
-  font-size: 26px;
-  font-weight: bold;
-  color: #1a1a2e;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: color 0.3s;
-}
-
-.current-price.up {
-  color: #10b981;
-}
-
-.current-price.down {
-  color: #ef4444;
-}
-
-.price-arrow {
-  font-size: 14px;
-}
-
-.price-change {
-  font-size: 14px;
-  font-weight: 500;
-  margin-top: 5px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.price-change.up {
-  color: #10b981;
-}
-
-.price-change.down {
-  color: #ef4444;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-bottom: 15px;
-  padding: 12px;
-  background: #f8fafc;
-  border-radius: 8px;
-}
-
-.stat-item {
-  display: flex;
-  flex-direction: column;
-}
-
-.stat-label {
-  font-size: 11px;
-  color: #94a3b8;
-  margin-bottom: 2px;
-}
-
-.stat-value {
-  font-size: 13px;
-  font-weight: 600;
-  color: #334155;
-}
-
-.stat-value.high {
-  color: #10b981;
-}
-
-.stat-value.low {
-  color: #ef4444;
-}
-
-.mini-chart {
-  height: 30px;
-  margin-bottom: 10px;
-  background: #f8fafc;
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.spark-line {
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(24, 144, 255, 0.2));
-  position: relative;
-}
-
-.spark-line::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, 
-    transparent 0%, 
-    #1890ff 20%, 
-    #1890ff 40%,
-    #10b981 60%,
-    #ef4444 80%,
-    #1890ff 100%
-  );
-  transform: translateY(-50%);
-  animation: sparkMove 3s linear infinite;
-}
-
-.spark-line.up-line::after {
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.3), #10b981);
-}
-
-.spark-line.down-line::after {
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.3), #ef4444);
-}
-
-@keyframes sparkMove {
-  0% { transform: translateY(-50%) translateX(-100%); }
-  100% { transform: translateY(-50%) translateX(100%); }
-}
-
-.detail-btn {
-  width: 100%;
-  justify-content: center;
-}
+/* market-card styles now owned by MarketTickerGrid.vue */
 
 .kline-card {
   margin-top: 20px;
@@ -1637,10 +1367,17 @@ onUnmounted(() => {
 @media (max-width: 768px) {
   .market-summary {
     flex-wrap: wrap;
+    gap: 12px;
   }
-  
+
   .summary-item {
     flex: 1 1 45%;
+    min-width: 120px;
+    padding: 12px 16px;
+  }
+
+  .summary-value {
+    font-size: 18px;
   }
 
   .compare-metrics {

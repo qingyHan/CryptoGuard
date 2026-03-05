@@ -3,8 +3,10 @@ package com.crypto.api.service;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
-import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -19,17 +21,34 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 模型推理与漂移监控调度器
+ * 基于规则的特征评分调度器
+ *
+ * <p>按固定频率读取最新特征快照，通过确定性数学函数（sigmoid / tanh）计算规则评分，
+ * 生成 BUY / SELL / HOLD 信号并写入 ClickHouse ads_model_signal_1m 表；
+ * 同时检测特征分布漂移（PSI 代理统计），写入 ads_model_drift_1h 表。
+ *
+ * <p><strong>注意</strong>：此类名中的"推断"含义为"规则推断"，而非机器学习模型推断。
+ * 评分函数使用 sigmoid / tanh，不依赖外部模型文件（ONNX / PMML 等）。
+ * 若引入真实 ML 模型，{@link OnnxInferenceService} 在 classpath 存在模型文件时将自动接管
+ * {@link #computeCanaryScore} 推断路径；不存在时自动回退到规则评分，无需代码改动。
  */
 @Slf4j
 @Service
-public class ModelInferenceScheduler {
+public class RuleBasedSignalScheduler {
 
-    private final ClickHouseRepository clickHouseRepository;
+    private final FeatureModelRepository featureModelRepository;
     private final ModelProperties properties;
 
-    public ModelInferenceScheduler(ClickHouseRepository clickHouseRepository, ModelProperties properties) {
-        this.clickHouseRepository = clickHouseRepository;
+    /**
+     * ONNX 推断端口（可选注入）。若 {@link OnnxInferenceService#isReady()} 为 false
+     * 或 Bean 缺失，Canary 评分自动回退到规则引擎。
+     */
+    @Nullable
+    @Autowired(required = false)
+    private SignalInferencePort inferencePort;
+
+    public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository, ModelProperties properties) {
+        this.featureModelRepository = featureModelRepository;
         this.properties = properties;
     }
 
@@ -42,7 +61,7 @@ public class ModelInferenceScheduler {
         if (symbols == null || symbols.isEmpty()) {
             return;
         }
-        List<Map<String, Object>> snapshots = clickHouseRepository.queryLatestFeatureSnapshots(symbols);
+        List<Map<String, Object>> snapshots = featureModelRepository.queryLatestFeatureSnapshots(symbols);
         if (snapshots.isEmpty()) {
             return;
         }
@@ -57,7 +76,7 @@ public class ModelInferenceScheduler {
             double baselineScore = computeBaselineScore(snapshot);
             String baselineSignal = toSignal(baselineScore);
             String baselineModel = properties.getBaselineModelName();
-            if (!clickHouseRepository.existsModelSignal(snapshot.symbol(), baselineModel, snapshot.ts())) {
+            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), baselineModel, snapshot.ts())) {
                 signals.add(new ModelSignalRecord(
                         snapshot.symbol(),
                         snapshot.ts(),
@@ -70,7 +89,7 @@ public class ModelInferenceScheduler {
                 double canaryScore = computeCanaryScore(snapshot);
                 String canarySignal = toSignal(canaryScore);
                 String canaryModel = properties.getCanaryModelName();
-                if (!clickHouseRepository.existsModelSignal(snapshot.symbol(), canaryModel, snapshot.ts())) {
+                if (!featureModelRepository.existsModelSignal(snapshot.symbol(), canaryModel, snapshot.ts())) {
                     signals.add(new ModelSignalRecord(
                             snapshot.symbol(),
                             snapshot.ts(),
@@ -82,7 +101,7 @@ public class ModelInferenceScheduler {
         }
 
         if (!signals.isEmpty()) {
-            clickHouseRepository.insertModelSignals(signals);
+            featureModelRepository.insertModelSignals(signals);
             log.debug("Model inference wrote {} signals", signals.size());
         }
     }
@@ -102,7 +121,7 @@ public class ModelInferenceScheduler {
         LocalDateTime start = now.minusMinutes(windowMinutes * 2L);
         LocalDateTime split = now.minusMinutes(windowMinutes);
 
-        List<Map<String, Object>> snapshots = clickHouseRepository.queryFeatureSnapshots(symbols, start, now);
+        List<Map<String, Object>> snapshots = featureModelRepository.queryFeatureSnapshots(symbols, start, now);
         if (snapshots.isEmpty()) {
             return;
         }
@@ -146,7 +165,7 @@ public class ModelInferenceScheduler {
         }
 
         if (!driftRecords.isEmpty()) {
-            clickHouseRepository.insertModelDrifts(driftRecords);
+            featureModelRepository.insertModelDrifts(driftRecords);
             log.debug("Model drift wrote {} records", driftRecords.size());
         }
     }
@@ -178,13 +197,40 @@ public class ModelInferenceScheduler {
         return sigmoid(logit);
     }
 
+    /**
+     * Canary 模型评分：优先使用 ONNX 推断服务，否则回退到非线性规则分数。
+     *
+     * <p>ONNX 特征向量（v1 schema，见 {@link SignalInferencePort}）：
+     * [normalizedRsi, normalizedMacd, normalizedVol, trendBias]
+     */
     private double computeCanaryScore(FeatureSnapshot snapshot) {
-        double rsi = normalizeRsi(snapshot.rsi());
-        double macd = normalizeMacd(snapshot.macd());
-        double vol = normalizeVol(snapshot.vol());
+        double rsi       = normalizeRsi(snapshot.rsi());
+        double macd      = normalizeMacd(snapshot.macd());
+        double vol       = normalizeVol(snapshot.vol());
         double trendBias = trendBias(snapshot.trend());
+
+        // 提取到局部变量：避免 @Nullable 字段在 null-check 后仍被编译器认为可能为 null
+        SignalInferencePort port = this.inferencePort;
+        if (port != null && port.isReady()) {
+            try {
+                float[] features = {
+                    (float) rsi,
+                    (float) macd,
+                    (float) vol,
+                    (float) trendBias
+                };
+                float onnxScore = port.infer(features);
+                log.debug("ONNX canary score for {}: {}", snapshot.symbol(), onnxScore);
+                return Math.max(0.0, Math.min(1.0, onnxScore));
+            } catch (SignalInferencePort.InferenceException e) {
+                log.warn("ONNX inference failed for {}, falling back to rule score: {}",
+                        snapshot.symbol(), e.getMessage());
+            }
+        }
+
+        // 规则回退（原非线性评分函数）
         double nonlinear = Math.tanh(macd * 1.3 + rsi * 0.9) - 0.35 * vol + trendBias;
-        double logit = nonlinear + 0.12 * Math.sin(rsi * Math.PI);
+        double logit     = nonlinear + 0.12 * Math.sin(rsi * Math.PI);
         return sigmoid(logit);
     }
 

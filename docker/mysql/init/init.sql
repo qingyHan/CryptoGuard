@@ -152,6 +152,7 @@ DELIMITER ;
 
 CALL sp_add_column_if_missing('strategy_config', 'tenant_id', '`tenant_id` BIGINT DEFAULT 1 COMMENT ''租户ID''');
 CALL sp_add_column_if_missing('strategy_config', 'user_id', '`user_id` BIGINT COMMENT ''用户ID''');
+CALL sp_add_column_if_missing('strategy_config', 'user_id_norm', '`user_id_norm` BIGINT GENERATED ALWAYS AS (IFNULL(user_id, 0)) STORED COMMENT ''用户ID归一化(空值=0)''');
 CALL sp_add_column_if_missing('strategy_config', 'visibility', '`visibility` VARCHAR(16) DEFAULT ''PRIVATE'' COMMENT ''可见性''');
 CALL sp_add_column_if_missing('strategy_config', 'version', '`version` INT DEFAULT 1 COMMENT ''版本号''');
 CALL sp_add_column_if_missing('strategy_config', 'is_deleted', '`is_deleted` TINYINT(1) DEFAULT 0 COMMENT ''逻辑删除''');
@@ -224,7 +225,8 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_user_id (user_id),
-    INDEX idx_expires_at (expires_at)
+    INDEX idx_expires_at (expires_at),
+    UNIQUE INDEX uk_token (token(255))
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '刷新令牌';
 
 CREATE TABLE IF NOT EXISTS user_symbol_preferences (
@@ -364,15 +366,27 @@ VALUES
     ('MYSQL_ALERT_RECORDS', 30, 'zstd', 0, '02:00-04:00', 1, 0),
     ('MYSQL_API_AUDIT_LOGS', 180, 'zstd', 1, '02:00-04:00', 1, 0),
     ('MYSQL_BACKTEST_RUNS', 365, 'zstd', 1, '02:00-04:00', 1, 0),
-    ('CLICKHOUSE_ODS_TRADE_RAW', 15, 'zstd', 1, '02:00-04:00', 1, 0),
-    ('CLICKHOUSE_DWD_TRADE_NORM', 45, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ODS_TRADE_RAW', 30, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWD_TRADE_NORM', 60, 'zstd', 1, '02:00-04:00', 1, 0),
     ('CLICKHOUSE_DWS_FUSED_TICKER_1S', 30, 'zstd', 1, '02:00-04:00', 1, 0),
-    ('CLICKHOUSE_DWS_KLINE_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWS_KLINE_1M', 90, 'zstd', 1, '02:00-04:00', 1, 0),
     ('CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
     ('CLICKHOUSE_ADS_MODEL_SIGNAL_1M', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ADS_MODEL_DRIFT_1H', 180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ADS_DQ_METRICS_1M', 90, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_ADS_SOURCE_HEALTH_1M', 90, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_TRADE_DETAILS', 30, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_KLINE_DATA', 90, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_MARKET_STATS', 180, 'zstd', 1, '02:00-04:00', 1, 0),
     ('LAKEHOUSE_ODS', 730, 'zstd', 1, '02:00-04:00', 1, 0),
     ('LAKEHOUSE_DWD', 730, 'zstd', 1, '02:00-04:00', 1, 0),
-    ('LAKEHOUSE_PARQUET', 730, 'zstd', 1, '02:00-04:00', 1, 0)
+    ('LAKEHOUSE_PARQUET', 730, 'zstd', 1, '02:00-04:00', 1, 0),
+    -- 新增多时间粒度 K 线表（LT3）
+    ('CLICKHOUSE_DWS_KLINE_5M',  180, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWS_KLINE_15M', 365, 'zstd', 1, '02:00-04:00', 1, 0),
+    ('CLICKHOUSE_DWS_KLINE_1H',  730, 'zstd', 1, '02:00-04:00', 1, 0),
+    -- 跨交易所套利告警表（LT6）
+    ('CLICKHOUSE_ADS_ARBITRAGE_ALERTS', 180, 'zstd', 1, '02:00-04:00', 1, 0)
 ON DUPLICATE KEY UPDATE
     ttl_days = VALUES(ttl_days),
     compress_codec = VALUES(compress_codec),
@@ -412,28 +426,8 @@ INSERT INTO
         is_active,
         collect_enabled
     )
-VALUES (
-        'BTC-USDT',
-        'BTC',
-        'USDT',
-        '比特币/USDT',
-        10000.00,
-        150000.00,
-        2,
-        1,
-        1
-    ),
-    (
-        'ETH-USDT',
-        'ETH',
-        'USDT',
-        '以太坊/USDT',
-        1000.00,
-        10000.00,
-        2,
-        1,
-        1
-    ),
+VALUES ('BTC-USDT','BTC','USDT','比特币/USDT',10000.00,150000.00,2,1,1),
+    ('ETH-USDT','ETH','USDT','以太坊/USDT',1000.00,10000.00,2,1,1),
     (
         'BNB-USDT',
         'BNB',
@@ -516,8 +510,22 @@ ON DUPLICATE KEY UPDATE
     updated_at = CURRENT_TIMESTAMP;
 
 -- 插入默认预警策略配置（4个主流币种 - 与前端默认策略一致）
+DELETE sc1
+FROM strategy_config sc1
+INNER JOIN strategy_config sc2
+    ON IFNULL(sc1.tenant_id, 1) = IFNULL(sc2.tenant_id, 1)
+    AND IFNULL(sc1.user_id, 0) = IFNULL(sc2.user_id, 0)
+    AND sc1.strategy_name = sc2.strategy_name
+    AND sc1.id > sc2.id;
+
+CALL sp_add_index_if_missing('strategy_config', 'uk_strategy_name_scope', 'UNIQUE KEY `uk_strategy_name_scope` (`tenant_id`, `user_id_norm`, `strategy_name`)');
+
 INSERT INTO
     strategy_config (
+        tenant_id,
+        user_id,
+        visibility,
+        is_deleted,
         strategy_name,
         strategy_type,
         symbols,
@@ -526,6 +534,10 @@ INSERT INTO
         enabled
     )
 VALUES (
+        1,
+        NULL,
+        'PRIVATE',
+        0,
         'BTC 价格暴涨监控',
         'PRICE_SPIKE',
         'BTC-USDT',
@@ -534,6 +546,10 @@ VALUES (
         1
     ),
     (
+        1,
+        NULL,
+        'PRIVATE',
+        0,
         'ETH 价格暴跌预警',
         'PRICE_DROP',
         'ETH-USDT',
@@ -542,6 +558,10 @@ VALUES (
         1
     ),
     (
+        1,
+        NULL,
+        'PRIVATE',
+        0,
         'BNB 交易量异常检测',
         'VOLUME_ANOMALY',
         'BNB-USDT',
@@ -549,15 +569,15 @@ VALUES (
         '当BNB交易量超过24小时均值3倍时触发',
         1
     ),
-    (
-        'SOL 巨鲸交易监控',
-        'WHALE_TRADE',
-        'SOL-USDT',
-        '{"minAmount": 100000}',
-        '当SOL单笔交易金额超过10万USDT时触发',
-        1
-    )
+    (1,NULL,'PRIVATE',0,'SOL 巨鲸交易监控','WHALE_TRADE','SOL-USDT','{"minAmount": 100000}','当SOL单笔交易金额超过10万USDT时触发',1)
 ON DUPLICATE KEY UPDATE
+    strategy_type = VALUES(strategy_type),
+    symbols = VALUES(symbols),
+    parameters = VALUES(parameters),
+    description = VALUES(description),
+    enabled = VALUES(enabled),
+    visibility = VALUES(visibility),
+    is_deleted = VALUES(is_deleted),
     updated_at = CURRENT_TIMESTAMP;
 
 -- 注意：不再插入示例预警记录，预警应由系统实时检测生成
@@ -617,5 +637,13 @@ DELIMITER ;
 
 DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
 DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
+
+-- ========================================
+-- Application user for production (avoid using root)
+-- Password should be set via environment variable MYSQL_APP_PASSWORD
+-- ========================================
+CREATE USER IF NOT EXISTS 'crypto_app'@'%' IDENTIFIED BY 'CHANGE_ME_IN_PRODUCTION';
+GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON crypto_analysis.* TO 'crypto_app'@'%';
+FLUSH PRIVILEGES;
 
 SELECT 'MySQL database initialized successfully!' as status;

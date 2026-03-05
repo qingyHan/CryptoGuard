@@ -1,13 +1,13 @@
 package com.crypto.api.service;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.entity.InstrumentDim;
 import com.crypto.api.repository.InstrumentDimMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -40,6 +40,8 @@ public class ExchangeSymbolSyncService {
     private final InstrumentDimMapper instrumentDimMapper;
     private final HttpClient httpClient;
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public ExchangeSymbolSyncService(InstrumentDimMapper instrumentDimMapper) {
         this.instrumentDimMapper = instrumentDimMapper;
         this.httpClient = HttpClient.newBuilder()
@@ -47,6 +49,7 @@ public class ExchangeSymbolSyncService {
                 .build();
     }
 
+    @Transactional
     public Map<String, Object> sync(AdminSyncOptions options) {
         List<String> exchanges = normalizeExchanges(options == null ? null : options.exchanges());
         Set<String> quoteWhitelist = normalizeQuotes(options == null ? null : options.quoteCurrencies());
@@ -150,22 +153,22 @@ public class ExchangeSymbolSyncService {
 
     private List<InstrumentSeed> fetchOkx(int limit, Set<String> quoteWhitelist) {
         String url = "https://www.okx.com/api/v5/public/instruments?instType=SPOT";
-        JSONObject json = getJson(url);
-        JSONArray data = json.getJSONArray("data");
-        if (data == null) {
+        JsonNode json = getJson(url);
+        JsonNode data = json.path("data");
+        if (!data.isArray()) {
             return List.of();
         }
         List<InstrumentSeed> seeds = new ArrayList<>();
-        for (int i = 0; i < data.size() && seeds.size() < limit; i++) {
-            JSONObject row = data.getJSONObject(i);
-            String sourceSymbol = row.getString("instId");
-            String base = normalizeCurrency(row.getString("baseCcy"));
-            String quote = normalizeCurrency(row.getString("quoteCcy"));
+        for (JsonNode row : data) {
+            if (seeds.size() >= limit) break;
+            String sourceSymbol = nodeText(row, "instId");
+            String base = normalizeCurrency(nodeText(row, "baseCcy"));
+            String quote = normalizeCurrency(nodeText(row, "quoteCcy"));
             if (!allowQuote(quote, quoteWhitelist)) {
                 continue;
             }
             String stdSymbol = toStdSymbol(base, quote);
-            int status = "live".equalsIgnoreCase(row.getString("state")) ? 1 : 0;
+            int status = "live".equalsIgnoreCase(nodeText(row, "state")) ? 1 : 0;
             seeds.add(new InstrumentSeed("okx", sourceSymbol, stdSymbol, base, quote, status));
         }
         return seeds;
@@ -178,9 +181,9 @@ public class ExchangeSymbolSyncService {
 
         for (String url : BINANCE_EXCHANGE_INFO_ENDPOINTS) {
             try {
-                JSONObject json = getJson(url);
-                JSONArray data = json.getJSONArray("symbols");
-                if (data == null || data.isEmpty()) {
+                JsonNode json = getJson(url);
+                JsonNode data = json.path("symbols");
+                if (!data.isArray() || data.isEmpty()) {
                     failedEndpoints.add(url + "(empty)");
                     continue;
                 }
@@ -212,23 +215,22 @@ public class ExchangeSymbolSyncService {
         return seeds;
     }
 
-    private void mergeBinanceSeeds(JSONArray data, Set<String> quoteWhitelist, Map<String, InstrumentSeed> merged) {
-        for (int i = 0; i < data.size(); i++) {
-            JSONObject row = data.getJSONObject(i);
-            if (row == null) {
+    private void mergeBinanceSeeds(JsonNode data, Set<String> quoteWhitelist, Map<String, InstrumentSeed> merged) {
+        for (JsonNode row : data) {
+            if (row == null || row.isNull()) {
                 continue;
             }
-            String sourceSymbol = row.getString("symbol");
+            String sourceSymbol = nodeText(row, "symbol");
             if (sourceSymbol == null || sourceSymbol.isBlank()) {
                 continue;
             }
-            String base = normalizeCurrency(row.getString("baseAsset"));
-            String quote = normalizeCurrency(row.getString("quoteAsset"));
+            String base = normalizeCurrency(nodeText(row, "baseAsset"));
+            String quote = normalizeCurrency(nodeText(row, "quoteAsset"));
             if (!allowQuote(quote, quoteWhitelist)) {
                 continue;
             }
             String stdSymbol = toStdSymbol(base, quote);
-            int status = "TRADING".equalsIgnoreCase(row.getString("status")) ? 1 : 0;
+            int status = "TRADING".equalsIgnoreCase(nodeText(row, "status")) ? 1 : 0;
             InstrumentSeed incoming = new InstrumentSeed("binance", sourceSymbol, stdSymbol, base, quote, status);
             InstrumentSeed existed = merged.get(sourceSymbol);
             if (existed == null) {
@@ -249,29 +251,28 @@ public class ExchangeSymbolSyncService {
 
     private List<InstrumentSeed> fetchBybit(int limit, Set<String> quoteWhitelist) {
         String url = "https://api.bybit.com/v5/market/instruments-info?category=spot";
-        JSONObject json = getJson(url);
-        JSONObject result = json.getJSONObject("result");
-        JSONArray data = result == null ? null : result.getJSONArray("list");
-        if (data == null) {
+        JsonNode json = getJson(url);
+        JsonNode data = json.path("result").path("list");
+        if (!data.isArray()) {
             return List.of();
         }
         List<InstrumentSeed> seeds = new ArrayList<>();
-        for (int i = 0; i < data.size() && seeds.size() < limit; i++) {
-            JSONObject row = data.getJSONObject(i);
-            String sourceSymbol = row.getString("symbol");
-            String base = normalizeCurrency(row.getString("baseCoin"));
-            String quote = normalizeCurrency(row.getString("quoteCoin"));
+        for (JsonNode row : data) {
+            if (seeds.size() >= limit) break;
+            String sourceSymbol = nodeText(row, "symbol");
+            String base = normalizeCurrency(nodeText(row, "baseCoin"));
+            String quote = normalizeCurrency(nodeText(row, "quoteCoin"));
             if (!allowQuote(quote, quoteWhitelist)) {
                 continue;
             }
             String stdSymbol = toStdSymbol(base, quote);
-            int status = "Trading".equalsIgnoreCase(row.getString("status")) ? 1 : 0;
+            int status = "Trading".equalsIgnoreCase(nodeText(row, "status")) ? 1 : 0;
             seeds.add(new InstrumentSeed("bybit", sourceSymbol, stdSymbol, base, quote, status));
         }
         return seeds;
     }
 
-    protected JSONObject getJson(String url) {
+    protected JsonNode getJson(String url) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
@@ -283,14 +284,20 @@ public class ExchangeSymbolSyncService {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new IllegalStateException("http status " + response.statusCode());
             }
-            JSONObject json = JSON.parseObject(response.body());
-            if (json == null) {
+            JsonNode json = MAPPER.readTree(response.body());
+            if (json == null || json.isNull() || json.isMissingNode()) {
                 throw new IllegalStateException("empty response");
             }
             return json;
         } catch (Exception ex) {
             throw new IllegalStateException("request failed: " + url + ", " + ex.getMessage(), ex);
         }
+    }
+
+    private static String nodeText(JsonNode node, String field) {
+        if (node == null) return null;
+        JsonNode v = node.path(field);
+        return v.isNull() || v.isMissingNode() ? null : v.asText();
     }
 
     private UpsertResult upsert(InstrumentSeed seed) {

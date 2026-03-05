@@ -18,6 +18,8 @@ services:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: "broker,controller"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:29093"
       KAFKA_LISTENERS: "PLAINTEXT://kafka:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://0.0.0.0:9092"
       KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:19092"
@@ -72,8 +74,8 @@ services:
     image: mysql:8.0
     container_name: crypto-mysql
     environment:
-      MYSQL_ROOT_PASSWORD: 123456
-      MYSQL_DATABASE: crypto_analysis
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-crypto_analysis}
       TZ: Asia/Shanghai
       LANG: C.UTF-8
     ports:
@@ -98,7 +100,7 @@ services:
           "localhost",
           "-u",
           "root",
-          "-p123456",
+          "-p${MYSQL_ROOT_PASSWORD}",
         ]
       interval: 10s
       timeout: 5s
@@ -111,12 +113,14 @@ services:
   mysql-migrator:
     image: mysql:8.0
     container_name: crypto-mysql-migrator
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     command: >
       sh -c "
         echo '[mysql-migrator] waiting for mysql...' &&
-        until mysqladmin ping -h mysql -uroot -p123456 --silent; do sleep 2; done &&
+        until mysqladmin ping -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} --silent; do sleep 2; done &&
         echo '[mysql-migrator] applying schema init.sql' &&
-        mysql -h mysql -uroot -p123456 < /migrations/init.sql &&
+        mysql -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} < /migrations/init.sql &&
         echo '[mysql-migrator] schema applied successfully'
       "
     volumes:
@@ -136,12 +140,12 @@ services:
     image: clickhouse/clickhouse-server:24.11
     container_name: crypto-clickhouse
     environment:
-      CLICKHOUSE_DB: crypto_data
-      CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: 123456
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       TZ: Asia/Shanghai
     ports:
-      - "8200:8123"
+      - "8793:8123"
       - "9001:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
@@ -163,14 +167,14 @@ services:
     image: redis:7-alpine
     container_name: crypto-redis
     ports:
-      - "6380:6379"
-    command: redis-server --appendonly yes --requirepass ""
+      - "${REDIS_HOST_PORT:-17379}:6379"
+    command: redis-server --appendonly yes
     volumes:
       - redis-data:/data
     networks:
       - crypto-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -190,21 +194,18 @@ services:
     command: jobmanager
     environment:
       TZ: Asia/Shanghai
-      FLINK_PROPERTIES: |
-        jobmanager.rpc.address: flink-jobmanager
-        jobmanager.memory.process.size: 1536m
-        taskmanager.numberOfTaskSlots: 8
-        taskmanager.memory.process.size: 2048m
-        parallelism.default: 4
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
+      - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 2048M
-        reservations:
+          cpus: "1.0"
           memory: 1024M
+        reservations:
+          memory: 512M
     networks:
       - crypto-network
     depends_on:
@@ -229,22 +230,27 @@ services:
     command: taskmanager
     environment:
       TZ: Asia/Shanghai
-      FLINK_PROPERTIES: |
-        jobmanager.rpc.address: flink-jobmanager
-        taskmanager.numberOfTaskSlots: 12
-        taskmanager.memory.process.size: 2048m
-        parallelism.default: 4
+    volumes:
+      - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     deploy:
       resources:
         limits:
-          cpus: "4.0"
-          memory: 3072M
-        reservations:
+          cpus: "2.0"
           memory: 2048M
+        reservations:
+          memory: 1536M
     networks:
       - crypto-network
     depends_on:
       - flink-jobmanager
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q 'TaskManagerRunner' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     logging: *default-logging
 
   # ========================================
@@ -261,8 +267,8 @@ services:
       FLINK_JOBMANAGER: flink-jobmanager:8081
       FLINK_JAR_PATH: /opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=Asia/Shanghai
-      CLICKHOUSE_PASSWORD: 123456
+      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       KAFKA_STARTING_OFFSETS: latest
@@ -291,8 +297,8 @@ services:
   # ========================================
   crypto-collector:
     build:
-      context: .
-      dockerfile: crypto-collector/Dockerfile
+      context: ./crypto-collector
+      dockerfile: Dockerfile
     container_name: crypto-collector
     restart: unless-stopped
     environment:
@@ -300,7 +306,7 @@ services:
       # Redis配置 - 用于监控统计
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ""
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
       # 容器内访问 API 服务（用于符号映射）
       SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/v2/market/mappings
       # Binance 在部分区域存在访问限制，主备端点可自动回退
@@ -332,8 +338,8 @@ services:
   # ========================================
   crypto-api:
     build:
-      context: .
-      dockerfile: crypto-api-service/Dockerfile
+      context: ./crypto-api-service
+      dockerfile: Dockerfile
     container_name: crypto-api
     restart: unless-stopped
     ports:
@@ -343,20 +349,26 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_USER: root
-      MYSQL_PASSWORD: 123456
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       # ClickHouse配置
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
-      CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: 123456
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       # Redis配置
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ""
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
       # Kafka配置
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # JVM配置
       JAVA_OPTS: -Xms512m -Xmx2048m -XX:+UseG1GC
+      # 安全配置（生产环境请通过 .env / 密钥管理系统覆盖）
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-production-crypto-2026}
+      # CORS 允许来源（含 nginx 前端代理端口）
+      CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://localhost:5173,http://localhost:3000,http://localhost:80"
+      # 管理员账号自动初始化
+      APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD:-admin}
       # 存储治理审计文件（由宿主机脚本生成并映射到容器内）
       DOCKER_AUDIT_REPORT_PATH: /app/reports/docker-storage-latest.json
     volumes:
@@ -418,6 +430,49 @@ services:
       start_period: 10s
     logging: *default-logging
 
+  # ========================================
+  # 监控栈：Prometheus + Grafana (#18)
+  # ========================================
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: crypto-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - crypto-network
+    restart: unless-stopped
+    depends_on:
+      - crypto-api
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: crypto-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_PATHS_PROVISIONING=/etc/grafana/provisioning
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    networks:
+      - crypto-network
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    logging: *default-logging
+
 # ========================================
 # 数据卷
 # ========================================
@@ -427,6 +482,14 @@ volumes:
   clickhouse-data:
     driver: local
   redis-data:
+    driver: local
+  flink-checkpoints:
+    driver: local
+  flink-savepoints:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
     driver: local
 
 # ========================================

@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,8 +82,8 @@ public class StrategyMonitorService {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     
-    // 价格历史缓存（用于计算涨跌幅）
-    private final Map<String, LinkedList<PricePoint>> priceHistory = new ConcurrentHashMap<>();
+    // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
+    private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
     // 预警冷却期（避免频繁触发同一策略）
     private final Map<String, LocalDateTime> alertCooldown = new ConcurrentHashMap<>();
@@ -355,7 +356,7 @@ public class StrategyMonitorService {
                         }
                     }
                 } catch (Exception e) {
-                    log.debug("Failed to fetch price for {}: {}", symbol, e.getMessage());
+                    log.warn("Failed to fetch price for {}: {}", symbol, e.getMessage());
                 }
             }
         } catch (Exception e) {
@@ -375,13 +376,14 @@ public class StrategyMonitorService {
             String symbol = entry.getKey();
             BigDecimal price = entry.getValue();
             
-            LinkedList<PricePoint> history = priceHistory.computeIfAbsent(symbol, k -> new LinkedList<>());
+            ConcurrentLinkedDeque<PricePoint> history = priceHistory.computeIfAbsent(symbol, k -> new ConcurrentLinkedDeque<>());
             history.addLast(new PricePoint(now, price));
             
             // 保留最近2小时的数据
             long cutoff = now - 2 * 60 * 60 * 1000;
-            while (!history.isEmpty() && history.getFirst().timestamp < cutoff) {
-                history.removeFirst();
+            PricePoint head;
+            while ((head = history.peekFirst()) != null && head.timestamp < cutoff) {
+                history.pollFirst();
             }
         }
     }
@@ -390,7 +392,7 @@ public class StrategyMonitorService {
      * 获取历史价格（指定分钟前）
      */
     private BigDecimal getHistoricalPrice(String symbol, int minutesAgo) {
-        LinkedList<PricePoint> history = priceHistory.get(symbol);
+        ConcurrentLinkedDeque<PricePoint> history = priceHistory.get(symbol);
         if (history == null || history.isEmpty()) {
             return null;
         }

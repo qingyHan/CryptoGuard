@@ -1,14 +1,15 @@
 package com.crypto.api.service.impl;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.SymbolConfigMapper;
 import com.crypto.api.service.MarketDataService;
+import com.crypto.api.service.support.KlineAggregationService;
+import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
 
@@ -16,7 +17,6 @@ import io.micrometer.common.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -42,21 +42,28 @@ import java.util.Arrays;
  */
 @Slf4j
 @Service
+@SuppressWarnings("null")
 public class MarketDataServiceImpl implements MarketDataService {
 
     private final ClickHouseRepository clickHouseRepository;
     private final SymbolConfigMapper symbolConfigMapper;
     private final RedisTemplate<String, Object> redisTemplate;
-    private final RestTemplate restTemplate;
+    private final OkxApiFallbackService okxApiFallbackService;
+    private final KlineAggregationService klineAggregationService;
+    private final ObjectMapper objectMapper;
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
             SymbolConfigMapper symbolConfigMapper,
             RedisTemplate<String, Object> redisTemplate,
-            RestTemplate restTemplate) {
+            OkxApiFallbackService okxApiFallbackService,
+            KlineAggregationService klineAggregationService,
+            ObjectMapper objectMapper) {
         this.clickHouseRepository = clickHouseRepository;
         this.symbolConfigMapper = symbolConfigMapper;
         this.redisTemplate = redisTemplate;
-        this.restTemplate = restTemplate;
+        this.okxApiFallbackService = okxApiFallbackService;
+        this.klineAggregationService = klineAggregationService;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -87,8 +94,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             if (cached instanceof MarketDataDTO.PriceData) {
                 return (MarketDataDTO.PriceData) cached;
             }
-            String jsonStr = JSON.toJSONString(cached);
-            return JSON.parseObject(jsonStr, MarketDataDTO.PriceData.class);
+            return objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
         }
 
         // 3) 回退到ClickHouse
@@ -240,7 +246,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                     limit);
         } else {
             // 其他周期需要从1分钟数据聚合
-            klineDataList = getAggregatedKlineData(
+            klineDataList = klineAggregationService.aggregate(
                     request.getSymbol(),
                     interval,
                     request.getStartTime(),
@@ -259,136 +265,6 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .data(klineList)
                 .count(klineList.size())
                 .build();
-    }
-
-    /**
-     * 从1分钟K线数据聚合成目标周期
-     * <p>
-     * 将多根1分钟K线合并为一根目标周期K线，计算OHLCV值。
-     * </p>
-     *
-     * @param symbol    交易对
-     * @param interval  目标周期 (5m, 15m, 1h, 1d)
-     * @param startTime 开始时间
-     * @param endTime   结束时间
-     * @param limit     限制数量
-     * @return 聚合后的K线列表
-     */
-    private List<KlineData> getAggregatedKlineData(String symbol, String interval,
-            LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
-
-        // 计算需要多少根1分钟K线来聚合
-        int minutesPerBar = getMinutesPerBar(interval);
-        if (minutesPerBar <= 0) {
-            log.warn("不支持的K线周期: {}", interval);
-            return Collections.emptyList();
-        }
-
-        // 查询足够的1分钟数据用于聚合
-        int minuteLimit = limit * minutesPerBar + minutesPerBar; // 多取一些确保数据完整
-        List<KlineData> minuteData = clickHouseRepository.queryKlineData(
-                symbol, "1m", startTime, endTime, minuteLimit);
-
-        if (minuteData.isEmpty()) {
-            log.debug("没有1分钟K线数据可供聚合: symbol={}", symbol);
-            return Collections.emptyList();
-        }
-
-        // 按时间升序排列（数据库返回的是降序）
-        minuteData.sort(Comparator.comparing(KlineData::getOpenTime));
-
-        // 按目标周期分组聚合
-        List<KlineData> aggregatedList = new ArrayList<>();
-
-        for (int i = 0; i < minuteData.size(); i += minutesPerBar) {
-            int endIdx = Math.min(i + minutesPerBar, minuteData.size());
-            List<KlineData> group = minuteData.subList(i, endIdx);
-
-            // 如果分组数据不足，跳过（确保K线完整）
-            if (group.size() < minutesPerBar && i + minutesPerBar < minuteData.size()) {
-                continue;
-            }
-
-            KlineData aggregated = aggregateKlineGroup(group, interval);
-            if (aggregated != null) {
-                aggregatedList.add(aggregated);
-            }
-        }
-
-        // 按时间降序排列（与原始逻辑一致），并限制数量
-        aggregatedList.sort(Comparator.comparing(KlineData::getOpenTime).reversed());
-        if (aggregatedList.size() > limit) {
-            aggregatedList = aggregatedList.subList(0, limit);
-        }
-
-        log.debug("K线聚合完成: symbol={}, interval={}, 原始数据={}条, 聚合后={}条",
-                symbol, interval, minuteData.size(), aggregatedList.size());
-
-        return aggregatedList;
-    }
-
-    /**
-     * 将一组1分钟K线聚合为一根目标周期K线
-     */
-    private KlineData aggregateKlineGroup(List<KlineData> group, String interval) {
-        if (group == null || group.isEmpty()) {
-            return null;
-        }
-
-        KlineData first = group.get(0);
-        KlineData last = group.get(group.size() - 1);
-
-        // OHLCV 计算
-        BigDecimal open = first.getOpen();
-        BigDecimal close = last.getClose();
-        BigDecimal high = group.stream()
-                .map(KlineData::getHigh)
-                .max(Comparator.naturalOrder())
-                .orElse(BigDecimal.ZERO);
-        BigDecimal low = group.stream()
-                .map(KlineData::getLow)
-                .min(Comparator.naturalOrder())
-                .orElse(BigDecimal.ZERO);
-        BigDecimal volume = group.stream()
-                .map(KlineData::getVolume)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal quoteVolume = group.stream()
-                .map(KlineData::getQuoteVolume)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        int trades = group.stream()
-                .mapToInt(KlineData::getTrades)
-                .sum();
-
-        return KlineData.builder()
-                .symbol(first.getSymbol())
-                .interval(interval)
-                .openTime(first.getOpenTime())
-                .closeTime(last.getCloseTime())
-                .open(open)
-                .high(high)
-                .low(low)
-                .close(close)
-                .volume(volume)
-                .quoteVolume(quoteVolume)
-                .trades(trades)
-                .insertTime(LocalDateTime.now())
-                .build();
-    }
-
-    /**
-     * 获取每根K线包含的分钟数
-     */
-    private int getMinutesPerBar(String interval) {
-        return switch (interval) {
-            case "1m" -> 1;
-            case "5m" -> 5;
-            case "15m" -> 15;
-            case "30m" -> 30;
-            case "1h" -> 60;
-            case "4h" -> 240;
-            case "1d" -> 1440;
-            default -> 0;
-        };
     }
 
     @Override
@@ -664,7 +540,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 
                 // 如果ClickHouse没有数据，尝试从OKX API获取
                 if (marketData == null) {
-                    marketData = fetchFromOkxApi(symbolInfo.getSymbol());
+                    marketData = okxApiFallbackService.fetchTicker(symbolInfo.getSymbol());
                 }
 
                 // 如果还是没有数据，创建默认数据占位符
@@ -698,93 +574,6 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
             }
         }).collect(Collectors.toList());
-    }
-
-    /**
-     * 从OKX API获取实时价格数据（作为fallback）
-     */
-    private MarketDataDTO fetchFromOkxApi(String symbol) {
-        try {
-            // 统一符号格式: 确保是 BTC-USDT 格式
-            String instId = symbol.contains("-") ? symbol : symbol.replace("USDT", "-USDT");
-
-            // 尝试从Redis缓存获取OKX数据
-            String cacheKey = "okx:ticker:" + instId;
-            try {
-                Object cached = redisTemplate.opsForValue().get(cacheKey);
-                if (cached != null) {
-                    MarketDataDTO cachedData = JSON.parseObject(JSON.toJSONString(cached), MarketDataDTO.class);
-                    if (cachedData != null && cachedData.getPrice() != null
-                            && cachedData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
-                        return cachedData;
-                    }
-                }
-            } catch (Exception e) {
-                // ignore cache errors
-            }
-
-            // 使用注入的 RestTemplate，而不是每次 new 一个
-            String url = "https://www.okx.com/api/v5/market/ticker?instId=" + instId;
-
-            String response = restTemplate.getForObject(url, String.class);
-            if (response == null || response.isEmpty()) {
-                return null;
-            }
-
-            JSONObject jsonResponse = JSON.parseObject(response);
-            if (jsonResponse == null || !"0".equals(jsonResponse.getString("code"))) {
-                return null;
-            }
-
-            JSONArray dataArray = jsonResponse.getJSONArray("data");
-            if (dataArray == null || dataArray.isEmpty()) {
-                return null;
-            }
-
-            JSONObject ticker = dataArray.getJSONObject(0);
-            if (ticker == null) {
-                return null;
-            }
-
-            BigDecimal lastPrice = new BigDecimal(ticker.getString("last"));
-            BigDecimal open24h = new BigDecimal(ticker.getString("open24h"));
-            BigDecimal high24h = new BigDecimal(ticker.getString("high24h"));
-            BigDecimal low24h = new BigDecimal(ticker.getString("low24h"));
-            BigDecimal vol24h = new BigDecimal(ticker.getString("vol24h"));
-            BigDecimal volCcy24h = new BigDecimal(ticker.getString("volCcy24h"));
-
-            // 计算24h涨跌幅
-            BigDecimal change24h = BigDecimal.ZERO;
-            if (open24h.compareTo(BigDecimal.ZERO) > 0) {
-                change24h = lastPrice.subtract(open24h)
-                        .divide(open24h, 4, RoundingMode.HALF_UP)
-                        .multiply(new BigDecimal("100"));
-            }
-
-            MarketDataDTO marketData = MarketDataDTO.builder()
-                    .symbol(symbol)
-                    .price(lastPrice)
-                    .change24h(change24h)
-                    .high24h(high24h)
-                    .low24h(low24h)
-                    .volume24h(vol24h)
-                    .quoteVolume24h(volCcy24h)
-                    .timestamp(LocalDateTime.now())
-                    .build();
-
-            // 缓存30秒
-            try {
-                redisTemplate.opsForValue().set(cacheKey, marketData, 30, TimeUnit.SECONDS);
-            } catch (Exception e) {
-                // ignore
-            }
-
-            return marketData;
-
-        } catch (Exception e) {
-            log.warn("从OKX API获取数据失败：交易对={}，错误={}", symbol, e.getMessage());
-            return null;
-        }
     }
 
     @Override
@@ -863,12 +652,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             }
             return null;
         }
-        if (value instanceof JSONArray array) {
-            if (array.size() >= 2) {
-                return toBigDecimal(array.get(1));
-            }
-            return null;
-        }
+        // Note: fastjson2 JSONArray extends List, so it is already handled by the List<?> branch above.
         if (value instanceof BigDecimal decimal) {
             return decimal;
         }
@@ -879,12 +663,13 @@ public class MarketDataServiceImpl implements MarketDataService {
             String trimmed = str.trim();
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
                 try {
-                    JSONArray array = JSON.parseArray(trimmed);
-                    if (array != null && array.size() >= 2) {
-                        return toBigDecimal(array.get(1));
+                    JsonNode arr = objectMapper.readTree(trimmed);
+                    if (arr != null && arr.isArray() && arr.size() >= 2) {
+                        JsonNode el = arr.get(1);
+                        return el.isNumber() ? el.decimalValue() : new BigDecimal(el.asText());
                     }
-                } catch (Exception ignore) {
-                    // ignore
+                } catch (Exception e) {
+                    log.debug("JSON数组解析失败: {}", trimmed);
                 }
             }
             try {
@@ -913,7 +698,8 @@ public class MarketDataServiceImpl implements MarketDataService {
         }
         if (value instanceof String str && !str.isBlank()) {
             try {
-                Map<String, Object> parsed = JSON.parseObject(str, Map.class);
+                Map<String, Object> parsed = objectMapper.readValue(str,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 return parsed == null ? Map.of() : parsed;
             } catch (Exception ignore) {
                 return Map.of();

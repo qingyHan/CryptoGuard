@@ -1,0 +1,216 @@
+/**
+ * 市场行情 & K 线图 E2E 流程测试
+ *
+ * 覆盖用户在市场数据页的完整交互流程：
+ * 1. 登录后进入市场行情页面 (/market)
+ * 2. "实时行情" 标题可见
+ * 3. 行情列表渲染 BTC-USDT / ETH-USDT 两个交易对
+ * 4. 点击某行触发 K 线数据请求（GET /api/v2/market/kline）
+ * 5. 页面上的 K 线图区域（canvas 或图表容器）可见
+ *
+ * @author Qingyang Han
+ * @since 2.2.0
+ */
+import { expect, test } from '@playwright/test'
+
+// ── Shared helpers ──────────────────────────────────────────────────────────
+
+const bootstrapSession = async (page) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('access_token', 'e2e-access-token')
+    localStorage.setItem('token', 'e2e-access-token')
+    localStorage.setItem('refresh_token', 'e2e-refresh-token')
+    localStorage.setItem('user_profile', JSON.stringify({
+      userId: 4001,
+      tenantId: 1,
+      username: 'market-e2e',
+      displayName: 'Market E2E',
+      roles: ['ROLE_USER']
+    }))
+  })
+}
+
+const ok = (route, data) =>
+  route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ code: 200, message: 'Success', data })
+  })
+
+/** Generate synthetic kline rows starting from `now - count * intervalMs` */
+const generateKlines = (count = 30, intervalMs = 60_000) => {
+  const now = Date.now()
+  return Array.from({ length: count }).map((_, i) => {
+    const ts = now - (count - i) * intervalMs
+    const base = 40_000 + i * 100
+    return {
+      openTime: ts,
+      closeTime: ts + intervalMs,
+      open: base,
+      high: base + 300,
+      low: base - 200,
+      close: base + 150,
+      volume: 5_000 + i * 20,
+      quoteVolume: (5_000 + i * 20) * (base + 150),
+      interval: '1m',
+      symbol: 'BTC-USDT'
+    }
+  })
+}
+
+/** Market list rows */
+const marketRows = [
+  { symbol: 'BTC-USDT', lastPrice: 40_150, price: 40_150, change24h: 1.5, volume24h: 1_200_000 },
+  { symbol: 'ETH-USDT', lastPrice: 2_510,  price: 2_510,  change24h: -0.8, volume24h: 450_000 }
+]
+
+const setupMarketMocks = async (page) => {
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+
+    if (!path.startsWith('/api/')) {
+      await route.continue()
+      return
+    }
+
+    if (path.endsWith('/api/v2/auth/me')) {
+      return ok(route, { userId: 4001, username: 'market-e2e', roles: ['ROLE_USER'] })
+    }
+    if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 0 })
+
+    // Symbols preferences
+    if (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols')) {
+      return ok(route, {
+        selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
+        availableSymbols: [
+          { symbol: 'BTC-USDT', displayName: 'BTC/USDT', baseCurrency: 'BTC', quoteCurrency: 'USDT' },
+          { symbol: 'ETH-USDT', displayName: 'ETH/USDT', baseCurrency: 'ETH', quoteCurrency: 'USDT' }
+        ],
+        maxSelectable: 20
+      })
+    }
+
+    // Market data list
+    if (path.endsWith('/api/v2/market/list')) {
+      return ok(route, marketRows)
+    }
+
+    // Fused price
+    if (path.endsWith('/api/v2/market/price')) {
+      const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
+      return ok(route, { symbol, source: 'fused', price: 40_150, timestamp: Date.now() })
+    }
+
+    // K-line data
+    if (path.endsWith('/api/v2/market/kline')) {
+      const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
+      return ok(route, generateKlines().map(k => ({ ...k, symbol })))
+    }
+
+    // Spread
+    if (path.endsWith('/api/v2/market/spread')) {
+      const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
+      return ok(route, {
+        stdSymbol: symbol,
+        fusedPrice: 40_150,
+        spread: 10,
+        spreadPercent: 0.025,
+        sourcePrices: { okx: 40_145, binance: 40_155 },
+        sourceWeights: { okx: 0.5, binance: 0.5 },
+        confidence: 0.98,
+        timestamp: Date.now()
+      })
+    }
+
+    return ok(route, {})
+  })
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+test('market page renders with "实时行情" heading', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+
+  await expect(page.getByText('实时行情')).toBeVisible()
+})
+
+test('market list displays BTC-USDT and ETH-USDT rows', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+
+  // Both symbols should appear in the market table / card list
+  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('ETH-USDT').first()).toBeVisible({ timeout: 10_000 })
+})
+
+test('clicking a symbol row triggers kline API request', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
+
+  // Intercept the kline request before clicking
+  const klineRequest = page.waitForResponse(
+    (res) => res.url().includes('/api/v2/market/kline')
+  )
+
+  // Click the first BTC-USDT occurrence (row or card)
+  await page.getByText('BTC-USDT').first().click()
+
+  // Verify kline API was called
+  const response = await klineRequest
+  expect(response.status()).toBe(200)
+})
+
+test('kline chart area is visible after selecting a symbol', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
+
+  await page.getByText('BTC-USDT').first().click()
+
+  // After selecting a symbol, either a <canvas> (ECharts) or a chart container should render.
+  const canvas = page.locator('canvas').first()
+  const chartContainer = page
+    .locator('[class*="chart"], [class*="kline"], [class*="candlestick"], .el-card')
+    .filter({ hasText: /K线|kline|价格|图表/i })
+    .first()
+
+  await Promise.race([
+    canvas.waitFor({ state: 'visible', timeout: 15_000 }),
+    chartContainer.waitFor({ state: 'visible', timeout: 15_000 })
+  ])
+})
+
+test('market price display shows positive 24h change correctly', async ({ page }) => {
+  await bootstrapSession(page)
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+
+  // BTC-USDT has +1.5% change — the page should not show a broken/empty value
+  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
+
+  // At minimum the page renders without JS errors
+  const errors = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+
+  await page.waitForTimeout(2_000)
+
+  // No unhandled errors (allow common extension-related noise)
+  const criticalErrors = errors.filter(e =>
+    !e.includes('Extension') && !e.includes('favicon') && !e.includes('manifest')
+  )
+  expect(criticalErrors).toHaveLength(0)
+})

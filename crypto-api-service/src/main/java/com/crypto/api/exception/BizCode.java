@@ -1,0 +1,51 @@
+package com.crypto.api.exception;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * 业务错误码枚举。
+ *
+ * <ul>
+ *   <li>1xxxx — 通用</li>
+ *   <li>2xxxx — 认证/授权</li>
+ *   <li>3xxxx — 资源</li>
+ *   <li>4xxxx — 回测/策略</li>
+ *   <li>5xxxx — 数据采集/Flink</li>
+ * </ul>
+ */
+public enum BizCode {
+
+    // General
+    INVALID_PARAMETER   (10001, HttpStatus.BAD_REQUEST),
+    RESOURCE_NOT_FOUND  (10002, HttpStatus.NOT_FOUND),
+    RESOURCE_CONFLICT   (10003, HttpStatus.CONFLICT),
+    SERVICE_UNAVAILABLE (10004, HttpStatus.SERVICE_UNAVAILABLE),
+
+    // Auth
+    UNAUTHENTICATED     (20001, HttpStatus.UNAUTHORIZED),
+    ACCESS_DENIED       (20002, HttpStatus.FORBIDDEN),
+
+    // Market / Symbol
+    SYMBOL_NOT_FOUND    (30001, HttpStatus.NOT_FOUND),
+    SYMBOL_ALREADY_EXISTS(30002, HttpStatus.CONFLICT),
+
+    // Backtest
+    BACKTEST_PARAM_INVALID (40001, HttpStatus.BAD_REQUEST),
+    BACKTEST_RUN_NOT_FOUND (40002, HttpStatus.NOT_FOUND),
+    BACKTEST_RUN_FORBIDDEN (40003, HttpStatus.FORBIDDEN),
+
+    // Collector / Flink
+    COLLECTOR_UNAVAILABLE (50001, HttpStatus.SERVICE_UNAVAILABLE),
+    FLINK_UNAVAILABLE     (50002, HttpStatus.SERVICE_UNAVAILABLE);
+
+    private final int code;
+    private final HttpStatus httpStatus;
+
+    BizCode(int code, HttpStatus httpStatus) {
+        this.code       = code;
+        this.httpStatus = httpStatus;
+    }
+
+    public int       getCode()       { return code;       }
+    public HttpStatus getHttpStatus() { return httpStatus; }
+}

@@ -6,6 +6,7 @@ import com.crypto.api.dto.UserSymbolPreferenceUpdateRequest;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.UserSymbolPreferenceService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -43,7 +44,7 @@ public class UserPreferenceController {
     }
 
     @PutMapping("/symbols")
-    public ApiResponse<Map<String, Object>> updateSymbolsPreference(@RequestBody UserSymbolPreferenceUpdateRequest req) {
+    public ApiResponse<Map<String, Object>> updateSymbolsPreference(@Valid @RequestBody UserSymbolPreferenceUpdateRequest req) {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
             return ApiResponse.unauthorized("Unauthorized");
@@ -61,7 +62,7 @@ public class UserPreferenceController {
     }
 
     @PostMapping("/symbols/custom")
-    public ApiResponse<Map<String, Object>> addCustomSymbol(@RequestBody UserCustomSymbolRequest req) {
+    public ApiResponse<Map<String, Object>> addCustomSymbol(@Valid @RequestBody UserCustomSymbolRequest req) {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
             return ApiResponse.unauthorized("Unauthorized");

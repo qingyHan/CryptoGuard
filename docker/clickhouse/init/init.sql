@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS trade_details (
 PARTITION BY toYYYYMMDD(event_time)
 ORDER BY (symbol, event_time)
 TTL event_time + INTERVAL 30 DAY
-SETTINGS index_granularity = 8192;
+SETTINGS index_granularity = 8192,
+         min_bytes_for_wide_part = 0,
+         min_compress_block_size = 65536,
+         max_compress_block_size = 1048576;
 
 -- ========================================
 -- K线数据表
@@ -36,12 +39,12 @@ CREATE TABLE IF NOT EXISTS kline_data (
     high Decimal(18, 8) COMMENT '最高价',
     low Decimal(18, 8) COMMENT '最低价',
     close Decimal(18, 8) COMMENT '收盘价',
-    volume Decimal(18, 8) COMMENT '成交量',
-    quote_volume Decimal(20, 8) COMMENT '成交额',
+    volume Decimal(28, 8) COMMENT '成交量',
+    quote_volume Decimal(30, 8) COMMENT '成交额',
     trades UInt32 COMMENT '成交笔数',
     insert_time DateTime DEFAULT now() COMMENT '插入时间'
 ) ENGINE = ReplacingMergeTree(insert_time)
-PARTITION BY (symbol, interval, toYYYYMM(open_time))
+PARTITION BY toYYYYMM(open_time)
 ORDER BY (symbol, interval, open_time)
 TTL open_time + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
@@ -81,7 +84,7 @@ CREATE TABLE IF NOT EXISTS market_stats (
     volatility Decimal(10, 4) COMMENT '波动率',
     insert_time DateTime DEFAULT now()
 ) ENGINE = MergeTree()
-PARTITION BY (symbol, toYYYYMMDD(stat_time))
+PARTITION BY toYYYYMMDD(stat_time)
 ORDER BY (symbol, time_window, stat_time)
 TTL stat_time + INTERVAL 180 DAY
 SETTINGS index_granularity = 8192;
@@ -95,77 +98,130 @@ SETTINGS index_granularity = 8192;
 -- ========================================
 
 CREATE TABLE IF NOT EXISTS ods_trade_raw (
-    exchange String,
-    source_symbol String,
-    std_symbol String,
-    event_time DateTime,
-    ingest_time DateTime,
-    trade_id String,
-    side String,
-    price Decimal(18, 8),
-    qty Decimal(18, 8),
-    quote_qty Decimal(20, 8),
-    latency_ms UInt32,
-    dq_score Decimal(5, 4),
-    raw_json String
+    exchange String CODEC(ZSTD(3)),
+    source_symbol String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    trade_id String CODEC(ZSTD(3)),
+    side String CODEC(ZSTD(3)),
+    price Decimal(18, 8) CODEC(ZSTD(3)),
+    qty Decimal(18, 8) CODEC(ZSTD(3)),
+    quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    dq_score Decimal(5, 4) CODEC(ZSTD(3)),
+    raw_json String CODEC(ZSTD(3))
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(event_time)
 ORDER BY (std_symbol, event_time)
 TTL event_time + INTERVAL 30 DAY;
 
 CREATE TABLE IF NOT EXISTS dwd_trade_norm (
-    exchange String,
-    source_symbol String,
-    std_symbol String,
-    event_time DateTime,
-    ingest_time DateTime,
-    trade_id String,
-    side String,
-    price Decimal(18, 8),
-    qty Decimal(18, 8),
-    quote_qty Decimal(20, 8),
-    latency_ms UInt32,
-    dq_score Decimal(5, 4)
+    exchange String CODEC(ZSTD(3)),
+    source_symbol String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    trade_id String CODEC(ZSTD(3)),
+    side String CODEC(ZSTD(3)),
+    price Decimal(18, 8) CODEC(ZSTD(3)),
+    qty Decimal(18, 8) CODEC(ZSTD(3)),
+    quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    dq_score Decimal(5, 4) CODEC(ZSTD(3))
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(event_time)
 ORDER BY (std_symbol, event_time)
 TTL event_time + INTERVAL 60 DAY;
 
 CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
-    std_symbol String,
-    fused_price Decimal(18, 8),
+    std_symbol String CODEC(ZSTD(3)),
+    fused_price Decimal(18, 8) CODEC(ZSTD(3)),
     source_prices Map(String, Decimal(18, 8)),
     source_weights Map(String, Decimal(10, 6)),
-    confidence Decimal(5, 4),
-    ts DateTime
+    confidence Decimal(5, 4) CODEC(ZSTD(3)),
+    ts DateTime CODEC(DoubleDelta, ZSTD(3))
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY (std_symbol, ts)
 TTL ts + INTERVAL 30 DAY;
 
 CREATE TABLE IF NOT EXISTS dws_kline_1m (
-    std_symbol String,
-    open_time DateTime,
-    close_time DateTime,
-    open Decimal(18, 8),
-    high Decimal(18, 8),
-    low Decimal(18, 8),
-    close Decimal(18, 8),
-    volume Decimal(18, 8),
-    quote_volume Decimal(20, 8),
-    trades UInt32
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 90 DAY;
 
+-- LT3: 多时间周期 DWS 表 (5m / 15m / 1h)
+-- 与 dws_kline_1m 结构完全一致，仅 TTL 和注释不同。
+-- 由 KlineAggregationJob 中对应的 TumblingEventTimeWindows 写入。
+CREATE TABLE IF NOT EXISTS dws_kline_5m (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_15m (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 365 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_1h (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 730 DAY;
+
 CREATE TABLE IF NOT EXISTS ads_feature_snapshot_1m (
-    std_symbol String,
-    ts DateTime,
-    rsi Decimal(10, 4),
-    macd Decimal(10, 6),
-    vol Decimal(18, 8),
-    trend String
+    std_symbol String CODEC(ZSTD(3)),
+    ts DateTime CODEC(DoubleDelta, ZSTD(3)),
+    rsi Decimal(10, 4) CODEC(ZSTD(3)),
+    macd Decimal(10, 6) CODEC(ZSTD(3)),
+    vol Decimal(18, 8) CODEC(ZSTD(3)),
+    trend String CODEC(ZSTD(3)),
+    INDEX idx_rsi rsi TYPE minmax GRANULARITY 4,
+    INDEX idx_trend trend TYPE set(10) GRANULARITY 4
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY (std_symbol, ts)
@@ -224,6 +280,26 @@ CREATE TABLE IF NOT EXISTS ads_source_health_1m (
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY ts
 TTL ts + INTERVAL 90 DAY;
+
+-- LT6: 跨交易所套利预警表
+-- 由 CrossExchangeArbitrageJob 写入，保留 180 天供回溯分析。
+CREATE TABLE IF NOT EXISTS ads_arbitrage_alerts (
+    symbol String CODEC(ZSTD(3)),
+    detected_at DateTime CODEC(DoubleDelta, ZSTD(3)),
+    high_exchange String CODEC(ZSTD(3)),
+    high_price Decimal(18, 8) CODEC(ZSTD(3)),
+    low_exchange String CODEC(ZSTD(3)),
+    low_price Decimal(18, 8) CODEC(ZSTD(3)),
+    spread Decimal(18, 8) CODEC(ZSTD(3)),
+    spread_pct Decimal(10, 8) CODEC(ZSTD(3)),
+    duration_ms UInt64 CODEC(T64, ZSTD(3)),
+    exchange_count UInt8,
+    INDEX idx_symbol symbol TYPE set(50) GRANULARITY 4,
+    INDEX idx_spread_pct spread_pct TYPE minmax GRANULARITY 4
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(detected_at)
+ORDER BY (symbol, detected_at)
+TTL detected_at + INTERVAL 180 DAY;
 
 SELECT 'ClickHouse database initialized successfully!' as status;
 SELECT 'Tables created, waiting for real-time data from Flink' as info;

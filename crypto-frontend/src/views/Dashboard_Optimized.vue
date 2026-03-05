@@ -1,5 +1,13 @@
 <template>
   <div class="dashboard">
+    <!-- 全局加载 / 错误提示 -->
+    <LoadErrorPlaceholder
+      :loading="initialLoading"
+      :error="loadError"
+      :rows="6"
+      title="仪表盘加载失败"
+      @retry="retryLoad"
+    >
     <!-- 顶部：核心指标 + 数据流统计 -->
     <el-row
       :gutter="16"
@@ -90,10 +98,10 @@
               </el-tag>
               <div class="mini-services">
                 <el-tooltip
-                  :content="'数据采集: ' + getStatusText(serviceStatus.collector)"
+                  :content="'数据采集: ' + getStatusText(serviceStatus.kafka)"
                   placement="top"
                 >
-                  <span :class="'dot-' + serviceStatus.collector" />
+                  <span :class="'dot-' + serviceStatus.kafka" />
                 </el-tooltip>
                 <el-tooltip
                   :content="'Flink: ' + getStatusText(serviceStatus.flink)"
@@ -112,7 +120,7 @@
                 v-if="systemStatusType !== 'success'"
                 class="error-info"
               >
-                <template v-if="serviceStatus.collector !== 'healthy'">
+                <template v-if="serviceStatus.kafka !== 'healthy'">
                   采集异常
                 </template>
                 <template v-if="serviceStatus.flink !== 'healthy'">
@@ -160,97 +168,13 @@
     </el-row>
 
     <!-- 数据流管道可视化 - 紧凑版 -->
-    <div class="data-pipeline">
-      <div class="pipeline-stage">
-        <div class="stage-icon okx">
-          <el-icon><Connection /></el-icon>
-        </div>
-        <div class="stage-text">
-          <span class="name">OKX</span>
-          <span class="value">{{ formatNumber(dataFlow.okxReceived) }}</span>
-        </div>
-      </div>
-      <div class="pipeline-arrow">
-        <svg
-          width="40"
-          height="20"
-        ><path
-          d="M0 10 L30 10 M25 5 L30 10 L25 15"
-          stroke="#1890ff"
-          fill="none"
-          stroke-width="2"
-        /></svg>
-      </div>
-      <div class="pipeline-stage">
-        <div class="stage-icon kafka">
-          <el-icon><FolderOpened /></el-icon>
-        </div>
-        <div class="stage-text">
-          <span class="name">Kafka</span>
-          <span class="value">{{ formatNumber(dataFlow.kafkaBuffered) }}</span>
-        </div>
-      </div>
-      <div class="pipeline-arrow">
-        <svg
-          width="40"
-          height="20"
-        ><path
-          d="M0 10 L30 10 M25 5 L30 10 L25 15"
-          stroke="#52c41a"
-          fill="none"
-          stroke-width="2"
-        /></svg>
-      </div>
-      <div class="pipeline-stage">
-        <div class="stage-icon flink">
-          <el-icon><DataLine /></el-icon>
-        </div>
-        <div class="stage-text">
-          <span class="name">Flink</span>
-          <span class="value">{{ formatNumber(dataFlow.flinkProcessed) }}</span>
-        </div>
-      </div>
-      <div class="pipeline-arrow">
-        <svg
-          width="40"
-          height="20"
-        ><path
-          d="M0 10 L30 10 M25 5 L30 10 L25 15"
-          stroke="#722ed1"
-          fill="none"
-          stroke-width="2"
-        /></svg>
-      </div>
-      <div class="pipeline-stage">
-        <div class="stage-icon clickhouse">
-          <el-icon><DocumentCopy /></el-icon>
-        </div>
-        <div class="stage-text">
-          <span class="name">ClickHouse</span>
-          <span class="value">{{ formatNumber(dataFlow.clickhouseStored) }}</span>
-        </div>
-      </div>
-      <div class="pipeline-arrow">
-        <svg
-          width="40"
-          height="20"
-        ><path
-          d="M0 10 L30 10 M25 5 L30 10 L25 15"
-          stroke="#faad14"
-          fill="none"
-          stroke-width="2"
-        /></svg>
-      </div>
-      <div class="pipeline-stage">
-        <div class="stage-icon alert">
-          <el-icon><BellFilled /></el-icon>
-        </div>
-        <div class="stage-text">
-          <span class="name">预警</span>
-          <span class="value alert-num">{{ dataFlow.alertsGenerated }}</span>
-        </div>
-      </div>
-    </div>
+    <DataPipelineBar
+      :okx-received="dataFlow.okxReceived"
+      :kafka-buffered="dataFlow.kafkaBuffered"
+      :flink-processed="dataFlow.flinkProcessed"
+      :clickhouse-stored="dataFlow.clickhouseStored"
+      :alerts-generated="dataFlow.alertsGenerated"
+    />
 
     <!-- 数据质量概览 -->
     <el-row
@@ -261,90 +185,12 @@
         :xs="24"
         :lg="24"
       >
-        <div class="dq-panel">
-          <div class="dq-header">
-            <span class="title">数据质量（DQ）</span>
-            <el-tag
-              size="small"
-              :type="dqStats.avgScore >= 0.9 ? 'success' : (dqStats.avgScore >= 0.75 ? 'warning' : 'danger')"
-            >
-              评分 {{ (dqStats.avgScore * 100).toFixed(1) }}%
-            </el-tag>
-          </div>
-          <div class="dq-grid">
-            <div class="dq-item">
-              <div class="label">
-                覆盖率
-              </div>
-              <div class="value">
-                {{ (dqStats.coverage * 100).toFixed(1) }}%
-              </div>
-            </div>
-            <div class="dq-item">
-              <div class="label">
-                源覆盖率
-              </div>
-              <div
-                class="value"
-                :class="sourceHealth.globalCoverage >= 0.67 ? '' : 'warning'"
-              >
-                {{ (sourceHealth.globalCoverage * 100).toFixed(1) }}%
-              </div>
-            </div>
-            <div class="dq-item">
-              <div class="label">
-                缺失率
-              </div>
-              <div class="value warning">
-                {{ (dqStats.missingRate * 100).toFixed(2) }}%
-              </div>
-            </div>
-            <div class="dq-item">
-              <div class="label">
-                异常率
-              </div>
-              <div class="value danger">
-                {{ (dqStats.outlierRate * 100).toFixed(2) }}%
-              </div>
-            </div>
-            <div class="dq-item">
-              <div class="label">
-                采集质量
-              </div>
-              <div class="value">
-                {{ dqStats.avgScore.toFixed(3) }}
-              </div>
-            </div>
-            <div class="dq-item">
-              <div class="label">
-                降级交易对
-              </div>
-              <div
-                class="value"
-                :class="sourceHealth.degradedSymbols > 0 ? 'danger' : ''"
-              >
-                {{ sourceHealth.degradedSymbols }}/{{ sourceHealth.activeSymbols || 0 }}
-              </div>
-            </div>
-          </div>
-          <div class="dq-chart">
-            <v-chart
-              :option="dqTrendOption"
-              style="height: 160px"
-              autoresize
-            />
-          </div>
-          <div class="dq-chart source-trend">
-            <div class="trend-title">
-              源覆盖率趋势
-            </div>
-            <v-chart
-              :option="sourceTrendOption"
-              style="height: 140px"
-              autoresize
-            />
-          </div>
-        </div>
+        <DataQualityPanel
+          :stats="dqStats"
+          :source-health="sourceHealth"
+          :dq-trend="dqTrend"
+          :source-trend="sourceTrend"
+        />
       </el-col>
     </el-row>
 
@@ -359,19 +205,14 @@
                 实时价格走势
               </span>
               <div class="controls">
-                <el-select
+                <SymbolSelector
                   v-model="selectedSymbol"
                   size="small"
-                  style="width: 150px; margin-right: 10px"
+                  width="150px"
+                  style="margin-right: 10px"
                   @change="loadKlineData"
-                >
-                  <el-option
-                    v-for="s in symbols"
-                    :key="s"
-                    :label="s.replace('-', '/')"
-                    :value="s"
-                  />
-                </el-select>
+                  @symbols-loaded="onSymbolsLoaded"
+                />
                 <el-button-group size="small">
                   <el-button
                     :type="priceInterval === '1m' ? 'primary' : 'default'"
@@ -505,16 +346,22 @@
         </el-card>
       </el-col>
     </el-row>
+    </LoadErrorPlaceholder>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
+import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketDataV2, getMarketKlineV2, getDqV2, getDqTrendV2, getSourceHealthV2, getSourceTrendV2 } from '@/api/market'
 import { getAlerts } from '@/api/alert'
-import { getUserSymbolPreferences } from '@/api/userPreference'
 import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
-import { BellFilled, Connection, FolderOpened, DataLine, DocumentCopy } from '@element-plus/icons-vue'
+import { formatPrice, formatInteger as formatNumber, normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
+import { BellFilled, Connection } from '@element-plus/icons-vue'
+import SymbolSelector from '@/components/SymbolSelector.vue'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
+import DataPipelineBar from '@/components/DataPipelineBar.vue'
+import DataQualityPanel from '@/components/DataQualityPanel.vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -535,6 +382,10 @@ use([
   LegendComponent,
   GridComponent
 ])
+
+// 加载状态
+const initialLoading = ref(true)
+const loadError = ref('')
 
 // 核心数据
 const coreData = reactive({
@@ -588,17 +439,14 @@ const updateDateTime = () => {
   currentDateTime.value = formatMonthDayTime(new Date(), { showSeconds: true })
 }
 
-// 服务状态
-const serviceStatus = reactive({
-  collector: 'healthy',
-  flink: 'healthy',
-  api: 'healthy'
-})
+// 服务状态 — synced to Pinia
+const serviceStatus = computed(() => appStore.serviceStatus)
 
 const systemStatusType = computed(() => {
-  const statuses = [serviceStatus.collector, serviceStatus.flink, serviceStatus.api]
-  if (statuses.every(s => s === 'healthy')) return 'success'
-  if (statuses.some(s => s === 'error')) return 'danger'
+  const s = serviceStatus.value
+  const statuses = [s.kafka, s.flink, s.api]
+  if (statuses.every(v => v === 'healthy')) return 'success'
+  if (statuses.some(v => v === 'error')) return 'danger'
   return 'warning'
 })
 
@@ -608,12 +456,19 @@ const systemStatusText = computed(() => {
   return '部分降级'
 })
 
-// 图表数据
-const symbols = ref(['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT'])
-const selectedSymbol = ref('BTC-USDT')
+// 利用Pinia全局状态管理
+const appStore = useAppStore()
+const marketStore = useMarketStore()
+
+// 图表数据（与Pinia联动）
+const selectedSymbol = computed({
+  get: () => marketStore.selectedSymbol,
+  set: (val) => marketStore.setSelectedSymbol(val)
+})
 const priceInterval = ref('1m') // 默认1分钟，短时间也能显示数据
-const latestAlerts = ref([])
-const unreadAlertCount = ref(0)
+// Use Pinia store as single source of truth for alerts
+const latestAlerts = computed(() => appStore.latestAlerts)
+const unreadAlertCount = computed(() => appStore.unreadAlertCount)
 const klineData = ref([])
 
 // 格式化K线时间显示
@@ -689,119 +544,7 @@ const priceChartOption = computed(() => ({
   }
 }))
 
-const formatDqTime = (ts) => {
-  return formatTimeOnly(ts, { showSeconds: false, fallback: '' })
-}
-
-const dqTrendOption = computed(() => ({
-  tooltip: {
-    trigger: 'axis',
-    formatter: (params) => {
-      const point = params[0]
-      return `${point.axisValue}<br/>DQ评分: ${(point.value * 100).toFixed(2)}%`
-    }
-  },
-  xAxis: {
-    type: 'category',
-    data: dqTrend.value.map(item => formatDqTime(item.ts)),
-    boundaryGap: false,
-    axisLabel: { fontSize: 10 }
-  },
-  yAxis: {
-    type: 'value',
-    min: 0,
-    max: 1,
-    axisLabel: {
-      formatter: (val) => `${Math.round(val * 100)}%`
-    }
-  },
-  grid: {
-    left: '4%',
-    right: '4%',
-    bottom: '6%',
-    top: '10%',
-    containLabel: true
-  },
-  series: [{
-    name: 'DQ评分',
-    type: 'line',
-    data: dqTrend.value.map(item => Number(item.avg_score || item.avgScore || 0)),
-    smooth: true,
-    symbol: 'none',
-    lineStyle: {
-      width: 2,
-      color: '#10b981'
-    },
-    areaStyle: {
-      color: {
-        type: 'linear',
-        x: 0,
-        y: 0,
-        x2: 0,
-        y2: 1,
-        colorStops: [
-          { offset: 0, color: 'rgba(16, 185, 129, 0.35)' },
-          { offset: 1, color: 'rgba(16, 185, 129, 0.05)' }
-        ]
-      }
-    }
-  }]
-}))
-
-const sourceTrendOption = computed(() => ({
-  tooltip: {
-    trigger: 'axis',
-    formatter: (params) => {
-      const point = params[0]
-      return `${point.axisValue}<br/>源覆盖率: ${(point.value * 100).toFixed(2)}%`
-    }
-  },
-  xAxis: {
-    type: 'category',
-    data: sourceTrend.value.map(item => formatDqTime(item.ts)),
-    boundaryGap: false,
-    axisLabel: { fontSize: 10 }
-  },
-  yAxis: {
-    type: 'value',
-    min: 0,
-    max: 1,
-    axisLabel: {
-      formatter: (val) => `${Math.round(val * 100)}%`
-    }
-  },
-  grid: {
-    left: '4%',
-    right: '4%',
-    bottom: '6%',
-    top: '10%',
-    containLabel: true
-  },
-  series: [{
-    name: '源覆盖率',
-    type: 'line',
-    data: sourceTrend.value.map(item => Number(item.global_coverage || item.globalCoverage || 0)),
-    smooth: true,
-    symbol: 'none',
-    lineStyle: {
-      width: 2,
-      color: '#2563eb'
-    },
-    areaStyle: {
-      color: {
-        type: 'linear',
-        x: 0,
-        y: 0,
-        x2: 0,
-        y2: 1,
-        colorStops: [
-          { offset: 0, color: 'rgba(37, 99, 235, 0.35)' },
-          { offset: 1, color: 'rgba(37, 99, 235, 0.05)' }
-        ]
-      }
-    }
-  }]
-}))
+// DQ趋势图表选项已移至 DataQualityPanel.vue
 
 
 // 加载市场数据（仅后端数据源）
@@ -830,18 +573,10 @@ const loadMarketData = async () => {
     const latency = Date.now() - startTime
     coreData.dataLatency = latency
     
-    // 统一符号格式处理函数
-    const normalizeSymbol = (s) => {
-      if (!s) return ''
-      s = s.toUpperCase()
-      if (s.includes('-')) return s
-      if (s.endsWith('USDT')) return s.replace('USDT', '-USDT')
-      return s
-    }
-    
+    // 使用共享的 normalizeSymbol 工具函数
     if (dataList.length > 0) {
       dataList.forEach(item => {
-        const symbol = normalizeSymbol(item.symbol)
+        const symbol = normalizeSymbolUtil(item.symbol)
         const price = parseFloat(item.price || item.lastPrice || 0)
         const change = parseFloat(item.change24h || item.changePercent24h || 0)
         const volume = parseFloat(item.volume24h || item.volume || 0)
@@ -856,14 +591,14 @@ const loadMarketData = async () => {
           coreData.ethVolume = volume > 0 ? volume : coreData.ethVolume
         }
       })
-      serviceStatus.api = latency < 2000 ? 'healthy' : 'warning'
+      appStore.updateServiceStatus('api', latency < 2000 ? 'healthy' : 'warning')
     } else {
       console.warn('市场数据为空')
-      serviceStatus.api = 'warning'
+      appStore.updateServiceStatus('api', 'warning')
     }
   } catch (error) {
     console.error('加载市场数据失败:', error)
-    serviceStatus.api = 'error'
+    appStore.updateServiceStatus('api', 'error')
     coreData.dataLatency = 0
   }
 }
@@ -874,20 +609,9 @@ const changePriceInterval = (interval) => {
   loadKlineData()
 }
 
-const loadUserSymbols = async () => {
-  try {
-    const res = await getUserSymbolPreferences()
-    const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
-    if (selected.length === 0) {
-      return
-    }
-    symbols.value = selected
-    if (!symbols.value.includes(selectedSymbol.value)) {
-      selectedSymbol.value = symbols.value[0]
-    }
-  } catch (error) {
-    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
-  }
+const onSymbolsLoaded = (loadedSymbols) => {
+  marketStore.symbols = loadedSymbols
+  loadKlineData()
 }
 
 // 加载K线数据（仅后端数据源）
@@ -979,34 +703,36 @@ const loadAlerts = async () => {
     }
     
     if (records.length > 0) {
-      latestAlerts.value = records.slice(0, 10)
-      unreadAlertCount.value = records.filter(a => !a.isRead && a.isRead !== 1).length
+      // Sync alerts to Pinia store (single source of truth)
+      records.slice(0, 10).forEach(a => appStore.addAlert(a))
+      const unread = records.filter(a => !a.isRead && a.isRead !== 1).length
+      appStore.setUnreadCount(unread)
       
       // 统计预警数量
       coreData.activeAlerts = total
       coreData.criticalAlerts = records.filter(a => a.severity === 'CRITICAL').length
       coreData.highAlerts = records.filter(a => a.severity === 'HIGH').length
-      coreData.newAlerts = unreadAlertCount.value
+      coreData.newAlerts = unread
       
       if (records[0] && records[0].triggerTime) {
         coreData.latestAlertTime = parseDateTime(records[0].triggerTime) || new Date()
       }
     } else {
-      latestAlerts.value = []
+      appStore.latestAlerts = []
       coreData.activeAlerts = 0
       coreData.criticalAlerts = 0
       coreData.highAlerts = 0
       coreData.newAlerts = 0
-      unreadAlertCount.value = 0
+      appStore.setUnreadCount(0)
     }
   } catch (error) {
     console.error('加载预警数据失败:', error)
-    latestAlerts.value = []
+    appStore.latestAlerts = []
     coreData.activeAlerts = 0
     coreData.criticalAlerts = 0
     coreData.highAlerts = 0
     coreData.newAlerts = 0
-    unreadAlertCount.value = 0
+    appStore.setUnreadCount(0)
   }
 }
 
@@ -1032,9 +758,9 @@ const updateDataFlowStats = async () => {
         dataFlow.throughput = rps
         
         const kafkaStatus = kafkaData.status || 'STARTING'
-        serviceStatus.collector = (kafkaStatus === 'RUNNING' || kafkaStatus === 'running') ? 'healthy' : 'warning'
+        appStore.updateServiceStatus('kafka', (kafkaStatus === 'RUNNING' || kafkaStatus === 'running') ? 'healthy' : 'warning')
       } else {
-        serviceStatus.collector = 'warning'
+        appStore.updateServiceStatus('kafka', 'warning')
       }
       
       // 更新Flink数据
@@ -1056,12 +782,12 @@ const updateDataFlowStats = async () => {
           dataFlow.totalProcessed = dataFlow.flinkProcessed
           
           const status = flinkJob.status || 'STARTING'
-          serviceStatus.flink = (status === 'RUNNING' || status === 'running') ? 'healthy' : 'warning'
+          appStore.updateServiceStatus('flink', (status === 'RUNNING' || status === 'running') ? 'healthy' : 'warning')
         } else {
-          serviceStatus.flink = 'warning'
+          appStore.updateServiceStatus('flink', 'warning')
         }
       } else {
-        serviceStatus.flink = 'warning'
+        appStore.updateServiceStatus('flink', 'warning')
       }
       
       // 更新ClickHouse数据（仅真实值）
@@ -1074,8 +800,8 @@ const updateDataFlowStats = async () => {
       }
     } else {
       // API返回空数据，但不改变已有数据
-      serviceStatus.collector = 'warning'
-      serviceStatus.flink = 'warning'
+      appStore.updateServiceStatus('kafka', 'warning')
+      appStore.updateServiceStatus('flink', 'warning')
     }
     
     // 从预警数据获取告警统计
@@ -1112,8 +838,8 @@ const updateDataFlowStats = async () => {
         sourceHealth.expectedSources = Number(health.expectedSources || 3)
         sourceHealth.status = health.status || 'STARTING'
 
-        if (sourceHealth.degradedSymbols > 0 && serviceStatus.collector === 'healthy') {
-          serviceStatus.collector = 'warning'
+        if (sourceHealth.degradedSymbols > 0 && serviceStatus.value.kafka === 'healthy') {
+          appStore.updateServiceStatus('kafka', 'warning')
         }
       }
     } catch (sourceError) {
@@ -1122,8 +848,8 @@ const updateDataFlowStats = async () => {
   } catch (error) {
     console.error('获取数据流统计失败:', error)
     // 数据获取失败时，设置警告状态，但不重置数据
-    serviceStatus.collector = 'warning'
-    serviceStatus.flink = 'warning'
+    appStore.updateServiceStatus('kafka', 'warning')
+    appStore.updateServiceStatus('flink', 'warning')
   }
 }
 
@@ -1159,17 +885,7 @@ const loadSourceTrend = async () => {
   }
 }
 
-// 工具函数
-const formatPrice = (price) => {
-  if (!price) return '0.00'
-  return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-const formatNumber = (num) => {
-  if (!num) return '0'
-  // 确保显示整数，吞吐量等数据不应有小数
-  return Math.round(Number(num)).toLocaleString('en-US')
-}
+// 工具函数 (formatPrice, formatNumber 由 @/utils/formatters 提供)
 
 const formatTimeAgo = (time) => {
   if (!time) return '-'
@@ -1241,6 +957,26 @@ const getSeverityType = (severity) => {
   return types[severity] || ''
 }
 
+// 重新加载（错误恢复）
+const retryLoad = async () => {
+  initialLoading.value = true
+  loadError.value = ''
+  try {
+    await Promise.all([
+      loadMarketData(),
+      loadKlineData(),
+      loadAlerts(),
+      updateDataFlowStats(),
+      loadDqTrend(),
+      loadSourceTrend()
+    ])
+  } catch (e) {
+    loadError.value = e.message || '数据加载失败'
+  } finally {
+    initialLoading.value = false
+  }
+}
+
 // 生命周期
 let refreshTimer = null
 
@@ -1248,15 +984,22 @@ let dataFlowTimer = null
 let dateTimeTimer = null
 let dqTimer = null
 
-onMounted(() => {
-  loadMarketData()
-  loadUserSymbols().finally(() => {
-    loadKlineData()
-  })
-  loadAlerts()
-  updateDataFlowStats()
-  loadDqTrend()
-  loadSourceTrend()
+onMounted(async () => {
+  try {
+    await Promise.all([
+      loadMarketData(),
+      loadKlineData(),
+      loadAlerts(),
+      updateDataFlowStats(),
+      loadDqTrend(),
+      loadSourceTrend()
+    ])
+  } catch (e) {
+    loadError.value = e.message || '初始数据加载失败'
+  } finally {
+    initialLoading.value = false
+  }
+  
   updateDateTime()
   
   // 时间每秒刷新
@@ -1470,138 +1213,18 @@ onUnmounted(() => {
     }
   }
   
-  // 数据管道
-  .data-pipeline {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: white;
-    border-radius: 12px;
-    padding: 16px 24px;
-    margin-bottom: 16px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-    flex-wrap: wrap;
-    gap: 8px;
-    
-    .pipeline-stage {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      
-      .stage-icon {
-        width: 40px;
-        height: 40px;
-        border-radius: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        font-size: 18px;
-        
-        &.okx { background: linear-gradient(135deg, #1890ff, #096dd9); }
-        &.kafka { background: linear-gradient(135deg, #52c41a, #389e0d); }
-        &.flink { background: linear-gradient(135deg, #722ed1, #531dab); }
-        &.clickhouse { background: linear-gradient(135deg, #faad14, #d48806); }
-        &.alert { background: linear-gradient(135deg, #f5222d, #cf1322); }
-      }
-      
-      .stage-text {
-        .name {
-          display: block;
-          font-size: 11px;
-          color: #64748b;
-        }
-        .value {
-          font-size: 16px;
-          font-weight: 700;
-          color: #1e293b;
-          
-          &.alert-num { color: #f5222d; }
-        }
-      }
-    }
-    
-    .pipeline-arrow {
-      margin: 0 4px;
-    }
-  }
+  // 数据管道和DQ面板样式已移至 DataPipelineBar.vue / DataQualityPanel.vue
 
   .dq-section {
     margin-bottom: 16px;
   }
 
-  .dq-panel {
-    background: white;
-    border-radius: 12px;
-    padding: 14px 18px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-
-    .dq-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 10px;
-
-      .title {
-        font-size: 14px;
-        font-weight: 600;
-        color: #1e293b;
-      }
-    }
-
-    .dq-grid {
-      display: grid;
-      grid-template-columns: repeat(6, 1fr);
-      gap: 12px;
-
-      .dq-item {
-        background: #f8fafc;
-        border-radius: 10px;
-        padding: 10px 12px;
-        text-align: center;
-
-        .label {
-          font-size: 11px;
-          color: #64748b;
-          margin-bottom: 6px;
-        }
-
-        .value {
-          font-size: 16px;
-          font-weight: 700;
-          color: #0f172a;
-
-          &.warning { color: #f59e0b; }
-          &.danger { color: #ef4444; }
-        }
-      }
-    }
-
-    .dq-chart {
-      margin-top: 8px;
-    }
-
-    .source-trend {
-      margin-top: 4px;
-
-      .trend-title {
-        font-size: 12px;
-        color: #475569;
-        margin: 4px 0 2px;
-      }
-    }
-  }
-
   @media (max-width: 768px) {
-    .dq-panel .dq-grid {
-      grid-template-columns: repeat(2, 1fr);
-    }
+    /* DataQualityPanel responsive handled in component */
   }
 
   @media (min-width: 769px) and (max-width: 1200px) {
-    .dq-panel .dq-grid {
-      grid-template-columns: repeat(3, 1fr);
-    }
+    /* DataQualityPanel responsive handled in component */
   }
   
   @keyframes pulse {

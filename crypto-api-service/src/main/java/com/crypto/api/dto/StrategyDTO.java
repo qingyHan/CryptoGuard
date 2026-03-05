@@ -1,6 +1,8 @@
 package com.crypto.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -34,16 +36,20 @@ public class StrategyDTO implements Serializable {
     /**
      * 策略名称
      */
+    @NotBlank(message = "策略名称不能为空")
+    @Size(max = 100, message = "策略名称不能超过100个字符")
     private String strategyName;
 
     /**
      * 策略类型: PRICE_ALERT, VOLUME_ALERT, WHALE_ALERT, VOLATILITY_ALERT
      */
+    @NotBlank(message = "策略类型不能为空")
     private String strategyType;
 
     /**
      * 交易对符号(逗号分隔多个,*表示全部)
      */
+    @NotBlank(message = "交易对符号不能为空")
     private String symbols;
 
     /**
@@ -82,6 +88,7 @@ public class StrategyDTO implements Serializable {
     /**
      * 描述
      */
+    @Size(max = 500, message = "策略描述不能超过500个字符")
     private String description;
 
     /**

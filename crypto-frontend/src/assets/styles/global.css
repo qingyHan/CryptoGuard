@@ -402,3 +402,18 @@ body {
 .status-dot.pulse {
   animation: pulse 1.5s infinite;
 }
+
+/* Compact confirm dialog - smaller width for simple confirmations */
+.compact-confirm-dialog {
+  max-width: 380px !important;
+  width: auto !important;
+}
+
+.compact-confirm-dialog .el-message-box__content {
+  padding: 20px 24px;
+}
+
+.compact-confirm-dialog .el-message-box__message {
+  font-size: 14px;
+  line-height: 1.6;
+}

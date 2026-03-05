@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
 
@@ -49,7 +50,7 @@ public class AdminStorageController {
 
     @PutMapping("/lifecycle/policies/{policyId}")
     public ApiResponse<DataRetentionPolicy> updateLifecyclePolicy(@PathVariable Long policyId,
-            @RequestBody LifecyclePolicyUpdateRequest request) {
+            @Valid @RequestBody LifecyclePolicyUpdateRequest request) {
         DataRetentionPolicy updated = storageGovernanceService.updatePolicy(
                 policyId,
                 request == null ? null : request.getTtlDays(),
@@ -65,7 +66,7 @@ public class AdminStorageController {
     }
 
     @PostMapping("/lifecycle/jobs/run")
-    public ApiResponse<LifecycleJobRun> runLifecycleJob(@RequestBody(required = false) LifecycleJobRunRequest request) {
+    public ApiResponse<LifecycleJobRun> runLifecycleJob(@Valid @RequestBody(required = false) LifecycleJobRunRequest request) {
         LifecycleJobRun run = storageGovernanceService.triggerLifecycleJob(
                 request == null ? null : request.getJobType(),
                 "manual",

@@ -190,7 +190,9 @@ function handleReconnect() {
   
   setTimeout(() => {
     if (!isConnected) {
-      initWebSocket()
+      initWebSocket().catch(err => {
+        console.warn('[WebSocket] Reconnect failed:', err.message || err)
+      })
     }
   }, RECONNECT_DELAY * reconnectAttempts)
 }
@@ -259,6 +261,11 @@ export function closeWebSocket() {
     stompClient.deactivate()
     stompClient = null
     isConnected = false
+
+    // 清空所有事件回调，防止组件卸载后回调累积
+    Object.keys(callbacks).forEach(key => {
+      callbacks[key] = []
+    })
   }
 }
 

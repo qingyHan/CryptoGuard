@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.TechnicalFeatureCalculator;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
@@ -31,10 +32,14 @@ public class FeatureSnapshotScheduler {
     private static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
 
     private final ClickHouseRepository clickHouseRepository;
+    private final FeatureModelRepository featureModelRepository;
     private final ModelProperties modelProperties;
 
-    public FeatureSnapshotScheduler(ClickHouseRepository clickHouseRepository, ModelProperties modelProperties) {
+    public FeatureSnapshotScheduler(ClickHouseRepository clickHouseRepository,
+            FeatureModelRepository featureModelRepository,
+            ModelProperties modelProperties) {
         this.clickHouseRepository = clickHouseRepository;
+        this.featureModelRepository = featureModelRepository;
         this.modelProperties = modelProperties;
     }
 
@@ -58,12 +63,12 @@ public class FeatureSnapshotScheduler {
                     records.add(record);
                 }
             } catch (Exception ex) {
-                log.debug("Build feature snapshot failed: symbol={}, err={}", symbol, ex.getMessage());
+                log.warn("Build feature snapshot failed: symbol={}, err={}", symbol, ex.getMessage());
             }
         }
 
         if (!records.isEmpty()) {
-            clickHouseRepository.insertFeatureSnapshots(records);
+            featureModelRepository.insertFeatureSnapshots(records);
             log.debug("Feature snapshot scheduler wrote {} records", records.size());
         }
     }
@@ -82,7 +87,7 @@ public class FeatureSnapshotScheduler {
         }
 
         LocalDateTime ts = latest.getOpenTime().withSecond(0).withNano(0);
-        if (clickHouseRepository.existsFeatureSnapshot(symbol, ts)) {
+        if (featureModelRepository.existsFeatureSnapshot(symbol, ts)) {
             return null;
         }
 

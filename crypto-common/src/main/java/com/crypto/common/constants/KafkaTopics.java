@@ -48,4 +48,14 @@ public final class KafkaTopics {
      * 市场统计数据主题
      */
     public static final String CRYPTO_MARKET_STATS = "crypto-market-stats";
+
+    /**
+     * 跨交易所套利预警主题 (LT6)
+     * <p>
+     * <strong>Payload:</strong> {@code CrossExchangeArbitrageJob.ArbitrageAlert} JSON<br>
+     * <strong>Producer:</strong> CrossExchangeArbitrageJob<br>
+     * <strong>Consumer:</strong> API Service, downstream notification systems
+     * </p>
+     */
+    public static final String CRYPTO_ARBITRAGE = "crypto-arbitrage";
 }

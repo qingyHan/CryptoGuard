@@ -230,21 +230,13 @@
           label="监控交易对"
           prop="symbols"
         >
-          <el-select
+          <SymbolSelector
             v-model="strategyForm.symbols"
             placeholder="请选择交易对"
-          >
-            <el-option
-              label="全部交易对"
-              value="*"
-            />
-            <el-option
-              v-for="symbol in symbolOptions"
-              :key="symbol"
-              :label="symbol"
-              :value="symbol"
-            />
-          </el-select>
+            size="default"
+            width="100%"
+            :prepend-options="[{ label: '全部交易对', value: '*' }]"
+          />
         </el-form-item>
 
         <!-- 策略参数 - 根据策略类型动态显示 -->
@@ -357,13 +349,10 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { getStrategies, createStrategy, updateStrategy, deleteStrategy, toggleStrategy as toggleStrategyAPI } from '@/api/strategy'
-import { getUserSymbolPreferences } from '@/api/userPreference'
 import { formatDateTime } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
-
-const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
-const symbolOptions = ref([...fallbackSymbols])
+import SymbolSelector from '@/components/SymbolSelector.vue'
 
 // 策略列表
 const strategies = ref([])
@@ -462,42 +451,6 @@ const loadStrategies = async () => {
   }
 }
 
-const normalizeSymbol = (rawSymbol) => {
-  if (!rawSymbol || typeof rawSymbol !== 'string') {
-    return null
-  }
-  let normalized = rawSymbol.trim().toUpperCase().replace('_', '-')
-  if (!normalized.includes('-') && normalized.endsWith('USDT') && normalized.length > 4) {
-    normalized = `${normalized.slice(0, -4)}-USDT`
-  }
-  return normalized
-}
-
-const ensureSymbolOption = (rawSymbol) => {
-  const normalized = normalizeSymbol(rawSymbol)
-  if (!normalized || normalized === '*') {
-    return
-  }
-  if (!symbolOptions.value.includes(normalized)) {
-    symbolOptions.value = [...symbolOptions.value, normalized].sort()
-  }
-}
-
-const loadUserSymbols = async () => {
-  try {
-    const res = await getUserSymbolPreferences()
-    const selected = Array.isArray(res?.selectedSymbols)
-      ? res.selectedSymbols.map(normalizeSymbol).filter(Boolean)
-      : []
-    if (selected.length > 0) {
-      symbolOptions.value = selected
-    }
-    ensureSymbolOption(strategyForm.symbols)
-  } catch (error) {
-    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
-  }
-}
-
 // 打开对话框
 const openStrategyDialog = (mode, strategy = null) => {
   dialogMode.value = mode
@@ -509,7 +462,7 @@ const openStrategyDialog = (mode, strategy = null) => {
     strategyForm.parameters = strategy.parameters ? { ...strategy.parameters } : {}
     strategyForm.description = strategy.description || ''
     strategyForm.enabled = strategy.enabled === 1 || strategy.enabled === true ? 1 : 0
-    ensureSymbolOption(strategyForm.symbols)
+    // SymbolSelector组件自动管理可用交易对列表，无需手动确保
     
     // 如果参数为空，根据策略类型初始化
     if (!strategyForm.parameters || Object.keys(strategyForm.parameters).length === 0) {
@@ -678,9 +631,7 @@ const formatTime = (time) => {
 
 // 初始化
 onMounted(() => {
-  loadUserSymbols().finally(() => {
-    loadStrategies()
-  })
+  loadStrategies()
 })
 </script>
 

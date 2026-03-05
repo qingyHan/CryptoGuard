@@ -1,15 +1,16 @@
 package com.crypto.api.service;
 
-import com.alibaba.fastjson2.JSON;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.entity.StorageUsageSnapshot;
-import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -63,22 +64,24 @@ public class StorageGovernanceService {
     private final DataRetentionPolicyMapper dataRetentionPolicyMapper;
     private final LifecycleJobRunMapper lifecycleJobRunMapper;
     private final StorageUsageSnapshotMapper storageUsageSnapshotMapper;
-    private final ClickHouseRepository clickHouseRepository;
+    private final StorageStatsRepository storageStatsRepository;
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageGovernanceProperties properties;
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public StorageGovernanceService(DataRetentionPolicyMapper dataRetentionPolicyMapper,
             LifecycleJobRunMapper lifecycleJobRunMapper,
             StorageUsageSnapshotMapper storageUsageSnapshotMapper,
-            ClickHouseRepository clickHouseRepository,
+            StorageStatsRepository storageStatsRepository,
             @Qualifier("mysqlJdbcTemplate") JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             StorageGovernanceProperties properties) {
         this.dataRetentionPolicyMapper = dataRetentionPolicyMapper;
         this.lifecycleJobRunMapper = lifecycleJobRunMapper;
         this.storageUsageSnapshotMapper = storageUsageSnapshotMapper;
-        this.clickHouseRepository = clickHouseRepository;
+        this.storageStatsRepository = storageStatsRepository;
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.properties = properties;
@@ -350,6 +353,8 @@ public class StorageGovernanceService {
         if (mapping == null) {
             return 0L;
         }
+        validateIdentifier(mapping.table());
+        validateIdentifier(mapping.timeColumn());
         if (dryRun) {
             String countSql = "SELECT COUNT(*) FROM " + mapping.table() +
                     " WHERE " + mapping.timeColumn() + " < DATE_SUB(NOW(), INTERVAL ? DAY)";
@@ -366,6 +371,8 @@ public class StorageGovernanceService {
         if (mapping == null) {
             return 0L;
         }
+        validateIdentifier(mapping.table());
+        validateIdentifier(mapping.timeColumn());
         if (dryRun) {
             String countSql = "SELECT count() FROM " + mapping.table() +
                     " WHERE " + mapping.timeColumn() + " < subtractDays(now(), ?)";
@@ -383,6 +390,8 @@ public class StorageGovernanceService {
         if (mapping == null || policy.getTtlDays() == null || policy.getTtlDays() <= 0) {
             return;
         }
+        validateIdentifier(mapping.table());
+        validateIdentifier(mapping.timeColumn());
         String sql = "ALTER TABLE " + mapping.table() +
                 " MODIFY TTL " + mapping.timeColumn() + " + INTERVAL " + policy.getTtlDays() + " DAY";
         clickHouseJdbcTemplate.execute(sql);
@@ -447,10 +456,10 @@ public class StorageGovernanceService {
 
     private long queryClickHouseBytes() {
         try {
-            List<Map<String, Object>> rows = clickHouseRepository.queryTableStorageStats(CLICKHOUSE_TRACKED_TABLES);
+            List<Map<String, Object>> rows = storageStatsRepository.queryTableStorageStats(CLICKHOUSE_TRACKED_TABLES);
             long total = 0L;
             for (Map<String, Object> row : rows) {
-                total += toLong(row == null ? null : row.get("bytes_on_disk"));
+                total += MonitoringUtils.toLong(row == null ? null : row.get("bytes_on_disk"));
             }
             return total;
         } catch (Exception ex) {
@@ -492,13 +501,13 @@ public class StorageGovernanceService {
     private long queryKafkaBytesFromAuditReport() {
         Map<String, Object> report = readDockerAuditReport();
         Object value = report.get("kafkaBytes");
-        return toLong(value);
+        return MonitoringUtils.toLong(value);
     }
 
     private long queryDockerWslBytesFromAuditReport() {
         Map<String, Object> report = readDockerAuditReport();
         Object value = report.get("dockerWslBytes");
-        return toLong(value);
+        return MonitoringUtils.toLong(value);
     }
 
     private Map<String, Object> evaluateStorageRisk(UsageSnapshot usage) {
@@ -507,8 +516,8 @@ public class StorageGovernanceService {
 
         long usedBytes = usage == null ? 0L : usage.dockerWslBytes();
         Map<String, Object> report = readDockerAuditReport();
-        long totalBytes = toLong(report.get("dockerWslTotalBytes"));
-        double usageRate = toDouble(report.get("dockerWslUsageRate"));
+        long totalBytes = MonitoringUtils.toLong(report.get("dockerWslTotalBytes"));
+        double usageRate = MonitoringUtils.toDouble(report.get("dockerWslUsageRate"));
 
         if (usageRate <= 0.0 && totalBytes > 0 && usedBytes > 0) {
             usageRate = (double) usedBytes / (double) totalBytes;
@@ -544,7 +553,6 @@ public class StorageGovernanceService {
         return risk;
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> readDockerAuditReport() {
         String reportPath = properties.getDockerAuditReportPath();
         if (reportPath == null || reportPath.isBlank()) {
@@ -559,7 +567,11 @@ public class StorageGovernanceService {
             if (content == null || content.isBlank()) {
                 return Map.of();
             }
-            Map<String, Object> parsed = JSON.parseObject(content, Map.class);
+            if (!content.isEmpty() && content.charAt(0) == '\uFEFF') {
+                content = content.substring(1);
+            }
+            Map<String, Object> parsed = MAPPER.readValue(content,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
             return parsed == null ? Map.of() : parsed;
         } catch (Exception ex) {
             log.warn("Read docker audit report failed: {}", ex.getMessage());
@@ -616,7 +628,12 @@ public class StorageGovernanceService {
         metadata.put("triggerMode", triggerMode == null ? "manual" : triggerMode);
         metadata.put("note", note == null ? "" : note);
         metadata.put("createdAt", LocalDateTime.now().toString());
-        return JSON.toJSONString(metadata);
+        try {
+            return MAPPER.writeValueAsString(metadata);
+        } catch (Exception ex) {
+            log.warn("Failed to serialize snapshot metadata: {}", ex.getMessage());
+            return "{}";
+        }
     }
 
     private BigDecimal calculateGrowthRate(long previousTotal, long currentTotal) {
@@ -637,34 +654,6 @@ public class StorageGovernanceService {
 
     private long defaultLong(Long value) {
         return value == null ? 0L : value;
-    }
-
-    private long toLong(Object value) {
-        if (value == null) {
-            return 0L;
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        try {
-            return Long.parseLong(value.toString());
-        } catch (Exception ex) {
-            return 0L;
-        }
-    }
-
-    private double toDouble(Object value) {
-        if (value == null) {
-            return 0.0;
-        }
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        try {
-            return Double.parseDouble(String.valueOf(value));
-        } catch (Exception ex) {
-            return 0.0;
-        }
     }
 
     private String generateJobId() {
@@ -699,6 +688,13 @@ public class StorageGovernanceService {
     }
 
     private record LayerTableMapping(String table, String timeColumn) {
+    }
+
+    /** 防御性校验：确保动态拼接的SQL标识符仅包含安全字符（字母、数字、下划线） */
+    private static void validateIdentifier(String identifier) {
+        if (identifier == null || !identifier.matches("^[a-zA-Z_][a-zA-Z0-9_]*$")) {
+            throw new IllegalArgumentException("Unsafe SQL identifier: " + identifier);
+        }
     }
 
     private record UsageSnapshot(long mysqlBytes, long clickhouseBytes, long kafkaBytes, long lakehouseBytes,

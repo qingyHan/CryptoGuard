@@ -12,15 +12,30 @@ spec:
       labels:
         app: crypto-api
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
       containers:
         - name: crypto-api
-          image: crypto-api:latest
+          image: crypto-api:1.0.0  # Pin to immutable semver tag; never use 'latest' in production
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 8080
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           envFrom:
             - configMapRef:
                 name: crypto-config
+            - secretRef:
+                name: crypto-secrets
           readinessProbe:
             httpGet:
               path: /actuator/health
@@ -40,3 +55,6 @@ spec:
             limits:
               cpu: "1"
               memory: "2Gi"
+      volumes:
+        - name: tmp
+          emptyDir: {}

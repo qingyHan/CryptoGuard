@@ -1,10 +1,10 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.security.AuthContext;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
-import com.crypto.api.repository.ApiAuditLogMapper;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.UserSymbolPreferenceService;
 import jakarta.servlet.FilterChain;
@@ -41,6 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = { UserPreferenceController.class, SymbolConfigController.class })
 @Import(SecurityConfig.class)
+@SuppressWarnings("null")
 class UserPreferenceAndSymbolConfigIntegrationTest {
 
     @Autowired
@@ -59,7 +60,10 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
     private CustomUserDetailsService customUserDetailsService;
 
     @MockitoBean
-    private ApiAuditLogMapper apiAuditLogMapper;
+    private AuditLogPersistService auditLogPersistService;
+
+    @MockitoBean
+    private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
 
     @BeforeEach
     void passThroughJwtFilter() throws Exception {

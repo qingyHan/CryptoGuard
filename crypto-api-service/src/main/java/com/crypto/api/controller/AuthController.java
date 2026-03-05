@@ -7,6 +7,8 @@ import com.crypto.api.dto.auth.LoginRequest;
 import com.crypto.api.dto.auth.LogoutRequest;
 import com.crypto.api.dto.auth.RefreshRequest;
 import com.crypto.api.service.AuthService;
+import com.crypto.api.dto.auth.RegisterRequest;
+import jakarta.validation.Valid;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,16 +30,31 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ApiResponse<AuthTokenResponse> login(@RequestBody LoginRequest request) {
+    public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request) {
         try {
-            return ApiResponse.success(authService.login(request));
+            AuthTokenResponse response = authService.login(request);
+            return ApiResponse.success("登录成功", response);
         } catch (BadCredentialsException ex) {
-            return ApiResponse.unauthorized(ex.getMessage());
+            return ApiResponse.unauthorized("用户名或密码错误");
+        } catch (Exception ex) {
+            return ApiResponse.error("登录异常: " + ex.getMessage());
+        }
+    }
+
+    @PostMapping("/register")
+    public ApiResponse<AuthUserProfile> register(@Valid @RequestBody RegisterRequest request) {
+        try {
+            AuthUserProfile profile = authService.register(request);
+            return ApiResponse.success("注册成功", profile);
+        } catch (IllegalArgumentException ex) {
+            return ApiResponse.badRequest(ex.getMessage());
+        } catch (Exception ex) {
+            return ApiResponse.error("注册失败: " + ex.getMessage());
         }
     }
 
     @PostMapping("/refresh")
-    public ApiResponse<AuthTokenResponse> refresh(@RequestBody RefreshRequest request) {
+    public ApiResponse<AuthTokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
         try {
             if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
                 return ApiResponse.badRequest("refreshToken is required");

@@ -32,7 +32,7 @@ public class ReplayValidationTool {
         String mysqlUrl = param(params, "mysqlUrl",
                 env("MYSQL_URL", "jdbc:mysql://localhost:3306/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"));
         String mysqlUser = param(params, "mysqlUser", env("MYSQL_USER", "root"));
-        String mysqlPassword = param(params, "mysqlPassword", env("MYSQL_PASSWORD", "123456"));
+        String mysqlPassword = param(params, "mysqlPassword", env("MYSQL_PASSWORD", ""));
 
         String symbol = param(params, "symbol", "BTC-USDT");
         int windowMinutes = intParam(params, "windowMinutes", 120);

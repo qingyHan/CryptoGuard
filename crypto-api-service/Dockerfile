@@ -10,8 +10,14 @@ RUN apk add --no-cache tzdata && \
 # 创建应用目录
 WORKDIR /app
 
-# 复制已构建的 FAT JAR 包（确保是完整版本，不是 original）
-COPY crypto-api-service/target/crypto-api-service-1.0.0.jar app.jar
+# 复制已构建的 FAT JAR 包（使用通配符避免版本硬编码）
+# 注意: 排除 *-original.jar，仅复制 Spring Boot repackaged JAR
+COPY target/crypto-api-service-*.jar app.jar
+
+# 创建非root用户
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN chown -R appuser:appgroup /app
+USER appuser
 
 # 暴露端口
 EXPOSE 8080

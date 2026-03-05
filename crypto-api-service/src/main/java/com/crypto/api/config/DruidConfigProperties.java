@@ -36,8 +36,8 @@ public class DruidConfigProperties {
     public static class StatViewServlet {
         private boolean enabled = true;  // 是否启用监控
         private String urlPattern = "/druid/*"; // 监控页面路径
-        private String loginUsername = "admin"; // 监控用户名
-        private String loginPassword = "admin123"; // 监控密码
+        private String loginUsername = "admin"; // 监控用户名（通过YAML或环境变量覆盖）
+        private String loginPassword = ""; // 监控密码（必须通过YAML或环境变量配置）
     }
 
     /**

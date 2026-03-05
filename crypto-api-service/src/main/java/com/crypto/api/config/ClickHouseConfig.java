@@ -2,7 +2,8 @@ package com.crypto.api.config;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -14,11 +15,15 @@ import javax.sql.DataSource;
  * ClickHouse数据源配置
  * <p>
  * 用于查询ClickHouse中的K线数据和交易数据
+ * <p>
+ * 注意：使用 @Getter/@Setter 而非 @Data，避免生成 toString() 泄露密码，
+ * 同时避免 equals/hashCode 干扰 Spring CGLIB 代理。
  *
  * @author Qingyang Han
  * @since 1.0.0
  */
-@Data
+@Getter
+@Setter
 @Slf4j
 @Configuration
 @ConfigurationProperties(prefix = "clickhouse-config")
@@ -30,7 +35,8 @@ public class ClickHouseConfig {
     private String driverClassName = "com.clickhouse.jdbc.ClickHouseDriver";
     private PoolConfig pool = new PoolConfig();
 
-    @Data
+    @Getter
+    @Setter
     public static class PoolConfig {
         private int maximumPoolSize = 10;
         private int minimumIdle = 2;
@@ -83,6 +89,7 @@ public class ClickHouseConfig {
      * @return JdbcTemplate实例
      */
     @Bean(name = "clickHouseJdbcTemplate")
+    @SuppressWarnings("null")
     public JdbcTemplate clickHouseJdbcTemplate() {
         DataSource dataSource = clickHouseDataSource();
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);

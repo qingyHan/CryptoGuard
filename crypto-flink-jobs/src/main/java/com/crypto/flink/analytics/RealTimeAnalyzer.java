@@ -4,11 +4,11 @@ import com.crypto.common.entity.KlineData;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
 
 /**
@@ -26,18 +26,19 @@ import java.util.List;
  */
 @Slf4j
 @Data
-public class RealTimeAnalyzer {
+public class RealTimeAnalyzer implements Serializable {
 
+    private static final long serialVersionUID = 1L;
     private static final int TREND_WINDOW = 20; // 趋势分析窗口：20条K线
     private static final int VOLATILITY_WINDOW = 30; // 波动率计算窗口：30条K线
     private static final BigDecimal SPIKE_THRESHOLD = new BigDecimal("0.03"); // 3% 价格突变阈值
 
     private final String symbol;
-    private final LinkedList<KlineData> dataWindow;
+    private final ArrayList<KlineData> dataWindow;
 
     public RealTimeAnalyzer(String symbol) {
         this.symbol = symbol;
-        this.dataWindow = new LinkedList<>();
+        this.dataWindow = new ArrayList<>();
     }
 
     /**
@@ -48,7 +49,7 @@ public class RealTimeAnalyzer {
 
         // 保持窗口大小
         while (dataWindow.size() > Math.max(TREND_WINDOW, VOLATILITY_WINDOW)) {
-            dataWindow.removeFirst();
+            dataWindow.remove(0);
         }
 
         if (dataWindow.size() < 10) {
@@ -194,7 +195,8 @@ public class RealTimeAnalyzer {
     }
 
     /**
-     * 计算波动率（标准差）
+     * 计算波动率（对数收益率标准差）
+     * σ = sqrt(1/n × Σ(ln(P_t/P_{t-1}))^2)
      */
     private double calculateVolatility() {
         if (dataWindow.size() < VOLATILITY_WINDOW) {
@@ -204,31 +206,44 @@ public class RealTimeAnalyzer {
         List<KlineData> volData = dataWindow.subList(
                 dataWindow.size() - VOLATILITY_WINDOW, dataWindow.size());
 
-        BigDecimal mean = calculateMA(volData, VOLATILITY_WINDOW);
-        BigDecimal variance = BigDecimal.ZERO;
-
-        for (KlineData kline : volData) {
-            BigDecimal diff = kline.getClose().subtract(mean);
-            variance = variance.add(diff.multiply(diff));
+        // 计算对数收益率序列
+        List<Double> logReturns = new ArrayList<>();
+        for (int i = 1; i < volData.size(); i++) {
+            double prev = volData.get(i - 1).getClose().doubleValue();
+            double curr = volData.get(i).getClose().doubleValue();
+            if (prev > 0) {
+                logReturns.add(Math.log(curr / prev));
+            }
         }
 
-        variance = variance.divide(BigDecimal.valueOf(VOLATILITY_WINDOW), 8, RoundingMode.HALF_UP);
+        if (logReturns.isEmpty()) {
+            return 0;
+        }
 
-        return Math.sqrt(variance.doubleValue());
+        // 计算对数收益率的均值
+        double mean = logReturns.stream().mapToDouble(Double::doubleValue).average().orElse(0);
+
+        // 计算方差
+        double variance = logReturns.stream()
+                .mapToDouble(r -> (r - mean) * (r - mean))
+                .sum() / logReturns.size();
+
+        return Math.sqrt(variance);
     }
 
     /**
-     * 评估风险等级
+     * 评估风险等级（基于对数收益率波动率）
+     * 加密货币1分钟K线典型波动率范围: 0.001~0.05+
      */
     private RiskLevel assessRiskLevel(double volatility) {
-        if (volatility < 50) {
-            return RiskLevel.LOW;
-        } else if (volatility < 150) {
-            return RiskLevel.MEDIUM;
-        } else if (volatility < 300) {
-            return RiskLevel.HIGH;
+        if (volatility < 0.005) {
+            return RiskLevel.LOW;        // <0.5% 低波动
+        } else if (volatility < 0.015) {
+            return RiskLevel.MEDIUM;     // 0.5%-1.5% 中等波动
+        } else if (volatility < 0.03) {
+            return RiskLevel.HIGH;       // 1.5%-3% 高波动
         } else {
-            return RiskLevel.EXTREME;
+            return RiskLevel.EXTREME;    // >3% 极端波动
         }
     }
 
@@ -300,7 +315,7 @@ public class RealTimeAnalyzer {
     public TechnicalIndicators.BollingerBandsResult calculateBollingerBands() {
         if (dataWindow.isEmpty()) {
             return new TechnicalIndicators.BollingerBandsResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, "IN");
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "IN");
         }
         BigDecimal currentPrice = dataWindow.getLast().getClose();
         return TechnicalIndicators.calculateBollingerBands(
@@ -312,7 +327,7 @@ public class RealTimeAnalyzer {
      */
     public TechnicalIndicators.KDJResult calculateKDJIndicator() {
         if (dataWindow.size() < 9) {
-            return new TechnicalIndicators.KDJResult(50, 50, 50, "NEUTRAL");
+            return new TechnicalIndicators.KDJResult(new BigDecimal("50"), new BigDecimal("50"), new BigDecimal("50"), "NEUTRAL");
         }
         return TechnicalIndicators.calculateKDJ(new ArrayList<>(dataWindow), 9);
     }
@@ -335,39 +350,14 @@ public class RealTimeAnalyzer {
     }
 
     /**
-     * 计算RSI（相对强弱指标）
+     * 计算RSI（相对强弱指标）—— 委托给 TechnicalIndicators 使用 Wilder's 平滑法
      */
     private double calculateRSI() {
         int period = 14;
         if (dataWindow.size() < period + 1) {
             return 50; // 中性值
         }
-
-        BigDecimal gains = BigDecimal.ZERO;
-        BigDecimal losses = BigDecimal.ZERO;
-
-        for (int i = dataWindow.size() - period; i < dataWindow.size(); i++) {
-            BigDecimal change = dataWindow.get(i).getClose()
-                    .subtract(dataWindow.get(i - 1).getClose());
-
-            if (change.compareTo(BigDecimal.ZERO) > 0) {
-                gains = gains.add(change);
-            } else {
-                losses = losses.add(change.abs());
-            }
-        }
-
-        if (losses.compareTo(BigDecimal.ZERO) == 0) {
-            return 100;
-        }
-
-        BigDecimal avgGain = gains.divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        BigDecimal avgLoss = losses.divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-        BigDecimal rs = avgGain.divide(avgLoss, 8, RoundingMode.HALF_UP);
-
-        return BigDecimal.valueOf(100)
-                .subtract(BigDecimal.valueOf(100).divide(BigDecimal.ONE.add(rs), 8, RoundingMode.HALF_UP))
-                .doubleValue();
+        return TechnicalIndicators.calculateRSI(new ArrayList<>(dataWindow), period);
     }
 
     /**

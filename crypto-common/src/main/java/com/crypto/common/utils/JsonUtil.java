@@ -177,11 +177,11 @@ public final class JsonUtil {
     }
 
     /**
-     * 获取ObjectMapper实例
+     * 获取ObjectMapper实例的不可变副本（仅在确实需要直接访问时使用，优先用 toJson/fromJson）
      *
-     * @return ObjectMapper
+     * @return ObjectMapper 副本
      */
     public static ObjectMapper getObjectMapper() {
-        return OBJECT_MAPPER;
+        return OBJECT_MAPPER.copy();
     }
 }

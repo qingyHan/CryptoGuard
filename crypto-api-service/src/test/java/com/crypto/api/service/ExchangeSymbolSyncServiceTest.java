@@ -1,7 +1,9 @@
 package com.crypto.api.service;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.crypto.api.entity.InstrumentDim;
 import com.crypto.api.repository.InstrumentDimMapper;
 import org.junit.jupiter.api.Assertions;
@@ -25,6 +27,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ExchangeSymbolSyncServiceTest {
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     @Mock
     private InstrumentDimMapper instrumentDimMapper;
 
@@ -33,7 +37,7 @@ class ExchangeSymbolSyncServiceTest {
         when(instrumentDimMapper.selectOne(any())).thenReturn(null);
         when(instrumentDimMapper.insert(any())).thenReturn(1);
 
-        Map<String, JSONObject> payloadByUrl = new LinkedHashMap<>();
+        Map<String, ObjectNode> payloadByUrl = new LinkedHashMap<>();
         payloadByUrl.put("https://api.binance.us/api/v3/exchangeInfo", binancePayload(List.of(
                 symbol("BTCUSDT", "BTC", "USDT", "TRADING"),
                 symbol("ETHUSDT", "ETH", "USDT", "BREAK"))));
@@ -68,7 +72,7 @@ class ExchangeSymbolSyncServiceTest {
 
     @Test
     void syncShouldReturnExchangeErrorWhenAllBinanceEndpointsFail() {
-        Map<String, JSONObject> payloadByUrl = Map.of();
+        Map<String, ObjectNode> payloadByUrl = Map.of();
         ExchangeSymbolSyncService service = new StubExchangeSymbolSyncService(instrumentDimMapper, payloadByUrl);
 
         Map<String, Object> result = service.sync(
@@ -84,8 +88,8 @@ class ExchangeSymbolSyncServiceTest {
         verify(instrumentDimMapper, never()).insert(any());
     }
 
-    private static JSONObject symbol(String symbol, String baseAsset, String quoteAsset, String status) {
-        JSONObject row = new JSONObject();
+    private static ObjectNode symbol(String symbol, String baseAsset, String quoteAsset, String status) {
+        ObjectNode row = MAPPER.createObjectNode();
         row.put("symbol", symbol);
         row.put("baseAsset", baseAsset);
         row.put("quoteAsset", quoteAsset);
@@ -93,28 +97,28 @@ class ExchangeSymbolSyncServiceTest {
         return row;
     }
 
-    private static JSONObject binancePayload(List<JSONObject> rows) {
-        JSONObject json = new JSONObject();
-        JSONArray array = new JSONArray();
-        array.addAll(rows);
-        json.put("symbols", array);
+    private static ObjectNode binancePayload(List<ObjectNode> rows) {
+        ObjectNode json = MAPPER.createObjectNode();
+        ArrayNode array = MAPPER.createArrayNode();
+        rows.forEach(array::add);
+        json.set("symbols", array);
         return json;
     }
 
     private static final class StubExchangeSymbolSyncService extends ExchangeSymbolSyncService {
-        private final Map<String, JSONObject> payloadByUrl;
+        private final Map<String, ObjectNode> payloadByUrl;
 
-        private StubExchangeSymbolSyncService(InstrumentDimMapper instrumentDimMapper, Map<String, JSONObject> payloadByUrl) {
+        private StubExchangeSymbolSyncService(InstrumentDimMapper instrumentDimMapper, Map<String, ObjectNode> payloadByUrl) {
             super(instrumentDimMapper);
             this.payloadByUrl = payloadByUrl;
         }
 
         @Override
-        protected JSONObject getJson(String url) {
+        protected JsonNode getJson(String url) {
             if ("https://api.binance.com/api/v3/exchangeInfo".equals(url)) {
                 throw new IllegalStateException("http status 451");
             }
-            JSONObject payload = payloadByUrl.get(url);
+            ObjectNode payload = payloadByUrl.get(url);
             if (payload == null) {
                 throw new IllegalStateException("endpoint unavailable");
             }

@@ -36,6 +36,7 @@ import java.time.LocalDateTime;
 public class KlineData implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
 
     /**
      * 交易对符号
@@ -111,7 +112,7 @@ public class KlineData implements Serializable {
         }
         return close.subtract(open)
                 .divide(open, 6, RoundingMode.HALF_UP)// 保留6位小数，四舍五入
-                .multiply(new BigDecimal("100"));
+                .multiply(HUNDRED);
     }
 
     /**
@@ -125,7 +126,7 @@ public class KlineData implements Serializable {
         }
         return high.subtract(low)
                 .divide(open, 6, RoundingMode.HALF_UP)
-                .multiply(new BigDecimal("100"));
+                .multiply(HUNDRED);
     }
 
     /**

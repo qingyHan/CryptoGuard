@@ -9,6 +9,12 @@ const routes = [
     meta: { public: true }
   },
   {
+    path: '/register',
+    name: 'Register',
+    component: () => import('@/views/Register.vue'),
+    meta: { public: true }
+  },
+  {
     path: '/',
     name: 'Layout',
     component: () => import('@/views/Layout.vue'),
@@ -61,8 +67,20 @@ const routes = [
         name: 'StorageGovernance',
         component: () => import('@/views/StorageGovernance.vue'),
         meta: { title: '存储治理', icon: 'DataLine' }
+      },
+      {
+        path: '/data-lineage',
+        name: 'DataLineage',
+        component: () => import('@/views/DataLineage.vue'),
+        meta: { title: '数据血缘', icon: 'Share' }
       }
     ]
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/views/NotFound.vue'),
+    meta: { public: true, title: '页面不存在' }
   }
 ]
 

@@ -5,11 +5,11 @@ import lombok.Data;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 增强预警引擎
@@ -25,16 +25,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 1.0.0
  */
 @Slf4j
-public class EnhancedAlertEngine {
+public class EnhancedAlertEngine implements Serializable {
 
-    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final long serialVersionUID = 1L;
+    private static final transient DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    // 动态阈值配置 (使用ConcurrentHashMap保证线程安全)
-    private final Map<String, ThresholdConfig> thresholdConfigs = new ConcurrentHashMap<>();
+    // 动态阈值配置 (Flink算子单键单线程，无需ConcurrentHashMap)
+    private final Map<String, ThresholdConfig> thresholdConfigs = new HashMap<>();
 
-    // 预警历史（用于去重，使用ConcurrentHashMap保证线程安全）
-    private final Map<String, LocalDateTime> recentAlerts = new ConcurrentHashMap<>();
+    // 预警历史（用于去重）
+    private final Map<String, LocalDateTime> recentAlerts = new HashMap<>();
     private static final int ALERT_COOLDOWN_MINUTES = 5;
+    private int analyzeCount = 0;
 
     /**
      * 分析并生成预警
@@ -42,6 +44,11 @@ public class EnhancedAlertEngine {
     public List<Alert> analyzeAndAlert(AnalysisResult analysis) {
         List<Alert> alerts = new ArrayList<>();
         String symbol = analysis.getSymbol();
+
+        // 定期清理过期的预警历史，防止Map无限增长
+        if (++analyzeCount % 100 == 0) {
+            purgeExpiredAlerts();
+        }
 
         // 更新动态阈值
         updateThresholds(symbol, analysis);
@@ -166,6 +173,14 @@ public class EnhancedAlertEngine {
     }
 
     /**
+     * 清理过期的预警历史，防止Map无限增长导致OOM
+     */
+    private void purgeExpiredAlerts() {
+        LocalDateTime cutoff = LocalDateTime.now().minusMinutes(ALERT_COOLDOWN_MINUTES * 2L);
+        recentAlerts.entrySet().removeIf(entry -> entry.getValue().isBefore(cutoff));
+    }
+
+    /**
      * 创建预警（包含去重逻辑）
      */
     private Alert createAlert(String symbol, AlertType type, AlertSeverity severity,
@@ -285,7 +300,8 @@ public class EnhancedAlertEngine {
         RESISTANCE_BREAK("突破压力"),
         RSI_OVERBOUGHT("RSI超买"),
         RSI_OVERSOLD("RSI超卖"),
-        MOMENTUM_SHIFT("动量变化");
+        MOMENTUM_SHIFT("动量变化"),
+        ARBITRAGE_OPPORTUNITY("跨源价差");
 
         private final String description;
 

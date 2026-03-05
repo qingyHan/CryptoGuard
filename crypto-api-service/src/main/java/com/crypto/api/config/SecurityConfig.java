@@ -2,6 +2,7 @@ package com.crypto.api.config;
 
 import com.crypto.api.security.JwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -27,6 +28,9 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    @Value("${springdoc.swagger-ui.enabled:true}")
+    private boolean swaggerEnabled;
+
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
@@ -34,23 +38,31 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
+                .cors(cors -> {})
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
-                .authorizeHttpRequests(authz -> authz
+                .authorizeHttpRequests(authz -> {
                         // Public endpoints
-                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        authz.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(
                                 "/api/v2/auth/login",
+                                "/api/v2/auth/register",
                                 "/api/v2/auth/refresh",
-                                "/v3/api-docs/**",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html",
                                 "/actuator/health",
                                 "/actuator/info")
-                        .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/market/**", "/api/monitor/**").permitAll()
+                        .permitAll();
+
+                        // Swagger: only public when enabled (dev/test), gated behind auth in production
+                        if (swaggerEnabled) {
+                            authz.requestMatchers(
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html").permitAll();
+                        }
+
+                        authz.requestMatchers(HttpMethod.GET, "/api/market/**", "/api/monitor/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v2/market/**", "/api/v2/monitor/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/backtest/strategies").permitAll()
 
@@ -65,7 +77,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/backtest/**").authenticated()
                         .requestMatchers("/api/v2/backtests/**", "/api/v2/analysis/**").authenticated()
                         .requestMatchers("/api/v2/auth/logout", "/api/v2/auth/me").authenticated()
-                        .anyRequest().authenticated())
+                        .anyRequest().authenticated();
+                })
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(authenticationEntryPoint())
                         .accessDeniedHandler(accessDeniedHandler()))

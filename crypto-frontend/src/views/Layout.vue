@@ -153,6 +153,9 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
+import { useAppStore } from '@/stores'
+import { useWebSocket } from '@/composables/useWebSocket'
 import { getUnreadCount } from '@/api/alert'
 import { logout, fetchMe, getUserProfile } from '@/api/auth'
 import { formatMonthDayTime } from '@/utils/datetime'
@@ -174,10 +177,15 @@ import {
 
 const route = useRoute()
 const router = useRouter()
-const unreadCount = ref(0)
+const appStore = useAppStore()
+const { connected: wsConnected, connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
+
+// Use Pinia store as single source of truth
+const unreadCount = computed(() => appStore.unreadAlertCount)
+const systemHealth = computed(() => appStore.systemHealth)
+
 const isCollapsed = ref(false)
 const currentTime = ref('')
-const systemHealth = ref('healthy') // healthy, warning, error
 const userName = ref('Admin')
 const userRoles = ref([])
 
@@ -255,7 +263,20 @@ const goToAlerts = () => {
 }
 
 const handleLogout = async () => {
-  await logout()
+  try {
+    await ElMessageBox.confirm('确定要退出登录吗？', '退出确认', {
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+  } catch {
+    return // 用户取消
+  }
+  try { await logout() } catch (e) { /* 忽略服务端登出错误 */ }
+  // 确保清除所有客户端认证状态，防止 stale token 绕过登录
+  localStorage.removeItem('access_token')
+  localStorage.removeItem('token')
+  localStorage.removeItem('user_profile')
   router.replace('/login')
 }
 
@@ -266,12 +287,13 @@ const updateTime = () => {
 const fetchUnreadCount = async () => {
   try {
     const result = await getUnreadCount()
-    unreadCount.value = typeof result === 'number' ? result : (result?.count || 0)
-    systemHealth.value = 'healthy'
+    const count = typeof result === 'number' ? result : (result?.count || 0)
+    appStore.setUnreadCount(count)
+    appStore.systemHealth = 'healthy'
   } catch (error) {
     console.error('Failed to fetch unread count:', error)
-    unreadCount.value = 0
-    systemHealth.value = 'warning'
+    appStore.setUnreadCount(0)
+    appStore.systemHealth = 'warning'
   }
 }
 
@@ -299,6 +321,7 @@ onMounted(() => {
   loadCurrentUser()
   updateTime()
   fetchUnreadCount()
+  wsConnect() // Initialize WebSocket connection
   timeInterval = setInterval(updateTime, 1000)
   refreshInterval = setInterval(fetchUnreadCount, 30000)
 })
@@ -306,6 +329,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (timeInterval) clearInterval(timeInterval)
   if (refreshInterval) clearInterval(refreshInterval)
+  wsDisconnect()
 })
 </script>
 

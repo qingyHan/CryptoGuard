@@ -99,8 +99,8 @@ export const useAppStore = defineStore('app', () => {
  * 市场数据状态管理
  */
 export const useMarketStore = defineStore('market', () => {
-  const symbols = ref(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'])
-  const selectedSymbol = ref('BTCUSDT')
+  const symbols = ref(['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT', 'XRP-USDT', 'ADA-USDT'])
+  const selectedSymbol = ref('BTC-USDT')
   const klineInterval = ref('1h')
   
   // 市场数据缓存

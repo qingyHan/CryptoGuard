@@ -23,6 +23,7 @@ public class ClickHouseSchemaInitializer {
     }
 
     @PostConstruct
+    @SuppressWarnings("null")
     public void ensureTables() {
         List<String> ddls = List.of(
                 "CREATE TABLE IF NOT EXISTS ods_trade_raw (" +
@@ -151,7 +152,7 @@ public class ClickHouseSchemaInitializer {
         int successCount = 0;
         for (String ddl : ddls) {
             try {
-                clickHouseJdbcTemplate.execute(ddl);
+                clickHouseJdbcTemplate.execute(ddl); // NOSONAR ddl is non-null from List
                 successCount++;
             } catch (Exception ex) {
                 log.warn("ClickHouse ensure table failed: {}", ex.getMessage());

@@ -8,6 +8,7 @@ import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.function.PriceChangeCalculator;
 import com.crypto.flink.schema.KlineDataDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
@@ -69,7 +70,7 @@ public class PriceAnomalyDetectionJob {
                 env.getConfig().setGlobalJobParameters(params);
 
                 env.setParallelism(params.getInt("parallelism", 2));
-                env.enableCheckpointing(params.getLong("checkpoint.interval", 60000));
+                FlinkCheckpointUtils.configure(env, params);
 
                 // 创建Kafka Source读取K线数据
                 KafkaSource<KlineData> source = KafkaSource.<KlineData>builder()
@@ -85,7 +86,8 @@ public class PriceAnomalyDetectionJob {
                                 .fromSource(source, WatermarkStrategy
                                                 .<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                                                 .withTimestampAssigner((kline, timestamp) -> DateTimeUtil
-                                                                .localDateTimeToTimestamp(kline.getCloseTime())),
+                                                                .localDateTimeToTimestamp(kline.getCloseTime()))
+                                                .withIdleness(Duration.ofMinutes(1)),
                                                 "Kafka Kline Source");
 
                 // 按交易对分组,使用5分钟滑动窗口计算价格变化
@@ -183,6 +185,7 @@ public class PriceAnomalyDetectionJob {
                                                     }
                                                 })
                                                 .build())
+                                .setTransactionalIdPrefix("price-anomaly-alert-sink")
                                 .build();
 
                 alertStream.sinkTo(kafkaSink);

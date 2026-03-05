@@ -5,6 +5,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.SymbolValidationRequest;
 import com.crypto.api.service.ExchangeSymbolSyncService;
 import com.crypto.api.service.SymbolConfigService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,7 +48,7 @@ public class AdminSymbolController {
     }
 
     @PostMapping("/validate")
-    public ApiResponse<SymbolConfigService.SymbolValidationResult> validate(@RequestBody SymbolValidationRequest request) {
+    public ApiResponse<SymbolConfigService.SymbolValidationResult> validate(@Valid @RequestBody SymbolValidationRequest request) {
         if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()) {
             return ApiResponse.badRequest("symbol 不能为空");
         }
@@ -61,7 +62,7 @@ public class AdminSymbolController {
     }
 
     @PostMapping("/sync")
-    public ApiResponse<Map<String, Object>> sync(@RequestBody(required = false) AdminSymbolSyncRequest request) {
+    public ApiResponse<Map<String, Object>> sync(@Valid @RequestBody(required = false) AdminSymbolSyncRequest request) {
         ExchangeSymbolSyncService.AdminSyncOptions options = new ExchangeSymbolSyncService.AdminSyncOptions(
                 request == null ? null : request.getExchanges(),
                 request == null ? null : request.getQuoteCurrencies(),
