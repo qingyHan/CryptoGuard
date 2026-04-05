@@ -8,7 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 
 /**
@@ -50,7 +50,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
                 continue;
             }
             BigDecimal price = current.getClose();
-            long ts = current.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long ts = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
 
             engine.recordEquity(ts, price);
             SignalResult sr = computeSignal(klines, i);

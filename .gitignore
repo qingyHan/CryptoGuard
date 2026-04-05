@@ -13,10 +13,15 @@ buildNumber.properties
 
 # IDE
 .idea/
+.github/
+.mvn/
+.tmpi/
+.agent/
+.vscode/
+.metals/
 *.iml
 *.ipr
 *.iws
-.vscode/
 document/
 *.swp
 *.swo
@@ -69,3 +74,4 @@ deploy/reports/*.json
 
 # document
 document/
+面试/

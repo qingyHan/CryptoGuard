@@ -55,15 +55,17 @@ public class BacktestRunStore {
     }
 
     public BacktestResult get(String runId) {
-        Entry entry = runs.get(runId); // also updates access order
-        if (entry == null) {
-            return null;
+        synchronized (runs) {
+            Entry entry = runs.get(runId); // also updates access order
+            if (entry == null) {
+                return null;
+            }
+            if (isExpired(entry)) {
+                runs.remove(runId);
+                return null;
+            }
+            return entry.result;
         }
-        if (isExpired(entry)) {
-            runs.remove(runId);
-            return null;
-        }
-        return entry.result;
     }
 
     /** 每 10 分钟清理过期条目 */

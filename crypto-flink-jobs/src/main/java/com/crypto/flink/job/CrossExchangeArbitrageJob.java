@@ -21,7 +21,7 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
@@ -81,7 +81,7 @@ public class CrossExchangeArbitrageJob {
         String kafkaServers = params.get("kafka.bootstrap.servers",
                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
         String kafkaGroupId = params.get("kafka.group.id",
-                System.getProperty("kafka.group.id", "flink-arbitrage-v1"));
+                System.getProperty("kafka.group.id", "flink-arbitrage"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
 
@@ -106,9 +106,7 @@ public class CrossExchangeArbitrageJob {
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
                 .setGroupId(kafkaGroupId)
-                .setStartingOffsets("earliest".equalsIgnoreCase(kafkaStartingOffsets)
-                        ? OffsetsInitializer.earliest()
-                        : OffsetsInitializer.latest())
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 

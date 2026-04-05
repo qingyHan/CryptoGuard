@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.*;
 
 /**
@@ -193,7 +193,7 @@ public class BacktestService {
             MACDResult macd = calculateSimplifiedMACD(window);
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            long timestamp = currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long timestamp = currentKline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
 
             engine.recordEquity(timestamp, currentPrice);
             String signal = macd.getSignalType();
@@ -283,7 +283,7 @@ public class BacktestService {
             double rsi = calculateSimplifiedRSI(window, 14);
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            long timestamp = currentKline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long timestamp = currentKline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -409,7 +409,7 @@ public class BacktestService {
             KlineData current = klines.get(i);
             BigDecimal currentPrice = current.getClose();
             double price = currentPrice.doubleValue();
-            long timestamp = current.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long timestamp = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -465,7 +465,7 @@ public class BacktestService {
 
             KlineData current = klines.get(i);
             BigDecimal currentPrice = current.getClose();
-            long timestamp = current.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long timestamp = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -694,10 +694,10 @@ public class BacktestService {
             return System.currentTimeMillis();
         }
         if (kline.getOpenTime() != null) {
-            return kline.getOpenTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            return kline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
         }
         if (kline.getCloseTime() != null) {
-            return kline.getCloseTime().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+            return kline.getCloseTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
         }
         return System.currentTimeMillis();
     }

@@ -16,7 +16,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -136,14 +135,14 @@ public class LakehouseArchiveService {
 
     private LocalDateTime toDateTime(Long ts) {
         if (ts == null || ts <= 0) {
-            return LocalDateTime.now();
+            return LocalDateTime.now(java.time.ZoneOffset.UTC);
         }
-        return Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDateTime();
+        return Instant.ofEpochMilli(ts).atZone(java.time.ZoneOffset.UTC).toLocalDateTime();
     }
 
     private TradeEventV2 toV2(TradeEvent event) {
         LocalDateTime eventTime = toDateTime(event.getEventTime());
-        LocalDateTime ingestTime = LocalDateTime.now();
+        LocalDateTime ingestTime = LocalDateTime.now(java.time.ZoneOffset.UTC);
         return TradeEventV2.builder()
                 .exchange(event.getSourceExchange())
                 .sourceSymbol(event.getSourceSymbol())

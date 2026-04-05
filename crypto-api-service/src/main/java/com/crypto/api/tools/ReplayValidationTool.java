@@ -7,7 +7,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -207,8 +207,8 @@ public class ReplayValidationTool {
                 if (prev != null && curr != null && prev.doubleValue() != 0) {
                     absChange += Math.abs(curr.doubleValue() - prev.doubleValue()) / prev.doubleValue();
                 }
-                long gap = Math.abs(points.get(i).ts().atZone(ZoneId.systemDefault()).toEpochSecond()
-                        - points.get(i - 1).ts().atZone(ZoneId.systemDefault()).toEpochSecond());
+                long gap = Math.abs(points.get(i).ts().atZone(ZoneOffset.UTC).toEpochSecond()
+                        - points.get(i - 1).ts().atZone(ZoneOffset.UTC).toEpochSecond());
                 if (gap > maxGap) {
                     maxGap = gap;
                 }

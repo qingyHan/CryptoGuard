@@ -89,4 +89,25 @@ public final class FlinkCheckpointUtils {
                         + "maxConcurrent={}, retention=RETAIN_ON_CANCELLATION, stateBackend={}, checkpointsDir={}",
                 intervalMs, timeoutMs, minPauseMs, maxConcurrent, stateBackend, checkpointsDir);
     }
+
+    /**
+     * 根据字符串模式解析 Kafka 消费起始位移策略。
+     *
+     * <ul>
+     *   <li>{@code "earliest"} — 从最早可用偏移量消费</li>
+     *   <li>其他任意值（含 {@code "latest"}）— 从最新偏移量消费</li>
+     * </ul>
+     *
+     * <p>原来各 Flink Job 中各自维护了逐字相同的私有方法，提取至此统一管理，
+     * 修改偏移量策略时只需改一处。</p>
+     *
+     * @param mode 偏移量模式字符串，通常来自 {@code params.get("kafka.starting.offsets", "latest")}
+     * @return 对应的 {@link org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer}
+     */
+    public static org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer
+            resolveOffsetsInitializer(String mode) {
+        return "earliest".equalsIgnoreCase(mode)
+                ? org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.earliest()
+                : org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.latest();
+    }
 }

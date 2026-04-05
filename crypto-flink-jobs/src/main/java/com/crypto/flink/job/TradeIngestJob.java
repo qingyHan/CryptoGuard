@@ -9,7 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
@@ -44,7 +44,7 @@ public class TradeIngestJob {
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
                 .setGroupId(kafkaGroupId)
-                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
@@ -63,10 +63,4 @@ public class TradeIngestJob {
         env.execute("Trade Ingest Job");
     }
 
-    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
-        if ("earliest".equalsIgnoreCase(mode)) {
-            return OffsetsInitializer.earliest();
-        }
-        return OffsetsInitializer.latest();
-    }
 }

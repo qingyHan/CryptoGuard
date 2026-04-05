@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
+import com.crypto.common.constants.SourceConstants;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,10 +36,7 @@ public class SourceHealthService {
 
     private static final BigDecimal COVERAGE_EPSILON = new BigDecimal("0.0001");
 
-    private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = Map.of(
-            "okx", new BigDecimal("1.00"),
-            "binance", new BigDecimal("1.05"),
-            "bybit", new BigDecimal("0.95"));
+    private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final SymbolMappingClient symbolMappingClient;

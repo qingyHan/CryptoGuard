@@ -19,7 +19,6 @@ import org.apache.flink.cep.pattern.conditions.SimpleCondition;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.KeyedStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -75,7 +74,7 @@ public class PriceCepAlertJob {
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_KLINE)
                 .setGroupId(kafkaGroupId)
-                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new KlineDataDeserializationSchema())
                 .build();
 
@@ -284,10 +283,4 @@ public class PriceCepAlertJob {
         env.execute("Price CEP Alert Job");
     }
 
-    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
-        if ("earliest".equalsIgnoreCase(mode)) {
-            return OffsetsInitializer.earliest();
-        }
-        return OffsetsInitializer.latest();
-    }
 }

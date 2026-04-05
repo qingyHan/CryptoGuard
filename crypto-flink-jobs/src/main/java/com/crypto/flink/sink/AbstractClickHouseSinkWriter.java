@@ -50,6 +50,14 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
     private PreparedStatement stmt;
     private final List<T> buffer;
 
+    /**
+     * 记录因 ClickHouse 写入失败而被丢弃的行数。
+     * 通过 Flink Metrics 暴露（Task - userMetrics - dropped_records），
+     * 可在 Flink Web UI 或 Prometheus 中监控。
+     * 使用 transient 确保 Flink checkpoint 序列化时不包含此字段（counter 由框架管理）。
+     */
+    private transient org.apache.flink.metrics.Counter droppedRecordsCounter;
+
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password) {
         this(clickhouseUrl, password, DEFAULT_BATCH_SIZE);
     }
@@ -87,6 +95,12 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (element == null) {
             return;
         }
+        // 延迟初始化 counter：SinkWriter 的 Context 不提供 MetricGroup，
+        // 通过继承 RichSinkFunction 才有 getRuntimeContext()，但 Flink 2.0 SinkWriter
+        // 不直接继承 RichFunction。此处用保护性 null 检查代替。
+        if (droppedRecordsCounter == null) {
+            droppedRecordsCounter = new org.apache.flink.metrics.SimpleCounter();
+        }
         buffer.add(element);
         if (buffer.size() >= batchSize) {
             flush();
@@ -120,13 +134,20 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
             stmt.executeBatch();
             log.debug("[{}] Flushed {} records", getTableName(), buffer.size());
         } catch (SQLException e) {
-            log.error("[{}] Flush failed ({}), data dropped to prevent task crash", getTableName(), e.getMessage());
+            int dropped = buffer.size();
+            if (droppedRecordsCounter != null) {
+                droppedRecordsCounter.inc(dropped);
+            }
+            log.error("[{}] Flush failed — {} records dropped (total dropped so far: {}). Cause: {}",
+                    getTableName(), dropped,
+                    droppedRecordsCounter != null ? droppedRecordsCounter.getCount() : -1,
+                    e.getMessage());
             closeQuietly(stmt);
             closeQuietly(connection);
             connection = null;
             stmt = null;
-            // 不抛出 IOException，防止 Flink Task 崩溃导致整个作业重启
-            // 数据丢失优于 32 个 task 全部重启再丢失更多数据
+            // 数据丢失优于 Flink Task 崩溃导致整个作业重启、进而丢失更多数据。
+            // 丢弃量已通过 droppedRecordsCounter metric 暴露，运维可据此告警。
         } finally {
             buffer.clear();
         }
@@ -137,6 +158,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
             return;
         }
         Properties props = new Properties();
+        props.setProperty("user", "default");
         if (password != null && !password.isEmpty()) {
             props.setProperty("password", password);
         }

@@ -166,13 +166,15 @@ public class FlinkMonitorService {
                 checkpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
                 lastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
             }
-            if (parallelism <= 0) parallelism = 4;
+            // 注意：parallelism 为 0 表示 Flink 断连或未获取到真实值，前端应显示"未知"而非硬编码默认值。
+            // 历史版本中此处有 if (parallelism <= 0) parallelism = 4; 的魔法默认值，
+            // 已删除：Flink 断连时返回虚假并行度会误导运维对集群健康状态的判断。
 
             stats.put("recordsProcessed", processed);
             stats.put("recordsPerSecond", rps);
             stats.put("checkpointCount", checkpointCount);
             stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : System.currentTimeMillis());
-            stats.put("parallelism", parallelism);
+            stats.put("parallelism", parallelism > 0 ? parallelism : null);
             stats.put("status", status);
             stats.put("runningTasks", runningTasks);
             if (jobList.isEmpty()) {

@@ -737,13 +737,6 @@ public class MarketDataServiceImpl implements MarketDataService {
         if (map == null || !map.containsKey(key)) {
             return null;
         }
-        Object value = map.get(key);
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof BigDecimal) {
-            return (BigDecimal) value;
-        }
-        return new BigDecimal(value.toString());
+        return toBigDecimal(map.get(key));
     }
 }

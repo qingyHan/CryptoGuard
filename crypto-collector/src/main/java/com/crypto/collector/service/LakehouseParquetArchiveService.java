@@ -20,7 +20,6 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -179,7 +178,8 @@ public class LakehouseParquetArchiveService {
     }
 
     private String formatHour(LocalDateTime time) {
-        LocalDateTime dt = time == null ? LocalDateTime.now() : time;
+        // 使用 UTC 时间保证与 ClickHouse 写入时区一致
+        LocalDateTime dt = time == null ? LocalDateTime.now(java.time.ZoneOffset.UTC) : time;
         return String.format("%02d", dt.getHour());
     }
 
@@ -201,11 +201,15 @@ public class LakehouseParquetArchiveService {
         return record;
     }
 
+    /**
+     * 将 LocalDateTime（UTC 语义）转换为 epoch millis。
+     * <p>假设系统内所有 LocalDateTime 均以 UTC 存储（见 toDateTime() 和 TradeClickHouseSink.toDateTime()）。
+     */
     private Long toEpochMillis(LocalDateTime time) {
         if (time == null) {
             return null;
         }
-        return time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        return time.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
     }
 
     private Double toDouble(BigDecimal value) {
@@ -217,7 +221,7 @@ public class LakehouseParquetArchiveService {
 
     private TradeEventV2 toV2(TradeEvent event) {
         LocalDateTime eventTime = toDateTime(event.getEventTime());
-        LocalDateTime ingestTime = LocalDateTime.now();
+        LocalDateTime ingestTime = LocalDateTime.now(java.time.ZoneOffset.UTC);
         return TradeEventV2.builder()
                 .exchange(event.getSourceExchange())
                 .sourceSymbol(event.getSourceSymbol())
@@ -235,11 +239,15 @@ public class LakehouseParquetArchiveService {
                 .build();
     }
 
+    /**
+     * 将 epoch millis 时间戳转换为 UTC LocalDateTime。
+     * <p>全系统统一使用 UTC，避免 JVM 时区配置差异导致时间偏移。
+     */
     private LocalDateTime toDateTime(Long ts) {
         if (ts == null || ts <= 0) {
-            return LocalDateTime.now();
+            return LocalDateTime.now(java.time.ZoneOffset.UTC);
         }
-        return Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDateTime();
+        return Instant.ofEpochMilli(ts).atZone(java.time.ZoneOffset.UTC).toLocalDateTime();
     }
 
     @PreDestroy

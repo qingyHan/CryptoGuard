@@ -250,7 +250,7 @@ public class BacktestRunPersistenceService {
 
     private LocalDateTime toDateTime(long timestamp) {
         return java.time.Instant.ofEpochMilli(timestamp)
-                .atZone(java.time.ZoneId.systemDefault())
+                .atZone(java.time.ZoneOffset.UTC)
                 .toLocalDateTime();
     }
 

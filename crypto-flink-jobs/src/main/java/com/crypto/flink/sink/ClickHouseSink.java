@@ -147,11 +147,6 @@ public class ClickHouseSink implements Sink<KlineData> {
                 properties.setProperty("password", password);
             }
 
-            try {
-                Class.forName("com.clickhouse.jdbc.ClickHouseDriver");
-            } catch (ClassNotFoundException e) {
-                throw new SQLException("ClickHouse JDBC驱动未找到", e);
-            }
 
             connection = DriverManager.getConnection(clickhouseUrl, properties);
             // ClickHouse 不支持事务，保持 autoCommit = true

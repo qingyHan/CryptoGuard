@@ -38,6 +38,9 @@ import java.util.UUID;
 @RequestMapping("/api/v2/backtests")
 public class BacktestV2Controller {
 
+    /** runId 格式：32 位十六进制（UUID 去横线） */
+    private static final java.util.regex.Pattern RUN_ID_PATTERN =
+            java.util.regex.Pattern.compile("[a-f0-9]{32}");
     private final BacktestService backtestService;
     private final BacktestDataService backtestDataService;
     private final BacktestRunStore backtestRunStore;
@@ -147,36 +150,45 @@ public class BacktestV2Controller {
 
     @GetMapping("/runs/{runId}")
     public ApiResponse<BacktestResult> getRun(@PathVariable String runId) {
+        if (!RUN_ID_PATTERN.matcher(runId).matches()) {
+            return ApiResponse.badRequest("invalid runId format");
+        }
         if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         BacktestResult result = backtestRunStore.get(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         return ApiResponse.success(result);
     }
 
     @GetMapping("/runs/{runId}/trades")
     public ApiResponse<List<Trade>> getRunTrades(@PathVariable String runId) {
+        if (!RUN_ID_PATTERN.matcher(runId).matches()) {
+            return ApiResponse.badRequest("invalid runId format");
+        }
         if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         BacktestResult result = backtestRunStore.get(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         return ApiResponse.success(result.getTrades());
     }
 
     @GetMapping("/runs/{runId}/equity")
     public ApiResponse<List<EquityPoint>> getRunEquity(@PathVariable String runId) {
+        if (!RUN_ID_PATTERN.matcher(runId).matches()) {
+            return ApiResponse.badRequest("invalid runId format");
+        }
         if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         BacktestResult result = backtestRunStore.get(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found: " + runId);
+            return ApiResponse.notFound("run not found");
         }
         return ApiResponse.success(result.getEquityCurve());
     }

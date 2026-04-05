@@ -12,15 +12,21 @@ import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.function.VolumeStatisticsAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.api.common.state.ValueState;
+import org.apache.flink.api.common.state.ValueStateDescriptor;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.java.tuple.Tuple4;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindows;
+import org.apache.flink.util.Collector;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -79,7 +85,7 @@ public class VolumeAnalysisJob {
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
                 .setGroupId(kafkaGroupId)
-                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
@@ -181,89 +187,135 @@ public class VolumeAnalysisJob {
     }
 
     /**
-     * 交易量异常检测
-     * <p>
-     * <strong>逻辑说明：</strong><br>
-     * 计算 (当前窗口总金额 / 单笔平均金额)。<br>
-     * <i>注意：此算法仅用于演示流处理的数据流转。实际业务中应计算 (当前窗口总额 / 历史平均总额)。</i>
-     * </p>
+     * 交易量异常检测（已修复 A4 算法错误）
+     *
+     * <p><strong>修复前问题：</strong>该方法原先将「当前窗口总金额 / 单笔均金额」之比作为倒数，
+     * 实际上计算出来的是「笔数（tradeCount）」，与是否真实放量无关。
+     *
+     * <p><strong>修复方案：</strong>
+     * <ol>
+     *   <li>滑动窗口（1h / 10min）计算当前窗口内<em>单笔均金额</em>（currentAvg = totalVolume / tradeCount）。</li>
+     *   <li>使用 Flink {@link ValueState} 保存<em>历史内N个窗口</em>的均金额加权平均（滚动平均）作为基准线。</li>
+     *   <li>如果当前平均超过历史平均的 3 倍，则触发预警。这样最少需要<br>
+     *       2 个窗口才开始有效（第 1 个窗口仅初始化基准）。</li>
+     * </ol>
      *
      * @param tradeStream 交易数据流
      * @return 交易量异常预警流
      */
     private static DataStream<AlertRecord> detectVolumeAnomalies(DataStream<TradeEvent> tradeStream) {
-        // 使用1小时滑动窗口计算交易量统计
-        // 返回: Tuple4<symbol, currentVolume, avgVolume, tradeCount>
-        DataStream<Tuple4<String, BigDecimal, BigDecimal, Long>> volumeStats = tradeStream
+
+        // Step 1: 滑动窗口计算当前窗口内每笔均金额和总金额
+        // Tuple4: (symbol, currentWindowTotal, currentAvgPerTrade, tradeCount)
+        DataStream<Tuple4<String, BigDecimal, BigDecimal, Long>> windowStats = tradeStream
                 .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
                 .keyBy(TradeEvent::getSymbol)
                 .window(SlidingEventTimeWindows.of(Duration.ofHours(1), Duration.ofMinutes(10)))
                 .aggregate(new VolumeStatisticsAggregateFunction());
 
-        // 检测异常并生成预警
-        return volumeStats
-                .filter(tuple -> {
-                    BigDecimal currentVolume = tuple.f1;
-                    BigDecimal avgVolume = tuple.f2;
-
-                    // 如果平均交易量为0，跳过
-                    if (avgVolume.compareTo(BigDecimal.ZERO) == 0) {
-                        return false;
-                    }
-
-                    // 计算交易量倍数
-                    BigDecimal volumeMultiplier = currentVolume.divide(avgVolume, 2, RoundingMode.HALF_UP);
-
-                    // 判断是否超过阈值（3倍）
-                    return volumeMultiplier.compareTo(SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD) > 0;
-                })
-                .map(tuple -> {
-                    String symbol = tuple.f0;
-                    BigDecimal currentVolume = tuple.f1;
-                    BigDecimal avgVolume = tuple.f2;
-                    Long tradeCount = tuple.f3;
-
-                    // 计算交易量倍数
-                    BigDecimal volumeMultiplier = currentVolume.divide(avgVolume, 2, RoundingMode.HALF_UP);
-
-                    // 判断严重程度（根据倍数）
-                    AlertSeverity severity = AlertSeverity.fromVolumeMultiplier(volumeMultiplier.doubleValue());
-
-                    // 构建预警消息
-                    String message = String.format("%s交易量异常: 当前1小时交易量为平均值的%.1f倍",
-                            symbol,
-                            volumeMultiplier.doubleValue());
-
-                    // 元数据
-                    Map<String, Object> metadata = new HashMap<>();
-                    metadata.put("currentVolume", currentVolume);
-                    metadata.put("avgVolume", avgVolume);
-                    metadata.put("volumeMultiplier", volumeMultiplier.doubleValue());
-                    metadata.put("tradeCount", tradeCount);
-                    metadata.put("timeWindow", "1h");
-
-                    // 创建预警记录
-                    return AlertRecord.builder()
-                            .alertId(AlertRecord.generateAlertId())
-                            .alertType(AlertType.VOLUME_ANOMALY)
-                            .symbol(symbol)
-                            .severity(severity)
-                            .triggerTime(DateTimeUtil.now())
-                            .currentPrice(null)
-                            .changePercent(new BigDecimal(volumeMultiplier.doubleValue()))
-                            .message(message)
-                            .metadata(metadata)
-                            .isRead(false)
-                            .createdAt(DateTimeUtil.now())
-                            .build();
-                });
+        // Step 2: 使用 KeyedProcessFunction + ValueState 保存历史均金额，与当前窗口对比
+        return windowStats
+                .keyBy(t -> t.f0)
+                .process(new HistoricalVolumeAnomalyDetector())
+                .returns(TypeInformation.of(AlertRecord.class));
     }
 
-    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
-        if ("earliest".equalsIgnoreCase(mode)) {
-            return OffsetsInitializer.earliest();
+    /**
+     * 基于历史平均的交易量异常检测器
+     *
+     * <p>状态说明：
+     * <ul>
+     *   <li>{@code historicalAvgState} 存储历史 N 个窗口的夹权平均，每次新窗口加入时更新。</li>
+     *   <li>第一个窗口显示时仅初始化基准，不触发预警，避免冷启动零基准误报。</li>
+     *   <li>Checkpoint 恢复后状态自动恢复，检测逻辑不中断。</li>
+     * </ul>
+     */
+    private static class HistoricalVolumeAnomalyDetector
+            extends KeyedProcessFunction<String, Tuple4<String, BigDecimal, BigDecimal, Long>, AlertRecord> {
+
+        /** 历史均准单笔金额加权平均 (EWA 近似: histAvg = 0.8*histAvg + 0.2*currentAvg) */
+        private transient ValueState<Double> historicalAvgState;
+        /** 记录是否已经显示过至少一个窗口的历史均值（冷启动保护） */
+        private transient ValueState<Boolean> warmUpState;
+
+        @Override
+        public void open(OpenContext ctx) {
+            historicalAvgState = getRuntimeContext().getState(
+                    new ValueStateDescriptor<>("hist-avg", Types.DOUBLE));
+            warmUpState = getRuntimeContext().getState(
+                    new ValueStateDescriptor<>("warm-up", Types.BOOLEAN));
         }
-        return OffsetsInitializer.latest();
+
+        @Override
+        public void processElement(
+                Tuple4<String, BigDecimal, BigDecimal, Long> tuple,
+                Context ctx,
+                Collector<AlertRecord> out) throws Exception {
+
+            String symbol       = tuple.f0;
+            BigDecimal windowTotal  = tuple.f1;   // 当前窗口总金额
+            BigDecimal currentAvg   = tuple.f2;   // 当前窗口单笔均金额 = total/count
+            Long       tradeCount   = tuple.f3;
+
+            if (currentAvg == null || currentAvg.compareTo(BigDecimal.ZERO) == 0 || tradeCount == 0) {
+                return;
+            }
+
+            Double  histAvg = historicalAvgState.value();
+            Boolean warmUp  = warmUpState.value();
+
+            if (histAvg == null || warmUp == null || !warmUp) {
+                // 冷启动阶段：仅初始化历史均值，不触发预警
+                historicalAvgState.update(currentAvg.doubleValue());
+                warmUpState.update(true);
+                log.debug("[VolAnomaly] {}: 初始化历史均值 = {}", symbol, currentAvg);
+                return;
+            }
+
+            // 指数加权平均（EWA）更新历史均值（当前窗口占 20%，历史占 80%）
+            double newHistAvg = 0.8 * histAvg + 0.2 * currentAvg.doubleValue();
+            historicalAvgState.update(newHistAvg);
+
+            if (newHistAvg <= 0) {
+                return;
+            }
+
+            // 当前平均 vs 历史平均
+            double ratio = currentAvg.doubleValue() / newHistAvg;
+            BigDecimal ratioDecimal = BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP);
+
+            if (ratioDecimal.compareTo(SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD) > 0) {
+                AlertSeverity severity = AlertSeverity.fromVolumeMultiplier(ratio);
+                String message = String.format(
+                        "%s 交易量异常: 当前1小时单笔均金额为历史均值的 %.1f 倍 (笔数: %d)",
+                        symbol, ratio, tradeCount);
+
+                Map<String, Object> metadata = new HashMap<>();
+                metadata.put("currentWindowTotal", windowTotal);
+                metadata.put("currentAvgPerTrade", currentAvg);
+                metadata.put("historicalAvg",      newHistAvg);
+                metadata.put("ratio",              ratio);
+                metadata.put("tradeCount",         tradeCount);
+                metadata.put("timeWindow",         "1h/10min-slide");
+
+                out.collect(AlertRecord.builder()
+                        .alertId(AlertRecord.generateAlertId())
+                        .alertType(AlertType.VOLUME_ANOMALY)
+                        .symbol(symbol)
+                        .severity(severity)
+                        .triggerTime(DateTimeUtil.now())
+                        .currentPrice(null)
+                        // changePercent 此处存储当前小时均金额相对历史均值的倍数
+                        .changePercent(ratioDecimal)
+                        .message(message)
+                        .metadata(metadata)
+                        .isRead(false)
+                        .createdAt(DateTimeUtil.now())
+                        .build());
+            }
+        }
     }
+
 }
+

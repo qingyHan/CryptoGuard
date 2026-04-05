@@ -12,7 +12,7 @@ import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
@@ -68,7 +68,7 @@ public class DwdEtlJob {
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
                 .setGroupId(kafkaGroupId)
-                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
@@ -141,10 +141,5 @@ public class DwdEtlJob {
         }
     }
 
-    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
-        if ("earliest".equalsIgnoreCase(mode)) {
-            return OffsetsInitializer.earliest();
-        }
-        return OffsetsInitializer.latest();
-    }
 }
+

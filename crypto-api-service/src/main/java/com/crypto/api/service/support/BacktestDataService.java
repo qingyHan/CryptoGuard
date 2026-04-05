@@ -13,7 +13,7 @@ import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -228,9 +228,9 @@ public class BacktestDataService {
     }
 
     private LocalDateTime floorToInterval(LocalDateTime time, int minutes) {
-        long epochSec = time.atZone(ZoneId.systemDefault()).toEpochSecond();
+        long epochSec = time.atZone(java.time.ZoneOffset.UTC).toEpochSecond();
         long bucket   = (epochSec / (minutes * 60L)) * (minutes * 60L);
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(bucket), ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(bucket), java.time.ZoneOffset.UTC);
     }
 
     private int getMinutesPerBar(String interval) {

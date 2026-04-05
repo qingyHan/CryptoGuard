@@ -1,12 +1,12 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.analytics.EnhancedAlertEngine;
-import com.crypto.flink.analytics.EnhancedAlertEngine.Alert;
 import com.crypto.flink.analytics.RealTimeAnalyzer;
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
@@ -29,7 +29,6 @@ import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
-import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -43,7 +42,21 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * K线聚合与实时智能分析全能作业 (Flink 2.0 Production Ready)
+ * K线聚合与实时智能分析作业 (Flink 2.0 Production Ready)
+ *
+ * <h3>数据流</h3>
+ * <pre>
+ *   crypto-trades
+ *     → ArbitrageAnalysisFunction（跨交易所价差检测，SideOutput: arbitrage-alerts）
+ *     → TumblingEventTimeWindows(1m) → TradeToKlineAggregateFunction → KlineData
+ *     → RealTimeAnalyzer（技术指标：趋势/RSI/支撑压力）→ AnalysisResult
+ *     → EnhancedAlertEngine（多维度预警生成）→ AlertRecord
+ *     → union(arbitrageAlerts) → crypto-alerts（Kafka）
+ *     → ClickHouse ODS / DWS / Redis（多周期）
+ * </pre>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0 (重构于 2.1.0：Alert 统一替换为 AlertRecord，消除 EnhancedAlertEngine 内部类型泄漏)
  */
 @Slf4j
 public class KlineAggregationJob {
@@ -51,33 +64,36 @@ public class KlineAggregationJob {
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
 
-        String kafkaServers = params.get("kafka.bootstrap.servers", "kafka:29092");
-        String clickhouseUrl = params.get("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data");
-        String clickhousePassword = params.get("clickhouse.password", "");
-        String redisHost = params.get("redis.host", "redis");
-        int redisPort = params.getInt("redis.port", 6379);
-        String kafkaStartingOffsets = params.get("kafka.starting.offsets", "latest");
-        boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);
+        String kafkaServers          = params.get("kafka.bootstrap.servers", "kafka:29092");
+        String kafkaGroupId          = params.get("kafka.group.id",  "flink-kline-aggregation");
+        String kafkaStartingOffsets  = params.get("kafka.starting.offsets", "latest");
+        String clickhouseUrl         = params.get("clickhouse.url",  "jdbc:clickhouse://clickhouse:8123/crypto_data");
+        String clickhousePassword    = params.get("clickhouse.password", "");
+        String redisHost             = params.get("redis.host",  "redis");
+        int    redisPort             = params.getInt("redis.port", 6379);
+        boolean debugPrintEnabled    = params.getBoolean("debug.print.enabled", false);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
         env.setParallelism(params.getInt("parallelism", 4));
         FlinkCheckpointUtils.configure(env, params);
 
+        // ── Kafka Source ──────────────────────────────────────────────────────
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
                 .setTopics(KafkaTopics.CRYPTO_TRADES)
-                .setGroupId("flink-kline-aggregation-v5")
-                .setStartingOffsets(resolveOffsetsInitializer(kafkaStartingOffsets))
+                .setGroupId(kafkaGroupId)
+                .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
         DataStream<TradeEvent> rawTradeStream = env.fromSource(source, WatermarkStrategy
                 .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                .withTimestampAssigner((event, timestamp) -> event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
+                .withTimestampAssigner((event, timestamp) ->
+                        event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
                 .withIdleness(Duration.ofSeconds(30)), "Kafka Source");
 
-        // 1. 实时套利分析与原始流标准化
+        // ── 1. 套利分析 + 原始流过滤 ─────────────────────────────────────────
         SingleOutputStreamOperator<TradeEvent> processedStream = rawTradeStream
                 .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
@@ -86,10 +102,11 @@ public class KlineAggregationJob {
                 .uid("arbitrage-logic")
                 .name("Arbitrage & Filtering");
 
-        // 提取套利预警 (Side Output)
-        DataStream<Alert> arbitrageAlerts = processedStream.getSideOutput(ArbitrageAnalysisFunction.ARBITRAGE_ALERTS);
+        // 套利预警（SideOutput，类型已统一为 AlertRecord）
+        DataStream<AlertRecord> arbitrageAlerts =
+                processedStream.getSideOutput(ArbitrageAnalysisFunction.ARBITRAGE_ALERTS);
 
-        // 2. 基础 1m K线生成
+        // ── 2. 基础 1m K线生成 ────────────────────────────────────────────────
         DataStream<KlineData> klineStream = processedStream
                 .keyBy(TradeEvent::getSymbol)
                 .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
@@ -106,17 +123,21 @@ public class KlineAggregationJob {
                 })
                 .returns(TypeInformation.of(KlineData.class));
 
-        // 3. 实时技术指标分析 (ADS层核心)
+        // ── 3. 实时技术指标分析（ADS层）────────────────────────────────────────
         DataStream<AnalysisResult> analysisStream = enrichedKlineStream
                 .keyBy(KlineData::getSymbol)
                 .process(new KeyedProcessFunction<String, KlineData, AnalysisResult>() {
                     private transient ValueState<RealTimeAnalyzer> state;
+
                     @Override
                     public void open(OpenContext ctx) {
-                        state = getRuntimeContext().getState(new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class));
+                        state = getRuntimeContext().getState(
+                                new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class));
                     }
+
                     @Override
-                    public void processElement(KlineData kline, Context ctx, Collector<AnalysisResult> out) throws Exception {
+                    public void processElement(KlineData kline, Context ctx,
+                                               Collector<AnalysisResult> out) throws Exception {
                         RealTimeAnalyzer analyzer = state.value();
                         if (analyzer == null) analyzer = new RealTimeAnalyzer(kline.getSymbol());
                         AnalysisResult result = analyzer.analyze(kline);
@@ -127,24 +148,30 @@ public class KlineAggregationJob {
                 .returns(TypeInformation.of(AnalysisResult.class))
                 .name("RSI/Trend Analysis");
 
-        // 4. K线异常检测生成预警 (ADS层核心)
-        DataStream<Alert> normalAlerts = analysisStream
-                .map(new RichMapFunction<AnalysisResult, List<Alert>>() {
+        // ── 4. 多维度预警生成（类型统一为 AlertRecord）──────────────────────────
+        DataStream<AlertRecord> normalAlerts = analysisStream
+                .map(new RichMapFunction<AnalysisResult, List<AlertRecord>>() {
                     private transient EnhancedAlertEngine engine;
+
                     @Override
-                    public void open(OpenContext ctx) { engine = new EnhancedAlertEngine(); }
+                    public void open(OpenContext ctx) {
+                        engine = new EnhancedAlertEngine();
+                    }
+
                     @Override
-                    public List<Alert> map(AnalysisResult analysis) { return engine.analyzeAndAlert(analysis); }
+                    public List<AlertRecord> map(AnalysisResult analysis) {
+                        return engine.analyzeAndAlert(analysis);
+                    }
                 })
-                .returns(new TypeHint<List<Alert>>(){}.getTypeInfo())
-                .flatMap((List<Alert> alerts, Collector<Alert> out) -> {
+                .returns(new TypeHint<List<AlertRecord>>() {}.getTypeInfo())
+                .flatMap((List<AlertRecord> alerts, Collector<AlertRecord> out) -> {
                     if (alerts != null) alerts.forEach(out::collect);
                 })
-                .returns(TypeInformation.of(Alert.class))
+                .returns(TypeInformation.of(AlertRecord.class))
                 .name("Normal Alert Gen");
 
-        // 5. 预警合流与输出 (集成常规预警与套利预警)
-        DataStream<Alert> totalAlertStream = normalAlerts.union(arbitrageAlerts);
+        // ── 5. 预警合流输出（统一格式 AlertRecord → Kafka crypto-alerts）─────────
+        DataStream<AlertRecord> totalAlertStream = normalAlerts.union(arbitrageAlerts);
 
         KafkaSink<String> alertSink = KafkaSink.<String>builder()
                 .setBootstrapServers(kafkaServers)
@@ -160,12 +187,18 @@ public class KlineAggregationJob {
                 .sinkTo(alertSink)
                 .name("Alert Kafka Sink");
 
-        // 6. 持久化 Sinks (ClickHouse & Redis)
-        enrichedKlineStream.sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword, redisHost, redisPort)).name("ODS Sink");
-        enrichedKlineStream.sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword)).name("DWS 1m Sink");
-        enrichedKlineStream.sinkTo(new RedisSink(redisHost, redisPort)).name("Redis Sink");
+        // ── 6. 持久化 Sinks（ClickHouse & Redis）────────────────────────────────
+        enrichedKlineStream
+                .sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword, redisHost, redisPort))
+                .name("ODS Sink");
+        enrichedKlineStream
+                .sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword))
+                .name("DWS 1m Sink");
+        enrichedKlineStream
+                .sinkTo(new RedisSink(redisHost, redisPort))
+                .name("Redis Sink");
 
-        // 7. 多周期聚合 (5m, 15m, 1h)
+        // ── 7. 多周期聚合（5m / 15m / 1h）───────────────────────────────────────
         for (TimeframeSpec tf : TimeframeSpec.EXTRA_TIMEFRAMES) {
             processedStream
                     .keyBy(TradeEvent::getSymbol)
@@ -189,22 +222,22 @@ public class KlineAggregationJob {
         env.execute("Kline Aggregation Job");
     }
 
-    private static OffsetsInitializer resolveOffsetsInitializer(String mode) {
-        return "earliest".equalsIgnoreCase(mode) ? OffsetsInitializer.earliest() : OffsetsInitializer.latest();
-    }
+    // ── 多周期时间框定义 ──────────────────────────────────────────────────────────
 
     private enum TimeframeSpec {
         TF_5M (Duration.ofMinutes(5),  "5m",  "dws_kline_5m"),
         TF_15M(Duration.ofMinutes(15), "15m", "dws_kline_15m"),
         TF_1H (Duration.ofHours(1),    "1h",  "dws_kline_1h");
+
         static final TimeframeSpec[] EXTRA_TIMEFRAMES = values();
         final Duration duration;
         final String   label;
         final String   dwsTable;
+
         TimeframeSpec(Duration duration, String label, String dwsTable) {
-            this.duration = duration;
-            this.label = label;
-            this.dwsTable = dwsTable;
+            this.duration  = duration;
+            this.label     = label;
+            this.dwsTable  = dwsTable;
         }
     }
 }

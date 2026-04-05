@@ -40,14 +40,51 @@ public enum AlertType {
     ARBITRAGE_OPPORTUNITY("ARBITRAGE_OPPORTUNITY", "套利机会"),
 
     /**
-     * 波动率异常
+     * 波动率异常（同比/环比统计型，来自 PriceCepAlertJob / PriceAnomalyDetectionJob）
      */
     VOLATILITY_ANOMALY("VOLATILITY_ANOMALY", "波动率异常"),
 
     /**
      * 市场深度失衡
      */
-    MARKET_DEPTH_IMBALANCE("MARKET_DEPTH_IMBALANCE", "市场深度失衡");
+    MARKET_DEPTH_IMBALANCE("MARKET_DEPTH_IMBALANCE", "市场深度失衡"),
+
+    // ── 以下类型由 KlineAggregationJob / EnhancedAlertEngine 产生 ──────────────
+
+    /**
+     * 波动率激增（实时波动率超过极端阈值，来自 EnhancedAlertEngine）
+     */
+    VOLATILITY_SURGE("VOLATILITY_SURGE", "波动率激增"),
+
+    /**
+     * 趋势反转（均线多空排列切换，来自 EnhancedAlertEngine）
+     */
+    TREND_REVERSAL("TREND_REVERSAL", "趋势反转"),
+
+    /**
+     * 跌破支撑位（来自 EnhancedAlertEngine）
+     */
+    SUPPORT_BREAK("SUPPORT_BREAK", "跌破支撑"),
+
+    /**
+     * 突破压力位（来自 EnhancedAlertEngine）
+     */
+    RESISTANCE_BREAK("RESISTANCE_BREAK", "突破压力"),
+
+    /**
+     * RSI 超买（RSI &gt; 70，来自 EnhancedAlertEngine）
+     */
+    RSI_OVERBOUGHT("RSI_OVERBOUGHT", "RSI超买"),
+
+    /**
+     * RSI 超卖（RSI &lt; 30，来自 EnhancedAlertEngine）
+     */
+    RSI_OVERSOLD("RSI_OVERSOLD", "RSI超卖"),
+
+    /**
+     * 动量变化（价格动量绝对值超阈值，来自 EnhancedAlertEngine）
+     */
+    MOMENTUM_SHIFT("MOMENTUM_SHIFT", "动量变化");
 
     private final String code;
     private final String description;
