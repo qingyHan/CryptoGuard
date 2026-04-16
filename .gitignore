@@ -23,6 +23,7 @@ buildNumber.properties
 *.ipr
 *.iws
 document/
+interview/
 *.swp
 *.swo
 .settings/

@@ -1,6 +1,7 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
@@ -82,7 +83,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             flush();
         }
 
-        private void flush() {
+        private void flush() throws IOException {
             if (buffer.isEmpty()) {
                 lastFlushTime = System.currentTimeMillis();
                 return;
@@ -102,71 +103,34 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
                 buffer.clear();
                 lastFlushTime = System.currentTimeMillis();
             } catch (Exception e) {
-                // 批量写入失败时重置连接，降级为逐条写入，绝不向上抛异常
-                // 数据丢失优于 Flink Task 崩溃导致整个作业重启、进而丢失更多数据
-                log.error("批量写入 trade 数据到 ClickHouse 失败，降级为逐条写入: {}", e.getMessage(), e);
                 closeQuietly();
-                fallbackInsert();
+                throw new IOException("批量写入 trade 数据到 ClickHouse 失败，已中止当前 sink 以触发恢复", e);
             }
-        }
-
-        /**
-         * 降级策略：逐条重试写入，记录成功/失败计数，最终清空 buffer。
-         */
-        private void fallbackInsert() {
-            log.warn("TradeClickHouseSink 降级为单条插入模式");
-            int successCount = 0;
-            int failureCount = 0;
-            try {
-                establishConnection();
-            } catch (Exception e) {
-                log.error("降级插入时无法重新建立连接: {}，丢弃 {} 条数据", e.getMessage(), buffer.size());
-                buffer.clear();
-                return;
-            }
-            for (TradeEvent event : buffer) {
-                try {
-                    if (!isPersistable(event)) {
-                        continue;
-                    }
-                    appendTradeDetails(event);
-                    tradeDetailsStmt.executeBatch();
-                    appendOds(event);
-                    odsStmt.executeBatch();
-                    successCount++;
-                } catch (Exception e) {
-                    log.error("单条 trade 数据插入失败: {} - {}", event.getSymbol(), e.getMessage());
-                    failureCount++;
-                }
-            }
-            log.info("降级插入完成: 成功={}, 失败={}", successCount, failureCount);
-            buffer.clear();
-            lastFlushTime = System.currentTimeMillis();
         }
 
         private void appendTradeDetails(TradeEvent event) throws Exception {
             LocalDateTime eventTime = toDateTime(event.getEventTime());
             BigDecimal amount = event.getPrice().multiply(event.getQuantity());
-            tradeDetailsStmt.setTimestamp(1, Timestamp.valueOf(eventTime));
+            tradeDetailsStmt.setTimestamp(1, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
             tradeDetailsStmt.setString(2, event.getSymbol());
             tradeDetailsStmt.setLong(3, event.getTradeId() == null ? 0L : event.getTradeId());
             tradeDetailsStmt.setBigDecimal(4, event.getPrice());
             tradeDetailsStmt.setBigDecimal(5, event.getQuantity());
             tradeDetailsStmt.setBigDecimal(6, amount);
             tradeDetailsStmt.setInt(7, event.getIsBuyerMaker() != null && event.getIsBuyerMaker() ? 1 : 0);
-            tradeDetailsStmt.setTimestamp(8, Timestamp.valueOf(LocalDateTime.now(java.time.ZoneOffset.UTC)));
+            tradeDetailsStmt.setTimestamp(8, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(DateTimeUtil.nowUtc())));
             tradeDetailsStmt.addBatch();
         }
 
         private void appendOds(TradeEvent event) throws Exception {
             LocalDateTime eventTime = toDateTime(event.getEventTime());
-            LocalDateTime ingestTime = LocalDateTime.now(java.time.ZoneOffset.UTC);
+            LocalDateTime ingestTime = DateTimeUtil.nowUtc();
             BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
             odsStmt.setString(1, safe(event.getSourceExchange()));
             odsStmt.setString(2, safe(event.getSourceSymbol()));
             odsStmt.setString(3, event.getSymbol());
-            odsStmt.setTimestamp(4, Timestamp.valueOf(eventTime));
-            odsStmt.setTimestamp(5, Timestamp.valueOf(ingestTime));
+            odsStmt.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
+            odsStmt.setTimestamp(5, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(ingestTime)));
             odsStmt.setString(6, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
             odsStmt.setString(7, event.getIsBuyerMaker() != null && event.getIsBuyerMaker() ? "SELL" : "BUY");
             odsStmt.setBigDecimal(8, event.getPrice());
@@ -203,11 +167,9 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
         private LocalDateTime toDateTime(Long ts) {
             if (ts == null || ts <= 0) {
-                return LocalDateTime.now(java.time.ZoneOffset.UTC);
+                return DateTimeUtil.nowUtc();
             }
-            return java.time.Instant.ofEpochMilli(ts)
-                    .atZone(java.time.ZoneOffset.UTC)
-                    .toLocalDateTime();
+            return DateTimeUtil.timestampToUtcDateTime(ts);
         }
 
         private String safe(String value) {
@@ -247,4 +209,3 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         }
     }
 }
-

@@ -29,7 +29,7 @@ import javax.sql.DataSource;
 @ConfigurationProperties(prefix = "clickhouse-config")
 public class ClickHouseConfig {
 
-    private String url = "jdbc:clickhouse://localhost:8123/crypto_db";
+    private String url = "jdbc:clickhouse://localhost:8123/crypto_db?serverTimezone=UTC";
     private String username = "default";
     private String password = "";
     private String driverClassName = "com.clickhouse.jdbc.ClickHouseDriver";

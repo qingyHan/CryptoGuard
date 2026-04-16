@@ -264,7 +264,6 @@ public class EnhancedAlertEngine implements Serializable {
     private void updateThresholds(String symbol, AnalysisResult analysis) {
         ThresholdConfig config = thresholdConfigs.computeIfAbsent(symbol, k -> new ThresholdConfig());
         config.updateVolatility(analysis.getVolatility());
-        config.setLastTrend(analysis.getTrend());
     }
 
     // ── 内部辅助类 ───────────────────────────────────────────────────────────────

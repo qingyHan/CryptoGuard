@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.LakehouseProperties;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.v2.TradeEventV2;
+import com.crypto.common.utils.DateTimeUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -173,13 +173,12 @@ public class LakehouseParquetArchiveService {
     }
 
     private String formatDate(LocalDateTime time) {
-        LocalDateTime dt = time == null ? LocalDateTime.now() : time;
+        LocalDateTime dt = time == null ? DateTimeUtil.nowUtc() : time;
         return dt.toLocalDate().toString();
     }
 
     private String formatHour(LocalDateTime time) {
-        // 使用 UTC 时间保证与 ClickHouse 写入时区一致
-        LocalDateTime dt = time == null ? LocalDateTime.now(java.time.ZoneOffset.UTC) : time;
+        LocalDateTime dt = time == null ? DateTimeUtil.nowUtc() : time;
         return String.format("%02d", dt.getHour());
     }
 
@@ -209,7 +208,7 @@ public class LakehouseParquetArchiveService {
         if (time == null) {
             return null;
         }
-        return time.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+        return DateTimeUtil.utcDateTimeToTimestamp(time);
     }
 
     private Double toDouble(BigDecimal value) {
@@ -221,7 +220,7 @@ public class LakehouseParquetArchiveService {
 
     private TradeEventV2 toV2(TradeEvent event) {
         LocalDateTime eventTime = toDateTime(event.getEventTime());
-        LocalDateTime ingestTime = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        LocalDateTime ingestTime = DateTimeUtil.nowUtc();
         return TradeEventV2.builder()
                 .exchange(event.getSourceExchange())
                 .sourceSymbol(event.getSourceSymbol())
@@ -245,9 +244,9 @@ public class LakehouseParquetArchiveService {
      */
     private LocalDateTime toDateTime(Long ts) {
         if (ts == null || ts <= 0) {
-            return LocalDateTime.now(java.time.ZoneOffset.UTC);
+            return DateTimeUtil.nowUtc();
         }
-        return Instant.ofEpochMilli(ts).atZone(java.time.ZoneOffset.UTC).toLocalDateTime();
+        return DateTimeUtil.timestampToUtcDateTime(ts);
     }
 
     @PreDestroy

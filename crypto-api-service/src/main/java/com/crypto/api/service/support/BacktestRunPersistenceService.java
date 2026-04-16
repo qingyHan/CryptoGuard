@@ -8,6 +8,7 @@ import com.crypto.api.repository.BacktestRunMapper;
 import com.crypto.api.repository.BacktestRunTagMapper;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.BuildInfoService;
+import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -91,8 +92,8 @@ public class BacktestRunPersistenceService {
                     .dataSnapshot(dataSnapshot)
                     .codeVersion(codeVersion)
                     .status("SUCCESS")
-                    .createdAt(LocalDateTime.now())
-                    .updatedAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
+                    .updatedAt(DateTimeUtil.nowUtc())
                     .build();
             backtestRunMapper.insert(run);
             persistRunTags(runId, params, dataMeta);
@@ -126,7 +127,7 @@ public class BacktestRunPersistenceService {
             return;
         }
         try {
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = DateTimeUtil.nowUtc();
             if (dataMeta != null) {
                 insertTagIfPresent(runId, "data_version", dataMeta.dataVersion, now);
                 insertTag(runId, "engine_mode", dataMeta.engineMode, now);
@@ -249,9 +250,7 @@ public class BacktestRunPersistenceService {
     }
 
     private LocalDateTime toDateTime(long timestamp) {
-        return java.time.Instant.ofEpochMilli(timestamp)
-                .atZone(java.time.ZoneOffset.UTC)
-                .toLocalDateTime();
+        return DateTimeUtil.timestampToUtcDateTime(timestamp);
     }
 
     /**

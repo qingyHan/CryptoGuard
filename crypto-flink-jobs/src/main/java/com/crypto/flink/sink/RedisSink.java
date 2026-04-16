@@ -174,7 +174,7 @@ public class RedisSink implements Sink<KlineData> {
         /**
          * 使用Pipeline批量flush数据到Redis
          */
-        private void flush() {
+        private void flush() throws IOException {
             if (buffer.isEmpty()) {
                 return;
             }
@@ -231,67 +231,8 @@ public class RedisSink implements Sink<KlineData> {
                 buffer.clear();
 
             } catch (Exception e) {
-                log.error("刷新K线数据到Redis失败: {}", e.getMessage(), e);
-                fallbackInsert();
+                throw new IOException("刷新K线数据到Redis失败，已中止当前 sink 以触发恢复", e);
             }
-        }
-
-        /**
-         * 降级策略：逐条插入
-         */
-        private void fallbackInsert() {
-            log.warn("降级为单操作模式");
-            int successCount = 0;
-            int failureCount = 0;
-            long currentTime = System.currentTimeMillis();
-
-            try (Jedis jedis = jedisPool.getResource()) {
-                for (KlineData klineData : buffer) {
-                    try {
-                        String klineKey = RedisKeys.buildKlineKey(klineData.getSymbol(), klineData.getInterval());
-                        String klineValue = JsonUtil.toJson(klineData);
-
-                        if (klineValue != null) {
-                            jedis.setex(klineKey, KLINE_TTL_SECONDS, klineValue);
-                        }
-
-                        String priceKey = RedisKeys.buildPriceKey(klineData.getSymbol());
-                        String priceValue = String.format("{\"price\":\"%s\",\"time\":%d}",
-                                klineData.getClose(),
-                                System.currentTimeMillis());
-                        jedis.setex(priceKey, PRICE_TTL_SECONDS, priceValue);
-
-                        successCount++;
-
-                        // 更新监控统计
-                        totalProcessed++;
-                        jedis.set("monitor:flink:last_update", String.valueOf(currentTime));
-                        jedis.incrBy("monitor:flink:records_processed", 1);
-
-                        // 计算速率
-                        long timeElapsed = currentTime - lastStatsUpdateTime;
-                        if (timeElapsed > RATE_UPDATE_INTERVAL_MS) {
-                            double recordsPerSecond = (successCount * 1000.0) / timeElapsed;
-                            jedis.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
-                            jedis.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
-                            jedis.set("monitor:throughput:last_update", String.valueOf(currentTime));
-                            jedis.setex("monitor:throughput:" + (currentTime / 1000), THROUGHPUT_TTL_SECONDS,
-                                    String.format("%.2f", recordsPerSecond));
-                            lastStatsUpdateTime = currentTime;
-                        }
-
-                    } catch (Exception e) {
-                        log.error("单条K线数据存储到Redis失败: {} - {}",
-                                klineData.getSymbol(), e.getMessage());
-                        failureCount++;
-                    }
-                }
-            } catch (Exception poolException) {
-                log.error("降级模式连接池获取失败，丢弃 {} 条数据: {}", buffer.size(), poolException.getMessage());
-            }
-
-            log.info("降级插入完成: 成功={}, 失败={}", successCount, failureCount);
-            buffer.clear();
         }
 
         @Override

@@ -1,16 +1,16 @@
 <clickhouse>
-  <!-- Docs: <https://clickhouse.com/docs/en/operations/settings/settings_users/> -->
   <users>
-    <!-- Remove default user -->
     <default remove="remove">
     </default>
 
     <default>
       <profile>default</profile>
       <networks>
-        <ip>::/0</ip>
+        <ip>127.0.0.1</ip>
+        <ip>::1</ip>
+        <ip>172.25.0.0/16</ip>
       </networks>
-      <password><![CDATA[123456]]></password>
+      <password from_env="CLICKHOUSE_PASSWORD"></password>
       <quota>default</quota>
       <access_management>0</access_management>
     </default>

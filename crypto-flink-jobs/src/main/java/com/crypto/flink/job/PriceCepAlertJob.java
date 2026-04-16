@@ -81,7 +81,7 @@ public class PriceCepAlertJob {
         DataStream<KlineData> klineStream = env.fromSource(source,
                 WatermarkStrategy.<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                         .withTimestampAssigner((kline, ts) ->
-                                DateTimeUtil.localDateTimeToTimestamp(kline.getCloseTime()))
+                                DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime()))
                         .withIdleness(Duration.ofMinutes(1)),
                 "Kafka Kline Source")
                 .filter(k -> k != null && k.isValid());
@@ -147,7 +147,7 @@ public class PriceCepAlertJob {
                             .alertType(alertType)
                             .symbol(first.getSymbol())
                             .severity(AlertSeverity.fromChangePercent(changePct))
-                            .triggerTime(DateTimeUtil.now())
+                            .triggerTime(DateTimeUtil.nowUtc())
                             .currentPrice(third.getClose())
                             .changePercent(BigDecimal.valueOf(changePct).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Breakout] %s 连续3K线%s %.2f%%",
@@ -155,7 +155,7 @@ public class PriceCepAlertJob {
                                     Math.abs(changePct)))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.now())
+                            .createdAt(DateTimeUtil.nowUtc())
                             .build();
                 }).filter(a -> a != null);
 
@@ -194,14 +194,14 @@ public class PriceCepAlertJob {
                             .alertType(AlertType.VOLATILITY_ANOMALY)
                             .symbol(k.getSymbol())
                             .severity(amplitude >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(DateTimeUtil.now())
+                            .triggerTime(DateTimeUtil.nowUtc())
                             .currentPrice(k.getClose())
                             .changePercent(BigDecimal.valueOf(amplitude).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Volatility] %s 单K线振幅 %.2f%%",
                                     k.getSymbol(), amplitude))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.now())
+                            .createdAt(DateTimeUtil.nowUtc())
                             .build();
                 });
 
@@ -247,14 +247,14 @@ public class PriceCepAlertJob {
                             .alertType(AlertType.VOLUME_ANOMALY)
                             .symbol(current.getSymbol())
                             .severity(ratio >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(DateTimeUtil.now())
+                            .triggerTime(DateTimeUtil.nowUtc())
                             .currentPrice(current.getClose())
                             .changePercent(BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Volume] %s 成交量突增 %.1f 倍",
                                     current.getSymbol(), ratio))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.now())
+                            .createdAt(DateTimeUtil.nowUtc())
                             .build();
                 }).filter(a -> a != null);
 

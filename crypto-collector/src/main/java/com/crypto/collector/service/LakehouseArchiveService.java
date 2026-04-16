@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.LakehouseProperties;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.entity.v2.TradeEventV2;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -14,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -135,14 +135,14 @@ public class LakehouseArchiveService {
 
     private LocalDateTime toDateTime(Long ts) {
         if (ts == null || ts <= 0) {
-            return LocalDateTime.now(java.time.ZoneOffset.UTC);
+            return DateTimeUtil.nowUtc();
         }
-        return Instant.ofEpochMilli(ts).atZone(java.time.ZoneOffset.UTC).toLocalDateTime();
+        return DateTimeUtil.timestampToUtcDateTime(ts);
     }
 
     private TradeEventV2 toV2(TradeEvent event) {
         LocalDateTime eventTime = toDateTime(event.getEventTime());
-        LocalDateTime ingestTime = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        LocalDateTime ingestTime = DateTimeUtil.nowUtc();
         return TradeEventV2.builder()
                 .exchange(event.getSourceExchange())
                 .sourceSymbol(event.getSourceSymbol())

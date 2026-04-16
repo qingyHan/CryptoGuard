@@ -167,7 +167,7 @@ public class VolumeAnalysisJob {
                     metadata.put("price", trade.getPrice());
                     metadata.put("quantity", trade.getQuantity());
                     metadata.put("isBuyerMaker", trade.getIsBuyerMaker());
-                    metadata.put("tradeTime", DateTimeUtil.timestampToString(trade.getTradeTime()));
+                    metadata.put("tradeTime", DateTimeUtil.timestampToUtcString(trade.getTradeTime()));
 
                     // 创建预警记录
                     return AlertRecord.builder()
@@ -175,13 +175,13 @@ public class VolumeAnalysisJob {
                             .alertType(AlertType.WHALE_TRADE)
                             .symbol(trade.getSymbol())
                             .severity(severity)
-                            .triggerTime(DateTimeUtil.timestampToLocalDateTime(trade.getEventTime()))
+                            .triggerTime(DateTimeUtil.timestampToUtcDateTime(trade.getEventTime()))
                             .currentPrice(trade.getPrice())
                             .changePercent(null)
                             .message(message)
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.now())
+                            .createdAt(DateTimeUtil.nowUtc())
                             .build();
                 });
     }
@@ -273,29 +273,24 @@ public class VolumeAnalysisJob {
                 return;
             }
 
-            // 指数加权平均（EWA）更新历史均值（当前窗口占 20%，历史占 80%）
-            double newHistAvg = 0.8 * histAvg + 0.2 * currentAvg.doubleValue();
-            historicalAvgState.update(newHistAvg);
-
-            if (newHistAvg <= 0) {
+            VolumeAnomalyEvaluation evaluation = evaluateAgainstHistoricalAverage(histAvg, currentAvg);
+            if (evaluation.baselineHistoricalAvg() <= 0) {
+                historicalAvgState.update(evaluation.updatedHistoricalAvg());
                 return;
             }
 
-            // 当前平均 vs 历史平均
-            double ratio = currentAvg.doubleValue() / newHistAvg;
-            BigDecimal ratioDecimal = BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP);
-
-            if (ratioDecimal.compareTo(SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD) > 0) {
-                AlertSeverity severity = AlertSeverity.fromVolumeMultiplier(ratio);
+            if (evaluation.shouldAlert()) {
+                AlertSeverity severity = AlertSeverity.fromVolumeMultiplier(evaluation.rawRatio());
                 String message = String.format(
                         "%s 交易量异常: 当前1小时单笔均金额为历史均值的 %.1f 倍 (笔数: %d)",
-                        symbol, ratio, tradeCount);
+                        symbol, evaluation.rawRatio(), tradeCount);
 
                 Map<String, Object> metadata = new HashMap<>();
                 metadata.put("currentWindowTotal", windowTotal);
                 metadata.put("currentAvgPerTrade", currentAvg);
-                metadata.put("historicalAvg",      newHistAvg);
-                metadata.put("ratio",              ratio);
+                metadata.put("historicalAvg",      evaluation.baselineHistoricalAvg());
+                metadata.put("updatedHistoricalAvg", evaluation.updatedHistoricalAvg());
+                metadata.put("ratio",              evaluation.rawRatio());
                 metadata.put("tradeCount",         tradeCount);
                 metadata.put("timeWindow",         "1h/10min-slide");
 
@@ -304,17 +299,50 @@ public class VolumeAnalysisJob {
                         .alertType(AlertType.VOLUME_ANOMALY)
                         .symbol(symbol)
                         .severity(severity)
-                        .triggerTime(DateTimeUtil.now())
+                        .triggerTime(DateTimeUtil.nowUtc())
                         .currentPrice(null)
                         // changePercent 此处存储当前小时均金额相对历史均值的倍数
-                        .changePercent(ratioDecimal)
+                        .changePercent(evaluation.ratioRounded())
                         .message(message)
                         .metadata(metadata)
                         .isRead(false)
-                        .createdAt(DateTimeUtil.now())
+                        .createdAt(DateTimeUtil.nowUtc())
                         .build());
             }
+
+            historicalAvgState.update(evaluation.updatedHistoricalAvg());
         }
+    }
+
+    static VolumeAnomalyEvaluation evaluateAgainstHistoricalAverage(double historicalAvg, BigDecimal currentAvg) {
+        if (currentAvg == null || currentAvg.compareTo(BigDecimal.ZERO) <= 0) {
+            return new VolumeAnomalyEvaluation(historicalAvg, historicalAvg, 0.0, BigDecimal.ZERO, false);
+        }
+        if (historicalAvg <= 0) {
+            return new VolumeAnomalyEvaluation(historicalAvg, currentAvg.doubleValue(), 0.0, BigDecimal.ZERO, false);
+        }
+
+        double rawRatio = currentAvg.doubleValue() / historicalAvg;
+        BigDecimal ratioRounded = BigDecimal.valueOf(rawRatio).setScale(2, RoundingMode.HALF_UP);
+        boolean shouldAlert = BigDecimal.valueOf(rawRatio)
+                .compareTo(SystemConstants.AlertThresholds.VOLUME_MULTIPLIER_THRESHOLD) > 0;
+        double updatedHistoricalAvg = 0.8 * historicalAvg + 0.2 * currentAvg.doubleValue();
+
+        return new VolumeAnomalyEvaluation(
+                historicalAvg,
+                updatedHistoricalAvg,
+                rawRatio,
+                ratioRounded,
+                shouldAlert
+        );
+    }
+
+    static record VolumeAnomalyEvaluation(
+            double baselineHistoricalAvg,
+            double updatedHistoricalAvg,
+            double rawRatio,
+            BigDecimal ratioRounded,
+            boolean shouldAlert) {
     }
 
 }

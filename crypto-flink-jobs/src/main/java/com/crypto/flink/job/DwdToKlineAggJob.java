@@ -67,7 +67,7 @@ public class DwdToKlineAggJob {
         final ParameterTool params = ParameterTool.fromArgs(args);
 
         String clickhouseUrl = params.get("clickhouse.url",
-                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data"));
+                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
         String password = params.get("clickhouse.password",
                 System.getProperty("clickhouse.password", ""));
         int lookbackMinutes = params.getInt("lookback.minutes", DEFAULT_LOOKBACK_MINUTES);

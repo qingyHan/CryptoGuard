@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
+import org.apache.flink.api.common.state.ValueState;
+import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
@@ -51,6 +53,7 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
 
     private transient MapState<String, Double> exchangePrices;
     private transient MapState<String, Long>   exchangeTimes;
+    private transient ValueState<Boolean> arbitrageActiveState;
 
     @Override
     public void open(OpenContext openContext) {
@@ -58,6 +61,8 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
                 new MapStateDescriptor<>("ex-prices", Types.STRING, Types.DOUBLE));
         exchangeTimes  = getRuntimeContext().getMapState(
                 new MapStateDescriptor<>("ex-times",  Types.STRING, Types.LONG));
+        arbitrageActiveState = getRuntimeContext().getState(
+                new ValueStateDescriptor<>("arbitrage-active", Types.BOOLEAN));
     }
 
     @Override
@@ -90,12 +95,22 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
         if (activeCount >= 2 && minPrice > 0 && minPrice != Double.MAX_VALUE) {
             double spread = (maxPrice - minPrice) / minPrice;
             if (spread >= ARBITRAGE_THRESHOLD_PERCENT) {
-                AlertRecord alert = buildArbitrageAlert(
-                        symbol, spread, minEx, minPrice, maxEx, maxPrice, trade.getPrice());
-                ctx.output(ARBITRAGE_ALERTS, alert);
-                log.info("套利机会: symbol={}, spread={:.4f}%, low={}({:.2f}), high={}({:.2f})",
-                        symbol, spread * 100, minEx, minPrice, maxEx, maxPrice);
+                if (!Boolean.TRUE.equals(arbitrageActiveState.value())) {
+                    arbitrageActiveState.update(true);
+                    AlertRecord alert = buildArbitrageAlert(
+                            symbol, spread, minEx, minPrice, maxEx, maxPrice, trade.getPrice());
+                    ctx.output(ARBITRAGE_ALERTS, alert);
+                    log.info("套利机会: symbol={}, spreadPct={}, low={}({}), high={}({})",
+                            symbol,
+                            String.format("%.4f%%", spread * 100),
+                            minEx, minPrice,
+                            maxEx, maxPrice);
+                }
+            } else {
+                arbitrageActiveState.clear();
             }
+        } else {
+            arbitrageActiveState.clear();
         }
 
         out.collect(trade);
@@ -122,7 +137,7 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
         metadata.put("confidence",  0.9);
         metadata.put("score",       (int) (spread * 10000));
 
-        LocalDateTime now = DateTimeUtil.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         return AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)

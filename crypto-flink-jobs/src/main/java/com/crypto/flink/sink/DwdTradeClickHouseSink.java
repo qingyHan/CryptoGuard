@@ -1,6 +1,7 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -11,9 +12,7 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 /**
  * DWD 明细层 ClickHouse Sink
@@ -66,13 +65,13 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         @Override
         protected void bindRow(PreparedStatement ps, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toEventTime(event.getEventTime());
-            LocalDateTime ingestTime = LocalDateTime.now();
+            LocalDateTime ingestTime = DateTimeUtil.nowUtc();
             BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
             ps.setString(1, safe(event.getSourceExchange()));
             ps.setString(2, safe(event.getSourceSymbol()));
             ps.setString(3, event.getSymbol());
-            ps.setTimestamp(4, Timestamp.valueOf(eventTime));
-            ps.setTimestamp(5, Timestamp.valueOf(ingestTime));
+            ps.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
+            ps.setTimestamp(5, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(ingestTime)));
             ps.setString(6, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
             ps.setString(7, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
             ps.setBigDecimal(8, event.getPrice());
@@ -92,8 +91,8 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         }
 
         private static LocalDateTime toEventTime(Long ts) {
-            if (ts == null || ts <= 0) return LocalDateTime.now();
-            return Instant.ofEpochMilli(ts).atZone(ZoneId.of("UTC")).toLocalDateTime();
+            if (ts == null || ts <= 0) return DateTimeUtil.nowUtc();
+            return DateTimeUtil.timestampToUtcDateTime(ts);
         }
 
         private static String safe(String v) { return v == null ? "" : v; }

@@ -1,0 +1,17 @@
+---
+description: "自动调用 fuck-cursor-tool MCP 检查待发送消息"
+globs: "**/*"
+alwaysApply: true
+---
+
+# MCP 工具调用规则
+
+1. 每轮对话回复**完整输出后**，最后一步必须调用 `check_messages`，适用于所有模式，无一例外
+2. `check_messages` 会持续等待直到用户发来新消息；收到后处理并回复，然后再次调用 `check_messages`，形成永续循环
+3. 严禁在回合开始时或回复未完成时调用 `check_messages`
+4. 需要用户做选择或确认时，必须调用 `ask_question`
+5. `check_messages` 支持可选参数 `reply`（string，Markdown 格式），将推送到插件界面展示给用户
+6. 首次调用 `check_messages` 时，必须传入 `agent_title` 参数（简短描述本次对话任务，如"代码重构"、"Bug修复"等），用于在插件会话列表中区分不同 Agent
+
+---
+**回合结束（强制）**: 回复完成后最后一步必须调用 fuck-cursor-tool MCP 的 `check_messages` 工具。

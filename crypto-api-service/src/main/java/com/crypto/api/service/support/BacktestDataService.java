@@ -3,6 +3,7 @@ package com.crypto.api.service.support;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -80,8 +81,8 @@ public class BacktestDataService {
         }
 
         String dbSymbol = normalizeSymbol(params.getSymbol());
-        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getStartTime());
-        String endStr   = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getEndTime());
+        String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
+        String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
 
         String sql = "SELECT symbol, `interval`, open_time, open, high, low, close, volume, " +
                 "quote_volume, insert_time " +
@@ -109,7 +110,7 @@ public class BacktestDataService {
             kline.setTrades(0);
 
             Timestamp insertTime = rs.getTimestamp("insert_time");
-            kline.setInsertTime(insertTime != null ? insertTime.toLocalDateTime() : LocalDateTime.now());
+            kline.setInsertTime(insertTime != null ? insertTime.toLocalDateTime() : DateTimeUtil.nowUtc());
             return kline;
         }, dbSymbol, startStr, endStr);
 
@@ -141,8 +142,8 @@ public class BacktestDataService {
 
     private List<TradeTick> loadHistoricalTrades(BacktestParams params) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
-        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getStartTime());
-        String endStr   = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getEndTime());
+        String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
+        String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
         String sql = "SELECT event_time, price, quantity FROM trade_details " +
                 "WHERE symbol = ? AND event_time >= ? AND event_time <= ? ORDER BY event_time ASC";
         return clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
@@ -208,7 +209,7 @@ public class BacktestDataService {
                     .openTime(ts).closeTime(ts)
                     .open(price).high(price).low(price).close(price)
                     .volume(qty).quoteVolume(price.multiply(qty))
-                    .trades(1).insertTime(LocalDateTime.now())
+                    .trades(1).insertTime(DateTimeUtil.nowUtc())
                     .build());
         }
         return bars;
@@ -223,14 +224,14 @@ public class BacktestDataService {
                 .openTime(openTime).closeTime(closeTime)
                 .open(open).high(high).low(low).close(close)
                 .volume(volume).quoteVolume(quoteVolume)
-                .trades(trades).insertTime(LocalDateTime.now())
+                .trades(trades).insertTime(DateTimeUtil.nowUtc())
                 .build();
     }
 
     private LocalDateTime floorToInterval(LocalDateTime time, int minutes) {
-        long epochSec = time.atZone(java.time.ZoneOffset.UTC).toEpochSecond();
-        long bucket   = (epochSec / (minutes * 60L)) * (minutes * 60L);
-        return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(bucket), java.time.ZoneOffset.UTC);
+        long timestamp = DateTimeUtil.utcDateTimeToTimestamp(time);
+        long bucketMillis = (timestamp / (minutes * 60_000L)) * (minutes * 60_000L);
+        return DateTimeUtil.timestampToUtcDateTime(bucketMillis);
     }
 
     private int getMinutesPerBar(String interval) {

@@ -1,5 +1,7 @@
 package com.crypto.api.tools;
 
+import com.crypto.common.utils.DateTimeUtil;
+
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -25,7 +27,7 @@ public class ReplayValidationTool {
         Map<String, String> params = parseArgs(args);
 
         String clickhouseUrl = param(params, "clickhouseUrl",
-                env("CLICKHOUSE_URL", "jdbc:clickhouse://localhost:8123/crypto_data?serverTimezone=Asia/Shanghai"));
+                env("CLICKHOUSE_URL", "jdbc:clickhouse://localhost:8123/crypto_data?serverTimezone=UTC"));
         String clickhouseUser = param(params, "clickhouseUser", env("CLICKHOUSE_USER", "default"));
         String clickhousePassword = param(params, "clickhousePassword", env("CLICKHOUSE_PASSWORD", ""));
 
@@ -39,7 +41,7 @@ public class ReplayValidationTool {
         int confirmWindowMinutes = intParam(params, "confirmWindowMinutes", 10);
         double confirmThreshold = doubleParam(params, "confirmThreshold", 0.003); // 0.3%
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         LocalDateTime start = now.minusMinutes(windowMinutes);
 
         try (Connection clickhouse = connect(clickhouseUrl, clickhouseUser, clickhousePassword);
@@ -96,8 +98,8 @@ public class ReplayValidationTool {
             throws Exception {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, symbol);
-            ps.setTimestamp(2, Timestamp.valueOf(start));
-            ps.setTimestamp(3, Timestamp.valueOf(end));
+            ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
+            ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return rs.getLong(1);
@@ -114,8 +116,8 @@ public class ReplayValidationTool {
                 "WHERE std_symbol = ? AND ts >= ? AND ts < ? ORDER BY ts ASC";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, symbol);
-            ps.setTimestamp(2, Timestamp.valueOf(start));
-            ps.setTimestamp(3, Timestamp.valueOf(end));
+            ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
+            ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Timestamp ts = rs.getTimestamp(1);
@@ -229,8 +231,8 @@ public class ReplayValidationTool {
             int confirmed = 0;
             try (PreparedStatement ps = mysql.prepareStatement(sql)) {
                 ps.setString(1, symbol);
-                ps.setTimestamp(2, Timestamp.valueOf(start));
-                ps.setTimestamp(3, Timestamp.valueOf(end));
+                ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(start)));
+                ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String type = rs.getString(1);
@@ -259,8 +261,8 @@ public class ReplayValidationTool {
                     "FROM kline_data WHERE symbol = ? AND interval = '1m' AND open_time >= ? AND open_time < ?";
             try (PreparedStatement ps = clickhouse.prepareStatement(sql)) {
                 ps.setString(1, symbol);
-                ps.setTimestamp(2, Timestamp.valueOf(triggerTime));
-                ps.setTimestamp(3, Timestamp.valueOf(end));
+                ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(triggerTime)));
+                ps.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(end)));
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         BigDecimal maxHigh = rs.getBigDecimal(1);

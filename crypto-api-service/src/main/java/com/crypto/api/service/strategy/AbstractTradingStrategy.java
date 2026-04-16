@@ -4,11 +4,11 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.ZoneOffset;
 import java.util.List;
 
 /**
@@ -50,7 +50,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
                 continue;
             }
             BigDecimal price = current.getClose();
-            long ts = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            long ts = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
             engine.recordEquity(ts, price);
             SignalResult sr = computeSignal(klines, i);

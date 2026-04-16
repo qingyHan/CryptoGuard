@@ -149,7 +149,7 @@ public class CrossExchangeArbitrageJob {
         alertStream
                 .sinkTo(new ArbitrageClickHouseSink(
                         params.get("clickhouse.url",
-                                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data")),
+                                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC")),
                         params.get("clickhouse.password",
                                 System.getProperty("clickhouse.password", ""))))
                 .name("ClickHouse Arbitrage Alert Sink");
@@ -215,6 +215,7 @@ public class CrossExchangeArbitrageJob {
             extends KeyedProcessFunction<String, TradeEvent, ArbitrageAlert> {
 
         private static final long serialVersionUID = 1L;
+        private static final long MAX_STALE_PRICE_MS = 10_000L;
 
         private final double spreadThreshold;
         private final long   minDurationMs;
@@ -227,8 +228,12 @@ public class CrossExchangeArbitrageJob {
         // ── Flink state ───────────────────────────────────────────────────────
         /** exchange → latest price (as double for efficiency). */
         private transient MapState<String, Double> pricesByExchange;
+        /** exchange → latest event timestamp. */
+        private transient MapState<String, Long> timestampsByExchange;
         /** Timestamp (ms) when current spread first exceeded the threshold; null if below. */
         private transient ValueState<Long> spreadStartTs;
+        /** Whether an alert has already been emitted for the current episode. */
+        private transient ValueState<Boolean> alertEmittedForEpisode;
 
         @Override
         public void open(OpenContext openContext) {
@@ -236,9 +241,16 @@ public class CrossExchangeArbitrageJob {
                     new MapStateDescriptor<>("exchange-prices",
                             TypeInformation.of(String.class),
                             TypeInformation.of(Double.class)));
+            timestampsByExchange = getRuntimeContext().getMapState(
+                    new MapStateDescriptor<>("exchange-price-ts",
+                            TypeInformation.of(String.class),
+                            TypeInformation.of(Long.class)));
             spreadStartTs = getRuntimeContext().getState(
                     new ValueStateDescriptor<>("spread-start-ts",
                             TypeInformation.of(new TypeHint<Long>() {})));
+            alertEmittedForEpisode = getRuntimeContext().getState(
+                    new ValueStateDescriptor<>("spread-alert-emitted",
+                            TypeInformation.of(new TypeHint<Boolean>() {})));
         }
 
         @Override
@@ -247,18 +259,27 @@ public class CrossExchangeArbitrageJob {
                                    Collector<ArbitrageAlert> out) throws Exception {
             final String exchange = event.getSourceExchange();
             if (event.getPrice() == null) return;
+            long nowMs = event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis();
 
             // 1. Update price for this exchange
             pricesByExchange.put(exchange, event.getPrice().doubleValue());
+            timestampsByExchange.put(exchange, nowMs);
 
             // 2. Compute spread across all known exchanges
             Map<String, Double> prices = new HashMap<>();
-            pricesByExchange.entries().forEach(e -> prices.put(e.getKey(), e.getValue()));
+            for (Map.Entry<String, Double> entry : pricesByExchange.entries()) {
+                Long updateTs = timestampsByExchange.get(entry.getKey());
+                if (updateTs != null && (nowMs - updateTs) <= MAX_STALE_PRICE_MS) {
+                    prices.put(entry.getKey(), entry.getValue());
+                }
+            }
 
-            if (prices.size() < 2) return; // need at least 2 exchanges
+            if (prices.size() < 2) {
+                clearEpisodeState();
+                return;
+            }
 
             SpreadResult spread = computeSpread(prices);
-            long nowMs = event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis();
 
             if (spread.spreadPct >= spreadThreshold) {
                 // Spread exceeds threshold
@@ -266,10 +287,11 @@ public class CrossExchangeArbitrageJob {
                 if (startTs == null) {
                     // First crossing — record start time
                     spreadStartTs.update(nowMs);
+                    alertEmittedForEpisode.clear();
                     startTs = nowMs;
                 }
                 long durationMs = nowMs - startTs;
-                if (durationMs >= minDurationMs) {
+                if (durationMs >= minDurationMs && !Boolean.TRUE.equals(alertEmittedForEpisode.value())) {
                     // Sustained spread — emit an alert
                     ArbitrageAlert alert = new ArbitrageAlert(
                             event.getSymbol(),
@@ -284,14 +306,22 @@ public class CrossExchangeArbitrageJob {
                             prices.size()
                     );
                     out.collect(alert);
+                    alertEmittedForEpisode.update(true);
                     log.info("ArbitrageAlert: symbol={} spread={} duration={}ms",
                             event.getSymbol(), String.format("%.4f%%", spread.spreadPct * 100), durationMs);
                 }
             } else {
                 // Spread dropped below threshold — reset window
-                if (spreadStartTs.value() != null) {
-                    spreadStartTs.clear();
-                }
+                clearEpisodeState();
+            }
+        }
+
+        private void clearEpisodeState() throws Exception {
+            if (spreadStartTs.value() != null) {
+                spreadStartTs.clear();
+            }
+            if (alertEmittedForEpisode.value() != null) {
+                alertEmittedForEpisode.clear();
             }
         }
 

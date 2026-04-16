@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
 import java.sql.Timestamp;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -118,8 +117,8 @@ public class BacktestController {
         String dbSymbol = normalizeSymbol(params.getSymbol());
 
         // 将时间戳转换为字符串，避免ClickHouse JDBC的Timestamp格式问题
-        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getStartTime());
-        String endStr = com.crypto.common.utils.DateTimeUtil.timestampToString(params.getEndTime());
+        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToUtcString(params.getStartTime());
+        String endStr = com.crypto.common.utils.DateTimeUtil.timestampToUtcString(params.getEndTime());
 
         log.info("加载历史K线数据: symbol={}, startTime={}, endTime={}", dbSymbol, startStr, endStr);
 
@@ -162,7 +161,7 @@ public class BacktestController {
                     if (insertTime != null) {
                         kline.setInsertTime(insertTime.toLocalDateTime());
                     } else {
-                        kline.setInsertTime(LocalDateTime.now());
+                        kline.setInsertTime(com.crypto.common.utils.DateTimeUtil.nowUtc());
                     }
 
                     return kline;

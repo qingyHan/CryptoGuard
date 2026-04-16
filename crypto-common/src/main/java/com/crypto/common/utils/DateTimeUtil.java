@@ -9,8 +9,8 @@ import java.util.Date;
 /**
  * 日期时间工具类
  * <p>
- * 封装基于 {@link java.time} 包的常用操作，统一项目的时间格式化标准。
- * 所有时间均使用上海时区 (Asia/Shanghai, UTC+8)
+ * 封装基于 {@link java.time} 包的常用操作，统一项目内部时间语义。
+ * 项目内部统一使用 UTC 存储和计算，展示层若需本地化必须在边界显式转换。
  * </p>
  *
  * @author Qingyang Han
@@ -19,9 +19,9 @@ import java.util.Date;
 public final class DateTimeUtil {
 
     /**
-     * 统一使用上海时区 (UTC+8)
+     * 项目内部统一使用 UTC。
      */
-    public static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
+    public static final ZoneId UTC_ZONE = ZoneOffset.UTC;
     
     private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter
             .ofPattern(SystemConstants.DATETIME_FORMAT);
@@ -32,26 +32,39 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 毫秒时间戳转LocalDateTime（使用上海时区）
+     * 毫秒时间戳转 UTC LocalDateTime。
      *
      * @param timestamp 毫秒时间戳
-     * @return LocalDateTime（上海时区）
+     * @return UTC LocalDateTime
      */
-    public static LocalDateTime timestampToLocalDateTime(long timestamp) {
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), SHANGHAI_ZONE);
+    public static LocalDateTime timestampToUtcDateTime(long timestamp) {
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), UTC_ZONE);
     }
 
     /**
-     * LocalDateTime转毫秒时间戳（使用上海时区）
+     * UTC LocalDateTime 转毫秒时间戳。
      *
-     * @param localDateTime LocalDateTime
+     * @param localDateTime UTC LocalDateTime
      * @return 毫秒时间戳
      */
-    public static long localDateTimeToTimestamp(LocalDateTime localDateTime) {
+    public static long utcDateTimeToTimestamp(LocalDateTime localDateTime) {
         if (localDateTime == null) {
             return 0L;
         }
-        return localDateTime.atZone(SHANGHAI_ZONE).toInstant().toEpochMilli();
+        return utcDateTimeToInstant(localDateTime).toEpochMilli();
+    }
+
+    /**
+     * UTC LocalDateTime 转 Instant。
+     *
+     * @param localDateTime UTC LocalDateTime
+     * @return Instant
+     */
+    public static Instant utcDateTimeToInstant(LocalDateTime localDateTime) {
+        if (localDateTime == null) {
+            return Instant.EPOCH;
+        }
+        return localDateTime.atZone(UTC_ZONE).toInstant();
     }
 
     /**
@@ -116,38 +129,38 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 获取当前LocalDateTime
+     * 获取当前 UTC LocalDateTime。
      *
-     * @return LocalDateTime
+     * @return UTC LocalDateTime
      */
-    public static LocalDateTime now() {
-        return LocalDateTime.now(SHANGHAI_ZONE);
+    public static LocalDateTime nowUtc() {
+        return LocalDateTime.now(UTC_ZONE);
     }
 
     /**
-     * Date转LocalDateTime
+     * Date 转 UTC LocalDateTime。
      *
      * @param date Date
-     * @return LocalDateTime
+     * @return UTC LocalDateTime
      */
-    public static LocalDateTime dateToLocalDateTime(Date date) {
+    public static LocalDateTime dateToUtcDateTime(Date date) {
         if (date == null) {
             return null;
         }
-        return date.toInstant().atZone(SHANGHAI_ZONE).toLocalDateTime();
+        return date.toInstant().atZone(UTC_ZONE).toLocalDateTime();
     }
 
     /**
-     * LocalDateTime转Date
+     * UTC LocalDateTime 转 Date。
      *
-     * @param localDateTime LocalDateTime
+     * @param localDateTime UTC LocalDateTime
      * @return Date
      */
-    public static Date localDateTimeToDate(LocalDateTime localDateTime) {
+    public static Date utcDateTimeToDate(LocalDateTime localDateTime) {
         if (localDateTime == null) {
             return null;
         }
-        return Date.from(localDateTime.atZone(SHANGHAI_ZONE).toInstant());
+        return Date.from(utcDateTimeToInstant(localDateTime));
     }
 
     /**
@@ -179,46 +192,118 @@ public final class DateTimeUtil {
     }
 
     /**
-     * 获取分钟开始时间(秒和毫秒归零)
+     * 获取 UTC 分钟开始时间（秒和毫秒归零）。
      *
      * @param timestamp 时间戳
      * @return 分钟开始时间
      */
-    public static LocalDateTime getMinuteStart(long timestamp) {
-        LocalDateTime dateTime = timestampToLocalDateTime(timestamp);
+    public static LocalDateTime getUtcMinuteStart(long timestamp) {
+        LocalDateTime dateTime = timestampToUtcDateTime(timestamp);
         return dateTime.withSecond(0).withNano(0);
     }
 
     /**
-     * 获取小时开始时间
+     * 获取 UTC 小时开始时间。
      *
      * @param timestamp 时间戳
      * @return 小时开始时间
      */
-    public static LocalDateTime getHourStart(long timestamp) {
-        LocalDateTime dateTime = timestampToLocalDateTime(timestamp);
+    public static LocalDateTime getUtcHourStart(long timestamp) {
+        LocalDateTime dateTime = timestampToUtcDateTime(timestamp);
         return dateTime.withMinute(0).withSecond(0).withNano(0);
     }
 
     /**
-     * 获取天开始时间
+     * 获取 UTC 天开始时间。
      *
      * @param timestamp 时间戳
      * @return 天开始时间
      */
-    public static LocalDateTime getDayStart(long timestamp) {
-        LocalDateTime dateTime = timestampToLocalDateTime(timestamp);
+    public static LocalDateTime getUtcDayStart(long timestamp) {
+        LocalDateTime dateTime = timestampToUtcDateTime(timestamp);
         return dateTime.toLocalDate().atStartOfDay();
     }
 
     /**
-     * 毫秒时间戳转格式化字符串
+     * 毫秒时间戳转 UTC 格式化字符串。
      *
      * @param timestamp 毫秒时间戳
      * @return 格式化字符串
      */
-    public static String timestampToString(long timestamp) {
-        LocalDateTime localDateTime = timestampToLocalDateTime(timestamp);
+    public static String timestampToUtcString(long timestamp) {
+        LocalDateTime localDateTime = timestampToUtcDateTime(timestamp);
         return format(localDateTime);
+    }
+
+    /**
+     * @deprecated 使用 {@link #timestampToUtcDateTime(long)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime timestampToLocalDateTime(long timestamp) {
+        return timestampToUtcDateTime(timestamp);
+    }
+
+    /**
+     * @deprecated 使用 {@link #utcDateTimeToTimestamp(LocalDateTime)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static long localDateTimeToTimestamp(LocalDateTime localDateTime) {
+        return utcDateTimeToTimestamp(localDateTime);
+    }
+
+    /**
+     * @deprecated 使用 {@link #nowUtc()} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime now() {
+        return nowUtc();
+    }
+
+    /**
+     * @deprecated 使用 {@link #dateToUtcDateTime(Date)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime dateToLocalDateTime(Date date) {
+        return dateToUtcDateTime(date);
+    }
+
+    /**
+     * @deprecated 使用 {@link #utcDateTimeToDate(LocalDateTime)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static Date localDateTimeToDate(LocalDateTime localDateTime) {
+        return utcDateTimeToDate(localDateTime);
+    }
+
+    /**
+     * @deprecated 使用 {@link #getUtcMinuteStart(long)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime getMinuteStart(long timestamp) {
+        return getUtcMinuteStart(timestamp);
+    }
+
+    /**
+     * @deprecated 使用 {@link #getUtcHourStart(long)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime getHourStart(long timestamp) {
+        return getUtcHourStart(timestamp);
+    }
+
+    /**
+     * @deprecated 使用 {@link #getUtcDayStart(long)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static LocalDateTime getDayStart(long timestamp) {
+        return getUtcDayStart(timestamp);
+    }
+
+    /**
+     * @deprecated 使用 {@link #timestampToUtcString(long)} 明确 UTC 语义。
+     */
+    @Deprecated
+    public static String timestampToString(long timestamp) {
+        return timestampToUtcString(timestamp);
     }
 }

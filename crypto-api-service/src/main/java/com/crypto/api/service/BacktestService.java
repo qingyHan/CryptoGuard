@@ -7,12 +7,12 @@ import com.crypto.api.dto.EquityPoint;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.ZoneOffset;
 import java.util.*;
 
 /**
@@ -193,7 +193,7 @@ public class BacktestService {
             MACDResult macd = calculateSimplifiedMACD(window);
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            long timestamp = currentKline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            long timestamp = DateTimeUtil.utcDateTimeToTimestamp(currentKline.getOpenTime());
 
             engine.recordEquity(timestamp, currentPrice);
             String signal = macd.getSignalType();
@@ -283,7 +283,7 @@ public class BacktestService {
             double rsi = calculateSimplifiedRSI(window, 14);
             KlineData currentKline = klines.get(i);
             BigDecimal currentPrice = currentKline.getClose();
-            long timestamp = currentKline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            long timestamp = DateTimeUtil.utcDateTimeToTimestamp(currentKline.getOpenTime());
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -409,7 +409,7 @@ public class BacktestService {
             KlineData current = klines.get(i);
             BigDecimal currentPrice = current.getClose();
             double price = currentPrice.doubleValue();
-            long timestamp = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            long timestamp = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -465,7 +465,7 @@ public class BacktestService {
 
             KlineData current = klines.get(i);
             BigDecimal currentPrice = current.getClose();
-            long timestamp = current.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            long timestamp = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
             engine.recordEquity(timestamp, currentPrice);
 
@@ -691,14 +691,14 @@ public class BacktestService {
 
     private long toEpochMillis(KlineData kline) {
         if (kline == null) {
-            return System.currentTimeMillis();
+            return DateTimeUtil.currentTimestamp();
         }
         if (kline.getOpenTime() != null) {
-            return kline.getOpenTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            return DateTimeUtil.utcDateTimeToTimestamp(kline.getOpenTime());
         }
         if (kline.getCloseTime() != null) {
-            return kline.getCloseTime().atZone(ZoneOffset.UTC).toInstant().toEpochMilli();
+            return DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime());
         }
-        return System.currentTimeMillis();
+        return DateTimeUtil.currentTimestamp();
     }
 }

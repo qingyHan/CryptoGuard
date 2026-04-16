@@ -27,7 +27,7 @@ public class TradeIngestJob {
         String kafkaServers = params.get("kafka.bootstrap.servers",
                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
         String clickhouseUrl = params.get("clickhouse.url",
-                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data"));
+                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
         String clickhousePassword = params.get("clickhouse.password",
                 System.getProperty("clickhouse.password", ""));
         String kafkaGroupId = params.get("kafka.group.id",

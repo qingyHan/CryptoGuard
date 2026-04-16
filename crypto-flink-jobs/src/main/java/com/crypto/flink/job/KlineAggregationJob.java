@@ -67,7 +67,7 @@ public class KlineAggregationJob {
         String kafkaServers          = params.get("kafka.bootstrap.servers", "kafka:29092");
         String kafkaGroupId          = params.get("kafka.group.id",  "flink-kline-aggregation");
         String kafkaStartingOffsets  = params.get("kafka.starting.offsets", "latest");
-        String clickhouseUrl         = params.get("clickhouse.url",  "jdbc:clickhouse://clickhouse:8123/crypto_data");
+        String clickhouseUrl         = params.get("clickhouse.url",  "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword    = params.get("clickhouse.password", "");
         String redisHost             = params.get("redis.host",  "redis");
         int    redisPort             = params.getInt("redis.port", 6379);
@@ -118,7 +118,7 @@ public class KlineAggregationJob {
         SingleOutputStreamOperator<KlineData> enrichedKlineStream = klineStream
                 .map(kline -> {
                     kline.setInterval("1m");
-                    kline.setInsertTime(DateTimeUtil.now());
+                    kline.setInsertTime(DateTimeUtil.nowUtc());
                     return kline;
                 })
                 .returns(TypeInformation.of(KlineData.class));
@@ -207,7 +207,7 @@ public class KlineAggregationJob {
                     .returns(TypeInformation.of(KlineData.class))
                     .map(kline -> {
                         kline.setInterval(tf.label);
-                        kline.setInsertTime(DateTimeUtil.now());
+                        kline.setInsertTime(DateTimeUtil.nowUtc());
                         return kline;
                     })
                     .returns(TypeInformation.of(KlineData.class))

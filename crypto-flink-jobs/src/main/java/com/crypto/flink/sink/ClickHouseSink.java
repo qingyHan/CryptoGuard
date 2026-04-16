@@ -1,6 +1,7 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -179,8 +180,6 @@ public class ClickHouseSink implements Sink<KlineData> {
             boolean timeExceeded = (currentTime - lastFlushTime) >= BATCH_INTERVAL_MS;
 
             if (sizeExceeded || timeExceeded) {
-                // 容错：ClickHouse 写入异常不应传播为 IOException 导致 Flink 整个 Task 崩溃
-                // 降级策略在 flush() 内部完成，数据丢失优于作业全面重启
                 flush();
                 lastFlushTime = currentTime;
             }
@@ -194,7 +193,7 @@ public class ClickHouseSink implements Sink<KlineData> {
         /**
          * 批量flush数据到ClickHouse
          */
-        private void flush() {
+        private void flush() throws IOException {
             if (buffer.isEmpty()) {
                 return;
             }
@@ -206,8 +205,8 @@ public class ClickHouseSink implements Sink<KlineData> {
                 for (KlineData klineData : buffer) {
                     preparedStatement.setString(1, klineData.getSymbol());
                     preparedStatement.setString(2, klineData.getInterval());
-                    preparedStatement.setTimestamp(3, Timestamp.valueOf(klineData.getOpenTime()));
-                    preparedStatement.setTimestamp(4, Timestamp.valueOf(klineData.getCloseTime()));
+                    preparedStatement.setTimestamp(3, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(klineData.getOpenTime())));
+                    preparedStatement.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(klineData.getCloseTime())));
                     preparedStatement.setBigDecimal(5, safeBD(klineData.getOpen(), MAX_PRICE));
                     preparedStatement.setBigDecimal(6, safeBD(klineData.getHigh(), MAX_PRICE));
                     preparedStatement.setBigDecimal(7, safeBD(klineData.getLow(), MAX_PRICE));
@@ -231,60 +230,12 @@ public class ClickHouseSink implements Sink<KlineData> {
                 buffer.clear();
 
             } catch (Exception e) {
-                log.error("批量插入K线数据到ClickHouse失败: {}", e.getMessage(), e);
-
-                // ClickHouse 不支持事务，无需 rollback，直接重置连接
                 closeQuietly(preparedStatement);
                 closeQuietly(connection);
                 connection = null;
                 preparedStatement = null;
-
-                fallbackInsert();
+                throw new IOException("批量插入K线数据到ClickHouse失败，已中止当前 sink 以触发恢复", e);
             }
-        }
-
-        /**
-         * 降级策略：逐条插入
-         */
-        private void fallbackInsert() {
-            log.warn("降级为单条插入模式");
-            try {
-                establishConnection(); // 重新建立连接
-            } catch (SQLException e) {
-                log.error("降级插入时无法重新建立连接: {}", e.getMessage());
-                buffer.clear();
-                return;
-            }
-            int successCount = 0;
-            int failureCount = 0;
-            for (KlineData klineData : buffer) {
-                try {
-                    preparedStatement.setString(1, klineData.getSymbol());
-                    preparedStatement.setString(2, klineData.getInterval());
-                    preparedStatement.setTimestamp(3, Timestamp.valueOf(klineData.getOpenTime()));
-                    preparedStatement.setTimestamp(4, Timestamp.valueOf(klineData.getCloseTime()));
-                    preparedStatement.setBigDecimal(5, safeBD(klineData.getOpen(), MAX_PRICE));
-                    preparedStatement.setBigDecimal(6, safeBD(klineData.getHigh(), MAX_PRICE));
-                    preparedStatement.setBigDecimal(7, safeBD(klineData.getLow(), MAX_PRICE));
-                    preparedStatement.setBigDecimal(8, safeBD(klineData.getClose(), MAX_PRICE));
-                    preparedStatement.setBigDecimal(9, safeBD(klineData.getVolume(), MAX_VOLUME));
-                    preparedStatement.setBigDecimal(10, safeBD(klineData.getQuoteVolume(), MAX_QUOTE_VOL));
-                    preparedStatement.setInt(11, klineData.getTrades());
-
-                    preparedStatement.executeUpdate();
-                    successCount++;
-
-                } catch (Exception e) {
-                    log.error("单条K线数据插入失败: {} - {}",
-                            klineData.getSymbol(), e.getMessage());
-                    failureCount++;
-                }
-            }
-
-            totalWritten += successCount;
-            log.info("降级插入完成: 成功={}, 失败={}, 累计={}", successCount, failureCount, totalWritten);
-            updateClickHouseMonitoring(successCount, System.currentTimeMillis());
-            buffer.clear();
         }
 
         private void updateClickHouseMonitoring(int written, long now) {

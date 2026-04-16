@@ -85,7 +85,7 @@ public class PriceAnomalyDetectionJob {
                                 .fromSource(source, WatermarkStrategy
                                                 .<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(5))
                                                 .withTimestampAssigner((kline, timestamp) -> DateTimeUtil
-                                                                .localDateTimeToTimestamp(kline.getCloseTime()))
+                                                                .utcDateTimeToTimestamp(kline.getCloseTime()))
                                                 .withIdleness(Duration.ofMinutes(1)),
                                                 "Kafka Kline Source");
 
@@ -157,13 +157,13 @@ public class PriceAnomalyDetectionJob {
                                                         .alertType(alertType)
                                                         .symbol(symbol)
                                                         .severity(severity)
-                                                        .triggerTime(DateTimeUtil.now())
+                                                        .triggerTime(DateTimeUtil.nowUtc())
                                                         .currentPrice(lastKline.getClose())
                                                         .changePercent(changePercent)
                                                         .message(message)
                                                         .metadata(metadata)
                                                         .isRead(false)
-                                                        .createdAt(DateTimeUtil.now())
+                                                        .createdAt(DateTimeUtil.nowUtc())
                                                         .build();
                                 });
 

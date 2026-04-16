@@ -47,6 +47,14 @@
         <jedis.version>5.2.0</jedis.version>
         <protobuf.version>3.25.5</protobuf.version>
         <lz4-java.version>1.8.1</lz4-java.version>
+        <stax2-api.version>4.2.1</stax2-api.version>
+        <commons-compress.version>1.26.2</commons-compress.version>
+        <commons-io.version>2.16.1</commons-io.version>
+        <snappy-java.version>1.1.10.7</snappy-java.version>
+        <avro.version>1.11.4</avro.version>
+        <commons-logging.version>1.3.0</commons-logging.version>
+        <zstd-jni.version>1.5.6-4</zstd-jni.version>
+        <commons-text.version>1.11.0</commons-text.version>
 
         <!-- JSON -->
         <jackson.version>2.18.2</jackson.version>
@@ -239,6 +247,48 @@
                 <version>${junit.version}</version>
                 <scope>test</scope>
             </dependency>
+
+            <!-- Dependency convergence anchors -->
+            <dependency>
+                <groupId>org.codehaus.woodstox</groupId>
+                <artifactId>stax2-api</artifactId>
+                <version>${stax2-api.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-compress</artifactId>
+                <version>${commons-compress.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>${commons-io.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>${snappy-java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.avro</groupId>
+                <artifactId>avro</artifactId>
+                <version>${avro.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-logging</groupId>
+                <artifactId>commons-logging</artifactId>
+                <version>${commons-logging.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.luben</groupId>
+                <artifactId>zstd-jni</artifactId>
+                <version>${zstd-jni.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-text</artifactId>
+                <version>${commons-text.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -312,7 +362,7 @@
                                     <version>[21,)</version>
                                 </requireJavaVersion>
                             </rules>
-                            <fail>false</fail>
+                            <fail>true</fail>
                         </configuration>
                     </execution>
                 </executions>

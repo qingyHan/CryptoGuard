@@ -78,7 +78,7 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         // ============ 初始化：窗口内的第一条数据 ============
         if (accumulator.symbol == null) {
             accumulator.symbol = trade.getSymbol();
-            accumulator.openTime = DateTimeUtil.getMinuteStart(trade.getEventTime());
+            accumulator.openTime = DateTimeUtil.getUtcMinuteStart(trade.getEventTime());
 
             // 初始化 Open/Close 相关的追踪时间戳
             accumulator.firstTradeTime = trade.getEventTime();
@@ -128,8 +128,8 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
 
         // 更新收盘时间（取窗口内最大的事件时间）
         if (accumulator.closeTime == null ||
-                DateTimeUtil.timestampToLocalDateTime(trade.getEventTime()).isAfter(accumulator.closeTime)) {
-            accumulator.closeTime = DateTimeUtil.timestampToLocalDateTime(trade.getEventTime());
+                DateTimeUtil.timestampToUtcDateTime(trade.getEventTime()).isAfter(accumulator.closeTime)) {
+            accumulator.closeTime = DateTimeUtil.timestampToUtcDateTime(trade.getEventTime());
         }
 
         return accumulator;

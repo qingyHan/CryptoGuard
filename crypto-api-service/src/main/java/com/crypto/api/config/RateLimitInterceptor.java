@@ -35,7 +35,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     private static final int AUTH_LIMIT = 10;
     private static final int HEAVY_LIMIT = 20;
-    private static final int GENERAL_LIMIT = 600;
+    private static final int GENERAL_LIMIT = 120;
     private static final int WINDOW_SECONDS = 60;
 
     private final ObjectMapper objectMapper;
@@ -149,11 +149,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 || uri.startsWith("/swagger-ui")
                 || uri.startsWith("/v3/api-docs")
                 || uri.startsWith("/ws")
-                || uri.startsWith("/error")
-                || uri.startsWith("/api/market")
-                || uri.startsWith("/api/monitor")
-                || uri.startsWith("/api/v2/market")
-                || uri.startsWith("/api/v2/monitor");
+                || uri.startsWith("/error");
     }
 
     private void writeRateLimitResponse(HttpServletResponse response, Tier tier) throws Exception {

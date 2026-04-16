@@ -56,7 +56,7 @@ public class HistoryBackfillJob {
         final ParameterTool params = ParameterTool.fromArgs(args);
 
         String clickhouseUrl = params.get("clickhouse.url",
-                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data"));
+                System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
         String clickhousePassword = params.get("clickhouse.password",
                 System.getProperty("clickhouse.password", ""));
         int backfillDays = params.getInt("backfill.days", 30);
