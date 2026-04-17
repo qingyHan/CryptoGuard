@@ -2,6 +2,7 @@ package com.crypto.flink.sink;
 
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -11,7 +12,10 @@ import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
 
 import java.io.IOException;
-import java.sql.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -149,7 +153,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             }
 
 
-            connection = DriverManager.getConnection(clickhouseUrl, properties);
+            connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, properties);
             // ClickHouse 不支持事务，保持 autoCommit = true
 
             String insertSql = "INSERT INTO kline_data " +

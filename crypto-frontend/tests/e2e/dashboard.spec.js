@@ -38,6 +38,76 @@ const ok = (route, data) =>
     body: JSON.stringify({ code: 200, message: 'Success', data })
   })
 
+const waitForRequestCount = async (getCount, minimum = 1, timeout = 10_000) => {
+  await expect
+    .poll(() => getCount(), { timeout })
+    .toBeGreaterThanOrEqual(minimum)
+}
+
+const mockRealtimeSocketModules = async (page) => {
+  await page.route(/sockjs-client/i, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: `
+        export default class SockJS {
+          constructor(url) {
+            this.url = url
+            this.readyState = 1
+          }
+          close() {
+            this.readyState = 3
+          }
+        }
+      `
+    })
+  )
+
+  await page.route(/stompjs/i, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: `
+        export class Client {
+          constructor(options = {}) {
+            this.options = options
+            this.subscriptions = new Map()
+            window.__E2E_STOMP_CLIENT__ = this
+          }
+
+          activate() {
+            Promise.resolve().then(() => {
+              this.options.onConnect?.({})
+            })
+          }
+
+          deactivate() {
+            this.options.onDisconnect?.()
+          }
+
+          subscribe(destination, callback) {
+            const subscription = {
+              destination,
+              unsubscribe: () => {
+                this.subscriptions.delete(destination)
+              }
+            }
+            this.subscriptions.set(destination, { callback, subscription })
+            return subscription
+          }
+
+          emit(destination, payload) {
+            const entry = this.subscriptions.get(destination)
+            if (entry) {
+              entry.callback({ body: JSON.stringify(payload) })
+            }
+          }
+        }
+      `
+    })
+  )
+}
+
 const marketListData = [
   {
     symbol: 'BTC-USDT', price: 65000, change24h: 2.5,
@@ -51,6 +121,15 @@ const marketListData = [
   }
 ]
 
+const klineData = Array.from({ length: 5 }, (_, index) => ({
+  openTime: `2026-04-17T00:0${index}:00Z`,
+  open: 64900 + index * 10,
+  high: 65050 + index * 10,
+  low: 64850 + index * 10,
+  close: 65000 + index * 10,
+  volume: 120 + index
+}))
+
 const overviewData = {
   kafka: { status: 'healthy', lag: 0, messagesPerSecond: 12.5 },
   flink: { status: 'healthy', processedPerSecond: 8.3 },
@@ -58,25 +137,80 @@ const overviewData = {
   collector: { connected: 3, total: 3 }
 }
 
-const dqData = [
-  { symbol: 'BTC-USDT', source: 'okx',     score: 0.98, ts: Date.now() },
-  { symbol: 'ETH-USDT', source: 'binance', score: 0.95, ts: Date.now() }
-]
+const dqData = {
+  avgScore: 0.98,
+  missingRate: 0.01,
+  outlierRate: 0.02,
+  coverage: 0.99
+}
 
-const sourceHealthData = [
-  { source: 'okx',     symbol: 'BTC-USDT', isStale: false, lastSeenMs: 500  },
-  { source: 'binance', symbol: 'ETH-USDT', isStale: false, lastSeenMs: 800  }
-]
+const dqTrendData = Array.from({ length: 4 }, (_, index) => ({
+  ts: `2026-04-17T00:0${index}:00Z`,
+  avgScore: 0.97 + index * 0.005
+}))
+
+const sourceHealthData = {
+  globalCoverage: 0.99,
+  degradedSymbols: 0,
+  healthySymbols: 2,
+  activeSymbols: 2,
+  expectedSources: 3,
+  status: 'RUNNING'
+}
+
+const sourceTrendData = Array.from({ length: 4 }, (_, index) => ({
+  ts: `2026-04-17T00:0${index}:00Z`,
+  global_coverage: 0.97 + index * 0.01
+}))
+
+const alertsData = {
+  records: [
+    {
+      id: 1,
+      symbol: 'BTC-USDT',
+      severity: 'CRITICAL',
+      isRead: false,
+      triggerTime: '2026-04-17T00:03:00Z'
+    },
+    {
+      id: 2,
+      symbol: 'ETH-USDT',
+      severity: 'HIGH',
+      isRead: true,
+      triggerTime: '2026-04-17T00:01:00Z'
+    }
+  ],
+  total: 2
+}
+
+const unreadAlertCount = { count: 1 }
+
+const authProfile = {
+  userId: 9001,
+  tenantId: 1,
+  username: 'dashboard-e2e',
+  displayName: 'Dashboard E2E',
+  roles: ['ROLE_ADMIN']
+}
+
+const userSymbolsData = {
+  selectedSymbols: ['BTC-USDT', 'ETH-USDT']
+}
 
 // ── Fixtures: mock all HTTP calls needed by Dashboard ───────────────────────
 
 const mockDashboardApis = async (page) => {
-  await page.route('**/api/v2/market/list**',          (r) => ok(r, marketListData))
-  await page.route('**/api/v2/market/dq**',            (r) => ok(r, dqData))
-  await page.route('**/api/v2/market/source-health**', (r) => ok(r, sourceHealthData))
-  await page.route('**/api/monitor/overview**',        (r) => ok(r, overviewData))
-  await page.route('**/api/monitor/**',                (r) => ok(r, overviewData))
-  await page.route('**/api/v1/alert/list**',           (r) => ok(r, { records: [], total: 0 }))
+  await page.route('**/api/v2/auth/me**', (r) => ok(r, authProfile))
+  await page.route('**/api/alerts/unread/count**', (r) => ok(r, unreadAlertCount))
+  await page.route('**/api/v2/user/symbols**', (r) => ok(r, userSymbolsData))
+  await page.route('**/api/v2/market/list**', (r) => ok(r, marketListData))
+  await page.route('**/api/v2/market/kline**', (r) => ok(r, klineData))
+  await page.route('**/api/v2/monitor/dq/trend**', (r) => ok(r, dqTrendData))
+  await page.route('**/api/v2/monitor/dq**', (r) => ok(r, dqData))
+  await page.route('**/api/v2/monitor/sources/trend**', (r) => ok(r, sourceTrendData))
+  await page.route('**/api/v2/monitor/sources**', (r) => ok(r, sourceHealthData))
+  await page.route('**/api/monitor/overview**', (r) => ok(r, overviewData))
+  await page.route('**/api/alerts**', (r) => ok(r, alertsData))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -122,12 +256,13 @@ test.describe('Dashboard 首页仪表盘', () => {
     await expect(healthDots.first()).toBeVisible({ timeout: 8000 })
   })
 
-  test('T05 — BTC-USDT 市价显示在仪表盘', async ({ page }) => {
+  test('T05 — BTC 核心卡片展示后端实时价格', async ({ page }) => {
     await page.goto('/dashboard')
     await page.waitForLoadState('networkidle')
 
-    // 等待市场数据渲染，价格或交易对符号应出现
-    await expect(page.getByText('BTC-USDT', { exact: false })).toBeVisible({ timeout: 10000 })
+    const btcCard = page.locator('.btc-card')
+    await expect(btcCard).toContainText('BTC', { timeout: 10000 })
+    await expect(btcCard).toContainText('65,000.00', { timeout: 10000 })
   })
 
   test('T06 — 手动刷新触发重新请求', async ({ page }) => {
@@ -146,5 +281,89 @@ test.describe('Dashboard 首页仪表盘', () => {
       await page.waitForTimeout(1000)
       expect(requestUrls.length).toBeGreaterThan(initialCount)
     }
+  })
+
+  test('T07 — WebSocket 不可用时 market 与 kline 保持 10 秒 fallback 轮询', async ({ page }) => {
+    let marketListRequests = 0
+    let klineRequests = 0
+
+    page.on('request', (req) => {
+      const url = req.url()
+      if (url.includes('/api/v2/market/list')) marketListRequests += 1
+      if (url.includes('/api/v2/market/kline')) klineRequests += 1
+    })
+
+    await page.goto('/dashboard')
+    await page.waitForLoadState('networkidle')
+
+    await waitForRequestCount(() => marketListRequests)
+    await waitForRequestCount(() => klineRequests)
+    const initialMarketRequests = marketListRequests
+    const initialKlineRequests = klineRequests
+
+    await page.waitForTimeout(11_000)
+
+    expect(marketListRequests).toBeGreaterThan(initialMarketRequests)
+    expect(klineRequests).toBeGreaterThan(initialKlineRequests)
+  })
+
+  test('T08 — 数据流概览保持 2 秒级高频刷新', async ({ page }) => {
+    let overviewRequests = 0
+
+    page.on('request', (req) => {
+      if (req.url().includes('/api/monitor/overview')) {
+        overviewRequests += 1
+      }
+    })
+
+    await page.goto('/dashboard')
+    await page.waitForLoadState('networkidle')
+
+    await waitForRequestCount(() => overviewRequests)
+    const initialOverviewRequests = overviewRequests
+
+    await page.waitForTimeout(5_500)
+
+    expect(overviewRequests).toBeGreaterThan(initialOverviewRequests + 1)
+  })
+
+  test('T09 — WebSocket 在线时停止 10 秒 fallback 轮询并消费 BTC 推送价格', async ({ page }) => {
+    let marketListRequests = 0
+    let klineRequests = 0
+
+    await mockRealtimeSocketModules(page)
+
+    page.on('request', (req) => {
+      const url = req.url()
+      if (url.includes('/api/v2/market/list')) marketListRequests += 1
+      if (url.includes('/api/v2/market/kline')) klineRequests += 1
+    })
+
+    await page.goto('/dashboard')
+    await page.waitForLoadState('networkidle')
+
+    const btcCard = page.locator('.btc-card')
+    await expect(btcCard).toContainText('65,000.00', { timeout: 10000 })
+
+    await waitForRequestCount(() => marketListRequests)
+    await waitForRequestCount(() => klineRequests)
+    const initialMarketRequests = marketListRequests
+    const initialKlineRequests = klineRequests
+
+    await page.waitForTimeout(11_000)
+
+    expect(marketListRequests).toBe(initialMarketRequests)
+    expect(klineRequests).toBe(initialKlineRequests)
+
+    await page.evaluate(() => {
+      window.__E2E_STOMP_CLIENT__?.emit('/topic/price/BTC-USDT', {
+        symbol: 'BTC-USDT',
+        price: 66666.66,
+        change24h: 4.56
+      })
+    })
+
+    await expect(btcCard).toContainText('66,666.66', { timeout: 10000 })
+    await expect(btcCard).toContainText('+4.56%', { timeout: 10000 })
   })
 })

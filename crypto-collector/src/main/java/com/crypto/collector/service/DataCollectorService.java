@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.client.BinanceWebSocketClient;
 import com.crypto.collector.client.BybitWebSocketClient;
 import com.crypto.collector.client.OkxWebSocketClient;
+import com.crypto.collector.client.WebSocketConnectionStability;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
@@ -10,6 +11,7 @@ import com.crypto.common.entity.TradeEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -99,6 +101,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
+    @Autowired
     public DataCollectorService(
             OkxApiProperties okxApiProperties,
             BinanceProperties binanceProperties,
@@ -267,7 +270,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     @Override
     public void reconnectBybit(List<String> symbols) throws Exception {
-        connectToBybit(symbols);
+        connectToBybit(symbols, true);
     }
 
     @Override
@@ -384,26 +387,40 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private synchronized void connectToBybit(List<String> symbols) throws URISyntaxException {
-        if (bybitClient != null && bybitClient.isOpen()) {
+        connectToBybit(symbols, false);
+    }
+
+    private synchronized void connectToBybit(List<String> symbols, boolean forceReconnect) throws URISyntaxException {
+        List<String> targetSymbols = normalizeStdSymbols(symbols);
+        if (targetSymbols.isEmpty()) {
             return;
         }
-        if (bybitClient != null) {
-            try { bybitClient.close(); } catch (Exception ignore) { /* ignore */ }
-            bybitClient = null;
+        BybitWebSocketClient existing = bybitClient;
+        if (!forceReconnect && existing != null && existing.isOpen()) {
+            return;
         }
         String baseUrl = bybitProperties.getBaseUrl();
         if (baseUrl == null || baseUrl.isBlank()) {
             baseUrl = "wss://stream.bybit.com/v5/public/spot";
         }
         BybitWebSocketClient client = bybitClientFactory.create(
-                new URI(baseUrl), symbols, tradeEventProcessor::process);
+                new URI(baseUrl), targetSymbols, tradeEventProcessor::process);
         try {
             client.connectBlocking();
+            if (!WebSocketConnectionStability.remainsOpen(client)) {
+                throw new IllegalStateException(
+                        "Connection not stable post-handshake, state=" + client.getReadyState());
+            }
             bybitClient = client;
-            log.info("Bybit connected with {} symbols", symbols.size());
+            closeBybitClientQuietly(existing, client);
+            log.info("Bybit connected with {} symbols", targetSymbols.size());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            closeBybitClientQuietly(client, existing);
             log.error("Interrupted while connecting Bybit");
+        } catch (RuntimeException e) {
+            closeBybitClientQuietly(client, existing);
+            throw e;
         }
     }
 
@@ -537,6 +554,10 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 new URI(okxApiProperties.getWsUrl()), groupSymbols, tradeEventProcessor::process);
         try {
             client.connectBlocking();
+            if (!WebSocketConnectionStability.remainsOpen(client)) {
+                throw new IllegalStateException(
+                        "Connection not stable post-handshake, state=" + client.getReadyState());
+            }
             replaceSharedMappings(clientMap, groupSymbols, groupSymbols, client);
             log.info("OKX WebSocket connected for group: {}", groupSymbols);
         } catch (InterruptedException e) {
@@ -587,9 +608,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             try {
                 log.info("Connecting Binance {} for group {} (pausedSymbols={})", wsUrl, connectableSymbols, groupSymbols.size() - connectableSymbols.size());
                 client.connectBlocking();
-                if (!client.isOpen()) {
+                if (!WebSocketConnectionStability.remainsOpen(client)) {
                     throw new IllegalStateException(
-                            "Connection closed post-handshake, state=" + client.getReadyState());
+                            "Connection not stable post-handshake, state=" + client.getReadyState());
                 }
                 replaceSharedMappings(binanceClientMap, groupSymbols, connectableSymbols, client);
                 connectableSymbols.forEach(symbol -> binanceEndpointManager.markEndpointSuccess(symbol, endpoint));
@@ -872,13 +893,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private void rebuildBybitSubscriptions(List<String> targetSymbols) throws URISyntaxException {
-        if (bybitClient != null) {
-            try { bybitClient.close(); } catch (Exception ignore) { /* ignore */ }
+        if (!bybitProperties.isEnabled() || targetSymbols == null || targetSymbols.isEmpty()) {
+            closeBybitClientQuietly(bybitClient, null);
             bybitClient = null;
+            return;
         }
-        if (bybitProperties.isEnabled() && targetSymbols != null && !targetSymbols.isEmpty()) {
-            connectToBybit(targetSymbols);
-        }
+        connectToBybit(targetSymbols, true);
     }
 
     private void closeAllOkxClients() {
@@ -889,6 +909,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private void closeAllBinanceClients() {
         new LinkedHashSet<>(binanceClientMap.values()).forEach(c -> { try { c.close(); } catch (Exception ignore) { /* ignore */ } });
         binanceClientMap.clear();
+    }
+
+    private void closeBybitClientQuietly(BybitWebSocketClient clientToClose, BybitWebSocketClient retainedClient) {
+        if (clientToClose == null || clientToClose == retainedClient) {
+            return;
+        }
+        try { clientToClose.close(); } catch (Exception ignore) { /* ignore */ }
     }
 
     private List<String> normalizeStdSymbols(List<String> symbols) {

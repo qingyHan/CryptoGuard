@@ -84,6 +84,45 @@ class FlinkMonitorServiceTest {
     }
 
     @Test
+    @DisplayName("getJobStats: checkpoint 统计按必需作业最差值聚合")
+    void getJobStats_checkpointStatsShouldReflectWorstRequiredJob() {
+        ResponseEntity<Map> overviewResp = new ResponseEntity<>(Map.of("jobs", List.of(
+                job("Kline Aggregation Job", "RUNNING", "job-001"),
+                job("Trade Ingest Job", "RUNNING", "job-002"),
+                job("DWD ETL Job — ODS→DWD Trade Normalization", "RUNNING", "job-003")
+        )), HttpStatus.OK);
+
+        long now = System.currentTimeMillis();
+        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+                .thenAnswer(invocation -> {
+                    String url = invocation.getArgument(0);
+                    if ("http://flink-jobmanager:8081/jobs/overview".equals(url)) {
+                        return overviewResp;
+                    }
+                    if (url.endsWith("/job-001/checkpoints")) {
+                        return checkpointResponse(3L, now - 10_000L);
+                    }
+                    if (url.endsWith("/job-002/checkpoints")) {
+                        return checkpointResponse(1L, now - 45_000L);
+                    }
+                    if (url.endsWith("/job-003/checkpoints")) {
+                        return checkpointResponse(2L, now - 20_000L);
+                    }
+                    throw new RestClientException("not mocked: " + url);
+                });
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("RUNNING");
+        assertThat(stats.get("checkpointCount")).isEqualTo(1L);
+        assertThat(stats.get("lastCheckpointTime")).isEqualTo(now - 45_000L);
+        assertThat((Map<String, Long>) stats.get("requiredJobCheckpointCounts"))
+                .containsEntry("Kline Aggregation Job", 3L)
+                .containsEntry("Trade Ingest Job", 1L)
+                .containsEntry("DWD ETL Job", 2L);
+    }
+
+    @Test
     @DisplayName("getJobStats: 缺少一个必要作业 → status=DEGRADED")
     void getJobStats_missingRequiredJob_returnsDegraded() {
         Map<String, Object> body = Map.of("jobs", List.of(
@@ -248,5 +287,14 @@ class FlinkMonitorServiceTest {
                 "duration", 60_000L,
                 "tasks", Map.of("running", state.equals("RUNNING") ? 4 : 0)
         );
+    }
+
+    private ResponseEntity<Map> checkpointResponse(long completed, long latestAckTimestamp) {
+        return new ResponseEntity<>(Map.of(
+                "counts", Map.of("completed", completed),
+                "latest", Map.of(
+                        "completed", Map.of("latest_ack_timestamp", latestAckTimestamp)
+                )
+        ), HttpStatus.OK);
     }
 }

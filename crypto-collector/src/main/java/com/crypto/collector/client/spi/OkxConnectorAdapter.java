@@ -1,6 +1,7 @@
 package com.crypto.collector.client.spi;
 
 import com.crypto.collector.client.OkxWebSocketClient;
+import com.crypto.collector.client.WebSocketConnectionStability;
 import com.crypto.common.entity.TradeEvent;
 import lombok.extern.slf4j.Slf4j;
 
@@ -52,14 +53,23 @@ public class OkxConnectorAdapter implements ExchangeConnector {
         if (client != null && client.isOpen()) {
             return;
         }
-        if (client != null) {
-            try { client.close(); } catch (Exception ignore) { /* best-effort */ }
-        }
-        client = new OkxWebSocketClient(uri, symbol, event -> {
+        OkxWebSocketClient existing = client;
+        OkxWebSocketClient candidate = createClient(uri, symbol, event -> {
             lastMessageTs.set(System.currentTimeMillis());
             tradeHandler.accept(event);
         });
-        client.connectBlocking();
+        try {
+            candidate.connectBlocking();
+            if (!WebSocketConnectionStability.remainsOpen(candidate)) {
+                throw new IllegalStateException(
+                        "OKX WebSocket not stable post-handshake, state=" + candidate.getReadyState());
+            }
+            client = candidate;
+            closeQuietly(existing, candidate);
+        } catch (Exception e) {
+            closeQuietly(candidate, existing);
+            throw e;
+        }
         log.info("[OkxConnector] connected for symbol={}", symbol);
     }
 
@@ -99,5 +109,16 @@ public class OkxConnectorAdapter implements ExchangeConnector {
     @Override
     public long getLastMessageTimestampMs() {
         return lastMessageTs.get();
+    }
+
+    OkxWebSocketClient createClient(URI targetUri, String targetSymbol, Consumer<TradeEvent> handler) {
+        return new OkxWebSocketClient(targetUri, targetSymbol, handler);
+    }
+
+    private void closeQuietly(OkxWebSocketClient clientToClose, OkxWebSocketClient retainedClient) {
+        if (clientToClose == null || clientToClose == retainedClient) {
+            return;
+        }
+        try { clientToClose.close(); } catch (Exception ignore) { /* best-effort */ }
     }
 }

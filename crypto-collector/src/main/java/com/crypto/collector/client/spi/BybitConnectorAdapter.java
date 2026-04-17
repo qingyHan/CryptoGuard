@@ -1,6 +1,7 @@
 package com.crypto.collector.client.spi;
 
 import com.crypto.collector.client.BybitWebSocketClient;
+import com.crypto.collector.client.WebSocketConnectionStability;
 import com.crypto.common.entity.TradeEvent;
 import lombok.extern.slf4j.Slf4j;
 
@@ -53,15 +54,23 @@ public class BybitConnectorAdapter implements ExchangeConnector {
         if (client != null && client.isOpen()) {
             return;
         }
-        if (client != null) {
-            try { client.close(); } catch (Exception ignore) { /* best-effort */ }
-            client = null;
-        }
-        client = new BybitWebSocketClient(uri, symbols, event -> {
+        BybitWebSocketClient existing = client;
+        BybitWebSocketClient candidate = createClient(uri, symbols, event -> {
             lastMessageTs.set(System.currentTimeMillis());
             tradeHandler.accept(event);
         });
-        client.connectBlocking();
+        try {
+            candidate.connectBlocking();
+            if (!WebSocketConnectionStability.remainsOpen(candidate)) {
+                throw new IllegalStateException(
+                        "Bybit WebSocket not stable post-handshake, state=" + candidate.getReadyState());
+            }
+            client = candidate;
+            closeQuietly(existing, candidate);
+        } catch (Exception e) {
+            closeQuietly(candidate, existing);
+            throw e;
+        }
         log.info("[BybitConnector] connected for {} symbols", symbols.size());
     }
 
@@ -102,5 +111,16 @@ public class BybitConnectorAdapter implements ExchangeConnector {
     @Override
     public long getLastMessageTimestampMs() {
         return lastMessageTs.get();
+    }
+
+    BybitWebSocketClient createClient(URI targetUri, List<String> targetSymbols, Consumer<TradeEvent> handler) {
+        return new BybitWebSocketClient(targetUri, targetSymbols, handler);
+    }
+
+    private void closeQuietly(BybitWebSocketClient clientToClose, BybitWebSocketClient retainedClient) {
+        if (clientToClose == null || clientToClose == retainedClient) {
+            return;
+        }
+        try { clientToClose.close(); } catch (Exception ignore) { /* best-effort */ }
     }
 }

@@ -66,6 +66,9 @@ public class FlinkMonitorService {
             List<Map<String, Object>> jobList = new ArrayList<>();
             Map<String, Integer> activeJobNameCount = new HashMap<>();
             Set<String> runningRequiredJobs = new HashSet<>();
+            Map<String, String> runningRequiredJobIds = new LinkedHashMap<>();
+            Map<String, Long> requiredJobCheckpointCounts = new LinkedHashMap<>();
+            Map<String, Long> requiredJobLastCheckpointTimes = new LinkedHashMap<>();
             int runningJobCount = 0;
             int restartingJobCount = 0;
             int failedJobCount = 0;
@@ -94,11 +97,11 @@ public class FlinkMonitorService {
 
                             if (isRunningState(state)) {
                                 runningJobCount++;
-                                // 使用前缀匹配，作业名可能包含后缀描述
-                                for (String requiredName : REQUIRED_JOB_NAMES) {
-                                    if (name.startsWith(requiredName)) {
-                                        runningRequiredJobs.add(requiredName);
-                                        break;
+                                String requiredName = matchRequiredJobName(name);
+                                if (requiredName != null) {
+                                    runningRequiredJobs.add(requiredName);
+                                    if (currentJobId != null && !currentJobId.isBlank()) {
+                                        runningRequiredJobIds.put(requiredName, currentJobId);
                                     }
                                 }
                             }
@@ -151,6 +154,8 @@ public class FlinkMonitorService {
                         stats.put("failedJobCount", failedJobCount);
                         stats.put("requiredJobs", REQUIRED_JOB_NAMES);
                         stats.put("runningRequiredJobs", runningRequiredJobs);
+                        stats.put("requiredJobCheckpointCounts", requiredJobCheckpointCounts);
+                        stats.put("requiredJobLastCheckpointTimes", requiredJobLastCheckpointTimes);
                         stats.put("hasDuplicateActiveJobs", hasDuplicateActiveJobs);
                         stats.put("activeJobNameCount", activeJobNameCount);
                     }
@@ -162,6 +167,31 @@ public class FlinkMonitorService {
 
             if (jobId != null && !"DISCONNECTED".equals(status)) {
                 parallelism = fetchParallelism(jobId);
+            }
+            if (!"DISCONNECTED".equals(status) && !runningRequiredJobIds.isEmpty()) {
+                long minCheckpointCount = Long.MAX_VALUE;
+                long oldestCheckpointTime = Long.MAX_VALUE;
+                boolean allCheckpointTimesKnown = true;
+
+                for (Map.Entry<String, String> entry : runningRequiredJobIds.entrySet()) {
+                    Map<String, Object> ckStats = fetchCheckpointStats(entry.getValue());
+                    long jobCheckpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
+                    long jobLastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
+                    requiredJobCheckpointCounts.put(entry.getKey(), jobCheckpointCount);
+                    requiredJobLastCheckpointTimes.put(entry.getKey(), jobLastCheckpointTime);
+                    minCheckpointCount = Math.min(minCheckpointCount, jobCheckpointCount);
+                    if (jobLastCheckpointTime > 0L) {
+                        oldestCheckpointTime = Math.min(oldestCheckpointTime, jobLastCheckpointTime);
+                    } else {
+                        allCheckpointTimesKnown = false;
+                    }
+                }
+
+                checkpointCount = minCheckpointCount == Long.MAX_VALUE ? 0L : minCheckpointCount;
+                lastCheckpointTime = allCheckpointTimesKnown && oldestCheckpointTime != Long.MAX_VALUE
+                        ? oldestCheckpointTime
+                        : 0L;
+            } else if (jobId != null && !"DISCONNECTED".equals(status)) {
                 Map<String, Object> ckStats = fetchCheckpointStats(jobId);
                 checkpointCount = MonitoringUtils.toLong(ckStats.get("checkpointCount"));
                 lastCheckpointTime = MonitoringUtils.toLong(ckStats.get("lastCheckpointTime"));
@@ -272,6 +302,18 @@ public class FlinkMonitorService {
             log.warn("获取Flink checkpoint信息失败: {}", ex.getMessage());
         }
         return result;
+    }
+
+    private String matchRequiredJobName(String actualJobName) {
+        if (actualJobName == null || actualJobName.isBlank()) {
+            return null;
+        }
+        for (String requiredName : REQUIRED_JOB_NAMES) {
+            if (actualJobName.startsWith(requiredName)) {
+                return requiredName;
+            }
+        }
+        return null;
     }
 
     private boolean isRunningState(String state) {

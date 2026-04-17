@@ -1,5 +1,6 @@
 package com.crypto.flink.source;
 
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.io.DefaultInputSplitAssigner;
 import org.apache.flink.api.common.io.RichInputFormat;
@@ -10,7 +11,6 @@ import org.apache.flink.types.Row;
 
 import java.io.IOException;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -80,7 +80,7 @@ public class ClickHouseJdbcInputFormat extends RichInputFormat<Row, GenericInput
     public void open(GenericInputSplit split) throws IOException {
         try {
             log.info("Opening ClickHouse JDBC source: url={} fetchSize={}", url, fetchSize);
-            connection = DriverManager.getConnection(url, user, password);
+            connection = ClickHouseJdbcUtils.openConnection(url, user, password);
             statement = connection.createStatement();
             statement.setFetchSize(fetchSize);
             resultSet = statement.executeQuery(query);

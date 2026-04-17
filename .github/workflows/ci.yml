@@ -37,6 +37,116 @@ jobs:
       - name: Run unit tests
         working-directory: crypto-frontend
         run: npx vitest run
+      - name: Install Playwright browser
+        working-directory: crypto-frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run core e2e tests
+        working-directory: crypto-frontend
+        run: npm run test:e2e:core
       - name: Build frontend
         working-directory: crypto-frontend
         run: npm run build
+
+  runtime-gate:
+    runs-on: ubuntu-latest
+    needs: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Prepare runtime env
+        shell: bash
+        run: |
+          cat > .env <<'EOF'
+          MYSQL_ROOT_PASSWORD=ci_mysql_root_2026
+          MYSQL_APP_PASSWORD=ci_mysql_app_password_2026
+          MYSQL_DATABASE=crypto_analysis
+          CLICKHOUSE_DB=crypto_data
+          CLICKHOUSE_USER=default
+          CLICKHOUSE_PASSWORD=ci_clickhouse_password_2026
+          REDIS_PASSWORD=
+          DRUID_MONITOR_USER=admin
+          DRUID_MONITOR_PASSWORD=ci_druid_password_2026
+          JWT_SECRET=ci-jwt-secret-0123456789abcdef0123456789abcdef
+          APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD=ci_admin_password_2026
+          GRAFANA_PASSWORD=ci_grafana_password_2026
+          HOST_BIND_IP=127.0.0.1
+          KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+          EOF
+      - name: Build runtime jars
+        run: mvn -B -pl crypto-api-service,crypto-collector,crypto-flink-jobs -am package -DskipTests
+      - name: Start stateful dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          wait_healthy() {
+            local container="$1"
+            local timeout="${2:-240}"
+            local waited=0
+            while [ "$waited" -lt "$timeout" ]; do
+              status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || true)"
+              if [ "$status" = "healthy" ] || [ "$status" = "running" ]; then
+                echo "$container => $status"
+                return 0
+              fi
+              sleep 5
+              waited=$((waited + 5))
+            done
+            echo "$container failed to become healthy within ${timeout}s"
+            docker logs "$container" || true
+            return 1
+          }
+
+          docker compose up -d kafka mysql clickhouse redis
+          wait_healthy crypto-kafka 240
+          wait_healthy crypto-mysql 240
+          wait_healthy crypto-clickhouse 240
+          wait_healthy crypto-redis 120
+
+          docker compose up -d kafka-topic-init mysql-migrator
+      - name: Start runtime services
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose up -d --build flink-jobmanager flink-taskmanager flink-job-submitter crypto-api crypto-collector
+      - name: Run runtime acceptance gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          success=0
+          for attempt in $(seq 1 20); do
+            echo "runtime gate attempt ${attempt}/20"
+            if pwsh -NoProfile -ExecutionPolicy Bypass -File deploy/scripts/Run-LocalAcceptanceGate.ps1 \
+              -SkipCollector -SkipApi -SkipFlink -SkipFrontendUnit -SkipFrontendBuild -SkipFrontendE2E; then
+              success=1
+              break
+            fi
+            sleep 15
+          done
+          if [ "$success" -ne 1 ]; then
+            echo "runtime gate did not pass after retries"
+            exit 1
+          fi
+      - name: Upload runtime gate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-gate-artifacts
+          path: |
+            document/other/runtime-gate-*.md
+            document/other/runtime-gate-*.json
+            document/other/local-acceptance-*.md
+            document/other/local-acceptance-*.json
+      - name: Dump docker logs on failure
+        if: failure()
+        shell: bash
+        run: docker compose logs --no-color || true
+      - name: Tear down runtime stack
+        if: always()
+        shell: bash
+        run: docker compose down -v || true

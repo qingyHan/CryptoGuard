@@ -7,7 +7,7 @@ FLINK_JOBMANAGER="${FLINK_JOBMANAGER:-flink-jobmanager:8081}"
 FLINK_JAR_PATH="${FLINK_JAR_PATH:-/opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar}"
 KAFKA_BOOTSTRAP_SERVERS="${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
-CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:-123456}"
+CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in environment}"
 REDIS_HOST="${REDIS_HOST:-redis}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 DEBUG_PRINT_ENABLED="${DEBUG_PRINT_ENABLED:-false}"
@@ -23,17 +23,69 @@ fetch_jobs_json() {
   curl -sf "${FLINK_API}/jobs/overview" 2>/dev/null || true
 }
 
-job_has_active_instance() {
+active_job_records() {
   local job_name="$1"
   local payload
   payload="$(fetch_jobs_json)"
   if [[ -z "${payload}" ]]; then
-    return 1
+    return 0
   fi
 
-  echo "${payload}" | tr '{' '\n' \
-    | grep -F "\"name\":\"${job_name}\"" \
-    | grep -Eq "\"state\":\"(${ACTIVE_STATES_REGEX})\""
+  echo "${payload}" \
+    | sed 's/},{/}\
+{/g' \
+    | grep -F "\"name\":\"${job_name}" \
+    | grep -E "\"state\":\"(${ACTIVE_STATES_REGEX})\""
+}
+
+active_job_ids() {
+  local job_name="$1"
+  active_job_records "${job_name}" \
+    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
+    | sed '/^$/d'
+}
+
+job_has_active_instance() {
+  local job_name="$1"
+  local ids
+  ids="$(active_job_ids "${job_name}")"
+  [[ -n "${ids}" ]]
+}
+
+dedupe_active_jobs() {
+  local job_name="$1"
+  local records
+  records="$(active_job_records "${job_name}")"
+  if [[ -z "${records}" ]]; then
+    return 0
+  fi
+
+  local keep_id
+  keep_id="$(echo "${records}" \
+    | grep '"state":"RUNNING"' \
+    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
+    | head -n 1)"
+  if [[ -z "${keep_id}" ]]; then
+    keep_id="$(echo "${records}" \
+      | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
+      | head -n 1)"
+  fi
+
+  local duplicate_ids
+  duplicate_ids="$(echo "${records}" \
+    | sed -n 's/.*"jid":"\([^\"]*\)".*/\1/p' \
+    | sed '/^$/d' \
+    | grep -Fvx "${keep_id}" || true)"
+  if [[ -z "${duplicate_ids}" ]]; then
+    return 0
+  fi
+
+  log "Detected duplicate active jobs for ${job_name}; keeping ${keep_id} and cancelling extras."
+  while IFS= read -r duplicate_id; do
+    [[ -z "${duplicate_id}" ]] && continue
+    log "Cancelling duplicate job ${duplicate_id} for ${job_name}"
+    "${FLINK_CLI}" cancel --jobmanager "${FLINK_JOBMANAGER}" "${duplicate_id}" || true
+  done <<< "${duplicate_ids}"
 }
 
 wait_for_jobmanager() {
@@ -55,6 +107,8 @@ wait_for_taskmanager() {
 submit_job_if_needed() {
   local job_name="$1"
   shift
+
+  dedupe_active_jobs "${job_name}"
 
   if job_has_active_instance "${job_name}"; then
     log "Skip submit: ${job_name} already has an active instance."

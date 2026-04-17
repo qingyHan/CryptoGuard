@@ -1,0 +1,477 @@
+package com.crypto.api.service;
+
+import com.crypto.api.repository.StorageStatsRepository;
+import com.crypto.api.service.support.BacktestRunSchemaSupport;
+import com.crypto.common.utils.MonitoringUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 发布门禁聚合服务。
+ *
+ * <p>把运行态最关键的条件收口成单一结果：
+ * canonical schema、回测结果持久化列、Flink checkpoint 活性、
+ * WebSocket 传输可用性、Collector 入口保护以及核心表新鲜度。
+ */
+@Service
+@RequiredArgsConstructor
+public class ReleaseGateService {
+
+    static final long MAX_CHECKPOINT_AGE_MS = 10 * 60 * 1000L;
+
+    private static final Map<String, List<String>> REQUIRED_SCHEMA = Map.of(
+            "dws_kline_1m", List.of(
+                    "std_symbol", "open_time", "close_time", "open", "high",
+                    "low", "close", "volume", "quote_volume", "trades"),
+            "ads_feature_snapshot_1m", List.of(
+                    "std_symbol", "ts", "rsi", "macd", "vol", "trend")
+    );
+
+    private static final Map<String, List<String>> LEGACY_SCHEMA_COLUMNS = Map.of(
+            "dws_kline_1m", List.of("symbol", "interval", "insert_time"),
+            "ads_feature_snapshot_1m", List.of(
+                    "symbol", "snapshot_time", "window_end", "rsi_14",
+                    "macd_line", "volume_ratio", "trend_strength")
+    );
+    private static final List<String> REQUIRED_FRESHNESS_TABLES = List.of(
+            "trade_details",
+            "kline_data",
+            "dws_kline_1m",
+            "ads_feature_snapshot_1m"
+    );
+
+    private final StorageStatsRepository storageStatsRepository;
+    private final BacktestRunSchemaSupport backtestRunSchemaSupport;
+    private final FlinkMonitorService flinkMonitorService;
+    private final LatencyMonitorService latencyMonitorService;
+    private final RestTemplate restTemplate;
+
+    @Value("${release-gate.websocket-info-url:http://127.0.0.1:${server.port:8080}/ws/info}")
+    private String websocketInfoUrl;
+
+    @Value("${release-gate.collector-status-url:http://crypto-collector:8081/collector/status}")
+    private String collectorStatusUrl;
+
+    public ReleaseGateSnapshot evaluate() {
+        Map<String, SchemaTableCheck> schemaTables = new LinkedHashMap<>();
+        List<String> failures = new ArrayList<>();
+        boolean schemaReady = true;
+
+        for (Map.Entry<String, List<String>> entry : REQUIRED_SCHEMA.entrySet()) {
+            String table = entry.getKey();
+            List<String> expectedColumns = entry.getValue();
+            List<String> actualColumns = storageStatsRepository.queryTableColumns(table);
+            List<String> missingColumns = expectedColumns.stream()
+                    .filter(column -> !actualColumns.contains(column))
+                    .toList();
+            List<String> legacyColumns = LEGACY_SCHEMA_COLUMNS.getOrDefault(table, List.of()).stream()
+                    .filter(actualColumns::contains)
+                    .toList();
+            boolean ready = missingColumns.isEmpty() && legacyColumns.isEmpty();
+            schemaReady &= ready;
+            if (!ready) {
+                failures.add("schema:" + table);
+            }
+            schemaTables.put(table, new SchemaTableCheck(
+                    ready,
+                    expectedColumns,
+                    actualColumns,
+                    missingColumns,
+                    legacyColumns));
+        }
+
+        boolean backtestReady = backtestRunSchemaSupport.isResultJsonColumnAvailable();
+        BacktestPersistenceCheck backtestCheck = new BacktestPersistenceCheck(
+                backtestReady,
+                backtestReady ? "PASS" : "FAIL",
+                backtestReady
+                        ? "backtest_runs.result_json available"
+                        : "backtest_runs.result_json unavailable");
+        if (!backtestReady) {
+            failures.add("backtest_runs.result_json");
+        }
+
+        Map<String, Object> flinkStats = flinkMonitorService.getJobStats();
+        String flinkStatus = String.valueOf(flinkStats.getOrDefault("status", "UNKNOWN"));
+        long checkpointCount = MonitoringUtils.toLong(flinkStats.get("checkpointCount"));
+        long lastCheckpointTime = MonitoringUtils.toLong(flinkStats.get("lastCheckpointTime"));
+        long checkpointAgeMs = checkpointCount > 0L && lastCheckpointTime > 0L
+                ? Math.max(System.currentTimeMillis() - lastCheckpointTime, 0L)
+                : -1L;
+        Set<String> requiredJobs = toStringSet(flinkStats.get("requiredJobs"));
+        Set<String> runningRequiredJobs = toStringSet(flinkStats.get("runningRequiredJobs"));
+        Map<String, Long> requiredJobCheckpointCounts = toLongMap(flinkStats.get("requiredJobCheckpointCounts"));
+        Map<String, Long> requiredJobLastCheckpointTimes = toLongMap(flinkStats.get("requiredJobLastCheckpointTimes"));
+        List<String> missingRequiredJobs = requiredJobs.stream()
+                .filter(job -> !runningRequiredJobs.contains(job))
+                .sorted()
+                .toList();
+        List<String> checkpointMissingJobs = requiredJobs.stream()
+                .filter(job -> MonitoringUtils.toLong(requiredJobCheckpointCounts.get(job)) <= 0L)
+                .sorted()
+                .toList();
+        List<String> checkpointStaleJobs = requiredJobs.stream()
+                .filter(job -> {
+                    long ts = MonitoringUtils.toLong(requiredJobLastCheckpointTimes.get(job));
+                    if (ts <= 0L) {
+                        return true;
+                    }
+                    long age = Math.max(System.currentTimeMillis() - ts, 0L);
+                    return age > MAX_CHECKPOINT_AGE_MS;
+                })
+                .sorted()
+                .toList();
+
+        List<String> flinkReasons = new ArrayList<>();
+        if (!"RUNNING".equalsIgnoreCase(flinkStatus)) {
+            flinkReasons.add("status=" + flinkStatus);
+        }
+        if (checkpointCount <= 0L) {
+            flinkReasons.add("checkpointCount=0");
+        }
+        if (checkpointAgeMs < 0L || checkpointAgeMs > MAX_CHECKPOINT_AGE_MS) {
+            flinkReasons.add("checkpointAgeMs=" + checkpointAgeMs);
+        }
+        if (!missingRequiredJobs.isEmpty()) {
+            flinkReasons.add("missingRequiredJobs=" + String.join(",", missingRequiredJobs));
+        }
+        if (!checkpointMissingJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithoutCheckpoint=" + String.join(",", checkpointMissingJobs));
+        }
+        if (!checkpointStaleJobs.isEmpty()) {
+            flinkReasons.add("requiredJobsWithStaleCheckpoint=" + String.join(",", checkpointStaleJobs));
+        }
+
+        boolean flinkReady = flinkReasons.isEmpty();
+        FlinkCheckpointCheck flinkCheck = new FlinkCheckpointCheck(
+                flinkReady,
+                flinkReady ? "PASS" : "FAIL",
+                flinkStatus,
+                checkpointCount,
+                lastCheckpointTime,
+                checkpointAgeMs,
+                List.copyOf(requiredJobs),
+                List.copyOf(runningRequiredJobs),
+                missingRequiredJobs,
+                flinkReasons);
+        if (!flinkReady) {
+            failures.add("flink.checkpoint");
+        }
+
+        WebSocketTransportCheck webSocketCheck = evaluateWebSocketTransport();
+        if (!webSocketCheck.ready()) {
+            failures.add("websocket.transport");
+        }
+
+        CollectorIngressCheck collectorCheck = evaluateCollectorIngress();
+        if (!collectorCheck.ready()) {
+            failures.add("collector.ingress");
+        }
+
+        FreshnessCheck freshnessCheck = evaluateFreshness();
+        if (!freshnessCheck.ready()) {
+            failures.add("freshness");
+        }
+
+        boolean ready = schemaReady && backtestReady && flinkReady
+                && webSocketCheck.ready() && collectorCheck.ready()
+                && freshnessCheck.ready();
+        return new ReleaseGateSnapshot(
+                ready ? "PASS" : "FAIL",
+                ready,
+                System.currentTimeMillis(),
+                schemaReady,
+                schemaTables,
+                backtestCheck,
+                flinkCheck,
+                webSocketCheck,
+                collectorCheck,
+                freshnessCheck,
+                failures);
+    }
+
+    private WebSocketTransportCheck evaluateWebSocketTransport() {
+        try {
+            ResponseEntity<String> response = restTemplate.getForEntity(websocketInfoUrl, String.class);
+            boolean ready = response.getStatusCode().is2xxSuccessful();
+            String body = response.getBody();
+            boolean sockJsAdvertised = body != null && body.contains("\"websocket\":true");
+            List<String> reasons = new ArrayList<>();
+            if (!ready) {
+                reasons.add("httpStatus=" + response.getStatusCode().value());
+            }
+            if (ready && !sockJsAdvertised) {
+                reasons.add("sockjs-info-missing-websocket-flag");
+            }
+            return new WebSocketTransportCheck(
+                    ready && sockJsAdvertised,
+                    ready && sockJsAdvertised ? "PASS" : "FAIL",
+                    response.getStatusCode().value(),
+                    sockJsAdvertised,
+                    reasons);
+        } catch (Exception ex) {
+            return new WebSocketTransportCheck(
+                    false,
+                    "FAIL",
+                    -1,
+                    false,
+                    List.of(ex.getMessage()));
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private CollectorIngressCheck evaluateCollectorIngress() {
+        try {
+            ResponseEntity<Map> response = restTemplate.getForEntity(collectorStatusUrl, Map.class);
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                return new CollectorIngressCheck(
+                        false,
+                        "FAIL",
+                        false,
+                        false,
+                        false,
+                        0,
+                        0.0d,
+                        0L,
+                        0L,
+                        0L,
+                        List.of("httpStatus=" + response.getStatusCode().value()));
+            }
+
+            Map<String, Object> body = response.getBody();
+            boolean loadSheddingEnabled = toBoolean(body.get("loadSheddingEnabled"));
+            boolean loadSheddingActive = toBoolean(body.get("loadSheddingActive"));
+            boolean ingressPressureMode = toBoolean(body.get("ingressPressureMode"));
+            int totalConnections = toInt(body.get("totalConnections"));
+            double ingressPressureRatio = MonitoringUtils.toDouble(body.get("ingressPressureRatio"));
+            long throttledEvents = MonitoringUtils.toLong(body.get("throttledEvents"));
+            long coalescedEvents = MonitoringUtils.toLong(body.get("coalescedEvents"));
+            long droppedEvents = MonitoringUtils.toLong(body.get("droppedEvents"));
+
+            List<String> reasons = new ArrayList<>();
+            if (totalConnections <= 0) {
+                reasons.add("totalConnections=0");
+            }
+            if (!loadSheddingEnabled) {
+                reasons.add("loadSheddingEnabled=false");
+            }
+            if (ingressPressureMode && !(loadSheddingActive || throttledEvents > 0 || coalescedEvents > 0)) {
+                if (droppedEvents <= 0L) {
+                    reasons.add("pressure_without_guard");
+                }
+            }
+
+            boolean ready = reasons.isEmpty();
+            return new CollectorIngressCheck(
+                    ready,
+                    ready ? "PASS" : "FAIL",
+                    loadSheddingEnabled,
+                    loadSheddingActive,
+                    ingressPressureMode,
+                    totalConnections,
+                    ingressPressureRatio,
+                    throttledEvents,
+                    coalescedEvents,
+                    droppedEvents,
+                    reasons);
+        } catch (Exception ex) {
+            return new CollectorIngressCheck(
+                    false,
+                    "FAIL",
+                    false,
+                    false,
+                    false,
+                    0,
+                    0.0d,
+                    0L,
+                    0L,
+                    0L,
+                    List.of(ex.getMessage()));
+        }
+    }
+
+    private FreshnessCheck evaluateFreshness() {
+        latencyMonitorService.measurePipelineLatency();
+        Map<String, LatencyMonitorService.LatencySnapshot> snapshots = latencyMonitorService.getLatencySnapshots();
+        Map<String, FreshnessTableCheck> tableChecks = new LinkedHashMap<>();
+        List<String> staleTables = new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+
+        for (String table : REQUIRED_FRESHNESS_TABLES) {
+            LatencyMonitorService.LatencySnapshot snapshot = snapshots.get(table);
+            if (snapshot == null) {
+                staleTables.add(table);
+                reasons.add("missingSnapshot=" + table);
+                tableChecks.put(table, new FreshnessTableCheck(false, "MISSING", -1L));
+                continue;
+            }
+
+            boolean ready = "HEALTHY".equalsIgnoreCase(snapshot.status());
+            if (!ready) {
+                staleTables.add(table);
+                reasons.add(table + "=" + snapshot.status());
+            }
+            tableChecks.put(table, new FreshnessTableCheck(ready, snapshot.status(), snapshot.lagSeconds()));
+        }
+
+        boolean ready = staleTables.isEmpty();
+        return new FreshnessCheck(
+                ready,
+                ready ? "PASS" : "FAIL",
+                tableChecks,
+                staleTables,
+                reasons
+        );
+    }
+
+    private Set<String> toStringSet(Object value) {
+        if (value == null) {
+            return Set.of();
+        }
+        Set<String> result = new LinkedHashSet<>();
+        if (value instanceof Iterable<?> iterable) {
+            for (Object item : iterable) {
+                if (item != null) {
+                    result.add(String.valueOf(item));
+                }
+            }
+            return Set.copyOf(result);
+        }
+        if (value.getClass().isArray()) {
+            Object[] array = (Object[]) value;
+            for (Object item : array) {
+                if (item != null) {
+                    result.add(String.valueOf(item));
+                }
+            }
+            return Set.copyOf(result);
+        }
+        result.add(String.valueOf(value));
+        return Set.copyOf(result);
+    }
+
+    private boolean toBoolean(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        return Boolean.parseBoolean(String.valueOf(value));
+    }
+
+    private int toInt(Object value) {
+        if (value == null) {
+            return 0;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private Map<String, Long> toLongMap(Object value) {
+        if (!(value instanceof Map<?, ?> rawMap)) {
+            return Map.of();
+        }
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            result.put(String.valueOf(entry.getKey()), MonitoringUtils.toLong(entry.getValue()));
+        }
+        return Map.copyOf(result);
+    }
+
+    public record ReleaseGateSnapshot(
+            String status,
+            boolean ready,
+            long evaluatedAt,
+            boolean schemaReady,
+            Map<String, SchemaTableCheck> schemaTables,
+            BacktestPersistenceCheck backtestPersistence,
+            FlinkCheckpointCheck flinkCheckpoint,
+            WebSocketTransportCheck websocketTransport,
+            CollectorIngressCheck collectorIngress,
+            FreshnessCheck freshness,
+            List<String> failures
+    ) {}
+
+    public record SchemaTableCheck(
+            boolean ready,
+            List<String> expectedColumns,
+            List<String> actualColumns,
+            List<String> missingColumns,
+            List<String> legacyColumns
+    ) {}
+
+    public record BacktestPersistenceCheck(
+            boolean ready,
+            String status,
+            String reason
+    ) {}
+
+    public record FlinkCheckpointCheck(
+            boolean ready,
+            String status,
+            String flinkStatus,
+            long checkpointCount,
+            long lastCheckpointTime,
+            long checkpointAgeMs,
+            List<String> requiredJobs,
+            List<String> runningRequiredJobs,
+            List<String> missingRequiredJobs,
+            List<String> reasons
+    ) {}
+
+    public record WebSocketTransportCheck(
+            boolean ready,
+            String status,
+            int httpStatus,
+            boolean sockJsAdvertised,
+            List<String> reasons
+    ) {}
+
+    public record CollectorIngressCheck(
+            boolean ready,
+            String status,
+            boolean loadSheddingEnabled,
+            boolean loadSheddingActive,
+            boolean ingressPressureMode,
+            int totalConnections,
+            double ingressPressureRatio,
+            long throttledEvents,
+            long coalescedEvents,
+            long droppedEvents,
+            List<String> reasons
+    ) {}
+
+    public record FreshnessCheck(
+            boolean ready,
+            String status,
+            Map<String, FreshnessTableCheck> tables,
+            List<String> staleTables,
+            List<String> reasons
+    ) {}
+
+    public record FreshnessTableCheck(
+            boolean ready,
+            String status,
+            long lagSeconds
+    ) {}
+}

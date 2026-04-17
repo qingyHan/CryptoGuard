@@ -2,7 +2,9 @@ package com.crypto.flink.job;
 
 import com.crypto.common.analytics.TechnicalFeatureSnapshotCalculator;
 import com.crypto.common.utils.SymbolUtils;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.source.ClickHouseJdbcInputFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.RuntimeExecutionMode;
@@ -15,7 +17,6 @@ import org.apache.flink.util.ParameterTool;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -40,7 +41,7 @@ import java.util.List;
  * flink run --class com.crypto.flink.job.HistoryBackfillJob \
  *   crypto-flink-jobs-1.0.0-shaded.jar \
  *   --clickhouse.url jdbc:clickhouse://clickhouse:8123/crypto_data \
- *   --clickhouse.password 123456 \
+ *   --clickhouse.password ${CLICKHOUSE_PASSWORD} \
  *   --backfill.days 30 \
  *   --backfill.symbol BTC-USDT
  * </pre>
@@ -69,8 +70,7 @@ public class HistoryBackfillJob {
 
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
-        String clickhousePassword = params.get("clickhouse.password",
-                System.getProperty("clickhouse.password", ""));
+        String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
         int backfillDays = params.getInt("backfill.days", 30);
         String symbol = params.get("backfill.symbol", ""); // empty = all symbols
 
@@ -169,7 +169,7 @@ public class HistoryBackfillJob {
                     row -> (Timestamp) row.getField(2),
                     java.util.Comparator.nullsLast(Timestamp::compareTo)));
 
-            try (Connection conn = DriverManager.getConnection(clickhouseUrl, "default", clickhousePassword)) {
+            try (Connection conn = ClickHouseJdbcUtils.openConnection(clickhouseUrl, "default", clickhousePassword)) {
                 writeDws(conn, rows);
                 writeAds(conn, rows);
                 String msg = "Backfilled " + rows.size() + " rows for " + bufferKey;

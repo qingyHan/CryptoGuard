@@ -37,6 +37,62 @@ const ok = (route, data) =>
     body: JSON.stringify({ code: 200, message: 'Success', data })
   })
 
+const waitForRequestCount = async (getCount, minimum = 1, timeout = 10_000) => {
+  await expect
+    .poll(() => getCount(), { timeout })
+    .toBeGreaterThanOrEqual(minimum)
+}
+
+const sockJsMockModule = `
+  export default class SockJS {
+    constructor(url) {
+      this.url = url
+      this.readyState = 1
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+`
+
+const stompMockModule = `
+  export class Client {
+    constructor(options = {}) {
+      this.options = options
+      this.subscriptions = new Map()
+      window.__E2E_STOMP_CLIENT__ = this
+    }
+
+    activate() {
+      Promise.resolve().then(() => {
+        this.options.onConnect?.({})
+      })
+    }
+
+    deactivate() {
+      this.options.onDisconnect?.()
+    }
+
+    subscribe(destination, callback) {
+      const subscription = {
+        destination,
+        unsubscribe: () => {
+          this.subscriptions.delete(destination)
+        }
+      }
+      this.subscriptions.set(destination, { callback, subscription })
+      return subscription
+    }
+
+    emit(destination, payload) {
+      const entry = this.subscriptions.get(destination)
+      if (entry) {
+        entry.callback({ body: JSON.stringify(payload) })
+      }
+    }
+  }
+`
+
 /** Generate synthetic kline rows starting from `now - count * intervalMs` */
 const generateKlines = (count = 30, intervalMs = 60_000) => {
   const now = Date.now()
@@ -64,9 +120,25 @@ const marketRows = [
   { symbol: 'ETH-USDT', lastPrice: 2_510,  price: 2_510,  change24h: -0.8, volume24h: 450_000 }
 ]
 
-const setupMarketMocks = async (page) => {
+const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
   await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url())
+    const requestUrl = route.request().url()
+    if (realtimeSocket && /sockjs-client/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: sockJsMockModule
+      })
+    }
+    if (realtimeSocket && /stompjs/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: stompMockModule
+      })
+    }
+
+    const url = new URL(requestUrl)
     const path = url.pathname
 
     if (!path.startsWith('/api/')) {
@@ -213,4 +285,125 @@ test('market price display shows positive 24h change correctly', async ({ page }
     !e.includes('Extension') && !e.includes('favicon') && !e.includes('manifest')
   )
   expect(criticalErrors).toHaveLength(0)
+})
+
+test('market page keeps 10-second fallback polling when websocket is unavailable', async ({ page }) => {
+  await bootstrapSession(page)
+  let marketListRequestCount = 0
+
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v2/market/list')) {
+      marketListRequestCount += 1
+    }
+  })
+
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.getByText('实时行情')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+
+  await waitForRequestCount(() => marketListRequestCount)
+  const initialCount = marketListRequestCount
+
+  await page.waitForTimeout(11_000)
+
+  expect(marketListRequestCount).toBeGreaterThan(initialCount)
+})
+
+test('market page stops fallback polling after auto refresh is paused', async ({ page }) => {
+  await bootstrapSession(page)
+  let marketListRequestCount = 0
+
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v2/market/list')) {
+      marketListRequestCount += 1
+    }
+  })
+
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
+  await page.waitForLoadState('networkidle')
+
+  await waitForRequestCount(() => marketListRequestCount)
+  await page.getByRole('button', { name: /暂停/i }).click()
+  const pausedCount = marketListRequestCount
+
+  await page.waitForTimeout(11_000)
+
+  expect(marketListRequestCount).toBe(pausedCount)
+  await expect(page.getByRole('button', { name: /自动/i })).toBeVisible()
+})
+
+test('market page resumes fallback polling after auto refresh is re-enabled', async ({ page }) => {
+  await bootstrapSession(page)
+  let marketListRequestCount = 0
+
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v2/market/list')) {
+      marketListRequestCount += 1
+    }
+  })
+
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
+  await page.waitForLoadState('networkidle')
+
+  await waitForRequestCount(() => marketListRequestCount)
+  await page.getByRole('button', { name: /暂停/i }).click()
+  await expect(page.getByRole('button', { name: /自动/i })).toBeVisible()
+  const pausedCount = marketListRequestCount
+
+  await page.waitForTimeout(11_000)
+  expect(marketListRequestCount).toBe(pausedCount)
+
+  await page.getByRole('button', { name: /自动/i }).click()
+  await expect(page.getByRole('button', { name: /暂停/i })).toBeVisible()
+
+  await page.waitForTimeout(11_000)
+  expect(marketListRequestCount).toBeGreaterThan(pausedCount)
+})
+
+test('market page prefers websocket pushes over 10-second fallback polling when socket is available', async ({ page }) => {
+  await bootstrapSession(page)
+
+  let marketListRequestCount = 0
+
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v2/market/list')) {
+      marketListRequestCount += 1
+    }
+  })
+
+  await setupMarketMocks(page, { realtimeSocket: true })
+  await page.goto('/market')
+
+  await page.waitForFunction(() => {
+    const client = window.__E2E_STOMP_CLIENT__
+    return Boolean(client?.subscriptions?.has('/topic/price/BTC-USDT'))
+  }, null, { timeout: 10_000 })
+
+  const btcCard = page.locator('.market-card').filter({ hasText: 'BTC-USDT' }).first()
+  await expect(btcCard).toContainText('40,150.00', { timeout: 10_000 })
+
+  await waitForRequestCount(() => marketListRequestCount)
+  const initialCount = marketListRequestCount
+
+  await page.waitForTimeout(11_000)
+  expect(marketListRequestCount).toBe(initialCount)
+
+  await page.evaluate(() => {
+    window.__E2E_STOMP_CLIENT__?.emit('/topic/price/BTC-USDT', {
+      symbol: 'BTC-USDT',
+      price: 41000,
+      change24h: 2.75
+    })
+  })
+
+  await expect(btcCard).toContainText('41,000.00', { timeout: 10_000 })
+  await expect(btcCard).toContainText('+2.75%', { timeout: 10_000 })
 })

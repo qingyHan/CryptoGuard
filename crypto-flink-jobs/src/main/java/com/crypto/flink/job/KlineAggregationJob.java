@@ -10,6 +10,7 @@ import com.crypto.flink.analytics.EnhancedAlertEngine;
 import com.crypto.flink.analytics.RealTimeAnalyzer;
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.function.ArbitrageAnalysisFunction;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
@@ -68,7 +69,7 @@ public class KlineAggregationJob {
         String kafkaGroupId          = params.get("kafka.group.id",  "flink-kline-aggregation");
         String kafkaStartingOffsets  = params.get("kafka.starting.offsets", "latest");
         String clickhouseUrl         = params.get("clickhouse.url",  "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
-        String clickhousePassword    = params.get("clickhouse.password", "");
+        String clickhousePassword    = FlinkJobParameterUtils.resolveClickHousePassword(params);
         String redisHost             = params.get("redis.host",  "redis");
         int    redisPort             = params.getInt("redis.port", 6379);
         boolean debugPrintEnabled    = params.getBoolean("debug.print.enabled", false);

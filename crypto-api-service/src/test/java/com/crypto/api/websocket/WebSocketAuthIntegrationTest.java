@@ -1,0 +1,204 @@
+package com.crypto.api.websocket;
+
+import com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure;
+import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
+import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.config.SecurityConfigProperties;
+import com.crypto.api.config.WebSocketConfig;
+import com.crypto.api.dto.auth.AuthUserProfile;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.security.JwtTokenProvider;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.messaging.converter.MappingJackson2MessageConverter;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompFrameHandler;
+import org.springframework.messaging.simp.stomp.StompHeaders;
+import org.springframework.messaging.simp.stomp.StompSession;
+import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.web.socket.WebSocketHttpHeaders;
+import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.messaging.WebSocketStompClient;
+import org.springframework.web.socket.sockjs.client.SockJsClient;
+import org.springframework.web.socket.sockjs.client.Transport;
+import org.springframework.web.socket.sockjs.client.WebSocketTransport;
+
+import java.lang.reflect.Type;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        classes = WebSocketAuthIntegrationTest.TestApplication.class)
+@TestPropertySource(properties = {
+        "security-config.jwt.secret=0123456789abcdef0123456789abcdef0123456789abcdef",
+        "websocket.allowed-origins=*",
+        "spring.main.banner-mode=off"
+})
+class WebSocketAuthIntegrationTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Autowired
+    private WebSocketPushService webSocketPushService;
+
+    private WebSocketStompClient stompClient;
+
+    @AfterEach
+    void tearDown() {
+        if (stompClient != null) {
+            stompClient.stop();
+        }
+    }
+
+    @Test
+    void shouldConnectThroughRealSockJsEndpointAndReceivePriceUpdate() throws Exception {
+        TestSessionHandler sessionHandler = new TestSessionHandler();
+        StompSession session = connect(buildAccessToken(), sessionHandler);
+        BlockingQueue<Map<String, Object>> payloads = new LinkedBlockingQueue<>();
+
+        session.subscribe("/topic/price/BTC-USDT", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return Map.class;
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public void handleFrame(StompHeaders headers, Object payload) {
+                payloads.offer((Map<String, Object>) payload);
+            }
+        });
+
+        Thread.sleep(150L);
+        webSocketPushService.pushPriceUpdate("BTC-USDT", Map.of(
+                "symbol", "BTC-USDT",
+                "price", 65000.25d,
+                "source", "integration-test"));
+
+        Map<String, Object> payload = payloads.poll(5, TimeUnit.SECONDS);
+        Assertions.assertNotNull(payload, "Did not receive websocket payload");
+        Assertions.assertEquals("BTC-USDT", payload.get("symbol"));
+        Assertions.assertEquals(65000.25d, ((Number) payload.get("price")).doubleValue(), 0.00001d);
+        Assertions.assertEquals("integration-test", payload.get("source"));
+        Assertions.assertFalse(sessionHandler.transportErrorFuture.isDone(), "Unexpected websocket transport error");
+
+        session.disconnect();
+    }
+
+    @Test
+    void shouldRejectStompConnectWithoutAuthorizationHeader() {
+        TestSessionHandler sessionHandler = new TestSessionHandler();
+
+        ExecutionException executionException = Assertions.assertThrows(ExecutionException.class,
+                () -> connect(null, sessionHandler));
+
+        Assertions.assertTrue(
+                sessionHandler.protocolErrorFuture.isDone()
+                        || sessionHandler.transportErrorFuture.isDone()
+                        || executionException.getCause() != null,
+                "Expected websocket authentication failure to surface");
+    }
+
+    private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {
+        stompClient = new WebSocketStompClient(new SockJsClient(List.of(
+                websocketTransport())));
+        stompClient.setMessageConverter(new MappingJackson2MessageConverter());
+        stompClient.setDefaultHeartbeat(new long[] {0L, 0L});
+
+        StompHeaders connectHeaders = new StompHeaders();
+        if (token != null) {
+            connectHeaders.add("Authorization", "Bearer " + token);
+        }
+
+        return stompClient.connectAsync(
+                        "http://127.0.0.1:" + port + "/ws",
+                        new WebSocketHttpHeaders(),
+                        connectHeaders,
+                        sessionHandler)
+                .get(5, TimeUnit.SECONDS);
+    }
+
+    private Transport websocketTransport() {
+        return new WebSocketTransport(new StandardWebSocketClient());
+    }
+
+    private String buildAccessToken() {
+        return jwtTokenProvider.createAccessToken(AuthUserProfile.builder()
+                .userId(1L)
+                .tenantId(1L)
+                .username("ws-user")
+                .roles(List.of("USER"))
+                .build());
+    }
+
+    private static final class TestSessionHandler extends StompSessionHandlerAdapter {
+        private final CompletableFuture<Throwable> transportErrorFuture = new CompletableFuture<>();
+        private final CompletableFuture<Throwable> protocolErrorFuture = new CompletableFuture<>();
+
+        @Override
+        public void handleException(StompSession session, StompCommand command, StompHeaders headers,
+                                    byte[] payload, Throwable exception) {
+            protocolErrorFuture.complete(exception);
+        }
+
+        @Override
+        public void handleTransportError(StompSession session, Throwable exception) {
+            transportErrorFuture.complete(exception);
+        }
+
+        @Override
+        public Type getPayloadType(StompHeaders headers) {
+            return String.class;
+        }
+
+        @Override
+        public void handleFrame(StompHeaders headers, Object payload) {
+            protocolErrorFuture.complete(new IllegalStateException(String.valueOf(payload)));
+        }
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration(exclude = {
+            DataSourceAutoConfiguration.class,
+            DataSourceTransactionManagerAutoConfiguration.class,
+            RedisAutoConfiguration.class,
+            RedisRepositoriesAutoConfiguration.class,
+            KafkaAutoConfiguration.class,
+            MybatisPlusAutoConfiguration.class,
+            DruidDataSourceAutoConfigure.class
+    })
+    @EnableConfigurationProperties(SecurityConfigProperties.class)
+    @Import({
+            SecurityConfig.class,
+            WebSocketConfig.class,
+            WebSocketPushService.class,
+            JwtTokenProvider.class,
+            JwtAuthenticationFilter.class
+    })
+    static class TestApplication {
+    }
+}

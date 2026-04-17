@@ -1,6 +1,7 @@
 package com.crypto.collector.client.spi;
 
 import com.crypto.collector.client.BinanceWebSocketClient;
+import com.crypto.collector.client.WebSocketConnectionStability;
 import com.crypto.common.entity.TradeEvent;
 import lombok.extern.slf4j.Slf4j;
 
@@ -51,17 +52,22 @@ public class BinanceConnectorAdapter implements ExchangeConnector {
         if (client != null && client.isOpen()) {
             return;
         }
-        if (client != null) {
-            try { client.close(); } catch (Exception ignore) { /* best-effort */ }
-        }
-        client = new BinanceWebSocketClient(uri, symbol, event -> {
+        BinanceWebSocketClient existing = client;
+        BinanceWebSocketClient candidate = createClient(uri, symbol, event -> {
             lastMessageTs.set(System.currentTimeMillis());
             tradeHandler.accept(event);
         });
-        client.connectBlocking();
-        if (!client.isOpen()) {
-            throw new IllegalStateException(
-                    "Binance WebSocket closed immediately after handshake, state=" + client.getReadyState());
+        try {
+            candidate.connectBlocking();
+            if (!WebSocketConnectionStability.remainsOpen(candidate)) {
+                throw new IllegalStateException(
+                        "Binance WebSocket not stable post-handshake, state=" + candidate.getReadyState());
+            }
+            client = candidate;
+            closeQuietly(existing, candidate);
+        } catch (Exception e) {
+            closeQuietly(candidate, existing);
+            throw e;
         }
         log.info("[BinanceConnector] connected for symbol={}", symbol);
     }
@@ -102,5 +108,16 @@ public class BinanceConnectorAdapter implements ExchangeConnector {
     @Override
     public long getLastMessageTimestampMs() {
         return lastMessageTs.get();
+    }
+
+    BinanceWebSocketClient createClient(URI targetUri, String targetSymbol, Consumer<TradeEvent> handler) {
+        return new BinanceWebSocketClient(targetUri, targetSymbol, handler);
+    }
+
+    private void closeQuietly(BinanceWebSocketClient clientToClose, BinanceWebSocketClient retainedClient) {
+        if (clientToClose == null || clientToClose == retainedClient) {
+            return;
+        }
+        try { clientToClose.close(); } catch (Exception ignore) { /* best-effort */ }
     }
 }

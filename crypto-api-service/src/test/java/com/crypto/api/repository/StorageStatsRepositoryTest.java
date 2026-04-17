@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,5 +42,25 @@ class StorageStatsRepositoryTest {
         assertNull(repository.queryMaxTime("dws_kline_1m", "window_end"));
 
         verify(jdbcTemplate, never()).queryForObject(org.mockito.ArgumentMatchers.anyString(), eq(LocalDateTime.class));
+    }
+
+    @Test
+    void queryTableColumnsShouldUseSystemColumnsQuery() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        List<String> expected = List.of("std_symbol", "ts", "rsi", "macd", "vol", "trend");
+
+        when(jdbcTemplate.queryForList(
+                "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
+                String.class,
+                "ads_feature_snapshot_1m")).thenReturn(expected);
+
+        List<String> actual = repository.queryTableColumns("ads_feature_snapshot_1m");
+
+        assertIterableEquals(expected, actual);
+        verify(jdbcTemplate).queryForList(
+                "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
+                String.class,
+                "ads_feature_snapshot_1m");
     }
 }

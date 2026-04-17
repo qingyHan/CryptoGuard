@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.java_websocket.enums.ReadyState;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -136,6 +137,7 @@ class DataCollectorServiceConnectionTest {
         OkxWebSocketClient staleClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
         when(staleClient.isOpen()).thenReturn(false);
         OkxWebSocketClient newClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(newClient.isOpen()).thenReturn(true);
         when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
         Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
@@ -155,6 +157,7 @@ class DataCollectorServiceConnectionTest {
         OkxWebSocketClient oldClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
         OkxWebSocketClient newClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
         when(oldClient.isOpen()).thenReturn(true);
+        when(newClient.isOpen()).thenReturn(true);
         when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
         Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
@@ -344,9 +347,68 @@ class DataCollectorServiceConnectionTest {
     }
 
     @Test
+    void reconnectBybitShouldForceRebuildEvenWhenClientIsStillOpen() throws Exception {
+        BybitWebSocketClient oldClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        BybitWebSocketClient newClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        when(newClient.isOpen()).thenReturn(true);
+        when(bybitClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
+
+        ReflectionTestUtils.setField(service, "bybitClient", oldClient);
+        ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+
+        service.reconnectBybit(List.of("BTC-USDT", "ETH-USDT"));
+
+        verify(newClient).connectBlocking();
+        verify(oldClient).close();
+        Assertions.assertSame(newClient, ReflectionTestUtils.getField(service, "bybitClient"));
+    }
+
+    @Test
+    void reconnectBybitShouldKeepExistingOpenClientWhenReplacementClosesPostHandshake() throws Exception {
+        BybitWebSocketClient oldClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        BybitWebSocketClient replacementClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        when(replacementClient.isOpen()).thenReturn(false);
+        when(replacementClient.getReadyState()).thenReturn(ReadyState.CLOSING);
+        when(bybitClientFactory.create(any(URI.class), anyList(), any())).thenReturn(replacementClient);
+
+        ReflectionTestUtils.setField(service, "bybitClient", oldClient);
+        ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> service.reconnectBybit(List.of("BTC-USDT", "ETH-USDT")));
+
+        Assertions.assertSame(oldClient, ReflectionTestUtils.getField(service, "bybitClient"));
+        verify(oldClient, never()).close();
+        verify(replacementClient).close();
+    }
+
+    @Test
+    void rebuildBybitSubscriptionsShouldKeepExistingOpenClientWhenReplacementFails() throws Exception {
+        BybitProperties properties = (BybitProperties) ReflectionTestUtils.getField(service, "bybitProperties");
+        properties.setEnabled(true);
+
+        BybitWebSocketClient oldClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        BybitWebSocketClient replacementClient = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        when(bybitClientFactory.create(any(URI.class), anyList(), any())).thenReturn(replacementClient);
+        org.mockito.Mockito.doThrow(new IllegalStateException("handshake failed"))
+                .when(replacementClient).connectBlocking();
+
+        ReflectionTestUtils.setField(service, "bybitClient", oldClient);
+
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> ReflectionTestUtils.invokeMethod(service, "rebuildBybitSubscriptions", List.of("BTC-USDT", "ETH-USDT")));
+
+        Assertions.assertSame(oldClient, ReflectionTestUtils.getField(service, "bybitClient"));
+        verify(oldClient, never()).close();
+        verify(replacementClient).close();
+    }
+
+    @Test
     void rebuildOkxSubscriptionsShouldCreateOneSharedClientPerConnectionGroup() throws Exception {
         OkxWebSocketClient firstGroupClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
         OkxWebSocketClient secondGroupClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(firstGroupClient.isOpen()).thenReturn(true);
+        when(secondGroupClient.isOpen()).thenReturn(true);
         when(okxClientFactory.create(any(URI.class), org.mockito.ArgumentMatchers.eq(List.of("BTC-USDT", "ETH-USDT")), any()))
                 .thenReturn(firstGroupClient);
         when(okxClientFactory.create(any(URI.class), org.mockito.ArgumentMatchers.eq(List.of("SOL-USDT")), any()))

@@ -171,8 +171,6 @@ CALL sp_add_column_if_missing('symbol_config', 'std_symbol', '`std_symbol` VARCH
 CALL sp_add_column_if_missing('symbol_config', 'status', '`status` TINYINT(1) DEFAULT 1 COMMENT ''状态''');
 CALL sp_add_index_if_missing('symbol_config', 'idx_exchange_symbol', 'INDEX `idx_exchange_symbol` (`exchange`, `source_symbol`)');
 CALL sp_add_index_if_missing('symbol_config', 'idx_std_symbol', 'INDEX `idx_std_symbol` (`std_symbol`)');
-CALL sp_add_column_if_missing('backtest_runs', 'result_json', '`result_json` MEDIUMTEXT COMMENT ''完整回测结果(JSON)''');
-
 -- ========================================
 -- 5. 认证与租户模型
 -- ========================================
@@ -270,6 +268,8 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     INDEX idx_tenant_user (tenant_id, user_id),
     INDEX idx_created_at (created_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '回测运行记录';
+
+CALL sp_add_column_if_missing('backtest_runs', 'result_json', '`result_json` MEDIUMTEXT COMMENT ''完整回测结果(JSON)''');
 
 CREATE TABLE IF NOT EXISTS backtest_run_tags (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
@@ -639,13 +639,5 @@ DELIMITER ;
 
 DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
 DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
-
--- ========================================
--- Application user for production (avoid using root)
--- Password should be set via environment variable MYSQL_APP_PASSWORD
--- ========================================
-CREATE USER IF NOT EXISTS 'crypto_app'@'%' IDENTIFIED BY 'CHANGE_ME_IN_PRODUCTION';
-GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON crypto_analysis.* TO 'crypto_app'@'%';
-FLUSH PRIVILEGES;
 
 SELECT 'MySQL database initialized successfully!' as status;

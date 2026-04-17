@@ -3,6 +3,7 @@ package com.crypto.flink.sink;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -11,7 +12,6 @@ import org.apache.flink.api.connector.sink2.WriterInitContext;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -151,7 +151,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             if (password != null && !password.isBlank()) {
                 props.setProperty("password", password);
             }
-            connection = DriverManager.getConnection(clickhouseUrl, props);
+            connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
             // ClickHouse 不支持事务，保持 autoCommit = true
 
             String tradeSql = "INSERT INTO trade_details " +

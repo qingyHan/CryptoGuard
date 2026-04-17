@@ -4,6 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -150,8 +151,7 @@ public class CrossExchangeArbitrageJob {
                 .sinkTo(new ArbitrageClickHouseSink(
                         params.get("clickhouse.url",
                                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC")),
-                        params.get("clickhouse.password",
-                                System.getProperty("clickhouse.password", ""))))
+                        FlinkJobParameterUtils.resolveClickHousePassword(params)))
                 .name("ClickHouse Arbitrage Alert Sink");
 
         if (debugPrintEnabled) {

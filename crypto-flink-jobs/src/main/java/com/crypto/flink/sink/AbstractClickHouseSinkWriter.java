@@ -1,11 +1,15 @@
 package com.crypto.flink.sink;
 
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 
 import java.io.IOException;
-import java.sql.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -140,7 +144,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (password != null && !password.isEmpty()) {
             props.setProperty("password", password);
         }
-        connection = DriverManager.getConnection(clickhouseUrl, props);
+        connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
         stmt = connection.prepareStatement(getInsertSql());
         log.info("[{}] ClickHouse connection established", getTableName());
     }

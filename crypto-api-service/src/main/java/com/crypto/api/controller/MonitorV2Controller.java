@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ReleaseGateService;
 import com.crypto.common.utils.MonitoringUtils;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,17 +28,20 @@ public class MonitorV2Controller {
     private final DataFlowMonitorController dataFlowMonitorController;
     private final ClickHouseRepository clickHouseRepository;
     private final LatencyMonitorService latencyMonitorService;
+    private final ReleaseGateService releaseGateService;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public MonitorV2Controller(RedisTemplate<String, Object> redisTemplate,
             DataFlowMonitorController dataFlowMonitorController,
             ClickHouseRepository clickHouseRepository,
-            LatencyMonitorService latencyMonitorService) {
+            LatencyMonitorService latencyMonitorService,
+            ReleaseGateService releaseGateService) {
         this.redisTemplate = redisTemplate;
         this.dataFlowMonitorController = dataFlowMonitorController;
         this.clickHouseRepository = clickHouseRepository;
         this.latencyMonitorService = latencyMonitorService;
+        this.releaseGateService = releaseGateService;
     }
 
     @GetMapping("/latency")
@@ -88,6 +92,11 @@ public class MonitorV2Controller {
     @GetMapping("/pipeline")
     public ApiResponse<Map<String, Object>> pipeline() {
         return ApiResponse.success(dataFlowMonitorController.getDataFlowOverview());
+    }
+
+    @GetMapping("/release-gate")
+    public ApiResponse<ReleaseGateService.ReleaseGateSnapshot> releaseGate() {
+        return ApiResponse.success(releaseGateService.evaluate());
     }
 
     @GetMapping("/sources")

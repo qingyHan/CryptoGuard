@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext .vue,.js,.jsx,.ts,.tsx --fix",
+    "test:e2e:core": "playwright test tests/e2e/dashboard.spec.js tests/e2e/market-kline.spec.js",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:unit": "vitest run",

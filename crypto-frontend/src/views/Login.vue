@@ -62,8 +62,8 @@
           还没有 CryptoGuard 账号？
           <router-link to="/register" class="link-btn">创建一个新账户</router-link>
         </div>
-        <div class="demo-hint">
-          系统默认管理凭据: <span class="code">admin / 123456</span>
+        <div v-if="showDevHint" class="demo-hint">
+          本地开发环境会预填管理员用户名，管理员密码以服务端 `APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD` 配置为准。
         </div>
       </div>
     </el-card>
@@ -81,10 +81,11 @@ const router = useRouter()
 const route = useRoute()
 const formRef = ref(null)
 const loading = ref(false)
+const showDevHint = import.meta.env.DEV
 
 const form = reactive({
   username: import.meta.env.DEV ? 'admin' : '',
-  password: import.meta.env.DEV ? 'admin' : ''
+  password: ''
 })
 
 const rules = {

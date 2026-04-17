@@ -108,6 +108,24 @@ public class StorageStatsRepository {
         }
     }
 
+    /**
+     * 查询指定表当前实际列名，用于发布门禁中的 schema 一致性校验。
+     */
+    public List<String> queryTableColumns(String table) {
+        if (!isAllowedTable(table)) {
+            return List.of();
+        }
+        String sql = "SELECT name FROM system.columns "
+                + "WHERE database = currentDatabase() AND table = ? "
+                + "ORDER BY position";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, String.class, table);
+        } catch (Exception e) {
+            log.warn("查询{}列信息失败: {}", table, e.getMessage());
+            return List.of();
+        }
+    }
+
     private boolean isAllowedTable(String table) {
         return table != null && ALLOWED_TABLES.contains(table);
     }

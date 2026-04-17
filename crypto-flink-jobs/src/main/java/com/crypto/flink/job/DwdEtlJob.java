@@ -3,6 +3,7 @@ package com.crypto.flink.job;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
 import lombok.extern.slf4j.Slf4j;
@@ -50,8 +51,7 @@ public class DwdEtlJob {
                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
-        String clickhousePassword = params.get("clickhouse.password",
-                System.getProperty("clickhouse.password", ""));
+        String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
         String kafkaGroupId = params.get("kafka.group.id",
                 System.getProperty("kafka.group.id", "flink-dwd-etl"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",

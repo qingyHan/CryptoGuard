@@ -1,6 +1,8 @@
 package com.crypto.flink.job;
 
+import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -16,7 +18,11 @@ import org.apache.flink.util.ParameterTool;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.sql.Timestamp;
 import java.util.*;
 
 /**
@@ -41,7 +47,7 @@ import java.util.*;
  * flink run --class com.crypto.flink.job.DwdToKlineAggJob \
  *   crypto-flink-jobs-1.0.0-shaded.jar \
  *   --clickhouse.url jdbc:clickhouse://clickhouse:8123/crypto_data \
- *   --clickhouse.password 123456 \
+ *   --clickhouse.password ${CLICKHOUSE_PASSWORD} \
  *   --lookback.minutes 5 \
  *   --backfill.mode false
  * </pre>
@@ -68,8 +74,7 @@ public class DwdToKlineAggJob {
 
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
-        String password = params.get("clickhouse.password",
-                System.getProperty("clickhouse.password", ""));
+        String password = FlinkJobParameterUtils.resolveClickHousePassword(params);
         int lookbackMinutes = params.getInt("lookback.minutes", DEFAULT_LOOKBACK_MINUTES);
         boolean backfillMode = params.getBoolean("backfill.mode", false);
         if (backfillMode) {
@@ -140,7 +145,7 @@ public class DwdToKlineAggJob {
                      "ORDER BY std_symbol, minute_ts, event_time";
 
         List<Row> rows = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection(url, "default", password);
+        try (Connection conn = ClickHouseJdbcUtils.openConnection(url, "default", password);
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             while (rs.next()) {
@@ -202,7 +207,7 @@ public class DwdToKlineAggJob {
             // Flush all accumulated K-lines to ClickHouse on job finish
             if (accMap.isEmpty()) return;
 
-            try (Connection conn = DriverManager.getConnection(url, "default", password);
+            try (Connection conn = ClickHouseJdbcUtils.openConnection(url, "default", password);
                  PreparedStatement stmt = conn.prepareStatement(INSERT_DWS_SQL)) {
 
                 int batch = 0;

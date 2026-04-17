@@ -1,17 +1,12 @@
 <clickhouse>
+  <!-- Override the default user's network exposure without fighting the image entrypoint. -->
   <users>
-    <default remove="remove">
-    </default>
-
     <default>
-      <profile>default</profile>
-      <networks>
+      <networks replace="replace">
         <ip>127.0.0.1</ip>
         <ip>::1</ip>
         <ip>172.25.0.0/16</ip>
       </networks>
-      <password from_env="CLICKHOUSE_PASSWORD"></password>
-      <quota>default</quota>
       <access_management>0</access_management>
     </default>
   </users>
