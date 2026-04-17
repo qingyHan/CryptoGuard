@@ -1,0 +1,33 @@
+package com.crypto.api.service;
+
+import com.crypto.api.repository.StorageStatsRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDateTime;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class LatencyMonitorServiceTest {
+
+    @Test
+    void measurePipelineLatencyShouldUseCanonicalTableColumns() {
+        StorageStatsRepository repository = mock(StorageStatsRepository.class);
+        LocalDateTime now = LocalDateTime.now().minusSeconds(30);
+        when(repository.queryMaxTime("kline_data", "close_time")).thenReturn(now);
+        when(repository.queryMaxTime("trade_details", "event_time")).thenReturn(now);
+        when(repository.queryMaxTime("dws_kline_1m", "close_time")).thenReturn(now);
+        when(repository.queryMaxTime("ads_feature_snapshot_1m", "ts")).thenReturn(now);
+
+        LatencyMonitorService service = new LatencyMonitorService(repository, new SimpleMeterRegistry());
+
+        service.measurePipelineLatency();
+
+        verify(repository).queryMaxTime("kline_data", "close_time");
+        verify(repository).queryMaxTime("trade_details", "event_time");
+        verify(repository).queryMaxTime("dws_kline_1m", "close_time");
+        verify(repository).queryMaxTime("ads_feature_snapshot_1m", "ts");
+    }
+}

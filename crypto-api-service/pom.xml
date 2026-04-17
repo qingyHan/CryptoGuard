@@ -15,6 +15,11 @@
     <name>Crypto API Service</name>
     <description>Spring Boot REST API服务 - 提供数据查询和预警管理接口</description>
 
+    <properties>
+        <surefire.excludedGroups>integration</surefire.excludedGroups>
+        <surefire.groups></surefire.groups>
+    </properties>
+
     <dependencies>
         <!-- Common Module -->
         <dependency>
@@ -215,7 +220,8 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <excludedGroups>integration</excludedGroups>
+                    <excludedGroups>${surefire.excludedGroups}</excludedGroups>
+                    <groups>${surefire.groups}</groups>
                 </configuration>
             </plugin>
             <plugin>
@@ -258,5 +264,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>integration-tests</id>
+            <properties>
+                <surefire.excludedGroups></surefire.excludedGroups>
+                <surefire.groups>integration</surefire.groups>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

@@ -1,5 +1,7 @@
 package com.crypto.flink.job;
 
+import com.crypto.common.analytics.TechnicalFeatureSnapshotCalculator;
+import com.crypto.common.utils.SymbolUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.source.ClickHouseJdbcInputFormat;
 import lombok.extern.slf4j.Slf4j;
@@ -50,7 +52,17 @@ import java.util.List;
 public class HistoryBackfillJob {
 
     private static final int RSI_PERIOD = 14;
+    private static final int FAST_EMA_PERIOD = 12;
+    private static final int SLOW_EMA_PERIOD = 26;
+    private static final int TREND_EMA_PERIOD = 20;
     private static final int BATCH_SIZE = 5000;
+    private static final BigDecimal TREND_UPPER_RATIO = new BigDecimal("1.0010");
+    private static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
+    static final String INSERT_DWS_SQL =
+            "INSERT INTO dws_kline_1m (std_symbol, open_time, close_time, " +
+                    "open, high, low, close, volume, quote_volume, trades) VALUES (?,?,?,?,?,?,?,?,?,?)";
+    static final String INSERT_ADS_SQL =
+            "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) VALUES (?,?,?,?,?,?)";
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -85,7 +97,7 @@ public class HistoryBackfillJob {
                 .name("ClickHouse ODS JDBC Source");
 
         // ── Step 2: Process & write to DWS/ADS via JDBC batch inserts ──
-        odsStream.keyBy(row -> (String) row.getField(0)) // keyBy symbol
+        odsStream.keyBy(row -> normalizeSymbol((String) row.getField(0)))
                 .process(new BackfillProcessFunction(clickhouseUrl, clickhousePassword))
                 .name("Backfill DWS/ADS Writer");
 
@@ -106,14 +118,14 @@ public class HistoryBackfillJob {
 
     /**
      * Keyed process function that accumulates klines per symbol,
-     * computes RSI/momentum/volatility features, and batch-writes to DWS & ADS.
+     * computes RSI/MACD/volume/trend features, and batch-writes to DWS & ADS.
      */
     static class BackfillProcessFunction
             extends org.apache.flink.streaming.api.functions.KeyedProcessFunction<String, Row, String> {
 
         private final String clickhouseUrl;
         private final String clickhousePassword;
-        private transient List<Row> buffer;
+        private transient java.util.Map<String, List<Row>> buffersBySymbol;
 
         BackfillProcessFunction(String clickhouseUrl, String clickhousePassword) {
             this.clickhouseUrl = clickhouseUrl;
@@ -122,158 +134,196 @@ public class HistoryBackfillJob {
 
         @Override
         public void open(org.apache.flink.api.common.functions.OpenContext openContext) {
-            buffer = new ArrayList<>();
+            buffersBySymbol = new java.util.HashMap<>();
         }
 
         @Override
         public void processElement(Row row,
                                    org.apache.flink.streaming.api.functions.KeyedProcessFunction<String, Row, String>.Context ctx,
                                    org.apache.flink.util.Collector<String> out) throws Exception {
-            buffer.add(row);
-            if (buffer.size() >= BATCH_SIZE) {
-                flush(out);
+            String bufferKey = normalizeSymbol((String) row.getField(0));
+            List<Row> symbolRows = buffersBySymbol.computeIfAbsent(bufferKey, key -> new ArrayList<>());
+            symbolRows.add(row);
+            if (symbolRows.size() >= BATCH_SIZE) {
+                flush(bufferKey, symbolRows, out);
             }
         }
 
         @Override
         public void close() throws Exception {
-            if (buffer != null && !buffer.isEmpty()) {
-                flush(null);
+            if (buffersBySymbol == null || buffersBySymbol.isEmpty()) {
+                return;
+            }
+            for (var entry : buffersBySymbol.entrySet()) {
+                if (!entry.getValue().isEmpty()) {
+                    flush(entry.getKey(), entry.getValue(), null);
+                }
             }
         }
 
-        private void flush(org.apache.flink.util.Collector<String> out) throws Exception {
-            if (buffer.isEmpty()) return;
+        private void flush(String bufferKey, List<Row> rows, org.apache.flink.util.Collector<String> out) throws Exception {
+            if (rows == null || rows.isEmpty()) {
+                return;
+            }
+            rows.sort(java.util.Comparator.comparing(
+                    row -> (Timestamp) row.getField(2),
+                    java.util.Comparator.nullsLast(Timestamp::compareTo)));
 
             try (Connection conn = DriverManager.getConnection(clickhouseUrl, "default", clickhousePassword)) {
-                writeDws(conn);
-                writeAds(conn);
-                String msg = "Backfilled " + buffer.size() + " rows for " + buffer.get(0).getField(0);
+                writeDws(conn, rows);
+                writeAds(conn, rows);
+                String msg = "Backfilled " + rows.size() + " rows for " + bufferKey;
                 log.info(msg);
-                if (out != null) out.collect(msg);
+                if (out != null) {
+                    out.collect(msg);
+                }
             }
-            buffer.clear();
+            rows.clear();
         }
 
-        private void writeDws(Connection conn) throws Exception {
-            String sql = "INSERT INTO dws_kline_1m (symbol, window_start, window_end, " +
-                    "open, high, low, close, volume, trade_count, vwap, change_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                for (Row row : buffer) {
-                    String symbol = (String) row.getField(0);
-                    Timestamp openTime = (Timestamp) row.getField(2);
-                    Timestamp closeTime = (Timestamp) row.getField(3);
-                    BigDecimal open = (BigDecimal) row.getField(4);
-                    BigDecimal high = (BigDecimal) row.getField(5);
-                    BigDecimal low = (BigDecimal) row.getField(6);
-                    BigDecimal close = (BigDecimal) row.getField(7);
-                    BigDecimal volume = (BigDecimal) row.getField(8);
-
-                    BigDecimal changePct = BigDecimal.ZERO;
-                    if (open != null && open.compareTo(BigDecimal.ZERO) != 0 && close != null) {
-                        changePct = close.subtract(open)
-                                .divide(open, 6, RoundingMode.HALF_UP)
-                                .multiply(BigDecimal.valueOf(100));
+        private void writeDws(Connection conn, List<Row> rows) throws Exception {
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_DWS_SQL)) {
+                for (Row row : rows) {
+                    DwsKlineInsert insert = toDwsInsert(row);
+                    if (insert == null) {
+                        continue;
                     }
 
-                    BigDecimal vwap = BigDecimal.ZERO;
-                    if (high != null && low != null && close != null) {
-                        vwap = high.add(low).add(close).divide(BigDecimal.valueOf(3), 8, RoundingMode.HALF_UP);
-                    }
-
-                    ps.setString(1, symbol);
-                    ps.setTimestamp(2, openTime);
-                    ps.setTimestamp(3, closeTime);
-                    ps.setObject(4, open);
-                    ps.setObject(5, high);
-                    ps.setObject(6, low);
-                    ps.setObject(7, close);
-                    ps.setObject(8, volume);
-                    ps.setInt(9, 0); // trade_count not available in kline aggregate
-                    ps.setObject(10, vwap);
-                    ps.setObject(11, changePct);
+                    ps.setString(1, insert.stdSymbol());
+                    ps.setTimestamp(2, insert.openTime());
+                    ps.setTimestamp(3, insert.closeTime());
+                    ps.setObject(4, insert.open());
+                    ps.setObject(5, insert.high());
+                    ps.setObject(6, insert.low());
+                    ps.setObject(7, insert.close());
+                    ps.setObject(8, insert.volume());
+                    ps.setObject(9, insert.quoteVolume());
+                    ps.setInt(10, insert.trades());
                     ps.addBatch();
                 }
                 ps.executeBatch();
             }
         }
 
-        private void writeAds(Connection conn) throws Exception {
-            if (buffer.size() < RSI_PERIOD) return;
-
-            String sql = "INSERT INTO ads_feature_snapshot_1m (symbol, snapshot_time, " +
-                    "rsi_14, momentum_10, volatility_20, trend_strength) VALUES (?,?,?,?,?,?)";
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+        private void writeAds(Connection conn, List<Row> rows) throws Exception {
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_ADS_SQL)) {
                 List<BigDecimal> closes = new ArrayList<>();
-                for (Row row : buffer) {
-                    BigDecimal close = (BigDecimal) row.getField(7);
-                    closes.add(close != null ? close : BigDecimal.ZERO);
-                }
+                for (Row row : rows) {
+                    BigDecimal close = extractPositiveClose(row);
+                    if (close == null) {
+                        continue;
+                    }
+                    closes.add(close);
 
-                for (int i = RSI_PERIOD; i < closes.size(); i++) {
-                    Row row = buffer.get(i);
-                    Timestamp closeTime = (Timestamp) row.getField(3);
-                    String symbol = (String) row.getField(0);
+                    AdsFeatureInsert insert = toAdsInsert(row, closes);
+                    if (insert == null) {
+                        continue;
+                    }
 
-                    // RSI-14
-                    double rsi = computeRsi(closes, i, RSI_PERIOD);
-                    // Momentum-10
-                    double momentum = i >= 10 ? closes.get(i).subtract(closes.get(i - 10)).doubleValue() : 0.0;
-                    // Volatility-20 (stdev of log returns)
-                    double volatility = computeVolatility(closes, i, Math.min(20, i));
-                    // Trend strength (simple: normalized distance from SMA-20)
-                    double trend = computeTrendStrength(closes, i, Math.min(20, i));
-
-                    ps.setString(1, symbol);
-                    ps.setTimestamp(2, closeTime);
-                    ps.setDouble(3, rsi);
-                    ps.setDouble(4, momentum);
-                    ps.setDouble(5, volatility);
-                    ps.setDouble(6, trend);
+                    ps.setString(1, insert.stdSymbol());
+                    ps.setTimestamp(2, insert.ts());
+                    ps.setBigDecimal(3, insert.rsi());
+                    ps.setBigDecimal(4, insert.macd());
+                    ps.setBigDecimal(5, insert.vol());
+                    ps.setString(6, insert.trend());
                     ps.addBatch();
                 }
                 ps.executeBatch();
             }
         }
+    }
 
-        private double computeRsi(List<BigDecimal> closes, int idx, int period) {
-            double avgGain = 0, avgLoss = 0;
-            for (int i = idx - period + 1; i <= idx; i++) {
-                double change = closes.get(i).subtract(closes.get(i - 1)).doubleValue();
-                if (change > 0) avgGain += change;
-                else avgLoss += Math.abs(change);
-            }
-            avgGain /= period;
-            avgLoss /= period;
-            if (avgLoss == 0) return 100.0;
-            double rs = avgGain / avgLoss;
-            return 100.0 - (100.0 / (1.0 + rs));
+    record DwsKlineInsert(
+            String stdSymbol,
+            Timestamp openTime,
+            Timestamp closeTime,
+            BigDecimal open,
+            BigDecimal high,
+            BigDecimal low,
+            BigDecimal close,
+            BigDecimal volume,
+            BigDecimal quoteVolume,
+            int trades
+    ) {}
+
+    record AdsFeatureInsert(
+            String stdSymbol,
+            Timestamp ts,
+            BigDecimal rsi,
+            BigDecimal macd,
+            BigDecimal vol,
+            String trend
+    ) {}
+
+    static DwsKlineInsert toDwsInsert(Row row) {
+        if (row == null) {
+            return null;
+        }
+        String stdSymbol = normalizeSymbol((String) row.getField(0));
+        Timestamp openTime = (Timestamp) row.getField(2);
+        Timestamp closeTime = (Timestamp) row.getField(3);
+        if (stdSymbol == null || stdSymbol.isBlank() || openTime == null || closeTime == null) {
+            return null;
+        }
+        return new DwsKlineInsert(
+                stdSymbol,
+                openTime,
+                closeTime,
+                (BigDecimal) row.getField(4),
+                (BigDecimal) row.getField(5),
+                (BigDecimal) row.getField(6),
+                (BigDecimal) row.getField(7),
+                sanitizeNonNegative((BigDecimal) row.getField(8), 8),
+                sanitizeNonNegative((BigDecimal) row.getField(9), 8),
+                0);
+    }
+
+    static AdsFeatureInsert toAdsInsert(Row row, List<BigDecimal> closes) {
+        if (row == null || closes == null || closes.isEmpty()) {
+            return null;
+        }
+        String stdSymbol = normalizeSymbol((String) row.getField(0));
+        Timestamp openTime = (Timestamp) row.getField(2);
+        if (stdSymbol == null || stdSymbol.isBlank() || openTime == null) {
+            return null;
         }
 
-        private double computeVolatility(List<BigDecimal> closes, int idx, int period) {
-            if (period < 2) return 0.0;
-            List<Double> logReturns = new ArrayList<>();
-            for (int i = idx - period + 1; i <= idx; i++) {
-                if (closes.get(i - 1).compareTo(BigDecimal.ZERO) > 0) {
-                    logReturns.add(Math.log(closes.get(i).doubleValue() / closes.get(i - 1).doubleValue()));
-                }
-            }
-            if (logReturns.isEmpty()) return 0.0;
-            double mean = logReturns.stream().mapToDouble(d -> d).average().orElse(0.0);
-            double variance = logReturns.stream().mapToDouble(d -> (d - mean) * (d - mean)).average().orElse(0.0);
-            return Math.sqrt(variance);
+        BigDecimal rsi = TechnicalFeatureSnapshotCalculator.calculateRsi(closes, RSI_PERIOD);
+        BigDecimal macd = TechnicalFeatureSnapshotCalculator.calculateMacd(closes, FAST_EMA_PERIOD, SLOW_EMA_PERIOD);
+        if (rsi == null || macd == null) {
+            return null;
         }
 
-        private double computeTrendStrength(List<BigDecimal> closes, int idx, int period) {
-            if (period < 1) return 0.0;
-            double sum = 0;
-            for (int i = idx - period + 1; i <= idx; i++) {
-                sum += closes.get(i).doubleValue();
-            }
-            double sma = sum / period;
-            double current = closes.get(idx).doubleValue();
-            if (sma == 0) return 0.0;
-            return (current - sma) / sma * 100.0;
+        String trend = TechnicalFeatureSnapshotCalculator.detectTrend(
+                closes, TREND_EMA_PERIOD, TREND_UPPER_RATIO, TREND_LOWER_RATIO);
+        return new AdsFeatureInsert(
+                stdSymbol,
+                openTime,
+                rsi,
+                macd,
+                sanitizeNonNegative((BigDecimal) row.getField(8), 8),
+                trend);
+    }
+
+    static BigDecimal extractPositiveClose(Row row) {
+        if (row == null) {
+            return null;
         }
+        BigDecimal close = (BigDecimal) row.getField(7);
+        if (close == null || close.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        return close;
+    }
+
+    static BigDecimal sanitizeNonNegative(BigDecimal value, int scale) {
+        if (value == null || value.compareTo(BigDecimal.ZERO) < 0) {
+            return BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP);
+        }
+        return value.setScale(scale, RoundingMode.HALF_UP);
+    }
+
+    static String normalizeSymbol(String rawSymbol) {
+        return SymbolUtils.normalizeSymbol(rawSymbol);
     }
 }

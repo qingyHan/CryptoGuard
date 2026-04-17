@@ -53,8 +53,8 @@ public class LatencyMonitorService {
     public void measurePipelineLatency() {
         measureTableFreshness("kline_data", "close_time");
         measureTableFreshness("trade_details", "event_time");
-        measureTableFreshness("dws_kline_1m", "window_end");
-        measureTableFreshness("ads_feature_snapshot_1m", "snapshot_time");
+        measureTableFreshness("dws_kline_1m", "close_time");
+        measureTableFreshness("ads_feature_snapshot_1m", "ts");
     }
 
     private void measureTableFreshness(String table, String timeColumn) {

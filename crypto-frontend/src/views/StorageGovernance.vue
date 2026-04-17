@@ -54,6 +54,48 @@
       </el-col>
     </el-row>
 
+    <el-card
+      shadow="never"
+      class="risk-card"
+    >
+      <div class="risk-header">
+        <div class="risk-copy">
+          <div class="panel-title">
+            {{ storageRisk.title }}
+          </div>
+          <p class="risk-description">
+            {{ storageRisk.description }}
+          </p>
+        </div>
+        <el-tag
+          :type="storageRisk.tagType"
+          size="large"
+          effect="dark"
+        >
+          {{ storageRisk.levelLabel }}
+        </el-tag>
+      </div>
+
+      <div class="risk-metrics">
+        <div class="risk-metric">
+          <span>审计状态</span>
+          <strong>{{ storageRisk.auditStatus }}</strong>
+        </div>
+        <div class="risk-metric">
+          <span>Docker WSL 占用</span>
+          <strong>{{ formatStorageUsage(storageRisk.usedBytes, storageRisk.totalBytes) }}</strong>
+        </div>
+        <div class="risk-metric">
+          <span>当前使用率</span>
+          <strong>{{ formatPercent(storageRisk.usageRate) }}</strong>
+        </div>
+        <div class="risk-metric">
+          <span>阈值</span>
+          <strong>{{ formatPercent(storageRisk.warnRate) }} / {{ formatPercent(storageRisk.criticalRate) }}</strong>
+        </div>
+      </div>
+    </el-card>
+
     <el-row
       :gutter="16"
       class="panel-row"
@@ -298,6 +340,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime } from '@/utils/datetime'
+import { normalizeStorageRisk } from '@/utils/storageRisk'
 import {
   getLifecyclePolicies,
   getStorageOverview,
@@ -332,6 +375,9 @@ const metricCards = computed(() => [
   { label: 'Kafka', value: overview.value.kafkaBytes || 0 },
   { label: 'Lakehouse', value: overview.value.lakehouseBytes || 0 }
 ])
+const storageRisk = computed(() =>
+  normalizeStorageRisk(overview.value.storageRisk || {}, overview.value || {})
+)
 
 const formatBytes = (value) => {
   const bytes = Number(value || 0)
@@ -344,6 +390,15 @@ const formatBytes = (value) => {
     idx += 1
   }
   return `${size.toFixed(size >= 100 ? 0 : 2)} ${units[idx]}`
+}
+
+const formatPercent = (value) => `${(Number(value || 0) * 100).toFixed(2)}%`
+
+const formatStorageUsage = (usedBytes, totalBytes) => {
+  if (!Number(totalBytes)) {
+    return formatBytes(usedBytes)
+  }
+  return `${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`
 }
 
 const formatDateTimeText = (value) =>
@@ -481,6 +536,55 @@ onMounted(() => {
   min-height: 110px;
 }
 
+.risk-card {
+  border: 1px solid #dbe3ec;
+}
+
+.risk-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.risk-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.risk-description {
+  margin: 0;
+  color: #4b5563;
+  line-height: 1.6;
+}
+
+.risk-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.risk-metric {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fafc, #eef2ff);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.risk-metric span {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.risk-metric strong {
+  font-size: 15px;
+  color: #111827;
+}
+
 .metric-label {
   color: #6b7280;
   font-size: 13px;
@@ -511,11 +615,23 @@ onMounted(() => {
   .header-row {
     flex-direction: column;
   }
+
+  .risk-header {
+    flex-direction: column;
+  }
+
+  .risk-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 768px) {
   .header-actions {
     width: 100%;
+  }
+
+  .risk-metrics {
+    grid-template-columns: 1fr;
   }
 }
 </style>

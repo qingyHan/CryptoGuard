@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -37,15 +38,18 @@ public class BacktestRunPersistenceService {
     private final BacktestRunTagMapper backtestRunTagMapper;
     private final BuildInfoService buildInfoService;
     private final ObjectMapper objectMapper;
+    private final BacktestRunSchemaSupport schemaSupport;
 
     public BacktestRunPersistenceService(BacktestRunMapper backtestRunMapper,
                                           BacktestRunTagMapper backtestRunTagMapper,
                                           BuildInfoService buildInfoService,
-                                          ObjectMapper objectMapper) {
+                                          ObjectMapper objectMapper,
+                                          BacktestRunSchemaSupport schemaSupport) {
         this.backtestRunMapper = backtestRunMapper;
         this.backtestRunTagMapper = backtestRunTagMapper;
         this.buildInfoService = buildInfoService;
         this.objectMapper = objectMapper;
+        this.schemaSupport = schemaSupport;
     }
 
     /**
@@ -63,6 +67,7 @@ public class BacktestRunPersistenceService {
             BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
             String paramsSnapshot = buildParamsSnapshot(params);
             String dataSnapshot = buildDataSnapshot(params, dataMeta);
+            String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
             String codeVersion = buildInfoService.getCodeVersion();
             String buildTime = buildInfoService.getBuildTime();
             String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
@@ -90,6 +95,7 @@ public class BacktestRunPersistenceService {
                     .sharpeRatio(BigDecimal.valueOf(result.getSharpeRatio()))
                     .paramsJson(paramsSnapshot)
                     .dataSnapshot(dataSnapshot)
+                    .resultJson(resultSnapshot)
                     .codeVersion(codeVersion)
                     .status("SUCCESS")
                     .createdAt(DateTimeUtil.nowUtc())
@@ -99,6 +105,24 @@ public class BacktestRunPersistenceService {
             persistRunTags(runId, params, dataMeta);
         } catch (Exception ex) {
             log.warn("Persist backtest run failed: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * 从持久层读取回测结果。
+     *
+     * <p>若历史记录尚未保存完整结果，则回退到摘要结果，避免旧数据完全不可读。</p>
+     */
+    public BacktestResult loadPersistedResult(String runId) {
+        try {
+            BacktestRun run = loadRunById(runId);
+            if (run == null) {
+                return null;
+            }
+            return restoreResult(run);
+        } catch (Exception ex) {
+            log.warn("Load persisted backtest run failed: runId={}, err={}", runId, ex.getMessage());
+            return null;
         }
     }
 
@@ -121,6 +145,45 @@ public class BacktestRunPersistenceService {
     }
 
     // ---- private helpers ----
+
+    private BacktestRun loadRunById(String runId) {
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+        wrapper.eq(BacktestRun::getRunId, runId).last("LIMIT 1");
+        return backtestRunMapper.selectOne(wrapper);
+    }
+
+    private BacktestResult restoreResult(BacktestRun run) {
+        if (run == null) {
+            return null;
+        }
+
+        String resultJson = run.getResultJson();
+        if (resultJson != null && !resultJson.isBlank()) {
+            try {
+                BacktestResult parsed = objectMapper.readValue(resultJson, BacktestResult.class);
+                if (parsed.getTrades() == null) {
+                    parsed.setTrades(new ArrayList<>());
+                }
+                if (parsed.getEquityCurve() == null) {
+                    parsed.setEquityCurve(new ArrayList<>());
+                }
+                return parsed;
+            } catch (Exception ex) {
+                log.warn("Deserialize persisted backtest result failed: runId={}, err={}",
+                        run.getRunId(), ex.getMessage());
+            }
+        }
+
+        return BacktestResult.builder()
+                .strategyName(run.getStrategyType())
+                .totalReturn(toDouble(run.getTotalReturn()))
+                .maxDrawdown(toDouble(run.getMaxDrawdown()))
+                .sharpeRatio(toDouble(run.getSharpeRatio()))
+                .finalCapital(toDouble(run.getFinalCash()))
+                .trades(new ArrayList<>())
+                .equityCurve(new ArrayList<>())
+                .build();
+    }
 
     private void persistRunTags(String runId, BacktestParams params, BacktestDataMeta dataMeta) {
         if (params == null) {
@@ -251,6 +314,10 @@ public class BacktestRunPersistenceService {
 
     private LocalDateTime toDateTime(long timestamp) {
         return DateTimeUtil.timestampToUtcDateTime(timestamp);
+    }
+
+    private double toDouble(BigDecimal value) {
+        return value == null ? 0.0 : value.doubleValue();
     }
 
     /**

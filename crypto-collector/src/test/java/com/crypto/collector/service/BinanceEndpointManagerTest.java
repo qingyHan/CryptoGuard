@@ -45,6 +45,12 @@ class BinanceEndpointManagerTest {
         assertEquals("wss://stream.binance.com:9443/ws/btcusdt@trade", url);
     }
 
+    @Test
+    void buildWsUrl_withMultipleSymbols_usesCombinedStream() {
+        String url = manager.buildWsUrl("wss://stream.binance.com:9443", List.of("BTC-USDT", "ETH-USDT"));
+        assertEquals("wss://stream.binance.com:9443/stream?streams=btcusdt@trade/ethusdt@trade", url);
+    }
+
     // ========== normalizeToStdSymbol ==========
 
     @Test

@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: crypto-api
 spec:
-  replicas: 2
+  replicas: 1  # Single-node baseline until scheduler singleton/distributed ownership are ready
   selector:
     matchLabels:
       app: crypto-api

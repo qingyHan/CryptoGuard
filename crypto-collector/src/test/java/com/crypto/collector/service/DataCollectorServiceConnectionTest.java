@@ -1,0 +1,364 @@
+package com.crypto.collector.service;
+
+import com.crypto.collector.client.BinanceWebSocketClient;
+import com.crypto.collector.client.BybitWebSocketClient;
+import com.crypto.collector.client.OkxWebSocketClient;
+import com.crypto.collector.config.BinanceProperties;
+import com.crypto.collector.config.BybitProperties;
+import com.crypto.collector.config.OkxApiProperties;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@SuppressWarnings({"rawtypes", "unchecked"})
+class DataCollectorServiceConnectionTest {
+
+    @Mock
+    private BinanceEndpointManager binanceEndpointManager;
+
+    @Mock
+    private SourceHealthService sourceHealthService;
+
+    @Mock
+    private SymbolMappingClient symbolMappingClient;
+
+    @Mock
+    private TradeEventProcessor tradeEventProcessor;
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
+
+    @Mock
+    private DataCollectorService.OkxClientFactory okxClientFactory;
+
+    @Mock
+    private DataCollectorService.BinanceClientFactory binanceClientFactory;
+
+    @Mock
+    private DataCollectorService.BybitClientFactory bybitClientFactory;
+
+    private DataCollectorService service;
+
+    @BeforeEach
+    void setUp() {
+        OkxApiProperties okxApiProperties = new OkxApiProperties();
+        okxApiProperties.setWsUrl("wss://okx.test/ws/v5/public");
+        okxApiProperties.setSubscriptionBatchSize(2);
+
+        BinanceProperties binanceProperties = new BinanceProperties();
+        binanceProperties.setEnabled(true);
+        binanceProperties.setConnectionBatchSize(2);
+
+        BybitProperties bybitProperties = new BybitProperties();
+        bybitProperties.setEnabled(false);
+
+        lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
+        lenient().when(binanceEndpointManager.normalizeBinanceSubscriptionSymbol(anyString()))
+                .thenAnswer(invocation -> {
+                    String symbol = invocation.getArgument(0, String.class);
+                    return symbol == null ? "" : symbol.trim().toLowerCase().replace("-", "");
+                });
+        lenient().when(binanceEndpointManager.resolveStdSymbol(anyString()))
+                .thenAnswer(invocation -> {
+                    String symbol = invocation.getArgument(0, String.class);
+                    if (symbol == null) {
+                        return null;
+                    }
+                    String normalized = symbol.trim().toUpperCase().replace("-", "");
+                    if (normalized.endsWith("USDT") && normalized.length() > 4) {
+                        return normalized.substring(0, normalized.length() - 4) + "-USDT";
+                    }
+                    return normalized;
+                });
+        lenient().when(binanceEndpointManager.isReconnectBackoffActive(anyString())).thenReturn(false);
+        lenient().when(binanceEndpointManager.buildEndpointCandidatesForSymbol(anyString())).thenReturn(List.of("wss://binance.test/ws"));
+        lenient().when(binanceEndpointManager.isEndpointAllowedForSymbol(anyString(), anyString())).thenReturn(true);
+        lenient().when(binanceEndpointManager.buildWsUrl(anyString(), anyList()))
+                .thenAnswer(invocation -> "wss://binance.test/ws/" + String.join(",", invocation.getArgument(1, List.class)));
+
+        service = new DataCollectorService(
+                okxApiProperties,
+                binanceProperties,
+                bybitProperties,
+                binanceEndpointManager,
+                sourceHealthService,
+                symbolMappingClient,
+                tradeEventProcessor,
+                redisTemplate,
+                subscriptionSwitcher,
+                okxClientFactory,
+                binanceClientFactory,
+                bybitClientFactory);
+    }
+
+    @Test
+    void connectToOkxGroupShouldReuseExistingSharedClientWhenGroupIsAlreadyHealthy() {
+        OkxWebSocketClient existingClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(existingClient.isOpen()).thenReturn(true);
+        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        clientMap.put("BTC-USDT", existingClient);
+        clientMap.put("ETH-USDT", existingClient);
+
+        ReflectionTestUtils.invokeMethod(service, "connectToOkxGroup", List.of("BTC-USDT", "ETH-USDT"));
+
+        verifyNoInteractions(okxClientFactory);
+        Assertions.assertSame(existingClient, clientMap.get("BTC-USDT"));
+        Assertions.assertSame(existingClient, clientMap.get("ETH-USDT"));
+    }
+
+    @Test
+    void connectToOkxGroupShouldCloseStaleGroupAndRemapAllSymbolsToNewSharedClient() throws Exception {
+        OkxWebSocketClient staleClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(staleClient.isOpen()).thenReturn(false);
+        OkxWebSocketClient newClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
+
+        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        clientMap.put("BTC-USDT", staleClient);
+        clientMap.put("ETH-USDT", staleClient);
+
+        ReflectionTestUtils.invokeMethod(service, "connectToOkxGroup", List.of("BTC-USDT", "ETH-USDT"));
+
+        verify(staleClient).close();
+        verify(newClient).connectBlocking();
+        Assertions.assertSame(newClient, clientMap.get("BTC-USDT"));
+        Assertions.assertSame(newClient, clientMap.get("ETH-USDT"));
+    }
+
+    @Test
+    void reconnectOkxShouldForceRebuildEvenWhenSharedClientIsStillOpen() throws Exception {
+        OkxWebSocketClient oldClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        OkxWebSocketClient newClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(oldClient.isOpen()).thenReturn(true);
+        when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
+
+        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        clientMap.put("BTC-USDT", oldClient);
+        clientMap.put("ETH-USDT", oldClient);
+        ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+
+        service.reconnectOkx("BTC-USDT");
+
+        verify(newClient).connectBlocking();
+        verify(oldClient).close();
+        Assertions.assertSame(newClient, clientMap.get("BTC-USDT"));
+        Assertions.assertSame(newClient, clientMap.get("ETH-USDT"));
+    }
+
+    @Test
+    void connectToBinanceGroupShouldOnlyReconnectConnectableSymbolsWhenBackoffIsActive() throws Exception {
+        BinanceWebSocketClient staleClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient newClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(newClient.isOpen()).thenReturn(true);
+        when(binanceEndpointManager.isReconnectBackoffActive("ethusdt")).thenReturn(true);
+        when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
+
+        Map<String, BinanceWebSocketClient> clientMap =
+                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        clientMap.put("btcusdt", staleClient);
+        clientMap.put("ethusdt", staleClient);
+
+        ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT"));
+
+        verify(staleClient).close();
+        verify(binanceClientFactory).create(any(URI.class), org.mockito.ArgumentMatchers.eq(List.of("btcusdt")), any());
+        verify(newClient).connectBlocking();
+        Assertions.assertSame(newClient, clientMap.get("btcusdt"));
+        Assertions.assertNull(clientMap.get("ethusdt"));
+        verify(binanceEndpointManager, never()).markEndpointSuccess("ethusdt", "wss://binance.test/ws");
+    }
+
+    @Test
+    void reconnectBinanceShouldForceRebuildEvenWhenSharedClientIsStillOpen() throws Exception {
+        BinanceWebSocketClient oldClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient newClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(oldClient.isOpen()).thenReturn(true);
+        when(newClient.isOpen()).thenReturn(true);
+        when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
+
+        Map<String, BinanceWebSocketClient> clientMap =
+                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        clientMap.put("btcusdt", oldClient);
+        clientMap.put("ethusdt", oldClient);
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
+
+        service.reconnectBinance("BTC-USDT");
+
+        verify(newClient).connectBlocking();
+        verify(oldClient).close();
+        Assertions.assertSame(newClient, clientMap.get("btcusdt"));
+        Assertions.assertSame(newClient, clientMap.get("ethusdt"));
+    }
+
+    @Test
+    void reconnectBinanceShouldKeepExistingOpenSharedClientWhenAllReconnectAttemptsFail() throws Exception {
+        BinanceWebSocketClient oldClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient failingClientOne = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient failingClientTwo = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(oldClient.isOpen()).thenReturn(true);
+        when(binanceEndpointManager.buildEndpointCandidatesForSymbol("btcusdt"))
+                .thenReturn(List.of("wss://blocked.binance.test/ws", "wss://backup.binance.test/ws"));
+        when(binanceEndpointManager.buildWsUrl("wss://blocked.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://blocked.binance.test/ws/btcusdt,ethusdt");
+        when(binanceEndpointManager.buildWsUrl("wss://backup.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://backup.binance.test/ws/btcusdt,ethusdt");
+
+        List<BinanceWebSocketClient> createdClients = new ArrayList<>(List.of(failingClientOne, failingClientTwo));
+        when(binanceClientFactory.create(any(URI.class), anyList(), any()))
+                .thenAnswer(invocation -> createdClients.remove(0));
+        org.mockito.Mockito.doThrow(new IllegalStateException("primary handshake failed"))
+                .when(failingClientOne).connectBlocking();
+        org.mockito.Mockito.doThrow(new IllegalStateException("backup handshake failed"))
+                .when(failingClientTwo).connectBlocking();
+
+        Map<String, BinanceWebSocketClient> clientMap =
+                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        clientMap.put("btcusdt", oldClient);
+        clientMap.put("ethusdt", oldClient);
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
+
+        Assertions.assertThrows(IllegalStateException.class, () -> service.reconnectBinance("BTC-USDT"));
+
+        Assertions.assertSame(oldClient, clientMap.get("btcusdt"));
+        Assertions.assertSame(oldClient, clientMap.get("ethusdt"));
+        verify(oldClient, never()).close();
+    }
+
+    @Test
+    void connectToBinanceGroupShouldFailOverToNextEndpointCandidateAfterHandshakeFailure() throws Exception {
+        BinanceWebSocketClient failingClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient recoveredClient = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(recoveredClient.isOpen()).thenReturn(true);
+        when(binanceEndpointManager.buildEndpointCandidatesForSymbol("btcusdt"))
+                .thenReturn(List.of("wss://blocked.binance.test/ws", "wss://healthy.binance.test/ws"));
+        when(binanceEndpointManager.buildWsUrl("wss://blocked.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://blocked.binance.test/ws/btcusdt,ethusdt");
+        when(binanceEndpointManager.buildWsUrl("wss://healthy.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://healthy.binance.test/ws/btcusdt,ethusdt");
+        when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenAnswer(invocation -> {
+            URI uri = invocation.getArgument(0, URI.class);
+            if (uri.toString().contains("blocked")) {
+                return failingClient;
+            }
+            return recoveredClient;
+        });
+        org.mockito.Mockito.doThrow(new IllegalStateException("handshake failed"))
+                .when(failingClient).connectBlocking();
+
+        ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT"));
+
+        Map<String, BinanceWebSocketClient> clientMap =
+                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        verify(binanceEndpointManager).markEndpointFailure(
+                org.mockito.ArgumentMatchers.eq("btcusdt"),
+                org.mockito.ArgumentMatchers.eq("wss://blocked.binance.test/ws"),
+                argThat(error -> error instanceof IllegalStateException
+                        && "handshake failed".equals(error.getMessage())));
+        verify(binanceEndpointManager).markEndpointFailure(
+                org.mockito.ArgumentMatchers.eq("ethusdt"),
+                org.mockito.ArgumentMatchers.eq("wss://blocked.binance.test/ws"),
+                argThat(error -> error instanceof IllegalStateException
+                        && "handshake failed".equals(error.getMessage())));
+        verify(binanceEndpointManager).markEndpointSuccess("btcusdt", "wss://healthy.binance.test/ws");
+        verify(binanceEndpointManager).markEndpointSuccess("ethusdt", "wss://healthy.binance.test/ws");
+        verify(recoveredClient).connectBlocking();
+        Assertions.assertSame(recoveredClient, clientMap.get("btcusdt"));
+        Assertions.assertSame(recoveredClient, clientMap.get("ethusdt"));
+    }
+
+    @Test
+    void connectToBinanceGroupShouldScheduleBackoffWhenAllEndpointCandidatesFail() throws Exception {
+        BinanceWebSocketClient failingClientOne = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        BinanceWebSocketClient failingClientTwo = org.mockito.Mockito.mock(BinanceWebSocketClient.class);
+        when(binanceEndpointManager.buildEndpointCandidatesForSymbol("btcusdt"))
+                .thenReturn(List.of("wss://blocked.binance.test/ws", "wss://backup.binance.test/ws"));
+        when(binanceEndpointManager.buildWsUrl("wss://blocked.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://blocked.binance.test/ws/btcusdt,ethusdt");
+        when(binanceEndpointManager.buildWsUrl("wss://backup.binance.test/ws", List.of("btcusdt", "ethusdt")))
+                .thenReturn("wss://backup.binance.test/ws/btcusdt,ethusdt");
+
+        List<BinanceWebSocketClient> createdClients = new ArrayList<>(List.of(failingClientOne, failingClientTwo));
+        when(binanceClientFactory.create(any(URI.class), anyList(), any()))
+                .thenAnswer(invocation -> createdClients.remove(0));
+        org.mockito.Mockito.doThrow(new IllegalStateException("primary handshake failed"))
+                .when(failingClientOne).connectBlocking();
+        org.mockito.Mockito.doThrow(new IllegalStateException("backup handshake failed"))
+                .when(failingClientTwo).connectBlocking();
+
+        Assertions.assertThrows(IllegalStateException.class,
+                () -> ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT")));
+
+        Map<String, BinanceWebSocketClient> clientMap =
+                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        verify(binanceEndpointManager).scheduleReconnectBackoff("btcusdt");
+        verify(binanceEndpointManager).scheduleReconnectBackoff("ethusdt");
+        verify(failingClientOne).close();
+        verify(failingClientTwo).close();
+        Assertions.assertTrue(clientMap.isEmpty());
+    }
+
+    @Test
+    void reconnectOkxShouldKeepExistingOpenSharedClientWhenReconnectIsInterrupted() throws Exception {
+        OkxWebSocketClient oldClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        OkxWebSocketClient interruptedClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(oldClient.isOpen()).thenReturn(true);
+        when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(interruptedClient);
+        org.mockito.Mockito.doThrow(new InterruptedException("socket timeout"))
+                .when(interruptedClient).connectBlocking();
+
+        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        clientMap.put("BTC-USDT", oldClient);
+        clientMap.put("ETH-USDT", oldClient);
+        ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+
+        service.reconnectOkx("BTC-USDT");
+
+        Assertions.assertSame(oldClient, clientMap.get("BTC-USDT"));
+        Assertions.assertSame(oldClient, clientMap.get("ETH-USDT"));
+        verify(oldClient, never()).close();
+    }
+
+    @Test
+    void rebuildOkxSubscriptionsShouldCreateOneSharedClientPerConnectionGroup() throws Exception {
+        OkxWebSocketClient firstGroupClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        OkxWebSocketClient secondGroupClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
+        when(okxClientFactory.create(any(URI.class), org.mockito.ArgumentMatchers.eq(List.of("BTC-USDT", "ETH-USDT")), any()))
+                .thenReturn(firstGroupClient);
+        when(okxClientFactory.create(any(URI.class), org.mockito.ArgumentMatchers.eq(List.of("SOL-USDT")), any()))
+                .thenReturn(secondGroupClient);
+
+        ReflectionTestUtils.invokeMethod(service, "rebuildOkxSubscriptions", List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"));
+
+        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        verify(firstGroupClient).connectBlocking();
+        verify(secondGroupClient).connectBlocking();
+        Assertions.assertSame(firstGroupClient, clientMap.get("BTC-USDT"));
+        Assertions.assertSame(firstGroupClient, clientMap.get("ETH-USDT"));
+        Assertions.assertSame(secondGroupClient, clientMap.get("SOL-USDT"));
+    }
+}

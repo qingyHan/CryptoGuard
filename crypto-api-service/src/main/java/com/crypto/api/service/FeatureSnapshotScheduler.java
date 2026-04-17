@@ -4,8 +4,10 @@ import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
-import com.crypto.api.service.support.TechnicalFeatureCalculator;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.analytics.TechnicalFeatureSnapshotCalculator;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,7 @@ import java.util.List;
 @Service
 public class FeatureSnapshotScheduler {
 
+    private static final String JOB_NAME = "feature-snapshot-build";
     private static final int RSI_PERIOD = 14;
     private static final int FAST_EMA_PERIOD = 12;
     private static final int SLOW_EMA_PERIOD = 26;
@@ -34,17 +37,24 @@ public class FeatureSnapshotScheduler {
     private final ClickHouseRepository clickHouseRepository;
     private final FeatureModelRepository featureModelRepository;
     private final ModelProperties modelProperties;
+    private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     public FeatureSnapshotScheduler(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
-            ModelProperties modelProperties) {
+            ModelProperties modelProperties,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
         this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
         this.modelProperties = modelProperties;
+        this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.featureSnapshotIntervalMs:60000}")
     public void buildFeatureSnapshots() {
+        scheduledJobCoordinator.run(JOB_NAME, this::buildFeatureSnapshotsInternal);
+    }
+
+    private void buildFeatureSnapshotsInternal() {
         if (!modelProperties.isEnabled() || !modelProperties.isFeatureSnapshotEnabled()) {
             return;
         }
@@ -74,7 +84,12 @@ public class FeatureSnapshotScheduler {
     }
 
     private FeatureSnapshotRecord buildRecord(String symbol, int lookbackBars) {
-        List<KlineData> klines = clickHouseRepository.queryKlineData(symbol, "1m", null, null, lookbackBars);
+        String stdSymbol = SymbolUtils.normalizeSymbol(symbol);
+        if (stdSymbol == null || stdSymbol.isBlank()) {
+            return null;
+        }
+
+        List<KlineData> klines = clickHouseRepository.queryKlineData(stdSymbol, "1m", null, null, lookbackBars);
         if (klines == null || klines.size() < 30) {
             return null;
         }
@@ -87,7 +102,7 @@ public class FeatureSnapshotScheduler {
         }
 
         LocalDateTime ts = latest.getOpenTime().withSecond(0).withNano(0);
-        if (featureModelRepository.existsFeatureSnapshot(symbol, ts)) {
+        if (featureModelRepository.existsFeatureSnapshot(stdSymbol, ts)) {
             return null;
         }
 
@@ -101,9 +116,10 @@ public class FeatureSnapshotScheduler {
             return null;
         }
 
-        BigDecimal rsi = TechnicalFeatureCalculator.calculateRsi(closes, RSI_PERIOD);
-        BigDecimal macd = TechnicalFeatureCalculator.calculateMacd(closes, FAST_EMA_PERIOD, SLOW_EMA_PERIOD);
-        String trend = TechnicalFeatureCalculator.detectTrend(closes, TREND_EMA_PERIOD, TREND_UPPER_RATIO, TREND_LOWER_RATIO);
+        BigDecimal rsi = TechnicalFeatureSnapshotCalculator.calculateRsi(closes, RSI_PERIOD);
+        BigDecimal macd = TechnicalFeatureSnapshotCalculator.calculateMacd(closes, FAST_EMA_PERIOD, SLOW_EMA_PERIOD);
+        String trend = TechnicalFeatureSnapshotCalculator.detectTrend(
+                closes, TREND_EMA_PERIOD, TREND_UPPER_RATIO, TREND_LOWER_RATIO);
         if (rsi == null || macd == null) {
             return null;
         }
@@ -114,7 +130,7 @@ public class FeatureSnapshotScheduler {
         }
 
         return new FeatureSnapshotRecord(
-                symbol,
+                stdSymbol,
                 ts,
                 rsi.setScale(4, RoundingMode.HALF_UP),
                 macd.setScale(6, RoundingMode.HALF_UP),
@@ -122,4 +138,3 @@ public class FeatureSnapshotScheduler {
                 trend);
     }
 }
-

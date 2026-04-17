@@ -4,6 +4,7 @@ import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.lang.Nullable;
@@ -36,8 +37,12 @@ import java.util.Objects;
 @Service
 public class RuleBasedSignalScheduler {
 
+    private static final String INFERENCE_JOB_NAME = "rule-based-signal-inference";
+    private static final String DRIFT_JOB_NAME = "rule-based-drift-monitor";
+
     private final FeatureModelRepository featureModelRepository;
     private final ModelProperties properties;
+    private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     /**
      * ONNX 推断端口（可选注入）。若 {@link OnnxInferenceService#isReady()} 为 false
@@ -47,13 +52,20 @@ public class RuleBasedSignalScheduler {
     @Autowired(required = false)
     private SignalInferencePort inferencePort;
 
-    public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository, ModelProperties properties) {
+    public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository,
+            ModelProperties properties,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
         this.featureModelRepository = featureModelRepository;
         this.properties = properties;
+        this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
     public void runInference() {
+        scheduledJobCoordinator.run(INFERENCE_JOB_NAME, this::runInferenceInternal);
+    }
+
+    private void runInferenceInternal() {
         if (!properties.isEnabled()) {
             return;
         }
@@ -108,6 +120,10 @@ public class RuleBasedSignalScheduler {
 
     @Scheduled(fixedRateString = "${crypto.model.driftIntervalMs:3600000}")
     public void runDriftMonitor() {
+        scheduledJobCoordinator.run(DRIFT_JOB_NAME, this::runDriftMonitorInternal);
+    }
+
+    private void runDriftMonitorInternal() {
         if (!properties.isEnabled()) {
             return;
         }

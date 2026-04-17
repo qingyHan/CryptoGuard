@@ -7,8 +7,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: crypto-api
-  minReplicas: 2
-  maxReplicas: 5
+  minReplicas: 1  # Pinned for the current single-node simulation baseline
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:

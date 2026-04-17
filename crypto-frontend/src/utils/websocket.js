@@ -6,22 +6,70 @@
  * @since 1.0.0
  */
 
+const ACCESS_TOKEN_KEY = 'access_token'
+const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT || '/ws'
+const RECONNECT_DELAY = 3000
+
 // WebSocket 连接状态
 let stompClient = null
 let isConnected = false
-let reconnectAttempts = 0
-const MAX_RECONNECT_ATTEMPTS = 5
-const RECONNECT_DELAY = 3000
 
 // 订阅回调存储
 const subscriptions = new Map()
 const callbacks = {
-  onConnect: [],
-  onDisconnect: [],
-  onError: [],
-  onAlert: [],
-  onMarketStats: [],
-  onPriceUpdate: []
+  onConnect: new Set(),
+  onDisconnect: new Set(),
+  onError: new Set(),
+  onAlert: new Set(),
+  onMarketStats: new Set(),
+  onPriceUpdate: new Set()
+}
+
+const eventAliases = {
+  connect: 'onConnect',
+  onConnect: 'onConnect',
+  disconnect: 'onDisconnect',
+  onDisconnect: 'onDisconnect',
+  error: 'onError',
+  onError: 'onError',
+  alert: 'onAlert',
+  onAlert: 'onAlert',
+  marketStats: 'onMarketStats',
+  onMarketStats: 'onMarketStats',
+  priceUpdate: 'onPriceUpdate',
+  onPriceUpdate: 'onPriceUpdate'
+}
+
+function normalizeEventName(event) {
+  return eventAliases[event] || null
+}
+
+function emitEvent(event, payload) {
+  const key = normalizeEventName(event)
+  if (!key) {
+    return
+  }
+  callbacks[key].forEach((callback) => {
+    try {
+      callback(payload)
+    } catch (error) {
+      console.error(`[WebSocket] Callback error for ${key}:`, error)
+    }
+  })
+}
+
+function getAccessToken() {
+  try {
+    return localStorage.getItem(ACCESS_TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+function buildSockJsUrl() {
+  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:'
+  const normalizedEndpoint = WS_ENDPOINT.startsWith('/') ? WS_ENDPOINT : `/${WS_ENDPOINT}`
+  return `${protocol}//${window.location.host}${normalizedEndpoint}`
 }
 
 /**
@@ -36,61 +84,105 @@ export async function initWebSocket() {
       return
     }
 
+    const token = getAccessToken()
+    if (!token) {
+      console.warn('[WebSocket] Missing access token, skip authenticated socket connection')
+      emitEvent('error', new Error('Missing access token'))
+      resolve(false)
+      return
+    }
+
+    let settled = false
+    const finish = (value) => {
+      if (!settled) {
+        settled = true
+        resolve(value)
+      }
+    }
+
     try {
       // 动态导入 SockJS 和 STOMP (如果已安装)
       // 注意：需要先 npm install sockjs-client @stomp/stompjs
       import('sockjs-client').then((SockJS) => {
         import('@stomp/stompjs').then(({ Client }) => {
-          const wsUrl = `${window.location.protocol === 'https:' ? 'https:' : 'http:'}//${window.location.host}/api/ws`
+          const wsUrl = buildSockJsUrl()
           
           stompClient = new Client({
             webSocketFactory: () => new SockJS.default(wsUrl),
+            connectHeaders: {
+              Authorization: `Bearer ${token}`
+            },
             reconnectDelay: RECONNECT_DELAY,
+            connectionTimeout: 10000,
             heartbeatIncoming: 4000,
             heartbeatOutgoing: 4000,
             
             onConnect: () => {
               console.log('[WebSocket] Connected successfully')
               isConnected = true
-              reconnectAttempts = 0
               
               // 订阅默认主题
               subscribeToTopics()
               
               // 触发连接回调
-              callbacks.onConnect.forEach(cb => cb())
-              resolve(true)
+              emitEvent('connect')
+              finish(true)
             },
             
             onDisconnect: () => {
               console.log('[WebSocket] Disconnected')
               isConnected = false
-              callbacks.onDisconnect.forEach(cb => cb())
+              emitEvent('disconnect')
             },
             
             onStompError: (frame) => {
               console.error('[WebSocket] STOMP error:', frame.headers['message'])
-              callbacks.onError.forEach(cb => cb(frame))
+              isConnected = false
+              emitEvent('error', frame)
+              if (stompClient) {
+                stompClient.deactivate()
+                stompClient = null
+              }
+              finish(false)
             },
             
             onWebSocketError: (event) => {
               console.error('[WebSocket] WebSocket error:', event)
-              handleReconnect()
+              emitEvent('error', event)
+              if (!isConnected) {
+                if (stompClient) {
+                  stompClient.deactivate()
+                  stompClient = null
+                }
+                finish(false)
+              }
+            },
+
+            onWebSocketClose: () => {
+              if (isConnected) {
+                isConnected = false
+                emitEvent('disconnect')
+                return
+              }
+              if (stompClient) {
+                stompClient = null
+              }
+              finish(false)
             }
           })
           
           stompClient.activate()
         }).catch(() => {
           console.warn('[WebSocket] @stomp/stompjs not installed, using polling fallback')
-          resolve(false)
+          finish(false)
         })
       }).catch(() => {
         console.warn('[WebSocket] sockjs-client not installed, using polling fallback')
-        resolve(false)
+        finish(false)
       })
     } catch (error) {
       console.error('[WebSocket] Failed to initialize:', error)
-      resolve(false)
+      finish(false)
     }
   })
 }
@@ -124,7 +216,7 @@ function subscribeToTopics() {
   subscriptions.set('market-stats', statsSub)
   
   // 订阅系统消息
-  stompClient.subscribe('/topic/system', (message) => {
+  const systemSub = stompClient.subscribe('/topic/system', (message) => {
     try {
       const systemMsg = JSON.parse(message.body)
       console.log('[WebSocket] System message:', systemMsg)
@@ -132,6 +224,7 @@ function subscribeToTopics() {
       console.error('[WebSocket] Failed to parse system message:', e)
     }
   })
+  subscriptions.set('system', systemSub)
 }
 
 /**
@@ -177,45 +270,17 @@ export function unsubscribeFromPriceUpdate(symbol) {
 }
 
 /**
- * 处理重连
- */
-function handleReconnect() {
-  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    console.error('[WebSocket] Max reconnect attempts reached')
-    return
-  }
-  
-  reconnectAttempts++
-  console.log(`[WebSocket] Attempting to reconnect (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`)
-  
-  setTimeout(() => {
-    if (!isConnected) {
-      initWebSocket().catch(err => {
-        console.warn('[WebSocket] Reconnect failed:', err.message || err)
-      })
-    }
-  }, RECONNECT_DELAY * reconnectAttempts)
-}
-
-/**
  * 注册事件回调
  * @param {string} event 事件名称: 'connect', 'disconnect', 'error', 'alert', 'marketStats', 'priceUpdate'
  * @param {Function} callback 回调函数
  */
 export function onWebSocketEvent(event, callback) {
-  const eventMap = {
-    'connect': 'onConnect',
-    'disconnect': 'onDisconnect',
-    'error': 'onError',
-    'alert': 'onAlert',
-    'marketStats': 'onMarketStats',
-    'priceUpdate': 'onPriceUpdate'
-  }
-  
-  const key = eventMap[event]
+  const key = normalizeEventName(event)
   if (key && callbacks[key]) {
-    callbacks[key].push(callback)
+    callbacks[key].add(callback)
+    return () => offWebSocketEvent(event, callback)
   }
+  return () => {}
 }
 
 /**
@@ -224,21 +289,9 @@ export function onWebSocketEvent(event, callback) {
  * @param {Function} callback 回调函数
  */
 export function offWebSocketEvent(event, callback) {
-  const eventMap = {
-    'connect': 'onConnect',
-    'disconnect': 'onDisconnect',
-    'error': 'onError',
-    'alert': 'onAlert',
-    'marketStats': 'onMarketStats',
-    'priceUpdate': 'onPriceUpdate'
-  }
-  
-  const key = eventMap[event]
+  const key = normalizeEventName(event)
   if (key && callbacks[key]) {
-    const index = callbacks[key].indexOf(callback)
-    if (index > -1) {
-      callbacks[key].splice(index, 1)
-    }
+    callbacks[key].delete(callback)
   }
 }
 
@@ -264,7 +317,7 @@ export function closeWebSocket() {
 
     // 清空所有事件回调，防止组件卸载后回调累积
     Object.keys(callbacks).forEach(key => {
-      callbacks[key] = []
+      callbacks[key].clear()
     })
   }
 }

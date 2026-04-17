@@ -94,8 +94,37 @@ public class BinanceEndpointManager {
      * 构建 Binance WebSocket URL
      */
     public String buildWsUrl(String baseUrl, String symbol) {
-        String raw = symbol.replace("-", "").toLowerCase();
-        return baseUrl.endsWith("/") ? baseUrl + "ws/" + raw + "@trade" : baseUrl + "/ws/" + raw + "@trade";
+        return buildWsUrl(baseUrl, List.of(symbol));
+    }
+
+    /**
+     * 构建 Binance combined stream WebSocket URL。
+     * 单 symbol 时保持兼容旧地址，多 symbol 时使用 /stream?streams=... 聚合订阅。
+     */
+    public String buildWsUrl(String baseUrl, List<String> symbols) {
+        String normalizedBaseUrl = (baseUrl == null || baseUrl.isBlank())
+                ? DEFAULT_BINANCE_WS_BASE_URL
+                : baseUrl.trim();
+        String prefix = normalizedBaseUrl.endsWith("/")
+                ? normalizedBaseUrl.substring(0, normalizedBaseUrl.length() - 1)
+                : normalizedBaseUrl;
+
+        LinkedHashSet<String> streams = new LinkedHashSet<>();
+        if (symbols != null) {
+            for (String symbol : symbols) {
+                String normalized = normalizeBinanceSubscriptionSymbol(symbol);
+                if (!normalized.isBlank()) {
+                    streams.add(normalized.toLowerCase() + "@trade");
+                }
+            }
+        }
+        if (streams.isEmpty()) {
+            return prefix + "/ws";
+        }
+        if (streams.size() == 1) {
+            return prefix + "/ws/" + streams.iterator().next();
+        }
+        return prefix + "/stream?streams=" + String.join("/", streams);
     }
 
     // ==================== 连接结果标记 ====================

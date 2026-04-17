@@ -47,6 +47,8 @@ class BacktestRunPersistenceServiceTest {
     private BacktestRunTagMapper backtestRunTagMapper;
     @Mock
     private BuildInfoService buildInfoService;
+    @Mock
+    private BacktestRunSchemaSupport schemaSupport;
     @InjectMocks
     private BacktestRunPersistenceService service;
 
@@ -62,6 +64,7 @@ class BacktestRunPersistenceServiceTest {
 
         when(buildInfoService.getCodeVersion()).thenReturn("v1.0-test");
         when(buildInfoService.getBuildTime()).thenReturn("2026-02-28");
+        when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         setupUserContext(42L, 7L, false);
     }
 
@@ -96,6 +99,7 @@ class BacktestRunPersistenceServiceTest {
         assertThat(run.getTenantId()).isEqualTo(42L);
         assertThat(run.getUserId()).isEqualTo(7L);
         assertThat(run.getCodeVersion()).isEqualTo("v1.0-test");
+        assertThat(run.getResultJson()).isNotBlank();
     }
 
     @Test
@@ -219,6 +223,53 @@ class BacktestRunPersistenceServiceTest {
         when(backtestRunMapper.selectOne(any())).thenReturn(new BacktestRun());
 
         assertThat(service.canAccessRun("run-FOUND")).isTrue();
+    }
+
+    @Test
+    @DisplayName("loadPersistedResult: result_json 存在时，返回完整反序列化结果")
+    void loadPersistedResult_shouldDeserializeFullResult() throws Exception {
+        BacktestResult expected = BacktestResult.builder()
+                .strategyName("MACD")
+                .totalReturn(12.5)
+                .maxDrawdown(3.2)
+                .sharpeRatio(1.8)
+                .finalCapital(11250.0)
+                .trades(java.util.List.of(com.crypto.api.dto.Trade.builder().timestamp(1L).type("SELL").build()))
+                .equityCurve(java.util.List.of(com.crypto.api.dto.EquityPoint.builder().timestamp(1L).build()))
+                .build();
+
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-json")
+                .resultJson(objectMapper.writeValueAsString(expected))
+                .build());
+
+        BacktestResult actual = service.loadPersistedResult("run-json");
+
+        assertThat(actual).isNotNull();
+        assertThat(actual.getStrategyName()).isEqualTo("MACD");
+        assertThat(actual.getTrades()).hasSize(1);
+        assertThat(actual.getEquityCurve()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("loadPersistedResult: 历史记录无 result_json 时，回退到摘要结果")
+    void loadPersistedResult_shouldFallbackToSummary() {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("run-summary")
+                .strategyType("RSI")
+                .totalReturn(new BigDecimal("9.9"))
+                .maxDrawdown(new BigDecimal("2.1"))
+                .sharpeRatio(new BigDecimal("1.2"))
+                .finalCash(new BigDecimal("10990"))
+                .build());
+
+        BacktestResult actual = service.loadPersistedResult("run-summary");
+
+        assertThat(actual).isNotNull();
+        assertThat(actual.getStrategyName()).isEqualTo("RSI");
+        assertThat(actual.getTotalReturn()).isEqualTo(9.9);
+        assertThat(actual.getTrades()).isEmpty();
+        assertThat(actual.getEquityCurve()).isEmpty();
     }
 
     // ─── helpers ────────────────────────────────────────────────────────────

@@ -351,17 +351,19 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketDataV2, getMarketKlineV2, getDqV2, getDqTrendV2, getSourceHealthV2, getSourceTrendV2 } from '@/api/market'
 import { getAlerts } from '@/api/alert'
 import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { formatPrice, formatInteger as formatNumber, normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
+import { resolveDashboardRefreshPlan } from '@/utils/dashboardRefreshPolicy'
 import { BellFilled, Connection } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import DataPipelineBar from '@/components/DataPipelineBar.vue'
 import DataQualityPanel from '@/components/DataQualityPanel.vue'
+import { getConnectionStatus, subscribeToPriceUpdate, unsubscribeFromPriceUpdate } from '@/utils/websocket'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -459,6 +461,10 @@ const systemStatusText = computed(() => {
 // 利用Pinia全局状态管理
 const appStore = useAppStore()
 const marketStore = useMarketStore()
+const wsConnected = computed(() => appStore.wsConnected)
+const realtimeSubscriptionCount = ref(0)
+const priceSubscriptions = new Set()
+const coreRealtimeSymbols = ['BTC-USDT', 'ETH-USDT']
 
 // 图表数据（与Pinia联动）
 const selectedSymbol = computed({
@@ -470,6 +476,10 @@ const priceInterval = ref('1m') // 默认1分钟，短时间也能显示数据
 const latestAlerts = computed(() => appStore.latestAlerts)
 const unreadAlertCount = computed(() => appStore.unreadAlertCount)
 const klineData = ref([])
+const dashboardRefreshPlan = computed(() => resolveDashboardRefreshPlan({
+  websocketConnected: wsConnected.value,
+  priceSubscriptionsCount: realtimeSubscriptionCount.value
+}))
 
 // 格式化K线时间显示
 const formatKlineTime = (timestamp) => {
@@ -601,6 +611,55 @@ const loadMarketData = async () => {
     appStore.updateServiceStatus('api', 'error')
     coreData.dataLatency = 0
   }
+}
+
+const applyRealtimeCorePrice = (payload) => {
+  const symbol = normalizeSymbolUtil(payload?.symbol)
+  const price = Number(payload?.price ?? payload?.lastPrice ?? 0)
+  const change24h = Number(payload?.change24h ?? payload?.changePercent ?? 0)
+
+  if (!symbol || !(price > 0)) {
+    return
+  }
+
+  if (symbol === 'BTC-USDT') {
+    coreData.btcPrice = price
+    if (Number.isFinite(change24h)) {
+      coreData.btcChange = change24h
+    }
+  } else if (symbol === 'ETH-USDT') {
+    coreData.ethPrice = price
+    if (Number.isFinite(change24h)) {
+      coreData.ethChange = change24h
+    }
+  } else {
+    return
+  }
+
+  coreData.dataLatency = 0
+  appStore.updateServiceStatus('api', 'healthy')
+}
+
+const syncCoreRealtimeSubscriptions = () => {
+  if (!wsConnected.value && !getConnectionStatus()) {
+    Array.from(priceSubscriptions).forEach(symbol => {
+      unsubscribeFromPriceUpdate(symbol)
+    })
+    priceSubscriptions.clear()
+    realtimeSubscriptionCount.value = 0
+    return
+  }
+
+  coreRealtimeSymbols.forEach(symbol => {
+    if (!priceSubscriptions.has(symbol)) {
+      const sub = subscribeToPriceUpdate(symbol, applyRealtimeCorePrice)
+      if (sub) {
+        priceSubscriptions.add(symbol)
+      }
+    }
+  })
+
+  realtimeSubscriptionCount.value = priceSubscriptions.size
 }
 
 // 改变价格走势时间周期
@@ -978,11 +1037,34 @@ const retryLoad = async () => {
 }
 
 // 生命周期
-let refreshTimer = null
-
+let marketRefreshTimer = null
+let klineRefreshTimer = null
+let alertRefreshTimer = null
 let dataFlowTimer = null
 let dateTimeTimer = null
 let dqTimer = null
+
+const startDashboardRefreshTimers = () => {
+  if (marketRefreshTimer) clearInterval(marketRefreshTimer)
+  if (klineRefreshTimer) clearInterval(klineRefreshTimer)
+  if (alertRefreshTimer) clearInterval(alertRefreshTimer)
+
+  const plan = dashboardRefreshPlan.value
+  marketRefreshTimer = setInterval(() => {
+    loadMarketData()
+  }, plan.marketSyncMs)
+  alertRefreshTimer = setInterval(() => {
+    loadAlerts()
+  }, plan.alertsSyncMs)
+  klineRefreshTimer = setInterval(() => {
+    loadKlineData()
+  }, plan.klineSyncMs)
+}
+
+watch(wsConnected, () => {
+  syncCoreRealtimeSubscriptions()
+  startDashboardRefreshTimers()
+})
 
 onMounted(async () => {
   try {
@@ -1015,18 +1097,20 @@ onMounted(async () => {
     loadDqTrend()
     loadSourceTrend()
   }, 30000)
-  
-  // 其他数据较低频刷新 - 5秒一次
-  refreshTimer = setInterval(() => {
-    loadMarketData()
-    loadKlineData()
-    loadAlerts()
-  }, 5000)
+
+  syncCoreRealtimeSubscriptions()
+  startDashboardRefreshTimers()
 })
 
 onUnmounted(() => {
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
+  if (marketRefreshTimer) {
+    clearInterval(marketRefreshTimer)
+  }
+  if (klineRefreshTimer) {
+    clearInterval(klineRefreshTimer)
+  }
+  if (alertRefreshTimer) {
+    clearInterval(alertRefreshTimer)
   }
   if (dataFlowTimer) {
     clearInterval(dataFlowTimer)
@@ -1037,6 +1121,10 @@ onUnmounted(() => {
   if (dqTimer) {
     clearInterval(dqTimer)
   }
+  Array.from(priceSubscriptions).forEach(symbol => {
+    unsubscribeFromPriceUpdate(symbol)
+  })
+  priceSubscriptions.clear()
 })
 </script>
 

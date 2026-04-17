@@ -153,10 +153,7 @@ public class BacktestV2Controller {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
             return ApiResponse.badRequest("invalid runId format");
         }
-        if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found");
-        }
-        BacktestResult result = backtestRunStore.get(runId);
+        BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
             return ApiResponse.notFound("run not found");
         }
@@ -168,10 +165,7 @@ public class BacktestV2Controller {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
             return ApiResponse.badRequest("invalid runId format");
         }
-        if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found");
-        }
-        BacktestResult result = backtestRunStore.get(runId);
+        BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
             return ApiResponse.notFound("run not found");
         }
@@ -183,13 +177,27 @@ public class BacktestV2Controller {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
             return ApiResponse.badRequest("invalid runId format");
         }
-        if (!persistenceService.canAccessRun(runId)) {
-            return ApiResponse.notFound("run not found");
-        }
-        BacktestResult result = backtestRunStore.get(runId);
+        BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
             return ApiResponse.notFound("run not found");
         }
         return ApiResponse.success(result.getEquityCurve());
+    }
+
+    private BacktestResult resolveAccessibleRun(String runId) {
+        if (!persistenceService.canAccessRun(runId)) {
+            return null;
+        }
+
+        BacktestResult cached = backtestRunStore.get(runId);
+        if (cached != null) {
+            return cached;
+        }
+
+        BacktestResult persisted = persistenceService.loadPersistedResult(runId);
+        if (persisted != null) {
+            backtestRunStore.put(runId, persisted);
+        }
+        return persisted;
     }
 }

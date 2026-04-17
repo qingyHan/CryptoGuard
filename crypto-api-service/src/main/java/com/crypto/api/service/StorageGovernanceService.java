@@ -499,14 +499,14 @@ public class StorageGovernanceService {
     }
 
     private long queryKafkaBytesFromAuditReport() {
-        Map<String, Object> report = readDockerAuditReport();
-        Object value = report.get("kafkaBytes");
+        DockerAuditReport report = readDockerAuditReport();
+        Object value = report.values().get("kafkaBytes");
         return MonitoringUtils.toLong(value);
     }
 
     private long queryDockerWslBytesFromAuditReport() {
-        Map<String, Object> report = readDockerAuditReport();
-        Object value = report.get("dockerWslBytes");
+        DockerAuditReport report = readDockerAuditReport();
+        Object value = report.values().get("dockerWslBytes");
         return MonitoringUtils.toLong(value);
     }
 
@@ -515,9 +515,10 @@ public class StorageGovernanceService {
         risk.put("enabled", properties.isRiskAlertEnabled());
 
         long usedBytes = usage == null ? 0L : usage.dockerWslBytes();
-        Map<String, Object> report = readDockerAuditReport();
-        long totalBytes = MonitoringUtils.toLong(report.get("dockerWslTotalBytes"));
-        double usageRate = MonitoringUtils.toDouble(report.get("dockerWslUsageRate"));
+        DockerAuditReport report = readDockerAuditReport();
+        long totalBytes = MonitoringUtils.toLong(report.values().get("dockerWslTotalBytes"));
+        double usageRate = MonitoringUtils.toDouble(report.values().get("dockerWslUsageRate"));
+        boolean hasAuditTelemetry = totalBytes > 0 || usageRate > 0.0 || usedBytes > 0;
 
         if (usageRate <= 0.0 && totalBytes > 0 && usedBytes > 0) {
             usageRate = (double) usedBytes / (double) totalBytes;
@@ -529,20 +530,26 @@ public class StorageGovernanceService {
         long warnBytes = Math.max(0L, properties.getDockerWslWarnBytes());
         long criticalBytes = Math.max(warnBytes, properties.getDockerWslCriticalBytes());
 
+        boolean unknown = properties.isRiskAlertEnabled() && (!report.available() || !hasAuditTelemetry);
         boolean critical = properties.isRiskAlertEnabled()
+                && !unknown
                 && ((criticalRate > 0.0 && usageRate >= criticalRate)
                         || (criticalBytes > 0 && usedBytes >= criticalBytes));
         boolean warning = properties.isRiskAlertEnabled()
+                && !unknown
                 && !critical
                 && ((warnRate > 0.0 && usageRate >= warnRate)
                         || (warnBytes > 0 && usedBytes >= warnBytes));
 
-        String level = critical ? "CRITICAL" : (warning ? "WARN" : "HEALTHY");
-        String reason = critical ? "docker-wsl-over-critical-threshold"
+        String level = unknown ? "UNKNOWN" : (critical ? "CRITICAL" : (warning ? "WARN" : "HEALTHY"));
+        String reason = unknown
+                ? (report.available() ? "docker-audit-metrics-missing" : report.reason())
+                : critical ? "docker-wsl-over-critical-threshold"
                 : (warning ? "docker-wsl-over-warn-threshold" : "within-threshold");
 
         risk.put("level", level);
         risk.put("reason", reason);
+        risk.put("auditReportStatus", report.status());
         risk.put("dockerWslUsedBytes", usedBytes);
         risk.put("dockerWslTotalBytes", totalBytes);
         risk.put("dockerWslUsageRate", BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP));
@@ -553,29 +560,29 @@ public class StorageGovernanceService {
         return risk;
     }
 
-    private Map<String, Object> readDockerAuditReport() {
+    private DockerAuditReport readDockerAuditReport() {
         String reportPath = properties.getDockerAuditReportPath();
         if (reportPath == null || reportPath.isBlank()) {
-            return Map.of();
+            return new DockerAuditReport(Map.of(), false, "MISSING_PATH", "docker-audit-path-missing");
         }
         Path path = Paths.get(reportPath);
         if (!Files.exists(path)) {
-            return Map.of();
+            return new DockerAuditReport(Map.of(), false, "MISSING_FILE", "docker-audit-report-missing");
         }
         try {
             String content = Files.readString(path);
             if (content == null || content.isBlank()) {
-                return Map.of();
+                return new DockerAuditReport(Map.of(), false, "EMPTY_FILE", "docker-audit-report-empty");
             }
             if (!content.isEmpty() && content.charAt(0) == '\uFEFF') {
                 content = content.substring(1);
             }
             Map<String, Object> parsed = MAPPER.readValue(content,
                     new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-            return parsed == null ? Map.of() : parsed;
+            return new DockerAuditReport(parsed == null ? Map.of() : parsed, true, "READY", "ready");
         } catch (Exception ex) {
             log.warn("Read docker audit report failed: {}", ex.getMessage());
-            return Map.of();
+            return new DockerAuditReport(Map.of(), false, "UNREADABLE", "docker-audit-report-unreadable");
         }
     }
 
@@ -688,6 +695,13 @@ public class StorageGovernanceService {
     }
 
     private record LayerTableMapping(String table, String timeColumn) {
+    }
+
+    private record DockerAuditReport(
+            Map<String, Object> values,
+            boolean available,
+            String status,
+            String reason) {
     }
 
     /** 防御性校验：确保动态拼接的SQL标识符仅包含安全字符（字母、数字、下划线） */

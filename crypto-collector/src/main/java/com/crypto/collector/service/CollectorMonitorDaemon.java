@@ -7,7 +7,9 @@ import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -47,6 +49,12 @@ public class CollectorMonitorDaemon {
         void reconnectOkx(String symbol) throws Exception;
         void reconnectBinance(String symbol) throws Exception;
         void reconnectBybit(List<String> symbols) throws Exception;
+        List<String> getActiveOkxSymbols();
+        List<String> getActiveBinanceSymbols();
+        List<String> getActiveBybitSymbols();
+        List<String> resolveOkxReconnectGroup(String symbol);
+        List<String> resolveBinanceReconnectGroup(String symbol);
+        void reconcileLoadShedding();
         boolean isOkxClientOpen(String symbol);
         boolean isOkxClientClosed(String symbol);
         boolean isBinanceClientOpen(String symbol);
@@ -125,18 +133,26 @@ public class CollectorMonitorDaemon {
         }
     }
 
-    private void checkAndReconnect() {
-        List<String> okxSymbols     = resolveSymbols("okx",     okxApiProperties.getSymbols());
-        List<String> binanceSymbols = resolveSymbols("binance", binanceProperties.getSymbols());
-        List<String> bybitSymbols   = resolveSymbols("bybit",   bybitProperties.getSymbols());
+    void checkAndReconnect() {
+        reconnectDelegate.reconcileLoadShedding();
+        List<String> okxSymbols = reconnectDelegate.getActiveOkxSymbols();
+        List<String> binanceSymbols = reconnectDelegate.getActiveBinanceSymbols();
+        List<String> bybitSymbols = reconnectDelegate.getActiveBybitSymbols();
 
         sourceHealthService.refreshExpectedSourceCoverageBaseline(okxSymbols, binanceSymbols, bybitSymbols);
         log.info("=== Exchange WebSocket Connection Status Check ===");
+        Set<String> attemptedOkxReconnectGroups = new LinkedHashSet<>();
+        Set<String> attemptedBinanceReconnectGroups = new LinkedHashSet<>();
 
         // OKX
         if (okxSymbols != null) {
             for (String symbol : okxSymbols) {
                 String key = symbol.trim();
+                List<String> reconnectGroup = reconnectDelegate.resolveOkxReconnectGroup(key);
+                String reconnectGroupKey = buildReconnectGroupKey("okx", reconnectGroup, key);
+                if (attemptedOkxReconnectGroups.contains(reconnectGroupKey)) {
+                    continue;
+                }
                 boolean needsReconnect = false;
                 if (!reconnectDelegate.isOkxClientOpen(key)) {
                     needsReconnect = true;
@@ -150,6 +166,7 @@ public class CollectorMonitorDaemon {
                     log.warn("OKX source stale detected for {}, reconnecting", key);
                 }
                 if (needsReconnect) {
+                    attemptedOkxReconnectGroups.add(reconnectGroupKey);
                     try { reconnectDelegate.reconnectOkx(key); }
                     catch (Exception e) { log.error("OKX reconnect failed for {}: {}", key, e.getMessage()); }
                 }
@@ -161,6 +178,11 @@ public class CollectorMonitorDaemon {
             for (String symbol : binanceSymbols) {
                 String key       = binanceEndpointManager.normalizeBinanceSubscriptionSymbol(symbol);
                 String stdSymbol = binanceEndpointManager.resolveStdSymbol(key);
+                List<String> reconnectGroup = reconnectDelegate.resolveBinanceReconnectGroup(key);
+                String reconnectGroupKey = buildReconnectGroupKey("binance", reconnectGroup, key);
+                if (attemptedBinanceReconnectGroups.contains(reconnectGroupKey)) {
+                    continue;
+                }
                 if (binanceEndpointManager.isSourceSuppressedForSymbol(stdSymbol)) {
                     if (log.isDebugEnabled()) {
                         log.debug("Binance source suppressed for symbol={}, skip reconnect", stdSymbol);
@@ -186,6 +208,7 @@ public class CollectorMonitorDaemon {
                         continue;
                     }
                     log.info("Attempting Binance reconnect for {}", key);
+                    attemptedBinanceReconnectGroups.add(reconnectGroupKey);
                     try { reconnectDelegate.reconnectBinance(key); }
                     catch (Exception e) { log.error("Binance reconnect failed for {}: {}", key, e.getMessage()); }
                 }
@@ -248,7 +271,7 @@ public class CollectorMonitorDaemon {
 
     // ── Source staleness ─────────────────────────────────────────────────────
 
-    private boolean isSourceStale(String source, String sourceSymbol, long staleMs) {
+    boolean isSourceStale(String source, String sourceSymbol, long staleMs) {
         try {
             long now = System.currentTimeMillis();
             long symbolLastSeen = 0L;
@@ -270,19 +293,18 @@ public class CollectorMonitorDaemon {
             long globalLastSeen = MonitoringUtils.toLong(
                     redisTemplate.opsForValue().get(
                             String.format("monitor:source:last_seen:%s", source)));
-            return globalLastSeen > 0L; // has global heartbeat but no symbol heartbeat → stale
+            return globalLastSeen > 0L && (now - globalLastSeen) > staleMs;
         } catch (Exception e) {
             return false;
         }
     }
 
-    // ── Symbol resolution ─────────────────────────────────────────────────────
-
-    private List<String> resolveSymbols(String exchange, List<String> fallback) {
-        List<String> mapped = symbolMappingClient.getSourceSymbols(exchange);
-        if (mapped != null && !mapped.isEmpty()) {
-            return mapped;
+    static String buildReconnectGroupKey(String source, List<String> reconnectGroup, String fallbackSymbol) {
+        String effectiveSource = source == null ? "unknown" : source.trim().toLowerCase();
+        if (reconnectGroup == null || reconnectGroup.isEmpty()) {
+            return effectiveSource + ":" + (fallbackSymbol == null ? "" : fallbackSymbol.trim());
         }
-        return fallback == null ? List.of() : fallback;
+        return effectiveSource + ":" + String.join(",", reconnectGroup);
     }
+
 }

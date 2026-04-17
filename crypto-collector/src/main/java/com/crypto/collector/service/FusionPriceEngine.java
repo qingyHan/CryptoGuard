@@ -32,12 +32,13 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class FusionPriceEngine {
 
+    static final String PRICE_CHANNEL = "crypto:price";
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
-
     private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final SourceHealthService sourceHealthService;
+    private final Map<String, BigDecimal> lastPublishedPrices = new ConcurrentHashMap<>();
 
     public FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
                              SourceHealthService sourceHealthService) {
@@ -63,6 +64,7 @@ public class FusionPriceEngine {
         }
         sourceHealthService.updateSourceCoverageMetrics(symbol, quotes);
         if (quotes.isEmpty()) {
+            lastPublishedPrices.remove(symbol);
             return 0;
         }
 
@@ -93,6 +95,7 @@ public class FusionPriceEngine {
         redisTemplate.opsForValue().set("market:price:fused:" + symbol, fusedPrice,     2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set("market:fused:"       + symbol, fusedPayload,   2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set("monitor:dq:avg_score",          avgDq);
+        publishPriceUpdateIfNeeded(symbol, fusedPrice, confidence, fusedPayload.get("timestamp"));
         return quotes.size();
     }
 
@@ -143,5 +146,28 @@ public class FusionPriceEngine {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private void publishPriceUpdateIfNeeded(String symbol,
+                                            BigDecimal fusedPrice,
+                                            BigDecimal confidence,
+                                            Object timestamp) {
+        if (symbol == null || symbol.isBlank() || fusedPrice == null || fusedPrice.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        BigDecimal previous = lastPublishedPrices.put(symbol, fusedPrice);
+        if (previous != null && previous.compareTo(fusedPrice) == 0) {
+            return;
+        }
+
+        Map<String, Object> priceUpdate = new ConcurrentHashMap<>();
+        priceUpdate.put("symbol", symbol);
+        priceUpdate.put("price", fusedPrice);
+        priceUpdate.put("lastPrice", fusedPrice);
+        priceUpdate.put("source", "fused");
+        priceUpdate.put("confidence", confidence);
+        priceUpdate.put("timestamp", timestamp == null ? Instant.now().toString() : timestamp);
+
+        redisTemplate.convertAndSend(PRICE_CHANNEL, priceUpdate);
     }
 }

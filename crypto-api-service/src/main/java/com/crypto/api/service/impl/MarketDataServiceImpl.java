@@ -12,6 +12,7 @@ import com.crypto.api.service.support.KlineAggregationService;
 import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.SymbolUtils;
 
 import io.micrometer.common.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
@@ -21,9 +22,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
-import java.util.Arrays;
 
 /**
  * 市场数据服务实现
@@ -45,12 +47,22 @@ import java.util.Arrays;
 @SuppressWarnings("null")
 public class MarketDataServiceImpl implements MarketDataService {
 
+    private static final List<String> DEFAULT_MARKET_SYMBOLS = List.of(
+            "BTC-USDT",
+            "ETH-USDT",
+            "BNB-USDT",
+            "SOL-USDT");
+    private static final long MARKET_DATA_LIST_CACHE_TTL_MS = 2_000L;
+    private static final long REALTIME_PRICE_CACHE_TTL_MS = 1_000L;
+
     private final ClickHouseRepository clickHouseRepository;
     private final SymbolConfigMapper symbolConfigMapper;
     private final RedisTemplate<String, Object> redisTemplate;
     private final OkxApiFallbackService okxApiFallbackService;
     private final KlineAggregationService klineAggregationService;
     private final ObjectMapper objectMapper;
+    private final AtomicReference<CachedMarketDataList> marketDataListCache = new AtomicReference<>();
+    private final Map<String, CachedRealtimePrice> realtimePriceCache = new ConcurrentHashMap<>();
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
             SymbolConfigMapper symbolConfigMapper,
@@ -79,30 +91,61 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     @Nullable
     public MarketDataDTO.PriceData getRealtimePrice(String symbol, String source) {
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        if (normalizedSymbol == null || normalizedSymbol.isBlank()) {
+            return null;
+        }
         String normalizedSource = normalizeSource(source);
+        String cacheKey = buildRealtimePriceCacheKey(normalizedSymbol, normalizedSource);
+        long now = System.currentTimeMillis();
+        CachedRealtimePrice cached = realtimePriceCache.get(cacheKey);
+        if (cached != null && cached.isFresh(now)) {
+            return copyPriceData(cached.priceData());
+        }
 
-        // 1) 优先读取多源实时缓存
-        MarketDataDTO.PriceData fromSource = loadPriceFromSourceCache(symbol, normalizedSource);
+        MarketDataDTO.PriceData loaded = loadRealtimePrice(normalizedSymbol, normalizedSource);
+        if (loaded != null) {
+            realtimePriceCache.put(cacheKey, new CachedRealtimePrice(
+                    copyPriceData(loaded),
+                    now + REALTIME_PRICE_CACHE_TTL_MS));
+            return copyPriceData(loaded);
+        }
+        realtimePriceCache.remove(cacheKey);
+        return null;
+    }
+
+    @Nullable
+    private MarketDataDTO.PriceData loadRealtimePrice(String symbol, String normalizedSource) {
+        BigDecimal preferredBasePrice = loadPreferredBasePrice(symbol);
+
+        MarketDataDTO.PriceData fromSource = loadPriceFromSourceCache(symbol, normalizedSource, preferredBasePrice);
         if (fromSource != null) {
             return fromSource;
         }
 
-        // 2) 读取旧缓存
-        String cacheKey = RedisKeys.buildPriceKey(symbol);
-        Object cached = redisTemplate.opsForValue().get(cacheKey);
+        Object cached = redisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
         if (cached != null) {
-            if (cached instanceof MarketDataDTO.PriceData) {
-                return (MarketDataDTO.PriceData) cached;
+            MarketDataDTO.PriceData cachedPrice = cached instanceof MarketDataDTO.PriceData
+                    ? (MarketDataDTO.PriceData) cached
+                    : objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
+            if (cachedPrice != null && cachedPrice.getPrice() != null) {
+                return MarketDataDTO.PriceData.builder()
+                        .symbol(cachedPrice.getSymbol() != null ? cachedPrice.getSymbol() : symbol)
+                        .price(cachedPrice.getPrice())
+                        .changePercent(resolveChangePercent(
+                                cachedPrice.getPrice(),
+                                preferredBasePrice,
+                                cachedPrice.getChangePercent()))
+                        .updateTime(cachedPrice.getUpdateTime())
+                        .build();
             }
-            return objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
         }
 
-        // 3) 回退到ClickHouse
-        return loadPriceFromClickHouse(symbol);
+        return loadPriceFromClickHouse(symbol, preferredBasePrice);
     }
 
     @Nullable
-    private MarketDataDTO.PriceData loadPriceFromClickHouse(String symbol) {
+    private MarketDataDTO.PriceData loadPriceFromClickHouse(String symbol, BigDecimal preferredBasePrice) {
         String cacheKey = RedisKeys.buildPriceKey(symbol);
         KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
         if (latestKline == null) {
@@ -110,17 +153,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
-        // 计算5分钟涨跌幅：查询5分钟前的K线
-        BigDecimal changePercent = calculate5MinChangePercent(symbol, latestKline.getClose());
-
-        // 构建价格数据：使用K线的收盘价作为当前价格，使用5分钟涨跌幅
-        MarketDataDTO.PriceData priceData = MarketDataDTO.PriceData.builder()
-                .symbol(symbol)
-                .price(latestKline.getClose())
-                .changePercent(changePercent)
-                .updateTime(latestKline.getCloseTime())
-                .build();
-
+        MarketDataDTO.PriceData priceData = createPriceDataFromLatestKline(symbol, latestKline, preferredBasePrice);
         // 缓存30秒，提高后续查询性能
         redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
 
@@ -128,7 +161,10 @@ public class MarketDataServiceImpl implements MarketDataService {
     }
 
     @Nullable
-    private MarketDataDTO.PriceData loadPriceFromSourceCache(String symbol, String source) {
+    private MarketDataDTO.PriceData loadPriceFromSourceCache(
+            String symbol,
+            String source,
+            BigDecimal preferredBasePrice) {
         if ("fused".equals(source)) {
             Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
             if (!map.isEmpty()) {
@@ -137,7 +173,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                     return MarketDataDTO.PriceData.builder()
                             .symbol(symbol)
                             .price(price)
-                            .changePercent(calculate5MinChangePercent(symbol, price))
+                            .changePercent(resolveChangePercent(price, preferredBasePrice, null))
                             .updateTime(LocalDateTime.now())
                             .build();
                 }
@@ -148,7 +184,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 return MarketDataDTO.PriceData.builder()
                         .symbol(symbol)
                         .price(fusedPrice)
-                        .changePercent(calculate5MinChangePercent(symbol, fusedPrice))
+                        .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
                         .updateTime(LocalDateTime.now())
                         .build();
             }
@@ -163,7 +199,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 return MarketDataDTO.PriceData.builder()
                         .symbol(symbol)
                         .price(price)
-                        .changePercent(calculate5MinChangePercent(symbol, price))
+                        .changePercent(resolveChangePercent(price, preferredBasePrice, null))
                         .updateTime(LocalDateTime.now())
                         .build();
             }
@@ -174,38 +210,11 @@ public class MarketDataServiceImpl implements MarketDataService {
             return MarketDataDTO.PriceData.builder()
                     .symbol(symbol)
                     .price(sourcePrice)
-                    .changePercent(calculate5MinChangePercent(symbol, sourcePrice))
+                    .changePercent(resolveChangePercent(sourcePrice, preferredBasePrice, null))
                     .updateTime(LocalDateTime.now())
                     .build();
         }
         return null;
-    }
-
-    /**
-     * 计算5分钟涨跌幅
-     * 
-     * @param symbol       交易对
-     * @param currentPrice 当前价格
-     * @return 5分钟涨跌幅百分比
-     */
-    private BigDecimal calculate5MinChangePercent(String symbol, BigDecimal currentPrice) {
-        try {
-            // 查询5分钟前的K线
-            KlineData oldKline = clickHouseRepository.queryKlineByTimeOffset(symbol, "1m", 5);
-            if (oldKline == null || oldKline.getClose() == null
-                    || oldKline.getClose().compareTo(BigDecimal.ZERO) == 0) {
-                return BigDecimal.ZERO;
-            }
-
-            BigDecimal oldPrice = oldKline.getClose();
-            // 涨跌幅 = (当前价格 - 5分钟前价格) / 5分钟前价格 × 100
-            return currentPrice.subtract(oldPrice)
-                    .divide(oldPrice, 6, RoundingMode.HALF_UP)
-                    .multiply(new BigDecimal("100"));
-        } catch (Exception e) {
-            log.warn("计算5分钟涨跌幅失败：symbol={}, error={}", symbol, e.getMessage());
-            return BigDecimal.ZERO;
-        }
     }
 
     /**
@@ -223,6 +232,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             throw new IllegalArgumentException("Symbol and interval are required");
         }
 
+        String normalizedSymbol = normalizeMarketSymbol(request.getSymbol());
         String interval = request.getInterval();
         // 设置默认限制，最多返回1000条
         Integer limit = request.getLimit();
@@ -239,7 +249,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         if ("1m".equals(interval)) {
             // 1分钟数据直接查询
             klineDataList = clickHouseRepository.queryKlineData(
-                    request.getSymbol(),
+                    normalizedSymbol,
                     "1m",
                     request.getStartTime(),
                     request.getEndTime(),
@@ -247,7 +257,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         } else {
             // 其他周期需要从1分钟数据聚合
             klineDataList = klineAggregationService.aggregate(
-                    request.getSymbol(),
+                    normalizedSymbol,
                     interval,
                     request.getStartTime(),
                     request.getEndTime(),
@@ -260,7 +270,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .collect(Collectors.toList());
 
         return MarketDataDTO.KlineResponse.builder()
-                .symbol(request.getSymbol())
+                .symbol(normalizedSymbol)
                 .interval(interval)
                 .data(klineList)
                 .count(klineList.size())
@@ -269,27 +279,35 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     @Override
     public List<MarketDataDTO.SymbolInfo> getAllSymbols() {
-        List<SymbolConfig> configs = symbolConfigMapper.selectList(null);
-        return configs.stream()
-                .map(this::convertToSymbolInfo)
-                .collect(Collectors.toList());
+        return buildSymbolInfoList(loadAllSymbolConfigs(), false);
     }
 
     @Override
     public List<MarketDataDTO.SymbolInfo> getEnabledSymbols() {
+        return buildSymbolInfoList(loadEnabledSymbolConfigs(), false);
+    }
+
+    private List<SymbolConfig> loadAllSymbolConfigs() {
+        return symbolConfigMapper.selectList(null);
+    }
+
+    private List<SymbolConfig> loadEnabledSymbolConfigs() {
         QueryWrapper<SymbolConfig> wrapper = new QueryWrapper<>();
         wrapper.eq("is_active", 1).eq("collect_enabled", 1);
-        List<SymbolConfig> configs = symbolConfigMapper.selectList(wrapper);
-        return configs.stream()
-                .map(this::convertToSymbolInfo)
-                .collect(Collectors.toList());
+        return symbolConfigMapper.selectList(wrapper);
     }
 
     @Override
     public MarketDataDTO.MarketStatistics getMarketStatistics() {
-        QueryWrapper<SymbolConfig> wrapper = new QueryWrapper<>();
-        wrapper.eq("is_active", 1).eq("collect_enabled", 1);
-        List<SymbolConfig> enabledSymbols = symbolConfigMapper.selectList(wrapper);
+        List<SymbolConfig> enabledSymbols = loadEnabledSymbolConfigs();
+        List<String> symbols = enabledSymbols.stream()
+                .map(SymbolConfig::getSymbol)
+                .filter(Objects::nonNull)
+                .filter(symbol -> !symbol.isBlank())
+                .distinct()
+                .collect(Collectors.toList());
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
 
         int totalSymbols = enabledSymbols.size();
         int risingCount = 0;
@@ -307,26 +325,22 @@ public class MarketDataServiceImpl implements MarketDataService {
         // 统计各个交易对的数据
         for (SymbolConfig config : enabledSymbols) {
             try {
-                Map<String, Object> stats = clickHouseRepository.query24hStatistics(config.getSymbol());
+                Map<String, Object> stats = statsBySymbol.getOrDefault(config.getSymbol(), Map.of());
                 if (stats == null || stats.isEmpty()) {
                     continue;
                 }
 
-                MarketDataDTO.PriceData priceData = getRealtimePrice(config.getSymbol());
+                MarketDataDTO.PriceData priceData = getRealtimePriceForAggregation(
+                        config.getSymbol(),
+                        basePrices.get(config.getSymbol()));
                 if (priceData == null) {
                     continue;
                 }
 
-                // 统一口径：使用5分钟涨跌幅来统计上涨/下跌家数
-                BigDecimal changePercent = BigDecimal.ZERO;
-                BigDecimal basePrice = clickHouseRepository.getOpenPriceBefore(config.getSymbol(), 5);
-                if (basePrice != null && basePrice.compareTo(BigDecimal.ZERO) > 0) {
-                    changePercent = priceData.getPrice().subtract(basePrice)
-                            .divide(basePrice, 6, RoundingMode.HALF_UP)
-                            .multiply(new BigDecimal("100"));
-                } else if (priceData.getChangePercent() != null) {
-                    changePercent = priceData.getChangePercent();
-                }
+                BigDecimal changePercent = resolveChangePercent(
+                        priceData.getPrice(),
+                        basePrices.get(config.getSymbol()),
+                        priceData.getChangePercent());
 
                 if (changePercent != null) {
                     totalChangePercent = totalChangePercent.add(changePercent);
@@ -335,16 +349,19 @@ public class MarketDataServiceImpl implements MarketDataService {
                         risingCount++;
                         if (changePercent.compareTo(maxGain) > 0) {
                             maxGain = changePercent;
-                            // 注意：这里需要传入新的changePercent构造临时对象
-                            priceData.setChangePercent(changePercent); 
-                            topGainer = convertToSymbolInfoWithPrice(config, priceData, stats);
+                            topGainer = convertToSymbolInfoWithPrice(
+                                    config,
+                                    copyPriceDataWithChange(priceData, changePercent),
+                                    stats);
                         }
                     } else if (changePercent.compareTo(BigDecimal.ZERO) < 0) {
                         fallingCount++;
                         if (changePercent.compareTo(maxLoss) < 0) {
                             maxLoss = changePercent;
-                            priceData.setChangePercent(changePercent);
-                            topLoser = convertToSymbolInfoWithPrice(config, priceData, stats);
+                            topLoser = convertToSymbolInfoWithPrice(
+                                    config,
+                                    copyPriceDataWithChange(priceData, changePercent),
+                                    stats);
                         }
                     } else {
                         flatCount++;
@@ -382,80 +399,50 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     @Override
     public MarketDataDTO get24hMarketData(String symbol) {
-        // 获取24小时统计数据
-        Map<String, Object> stats = clickHouseRepository.query24hStatistics(symbol);
-
-        // 如果ClickHouse无数据，返回null以触发fallback逻辑
-        if (stats == null || stats.isEmpty()) {
-            log.warn("未找到K线数据：交易对={}", symbol);
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(List.of(normalizedSymbol));
+        Map<String, Object> stats = statsBySymbol.getOrDefault(normalizedSymbol, Map.of());
+        if (stats.isEmpty()) {
+            log.warn("未找到K线数据：交易对={}", normalizedSymbol);
             return null;
         }
 
-        // 获取实时价格
-        MarketDataDTO.PriceData priceData = getRealtimePrice(symbol);
-        if (priceData == null) {
-            return null;
-        }
-
-        // 计算动态涨跌幅：优先使用5分钟前价格，以展示更实时的波动
-        // 这解决了刚启动时因数据不足24小时显示0%的问题
-        BigDecimal changePercent = BigDecimal.ZERO;
-        BigDecimal basePrice = clickHouseRepository.getOpenPriceBefore(symbol, 5);
-        
-        // 如果5分钟前没数据（比如刚启动），降级尝试24h前数据
-        if (basePrice == null) {
-            basePrice = getBigDecimalFromMap(stats, "open_24h");
-        }
-
-        BigDecimal currentPrice = priceData.getPrice();
-
-        if (basePrice != null && basePrice.compareTo(BigDecimal.ZERO) > 0 && currentPrice != null) {
-            changePercent = currentPrice.subtract(basePrice)
-                    .divide(basePrice, 6, RoundingMode.HALF_UP)
-                    .multiply(new BigDecimal("100"));
-        } else if (priceData.getChangePercent() != null) {
-            // 最后的兜底
-            changePercent = priceData.getChangePercent();
-        }
-
-        return MarketDataDTO.builder()
-                .symbol(symbol)
-                .price(currentPrice)
-                .change24h(changePercent) // 此时这里实际存放的是5m或24h涨跌幅
-                .high24h(getBigDecimalFromMap(stats, "high_24h"))
-                .low24h(getBigDecimalFromMap(stats, "low_24h"))
-                .volume24h(getBigDecimalFromMap(stats, "volume_24h"))
-                .quoteVolume24h(getBigDecimalFromMap(stats, "quote_volume_24h"))
-                .timestamp(priceData.getUpdateTime())
-                .build();
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(List.of(normalizedSymbol), 5);
+        return buildMarketData(normalizedSymbol, stats, basePrices.get(normalizedSymbol), true);
     }
 
     @Override
     public void refreshPriceCache(String symbol) {
-        KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
-        if (latestKline != null) {
-            MarketDataDTO.PriceData priceData = MarketDataDTO.PriceData.builder()
-                    .symbol(symbol)
-                    .price(latestKline.getClose())
-                    .changePercent(latestKline.calculateChangePercent())
-                    .updateTime(latestKline.getCloseTime())
-                    .build();
-
-            String cacheKey = RedisKeys.buildPriceKey(symbol);
-            redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
-            log.debug("刷新价格缓存：交易对={}", symbol);
-        }
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        KlineData latestKline = clickHouseRepository.queryLatestKline(normalizedSymbol, "1m");
+        refreshPriceCacheInternal(normalizedSymbol, latestKline);
+        invalidateMarketDataListCache();
     }
 
     @Override
     public void batchRefreshPriceCache(List<String> symbols) {
-        for (String symbol : symbols) {
+        List<String> normalizedSymbols = symbols == null
+                ? List.of()
+                : symbols.stream()
+                        .map(this::normalizeMarketSymbol)
+                        .filter(Objects::nonNull)
+                        .filter(symbol -> !symbol.isBlank())
+                        .distinct()
+                        .toList();
+        Map<String, KlineData> latestKlines = clickHouseRepository.queryLatestKlinesBatch(normalizedSymbols, "1m");
+
+        for (String symbol : normalizedSymbols) {
             try {
-                refreshPriceCache(symbol);
+                KlineData latestKline = latestKlines.get(symbol);
+                if (latestKline == null) {
+                    latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
+                }
+                refreshPriceCacheInternal(symbol, latestKline);
             } catch (Exception e) {
                 log.warn("刷新价格缓存失败：交易对={}，错误={}", symbol, e.getMessage());
             }
         }
+        invalidateMarketDataListCache();
     }
 
     /**
@@ -474,21 +461,58 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .build();
     }
 
-    /**
-     * 转换SymbolConfig为SymbolInfo
-     */
-    private MarketDataDTO.SymbolInfo convertToSymbolInfo(SymbolConfig config) {
-        MarketDataDTO.PriceData priceData = getRealtimePrice(config.getSymbol());
-        Map<String, Object> stats = clickHouseRepository.query24hStatistics(config.getSymbol());
+    private List<MarketDataDTO.SymbolInfo> buildSymbolInfoList(
+            List<SymbolConfig> configs,
+            boolean allowClickHouseFallback) {
+        if (configs == null || configs.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> symbols = configs.stream()
+                .map(SymbolConfig::getSymbol)
+                .filter(Objects::nonNull)
+                .filter(symbol -> !symbol.isBlank())
+                .distinct()
+                .collect(Collectors.toList());
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
+
+        return configs.stream()
+                .map(config -> buildSymbolInfo(
+                        config,
+                        statsBySymbol.getOrDefault(config.getSymbol(), Map.of()),
+                        basePrices.get(config.getSymbol()),
+                        allowClickHouseFallback))
+                .collect(Collectors.toList());
+    }
+
+    private MarketDataDTO.SymbolInfo buildSymbolInfo(
+            SymbolConfig config,
+            Map<String, Object> stats,
+            BigDecimal preferredBasePrice,
+            boolean allowClickHouseFallback) {
+        BigDecimal basePrice = preferredBasePrice;
+        if (basePrice == null || basePrice.compareTo(BigDecimal.ZERO) <= 0) {
+            basePrice = getBigDecimalFromMap(stats, "open_24h");
+        }
+
+        MarketDataDTO.PriceData priceData = getRealtimePriceForAggregation(
+                config.getSymbol(),
+                basePrice,
+                allowClickHouseFallback);
+        BigDecimal changePercent = null;
+        if (priceData != null) {
+            changePercent = resolveChangePercent(priceData.getPrice(), basePrice, priceData.getChangePercent());
+        }
 
         return MarketDataDTO.SymbolInfo.builder()
                 .symbol(config.getSymbol())
                 .baseAsset(config.getBaseCurrency())
                 .quoteAsset(config.getQuoteCurrency())
-                .status("TRADING") // 默认状态
+                .status("TRADING")
                 .enabled(config.getIsActive())
                 .lastPrice(priceData != null ? priceData.getPrice() : null)
-                .change24h(priceData != null ? priceData.getChangePercent() : null)
+                .change24h(changePercent)
                 .volume24h(getBigDecimalFromMap(stats, "volume_24h"))
                 .high24h(getBigDecimalFromMap(stats, "high_24h"))
                 .low24h(getBigDecimalFromMap(stats, "low_24h"))
@@ -517,63 +541,25 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     @Override
     public List<MarketDataDTO> getMarketDataList() {
-        List<MarketDataDTO.SymbolInfo> symbolInfos = getEnabledSymbols();
-
-        // 如果没有启用的交易对，使用默认的4个交易对
-        if (symbolInfos.isEmpty()) {
-            symbolInfos = Arrays.asList(
-                    MarketDataDTO.SymbolInfo.builder().symbol("BTC-USDT").baseAsset("BTC").quoteAsset("USDT")
-                            .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("ETH-USDT").baseAsset("ETH").quoteAsset("USDT")
-                            .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("BNB-USDT").baseAsset("BNB").quoteAsset("USDT")
-                            .enabled(true).build(),
-                    MarketDataDTO.SymbolInfo.builder().symbol("SOL-USDT").baseAsset("SOL").quoteAsset("USDT")
-                            .enabled(true).build());
+        long now = System.currentTimeMillis();
+        CachedMarketDataList cached = marketDataListCache.get();
+        if (cached != null && cached.isFresh(now)) {
+            return copyMarketDataList(cached.items());
         }
 
-        // 使用并行流并发获取数据，显著提升性能
-        return symbolInfos.parallelStream().map(symbolInfo -> {
-            try {
-                // 从ClickHouse获取24h数据
-                MarketDataDTO marketData = get24hMarketData(symbolInfo.getSymbol());
+        List<String> symbols = loadMarketDataSymbols();
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
 
-                // 如果ClickHouse没有数据，尝试从OKX API获取
-                if (marketData == null) {
-                    marketData = okxApiFallbackService.fetchTicker(symbolInfo.getSymbol());
-                }
-
-                // 如果还是没有数据，创建默认数据占位符
-                if (marketData == null) {
-                    // log.warn("No data available for {}, creating placeholder",
-                    // symbolInfo.getSymbol());
-                    marketData = MarketDataDTO.builder()
-                            .symbol(symbolInfo.getSymbol())
-                            .price(BigDecimal.ZERO)
-                            .change24h(BigDecimal.ZERO)
-                            .high24h(BigDecimal.ZERO)
-                            .low24h(BigDecimal.ZERO)
-                            .volume24h(BigDecimal.ZERO)
-                            .quoteVolume24h(BigDecimal.ZERO)
-                            .timestamp(LocalDateTime.now())
-                            .build();
-                }
-                return marketData;
-            } catch (Exception e) {
-                log.error("获取市场数据失败：交易对={}，错误={}", symbolInfo.getSymbol(), e.getMessage());
-                // 出错时返回占位符
-                return MarketDataDTO.builder()
-                        .symbol(symbolInfo.getSymbol())
-                        .price(BigDecimal.ZERO)
-                        .change24h(BigDecimal.ZERO)
-                        .high24h(BigDecimal.ZERO)
-                        .low24h(BigDecimal.ZERO)
-                        .volume24h(BigDecimal.ZERO)
-                        .quoteVolume24h(BigDecimal.ZERO)
-                        .timestamp(LocalDateTime.now())
-                        .build();
-            }
-        }).collect(Collectors.toList());
+        List<MarketDataDTO> marketDataList = symbols.parallelStream()
+                .map(symbol -> loadMarketDataSafely(
+                        symbol,
+                        statsBySymbol.getOrDefault(symbol, Map.of()),
+                        basePrices.get(symbol)))
+                .collect(Collectors.toList());
+        List<MarketDataDTO> snapshot = List.copyOf(copyMarketDataList(marketDataList));
+        marketDataListCache.set(new CachedMarketDataList(snapshot, now + MARKET_DATA_LIST_CACHE_TTL_MS));
+        return copyMarketDataList(snapshot);
     }
 
     @Override
@@ -605,10 +591,11 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     @Override
     public Map<String, Object> getFusedTicker(String symbol) {
-        Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + normalizedSymbol));
         if (!map.isEmpty()) {
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("stdSymbol", symbol);
+            payload.put("stdSymbol", normalizedSymbol);
             payload.put("fusedPrice", toBigDecimal(map.get("fusedPrice")));
             payload.put("sourcePrices", normalizeDecimalMap(map.get("sourcePrices")));
             payload.put("sourceWeights", normalizeDecimalMap(map.get("sourceWeights")));
@@ -617,12 +604,12 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("timestamp", ts == null ? LocalDateTime.now().toString() : ts);
             return payload;
         }
-        MarketDataDTO.PriceData priceData = getRealtimePrice(symbol, "fused");
+        MarketDataDTO.PriceData priceData = getRealtimePrice(normalizedSymbol, "fused");
         if (priceData == null) {
             return Map.of();
         }
         Map<String, Object> fallback = new LinkedHashMap<>();
-        fallback.put("stdSymbol", symbol);
+        fallback.put("stdSymbol", normalizedSymbol);
         fallback.put("fusedPrice", priceData.getPrice());
         fallback.put("sourcePrices", Map.of());
         fallback.put("sourceWeights", Map.of());
@@ -730,6 +717,260 @@ public class MarketDataServiceImpl implements MarketDataService {
         return normalized;
     }
 
+    private List<String> loadMarketDataSymbols() {
+        List<String> symbols = loadEnabledSymbolConfigs().stream()
+                .map(SymbolConfig::getSymbol)
+                .filter(Objects::nonNull)
+                .filter(symbol -> !symbol.isBlank())
+                .distinct()
+                .collect(Collectors.toList());
+        if (symbols.isEmpty()) {
+            return DEFAULT_MARKET_SYMBOLS;
+        }
+        return symbols;
+    }
+
+    private MarketDataDTO loadMarketDataSafely(
+            String symbol,
+            Map<String, Object> stats,
+            BigDecimal preferredBasePrice) {
+        try {
+            MarketDataDTO marketData = buildMarketData(symbol, stats, preferredBasePrice, true);
+            if (marketData != null) {
+                return marketData;
+            }
+
+            marketData = okxApiFallbackService.fetchTicker(symbol);
+            if (marketData != null) {
+                return marketData;
+            }
+        } catch (Exception e) {
+            log.error("获取市场数据失败：交易对={}，错误={}", symbol, e.getMessage());
+        }
+        return createEmptyMarketData(symbol);
+    }
+
+    private MarketDataDTO buildMarketData(
+            String symbol,
+            Map<String, Object> stats,
+            BigDecimal preferredBasePrice,
+            boolean allowClickHouseFallback) {
+        if (stats == null || stats.isEmpty()) {
+            return null;
+        }
+
+        BigDecimal basePrice = preferredBasePrice;
+        if (basePrice == null || basePrice.compareTo(BigDecimal.ZERO) <= 0) {
+            basePrice = getBigDecimalFromMap(stats, "open_24h");
+        }
+
+        MarketDataDTO.PriceData priceData = getRealtimePriceForAggregation(symbol, basePrice, allowClickHouseFallback);
+        if (priceData == null) {
+            return null;
+        }
+
+        return MarketDataDTO.builder()
+                .symbol(symbol)
+                .price(priceData.getPrice())
+                .change24h(resolveChangePercent(priceData.getPrice(), basePrice, priceData.getChangePercent()))
+                .high24h(getBigDecimalFromMap(stats, "high_24h"))
+                .low24h(getBigDecimalFromMap(stats, "low_24h"))
+                .volume24h(getBigDecimalFromMap(stats, "volume_24h"))
+                .quoteVolume24h(getBigDecimalFromMap(stats, "quote_volume_24h"))
+                .timestamp(priceData.getUpdateTime())
+                .build();
+    }
+
+    private BigDecimal loadPreferredBasePrice(String symbol) {
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        return clickHouseRepository.getOpenPriceBeforeBatch(List.of(normalizedSymbol), 5).get(normalizedSymbol);
+    }
+
+    private MarketDataDTO.PriceData getRealtimePriceForAggregation(String symbol, BigDecimal preferredBasePrice) {
+        return getRealtimePriceForAggregation(symbol, preferredBasePrice, true);
+    }
+
+    private MarketDataDTO.PriceData getRealtimePriceForAggregation(
+            String symbol,
+            BigDecimal preferredBasePrice,
+            boolean allowClickHouseFallback) {
+        Map<String, Object> fused = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+        if (!fused.isEmpty()) {
+            BigDecimal fusedPrice = toBigDecimal(fused.get("fusedPrice"));
+            if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
+                return MarketDataDTO.PriceData.builder()
+                        .symbol(symbol)
+                        .price(fusedPrice)
+                        .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
+                        .updateTime(LocalDateTime.now())
+                        .build();
+            }
+        }
+
+        BigDecimal fusedPrice = toBigDecimal(redisTemplate.opsForValue().get("market:price:fused:" + symbol));
+        if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
+            return MarketDataDTO.PriceData.builder()
+                    .symbol(symbol)
+                    .price(fusedPrice)
+                    .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
+                    .updateTime(LocalDateTime.now())
+                    .build();
+        }
+
+        Object cached = redisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
+        if (cached != null) {
+            MarketDataDTO.PriceData cachedPrice = cached instanceof MarketDataDTO.PriceData
+                    ? (MarketDataDTO.PriceData) cached
+                    : objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
+            if (cachedPrice != null && cachedPrice.getPrice() != null) {
+                return MarketDataDTO.PriceData.builder()
+                        .symbol(symbol)
+                        .price(cachedPrice.getPrice())
+                        .changePercent(resolveChangePercent(
+                                cachedPrice.getPrice(),
+                                preferredBasePrice,
+                                cachedPrice.getChangePercent()))
+                        .updateTime(cachedPrice.getUpdateTime())
+                        .build();
+            }
+        }
+
+        if (!allowClickHouseFallback) {
+            return null;
+        }
+
+        KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
+        if (latestKline == null || latestKline.getClose() == null) {
+            return null;
+        }
+        return MarketDataDTO.PriceData.builder()
+                .symbol(symbol)
+                .price(latestKline.getClose())
+                .changePercent(resolveChangePercent(
+                        latestKline.getClose(),
+                        preferredBasePrice,
+                        latestKline.calculateChangePercent()))
+                .updateTime(latestKline.getCloseTime())
+                .build();
+    }
+
+    private BigDecimal resolveChangePercent(
+            BigDecimal currentPrice,
+            BigDecimal basePrice,
+            BigDecimal fallbackChangePercent) {
+        if (currentPrice != null
+                && basePrice != null
+                && basePrice.compareTo(BigDecimal.ZERO) > 0) {
+            return currentPrice.subtract(basePrice)
+                    .divide(basePrice, 6, RoundingMode.HALF_UP)
+                    .multiply(new BigDecimal("100"));
+        }
+        if (fallbackChangePercent != null) {
+            return fallbackChangePercent;
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private MarketDataDTO.PriceData copyPriceDataWithChange(
+            MarketDataDTO.PriceData priceData,
+            BigDecimal changePercent) {
+        return MarketDataDTO.PriceData.builder()
+                .symbol(priceData.getSymbol())
+                .price(priceData.getPrice())
+                .changePercent(changePercent)
+                .updateTime(priceData.getUpdateTime())
+                .build();
+    }
+
+    private MarketDataDTO createEmptyMarketData(String symbol) {
+        return MarketDataDTO.builder()
+                .symbol(symbol)
+                .price(BigDecimal.ZERO)
+                .change24h(BigDecimal.ZERO)
+                .high24h(BigDecimal.ZERO)
+                .low24h(BigDecimal.ZERO)
+                .volume24h(BigDecimal.ZERO)
+                .quoteVolume24h(BigDecimal.ZERO)
+                .timestamp(LocalDateTime.now())
+                .build();
+    }
+
+    private List<MarketDataDTO> copyMarketDataList(List<MarketDataDTO> items) {
+        return items.stream()
+                .map(this::copyMarketData)
+                .collect(Collectors.toList());
+    }
+
+    private MarketDataDTO.PriceData copyPriceData(MarketDataDTO.PriceData source) {
+        return MarketDataDTO.PriceData.builder()
+                .symbol(source.getSymbol())
+                .price(source.getPrice())
+                .changePercent(source.getChangePercent())
+                .updateTime(source.getUpdateTime())
+                .build();
+    }
+
+    private MarketDataDTO copyMarketData(MarketDataDTO source) {
+        return MarketDataDTO.builder()
+                .symbol(source.getSymbol())
+                .price(source.getPrice())
+                .change24h(source.getChange24h())
+                .high24h(source.getHigh24h())
+                .low24h(source.getLow24h())
+                .volume24h(source.getVolume24h())
+                .quoteVolume24h(source.getQuoteVolume24h())
+                .timestamp(source.getTimestamp())
+                .build();
+    }
+
+    private void invalidateMarketDataListCache() {
+        marketDataListCache.set(null);
+    }
+
+    private void invalidateRealtimePriceCache(String symbol) {
+        String normalizedSymbol = normalizeMarketSymbol(symbol);
+        if (normalizedSymbol == null || normalizedSymbol.isBlank()) {
+            return;
+        }
+        List<String> sources = List.of("fused", "okx", "binance", "bybit");
+        for (String source : sources) {
+            realtimePriceCache.remove(buildRealtimePriceCacheKey(normalizedSymbol, source));
+        }
+    }
+
+    private String buildRealtimePriceCacheKey(String symbol, String source) {
+        return normalizeSource(source) + "::" + normalizeMarketSymbol(symbol);
+    }
+
+    private String normalizeMarketSymbol(String symbol) {
+        return SymbolUtils.normalizeSymbol(symbol);
+    }
+
+    private MarketDataDTO.PriceData createPriceDataFromLatestKline(
+            String symbol,
+            KlineData latestKline,
+            BigDecimal preferredBasePrice) {
+        return MarketDataDTO.PriceData.builder()
+                .symbol(symbol)
+                .price(latestKline.getClose())
+                .changePercent(resolveChangePercent(
+                        latestKline.getClose(),
+                        preferredBasePrice,
+                        latestKline.calculateChangePercent()))
+                .updateTime(latestKline.getCloseTime())
+                .build();
+    }
+
+    private void refreshPriceCacheInternal(String symbol, KlineData latestKline) {
+        if (latestKline != null) {
+            MarketDataDTO.PriceData priceData = createPriceDataFromLatestKline(symbol, latestKline, null);
+            String cacheKey = RedisKeys.buildPriceKey(symbol);
+            redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
+            log.debug("刷新价格缓存：交易对={}", symbol);
+        }
+        invalidateRealtimePriceCache(symbol);
+    }
+
     /**
      * 从Map中获取BigDecimal值
      */
@@ -738,5 +979,17 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
         return toBigDecimal(map.get(key));
+    }
+
+    private record CachedMarketDataList(List<MarketDataDTO> items, long expiresAtMillis) {
+        private boolean isFresh(long now) {
+            return now < expiresAtMillis;
+        }
+    }
+
+    private record CachedRealtimePrice(MarketDataDTO.PriceData priceData, long expiresAtMillis) {
+        private boolean isFresh(long now) {
+            return now < expiresAtMillis;
+        }
     }
 }

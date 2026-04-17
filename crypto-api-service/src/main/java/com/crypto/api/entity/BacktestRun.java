@@ -79,6 +79,9 @@ public class BacktestRun implements Serializable {
     @TableField("data_snapshot")
     private String dataSnapshot;
 
+    @TableField("result_json")
+    private String resultJson;
+
     @TableField("code_version")
     private String codeVersion;
 

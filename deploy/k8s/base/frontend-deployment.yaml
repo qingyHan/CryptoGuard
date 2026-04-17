@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: crypto-frontend
 spec:
-  replicas: 2
+  replicas: 1  # Single-node baseline; scale only after the realtime/read path is hardened
   selector:
     matchLabels:
       app: crypto-frontend

@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
@@ -77,8 +78,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Service
 public class StrategyMonitorService {
 
+    private static final String JOB_NAME = "strategy-monitor";
     private final StrategyService strategyService;
     private final AlertService alertService;
+    private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     
@@ -89,14 +92,17 @@ public class StrategyMonitorService {
     private final Map<String, LocalDateTime> alertCooldown = new ConcurrentHashMap<>();
     private static final int COOLDOWN_MINUTES = 5;
     
-    // 支持的币种
+    // 统一使用 BTC-USDT 格式，与策略配置和 OKX instrument id 保持一致
     private static final List<String> SUPPORTED_SYMBOLS = Arrays.asList(
-        "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT"
+        "BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT", "XRP-USDT", "ADA-USDT", "DOGE-USDT"
     );
 
-    public StrategyMonitorService(StrategyService strategyService, AlertService alertService) {
+    public StrategyMonitorService(StrategyService strategyService,
+            AlertService alertService,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
         this.strategyService = strategyService;
         this.alertService = alertService;
+        this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -126,9 +132,13 @@ public class StrategyMonitorService {
      */
     @Scheduled(fixedRate = 10000)
     public void monitorStrategies() {
+        scheduledJobCoordinator.run(JOB_NAME, this::monitorStrategiesInternal);
+    }
+
+    private void monitorStrategiesInternal() {
         try {
             // 1. 获取所有启用的策略
-            List<StrategyConfig> enabledStrategies = strategyService.getAllEnabledStrategies();
+            List<StrategyConfig> enabledStrategies = strategyService.listEnabledStrategiesForMonitoring();
             if (enabledStrategies.isEmpty()) {
                 return;
             }
@@ -337,8 +347,7 @@ public class StrategyMonitorService {
             // 使用OKX的ticker API获取所有支持币种的价格
             for (String symbol : SUPPORTED_SYMBOLS) {
                 try {
-                    String instId = symbol.replace("USDT", "-USDT");
-                    String url = "https://www.okx.com/api/v5/market/ticker?instId=" + instId;
+                    String url = "https://www.okx.com/api/v5/market/ticker?instId=" + symbol;
                     
                     HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(url))
@@ -422,22 +431,28 @@ public class StrategyMonitorService {
     /**
      * 获取策略适用的币种列表
      */
-    private List<String> getStrategySymbols(StrategyConfig strategy) {
+    List<String> getStrategySymbols(StrategyConfig strategy) {
         String symbols = strategy.getSymbols();
         
         if (symbols == null || symbols.isEmpty() || "*".equals(symbols.trim())) {
-            return SUPPORTED_SYMBOLS;
+            return List.copyOf(SUPPORTED_SYMBOLS);
         }
         
         List<String> result = new ArrayList<>();
         for (String s : symbols.split(",")) {
-            String trimmed = s.trim().toUpperCase();
+            String trimmed = s.trim().toUpperCase().replace('_', '-');
             if (SUPPORTED_SYMBOLS.contains(trimmed)) {
                 result.add(trimmed);
             }
         }
         
-        return result.isEmpty() ? SUPPORTED_SYMBOLS : result;
+        if (result.isEmpty()) {
+            log.warn("Skip strategy {} because configured symbols are unsupported: {}",
+                    strategy.getId(), strategy.getSymbols());
+            return List.of();
+        }
+
+        return result;
     }
 
     /**

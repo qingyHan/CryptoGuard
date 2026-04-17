@@ -5,15 +5,17 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
+const elementPlusImportStyle = process.env.VITEST ? false : 'css'
+
 export default defineConfig({
   plugins: [
     vue(),
     AutoImport({
-      resolvers: [ElementPlusResolver({ importStyle: 'css' })],
+      resolvers: [ElementPlusResolver({ importStyle: elementPlusImportStyle })],
       imports: ['vue', 'vue-router', 'pinia']
     }),
     Components({
-      resolvers: [ElementPlusResolver({ importStyle: 'css' })]
+      resolvers: [ElementPlusResolver({ importStyle: elementPlusImportStyle })]
     })
   ],
   resolve: {

@@ -11,7 +11,12 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * ClickHouse查询Repository
@@ -59,6 +64,22 @@ public class ClickHouseRepository {
         if (symbol.endsWith("ETH"))
             return symbol.replace("ETH", "-ETH");
         return symbol;
+    }
+
+    private List<String> normalizeSymbols(List<String> symbols) {
+        if (symbols == null || symbols.isEmpty()) {
+            return List.of();
+        }
+        return symbols.stream()
+                .map(this::normalizeSymbol)
+                .filter(Objects::nonNull)
+                .filter(symbol -> !symbol.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private String buildInClausePlaceholders(int size) {
+        return String.join(",", Collections.nCopies(size, "?"));
     }
 
     /**
@@ -147,6 +168,64 @@ public class ClickHouseRepository {
     }
 
     /**
+     * 批量查询最新的K线数据
+     *
+     * @param symbols   交易对列表
+     * @param interval  时间周期
+     * @return key=symbol, value=最新K线
+     */
+    public Map<String, KlineData> queryLatestKlinesBatch(List<String> symbols, String interval) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        if (normalizedSymbols.isEmpty() || interval == null || interval.isBlank()) {
+            return Map.of();
+        }
+
+        String sql = "SELECT " +
+                "symbol, " +
+                "any(`interval`) as interval, " +
+                "max(open_time) as open_time, " +
+                "argMax(close_time, open_time) as close_time, " +
+                "argMax(open, open_time) as open, " +
+                "argMax(high, open_time) as high, " +
+                "argMax(low, open_time) as low, " +
+                "argMax(close, open_time) as close, " +
+                "argMax(volume, open_time) as volume, " +
+                "argMax(quote_volume, open_time) as quote_volume, " +
+                "argMax(trades, open_time) as trades, " +
+                "argMax(insert_time, open_time) as insert_time " +
+                "FROM kline_data " +
+                "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "AND interval = ? " +
+                "GROUP BY symbol";
+
+        try {
+            List<Object> params = new ArrayList<>(normalizedSymbols);
+            params.add(interval);
+            Map<String, KlineData> rows = clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, KlineData> result = new LinkedHashMap<>();
+                KlineDataRowMapper rowMapper = new KlineDataRowMapper();
+                while (rs.next()) {
+                    KlineData kline = rowMapper.mapRow(rs, rs.getRow());
+                    result.put(kline.getSymbol(), kline);
+                }
+                return result;
+            }, params.toArray());
+
+            Map<String, KlineData> ordered = new LinkedHashMap<>();
+            for (String symbol : normalizedSymbols) {
+                KlineData latest = rows.get(symbol);
+                if (latest != null) {
+                    ordered.put(symbol, latest);
+                }
+            }
+            return ordered;
+        } catch (Exception e) {
+            log.warn("从ClickHouse批量查询最新K线数据失败：interval={}, err={}", interval, e.getMessage());
+            return Map.of();
+        }
+    }
+
+    /**
      * 查询指定分钟前的K线数据
      * 用于计算涨跌幅
      *
@@ -225,6 +304,91 @@ public class ClickHouseRepository {
         } catch (Exception e) {
             log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();
+        }
+    }
+
+    /**
+     * 批量查询24小时统计数据
+     *
+     * @param symbols 交易对列表
+     * @return key=symbol, value=统计数据
+     */
+    public Map<String, Map<String, Object>> query24hStatisticsBatch(List<String> symbols) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        if (normalizedSymbols.isEmpty()) {
+            return Map.of();
+        }
+
+        String sql = "SELECT " +
+                "symbol, " +
+                "max(high) as high_24h, " +
+                "min(low) as low_24h, " +
+                "sum(volume) as volume_24h, " +
+                "sum(quote_volume) as quote_volume_24h, " +
+                "argMin(open, open_time) as open_24h, " +
+                "count(*) as kline_count " +
+                "FROM kline_data " +
+                "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "AND interval = '1m' " +
+                "AND open_time >= subtractHours(now(), 24) " +
+                "GROUP BY symbol";
+
+        try {
+            return clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("high_24h", rs.getBigDecimal("high_24h"));
+                    row.put("low_24h", rs.getBigDecimal("low_24h"));
+                    row.put("volume_24h", rs.getBigDecimal("volume_24h"));
+                    row.put("quote_volume_24h", rs.getBigDecimal("quote_volume_24h"));
+                    row.put("open_24h", rs.getBigDecimal("open_24h"));
+                    row.put("kline_count", rs.getLong("kline_count"));
+                    result.put(rs.getString("symbol"), row);
+                }
+                return result;
+            }, normalizedSymbols.toArray());
+        } catch (Exception e) {
+            log.error("从ClickHouse批量查询24小时统计数据失败：{}", e.getMessage(), e);
+            return Map.of();
+        }
+    }
+
+    /**
+     * 批量获取N分钟前的开盘价
+     *
+     * @param symbols 交易对列表
+     * @param minutes 分钟数
+     * @return key=symbol, value=open price
+     */
+    public Map<String, java.math.BigDecimal> getOpenPriceBeforeBatch(List<String> symbols, int minutes) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        if (normalizedSymbols.isEmpty()) {
+            return Map.of();
+        }
+
+        String sql = "SELECT " +
+                "symbol, " +
+                "argMin(open, open_time) as open_price " +
+                "FROM kline_data " +
+                "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "AND interval = '1m' " +
+                "AND open_time >= subtractMinutes(now(), ?) " +
+                "GROUP BY symbol";
+
+        try {
+            List<Object> params = new ArrayList<>(normalizedSymbols);
+            params.add(minutes);
+            return clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
+                while (rs.next()) {
+                    result.put(rs.getString("symbol"), rs.getBigDecimal("open_price"));
+                }
+                return result;
+            }, params.toArray());
+        } catch (Exception e) {
+            log.warn("批量获取{}分钟前价格失败: err={}", minutes, e.getMessage());
+            return Map.of();
         }
     }
 

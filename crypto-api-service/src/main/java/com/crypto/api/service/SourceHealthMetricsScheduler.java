@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -19,19 +20,28 @@ import java.util.Map;
 @Service
 public class SourceHealthMetricsScheduler {
 
+    private static final String JOB_NAME = "source-health-metrics-persist";
+
     private final RedisTemplate<String, Object> redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public SourceHealthMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
         this.redisTemplate = redisTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
     @Scheduled(fixedRateString = "${crypto.monitor.sourcePersistIntervalMs:60000}")
     public void persistSnapshot() {
+        scheduledJobCoordinator.run(JOB_NAME, this::persistSnapshotInternal);
+    }
+
+    private void persistSnapshotInternal() {
         try {
             Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
             if (payload.isEmpty()) {

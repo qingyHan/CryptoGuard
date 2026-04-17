@@ -14,7 +14,9 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -29,11 +31,13 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @Tag("integration")
 @DisplayName("ClickHouseRepository Integration Tests")
 @SuppressWarnings({"deprecation"})
 class ClickHouseRepositoryIntegrationTest {
+
+    private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Container
         static final ClickHouseContainer CLICKHOUSE = new ClickHouseContainer("clickhouse/clickhouse-server:23.8");
@@ -87,6 +91,23 @@ class ClickHouseRepositoryIntegrationTest {
                 BigDecimal.valueOf(open), BigDecimal.valueOf(high),
                 BigDecimal.valueOf(low), BigDecimal.valueOf(close),
                 BigDecimal.valueOf(volume), BigDecimal.valueOf(volume * close), 100);
+    }
+
+    private void insertRecentKline(String symbol, int minutesAgo,
+                                   double open, double high, double low, double close,
+                                   double volume) {
+        LocalDateTime openTime = LocalDateTime.now().minusMinutes(minutesAgo);
+        LocalDateTime closeTime = openTime.plusMinutes(1);
+        insertKline(
+                symbol,
+                "1m",
+                openTime.format(DATE_TIME_FORMATTER),
+                closeTime.format(DATE_TIME_FORMATTER),
+                open,
+                high,
+                low,
+                close,
+                volume);
     }
 
     @Test
@@ -214,5 +235,50 @@ class ClickHouseRepositoryIntegrationTest {
         assertTrue(kline.getOpen().compareTo(BigDecimal.ZERO) > 0);
         assertTrue(kline.getHigh().compareTo(kline.getLow()) >= 0);
         assertTrue(kline.getVolume().compareTo(BigDecimal.ZERO) > 0);
+    }
+
+    @Test
+    @DisplayName("query24hStatisticsBatch returns grouped rows for recent symbols")
+    void query24hStatisticsBatch_returnsGroupedRows() {
+        insertRecentKline("BTC-USDT", 4, 60000, 61000, 59500, 60500, 12.5);
+        insertRecentKline("BTC-USDT", 2, 60500, 62000, 60400, 61800, 15.0);
+        insertRecentKline("ETH-USDT", 3, 3000, 3150, 2980, 3100, 55.0);
+
+        Map<String, Map<String, Object>> result = repository.query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
+
+        assertEquals(2, result.size());
+        assertTrue(result.containsKey("BTC-USDT"));
+        assertTrue(result.containsKey("ETH-USDT"));
+        assertEquals(0, ((BigDecimal) result.get("BTC-USDT").get("high_24h")).compareTo(new BigDecimal("62000.00000000")));
+        assertEquals(0, ((BigDecimal) result.get("ETH-USDT").get("low_24h")).compareTo(new BigDecimal("2980.00000000")));
+    }
+
+    @Test
+    @DisplayName("getOpenPriceBeforeBatch returns earliest recent open per symbol")
+    void getOpenPriceBeforeBatch_returnsEarliestRecentOpen() {
+        insertRecentKline("BTC-USDT", 4, 60000, 61000, 59500, 60500, 12.5);
+        insertRecentKline("BTC-USDT", 1, 60500, 62000, 60400, 61800, 15.0);
+        insertRecentKline("ETH-USDT", 3, 3000, 3150, 2980, 3100, 55.0);
+
+        Map<String, BigDecimal> result = repository.getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
+
+        assertEquals(2, result.size());
+        assertEquals(0, result.get("BTC-USDT").compareTo(new BigDecimal("60000.00000000")));
+        assertEquals(0, result.get("ETH-USDT").compareTo(new BigDecimal("3000.00000000")));
+    }
+
+    @Test
+    @DisplayName("queryLatestKlinesBatch returns latest row per symbol")
+    void queryLatestKlinesBatch_returnsLatestRowPerSymbol() {
+        insertRecentKline("BTC-USDT", 4, 60000, 61000, 59500, 60500, 12.5);
+        insertRecentKline("BTC-USDT", 1, 60500, 62000, 60400, 61800, 15.0);
+        insertRecentKline("ETH-USDT", 3, 3000, 3150, 2980, 3100, 55.0);
+        insertRecentKline("ETH-USDT", 1, 3100, 3200, 3090, 3180, 61.0);
+
+        Map<String, KlineData> result = repository.queryLatestKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m");
+
+        assertEquals(2, result.size());
+        assertEquals(0, result.get("BTC-USDT").getClose().compareTo(new BigDecimal("61800.00000000")));
+        assertEquals(0, result.get("ETH-USDT").getClose().compareTo(new BigDecimal("3180.00000000")));
     }
 }

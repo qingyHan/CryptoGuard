@@ -1,0 +1,229 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
+import DashboardOptimized from './Dashboard_Optimized.vue'
+import { useAppStore } from '@/stores'
+
+const marketApi = vi.hoisted(() => ({
+  getMarketDataV2: vi.fn(),
+  getMarketKlineV2: vi.fn(),
+  getDqV2: vi.fn(),
+  getDqTrendV2: vi.fn(),
+  getSourceHealthV2: vi.fn(),
+  getSourceTrendV2: vi.fn(),
+  getDataFlowOverview: vi.fn()
+}))
+
+const alertApi = vi.hoisted(() => ({
+  getAlerts: vi.fn()
+}))
+
+const websocketApi = vi.hoisted(() => ({
+  getConnectionStatus: vi.fn(),
+  subscribeToPriceUpdate: vi.fn(),
+  unsubscribeFromPriceUpdate: vi.fn()
+}))
+
+vi.mock('@/api/market', () => marketApi)
+vi.mock('@/api/alert', () => alertApi)
+vi.mock('@/utils/websocket', () => websocketApi)
+
+const makeComponent = (name) => ({
+  name,
+  template: '<div><slot name="header" /><slot /></div>'
+})
+
+const makeStaticComponent = (name) => ({
+  name,
+  template: '<div></div>'
+})
+
+const stubs = {
+  'el-row': makeComponent('ElRow'),
+  'el-col': makeComponent('ElCol'),
+  'el-card': makeComponent('ElCard'),
+  'el-tag': makeComponent('ElTag'),
+  'el-tooltip': makeComponent('ElTooltip'),
+  'el-button': makeComponent('ElButton'),
+  'el-button-group': makeComponent('ElButtonGroup'),
+  'el-icon': makeComponent('ElIcon'),
+  'el-table': makeComponent('ElTable'),
+  'el-table-column': makeStaticComponent('ElTableColumn'),
+  'el-select': makeComponent('ElSelect'),
+  'el-option': makeStaticComponent('ElOption'),
+  SymbolSelector: makeComponent('SymbolSelector'),
+  LoadErrorPlaceholder: {
+    template: '<section><slot /></section>'
+  },
+  DataPipelineBar: makeStaticComponent('DataPipelineBar'),
+  DataQualityPanel: makeStaticComponent('DataQualityPanel'),
+  VChart: makeStaticComponent('VChart'),
+  BellFilled: makeStaticComponent('BellFilled'),
+  Connection: makeStaticComponent('Connection')
+}
+
+function mockApiHappyPath() {
+  marketApi.getMarketDataV2.mockResolvedValue([
+    { symbol: 'BTC-USDT', lastPrice: 100, change24h: 1.25, volume24h: 1000 },
+    { symbol: 'ETH-USDT', lastPrice: 200, change24h: -0.5, volume24h: 500 }
+  ])
+  marketApi.getMarketKlineV2.mockResolvedValue({
+    data: [
+      { openTime: '2026-04-17T00:00:00Z', open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 },
+      { openTime: '2026-04-17T00:01:00Z', open: 1.5, high: 2.2, low: 1.2, close: 2.0, volume: 12 }
+    ]
+  })
+  marketApi.getDqV2.mockResolvedValue({
+    avgScore: 0.98,
+    missingRate: 0.01,
+    outlierRate: 0.02,
+    coverage: 0.99
+  })
+  marketApi.getDqTrendV2.mockResolvedValue([])
+  marketApi.getSourceHealthV2.mockResolvedValue({
+    globalCoverage: 0.99,
+    degradedSymbols: 0,
+    healthySymbols: 2,
+    activeSymbols: 2,
+    expectedSources: 3,
+    status: 'RUNNING'
+  })
+  marketApi.getSourceTrendV2.mockResolvedValue([])
+  marketApi.getDataFlowOverview.mockResolvedValue({
+    kafka: {
+      messagesReceived: 100,
+      messagesPerSecond: 10,
+      consumerLag: 0,
+      status: 'RUNNING'
+    },
+    flink: {
+      recordsProcessed: 100,
+      status: 'RUNNING'
+    },
+    clickhouse: {
+      recordsWritten: 100
+    }
+  })
+  alertApi.getAlerts.mockResolvedValue({
+    total: 1,
+    records: [
+      {
+        id: 1,
+        severity: 'HIGH',
+        isRead: false,
+        triggerTime: '2026-04-17T00:00:00Z'
+      }
+    ]
+  })
+}
+
+async function mountDashboard({ wsConnected = false, websocketOnline = false, subscribeReturn = true } = {}) {
+  mockApiHappyPath()
+  websocketApi.getConnectionStatus.mockReturnValue(websocketOnline)
+  websocketApi.subscribeToPriceUpdate.mockImplementation((symbol, callback) => {
+    if (!subscribeReturn) {
+      return null
+    }
+    return {
+      symbol,
+      callback,
+      unsubscribe: vi.fn()
+    }
+  })
+
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const appStore = useAppStore()
+  appStore.setWsConnected(wsConnected)
+
+  const wrapper = shallowMount(DashboardOptimized, {
+    global: {
+      plugins: [pinia],
+      stubs,
+      mocks: {
+        $router: {
+          push: vi.fn()
+        }
+      }
+    }
+  })
+
+  await flushPromises()
+  await nextTick()
+  return { wrapper, appStore }
+}
+
+describe('Dashboard_Optimized view', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('should reduce market and kline polling cadence when websocket subscriptions are active', async () => {
+    await mountDashboard({
+      wsConnected: true,
+      websocketOnline: true,
+      subscribeReturn: true
+    })
+
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('ETH-USDT', expect.any(Function))
+    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    await flushPromises()
+    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    await flushPromises()
+    expect(alertApi.getAlerts.mock.calls.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('should keep fallback polling cadence when websocket subscriptions are unavailable', async () => {
+    await mountDashboard({
+      wsConnected: false,
+      websocketOnline: false,
+      subscribeReturn: false
+    })
+
+    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flushPromises()
+
+    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(2)
+  })
+
+  it('should apply realtime BTC price updates to the dashboard core card', async () => {
+    const { wrapper } = await mountDashboard({
+      wsConnected: true,
+      websocketOnline: true,
+      subscribeReturn: true
+    })
+
+    const btcSubscription = websocketApi.subscribeToPriceUpdate.mock.calls.find(([symbol]) => symbol === 'BTC-USDT')
+    btcSubscription[1]({
+      symbol: 'BTC-USDT',
+      price: 12345.67,
+      change24h: 3.21
+    })
+    await nextTick()
+
+    expect(wrapper.text()).toContain('12,345.67')
+    expect(wrapper.text()).toContain('+3.21%')
+  })
+})

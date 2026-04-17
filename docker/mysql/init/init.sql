@@ -171,6 +171,7 @@ CALL sp_add_column_if_missing('symbol_config', 'std_symbol', '`std_symbol` VARCH
 CALL sp_add_column_if_missing('symbol_config', 'status', '`status` TINYINT(1) DEFAULT 1 COMMENT ''状态''');
 CALL sp_add_index_if_missing('symbol_config', 'idx_exchange_symbol', 'INDEX `idx_exchange_symbol` (`exchange`, `source_symbol`)');
 CALL sp_add_index_if_missing('symbol_config', 'idx_std_symbol', 'INDEX `idx_std_symbol` (`std_symbol`)');
+CALL sp_add_column_if_missing('backtest_runs', 'result_json', '`result_json` MEDIUMTEXT COMMENT ''完整回测结果(JSON)''');
 
 -- ========================================
 -- 5. 认证与租户模型
@@ -261,6 +262,7 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     sharpe_ratio DECIMAL(12, 6) COMMENT '夏普',
     params_json TEXT COMMENT '回测参数快照(JSON)',
     data_snapshot TEXT COMMENT '数据快照元信息(JSON)',
+    result_json MEDIUMTEXT COMMENT '完整回测结果(JSON)',
     code_version VARCHAR(64) COMMENT '代码版本',
     status VARCHAR(32) DEFAULT 'SUCCESS' COMMENT '状态',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

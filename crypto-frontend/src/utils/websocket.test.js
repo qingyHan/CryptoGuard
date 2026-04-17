@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const sockJsUrls = []
+const createdClients = []
+const subscriptionHandles = []
+
+const MockSockJS = vi.fn(function(url) {
+  this.url = url
+  sockJsUrls.push(url)
+})
+
+class MockClient {
+  constructor(config) {
+    this.config = config
+    this.publish = vi.fn()
+    this.deactivate = vi.fn(() => Promise.resolve())
+    this.subscribe = vi.fn((destination, callback) => {
+      const handle = {
+        destination,
+        callback,
+        unsubscribe: vi.fn()
+      }
+      subscriptionHandles.push(handle)
+      return handle
+    })
+    createdClients.push(this)
+  }
+
+  activate() {
+    this.config.webSocketFactory?.()
+    this.config.onConnect?.()
+  }
+}
+
+vi.mock('@stomp/stompjs', () => ({
+  Client: MockClient
+}))
+
+vi.mock('sockjs-client', () => ({
+  default: MockSockJS
+}))
+
+describe('websocket utility', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    localStorage.clear()
+    sockJsUrls.length = 0
+    createdClients.length = 0
+    subscriptionHandles.length = 0
+    MockSockJS.mockClear()
+  })
+
+  afterEach(async () => {
+    const websocket = await import('./websocket')
+    websocket.closeWebSocket()
+    localStorage.clear()
+  })
+
+  it('should fallback immediately when access token is missing', async () => {
+    const websocket = await import('./websocket')
+
+    const onError = vi.fn()
+    websocket.onWebSocketEvent('error', onError)
+
+    const connected = await websocket.initWebSocket()
+
+    expect(connected).toBe(false)
+    expect(createdClients).toHaveLength(0)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(websocket.getConnectionStatus()).toBe(false)
+  })
+
+  it('should connect with JWT header on the correct websocket endpoint', async () => {
+    localStorage.setItem('access_token', 'jwt-token')
+    const websocket = await import('./websocket')
+
+    const onConnect = vi.fn()
+    const onLegacyConnect = vi.fn()
+    const onAlert = vi.fn()
+    websocket.onWebSocketEvent('connect', onConnect)
+    websocket.onWebSocketEvent('onConnect', onLegacyConnect)
+    websocket.onWebSocketEvent('alert', onAlert)
+
+    const connected = await websocket.initWebSocket()
+
+    expect(connected).toBe(true)
+    expect(createdClients).toHaveLength(1)
+    expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
+    expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/market-stats', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/system', expect.any(Function))
+    expect(onConnect).toHaveBeenCalledTimes(1)
+    expect(onLegacyConnect).toHaveBeenCalledTimes(1)
+    expect(websocket.getConnectionStatus()).toBe(true)
+
+    const alertSubscription = subscriptionHandles.find(item => item.destination === '/topic/alerts')
+    alertSubscription.callback({ body: JSON.stringify({ id: 1, symbol: 'BTC-USDT' }) })
+    expect(onAlert).toHaveBeenCalledWith({ id: 1, symbol: 'BTC-USDT' })
+  })
+
+  it('should cleanup subscriptions and reset connection state when closed', async () => {
+    localStorage.setItem('access_token', 'jwt-token')
+    const websocket = await import('./websocket')
+
+    await websocket.initWebSocket()
+    websocket.closeWebSocket()
+
+    expect(createdClients).toHaveLength(1)
+    expect(createdClients[0].deactivate).toHaveBeenCalledTimes(1)
+    expect(subscriptionHandles.every(item => item.unsubscribe.mock.calls.length === 1)).toBe(true)
+    expect(websocket.getConnectionStatus()).toBe(false)
+  })
+})

@@ -6,6 +6,7 @@ import com.crypto.api.dto.Trade;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,13 +28,16 @@ public class AnalysisV2Controller {
 
     private final AnalysisService analysisService;
     private final BacktestRunStore backtestRunStore;
+    private final BacktestRunPersistenceService persistenceService;
     private final ClickHouseRepository clickHouseRepository;
 
     public AnalysisV2Controller(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
+            BacktestRunPersistenceService persistenceService,
             ClickHouseRepository clickHouseRepository) {
         this.analysisService = analysisService;
         this.backtestRunStore = backtestRunStore;
+        this.persistenceService = persistenceService;
         this.clickHouseRepository = clickHouseRepository;
     }
 
@@ -52,7 +56,7 @@ public class AnalysisV2Controller {
 
     @GetMapping("/attribution/{runId}")
     public ApiResponse<Map<String, Object>> attribution(@PathVariable String runId) {
-        BacktestResult result = backtestRunStore.get(runId);
+        BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
             return ApiResponse.notFound("run not found: " + runId);
         }
@@ -120,6 +124,23 @@ public class AnalysisV2Controller {
         data.put("pnlStats", pnlStats);
         data.put("profitBySignal", profitBySignal);
         return ApiResponse.success(data);
+    }
+
+    private BacktestResult resolveAccessibleRun(String runId) {
+        if (!persistenceService.canAccessRun(runId)) {
+            return null;
+        }
+
+        BacktestResult cached = backtestRunStore.get(runId);
+        if (cached != null) {
+            return cached;
+        }
+
+        BacktestResult persisted = persistenceService.loadPersistedResult(runId);
+        if (persisted != null) {
+            backtestRunStore.put(runId, persisted);
+        }
+        return persisted;
     }
 
     private Map<String, Object> buildPnlStats(List<BigDecimal> profits) {

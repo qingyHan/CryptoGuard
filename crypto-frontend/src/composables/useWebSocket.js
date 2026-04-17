@@ -12,49 +12,82 @@ import {
   initWebSocket,
   closeWebSocket,
   onWebSocketEvent,
+  offWebSocketEvent,
   getConnectionStatus
 } from '@/utils/websocket'
 
 export function useWebSocket(autoConnect = false) {
   const appStore = useAppStore()
+  let listenersRegistered = false
+
+  const handleConnect = () => {
+    appStore.setWsConnected(true)
+    appStore.setWsReconnecting(false)
+  }
+
+  const handleDisconnect = () => {
+    appStore.setWsConnected(false)
+  }
+
+  const handleAlert = (alert) => {
+    appStore.addAlert(alert)
+  }
+
+  const handlePriceUpdate = (data) => {
+    if (data?.symbol) {
+      appStore.updatePrice(data.symbol, data)
+    }
+  }
+
+  const registerListeners = () => {
+    if (listenersRegistered) {
+      return
+    }
+    onWebSocketEvent('connect', handleConnect)
+    onWebSocketEvent('disconnect', handleDisconnect)
+    onWebSocketEvent('alert', handleAlert)
+    onWebSocketEvent('priceUpdate', handlePriceUpdate)
+    listenersRegistered = true
+  }
+
+  const unregisterListeners = () => {
+    if (!listenersRegistered) {
+      return
+    }
+    offWebSocketEvent('connect', handleConnect)
+    offWebSocketEvent('disconnect', handleDisconnect)
+    offWebSocketEvent('alert', handleAlert)
+    offWebSocketEvent('priceUpdate', handlePriceUpdate)
+    listenersRegistered = false
+  }
 
   const connected = computed(() => appStore.wsConnected)
 
   const connect = async () => {
     try {
       appStore.setWsReconnecting(true)
-
-      // 注册回调：将WS事件同步到Pinia
-      onWebSocketEvent('onConnect', () => {
-        appStore.setWsConnected(true)
-      })
-      onWebSocketEvent('onDisconnect', () => {
-        appStore.setWsConnected(false)
-      })
-      onWebSocketEvent('onAlert', (alert) => {
-        appStore.addAlert(alert)
-      })
-      onWebSocketEvent('onPriceUpdate', (data) => {
-        if (data?.symbol) {
-          appStore.updatePrice(data.symbol, data)
-        }
-      })
+      registerListeners()
 
       const result = await initWebSocket()
       if (!result) {
         console.warn('[useWebSocket] WebSocket连接失败，回退到HTTP轮询')
+        appStore.setWsConnected(false)
+        appStore.setWsReconnecting(false)
       }
       return result
     } catch (error) {
       console.warn('[useWebSocket] WebSocket不可用:', error.message)
+      appStore.setWsConnected(false)
       appStore.setWsReconnecting(false)
       return false
     }
   }
 
   const disconnect = () => {
+    unregisterListeners()
     closeWebSocket()
     appStore.setWsConnected(false)
+    appStore.setWsReconnecting(false)
   }
 
   onMounted(() => {
@@ -65,6 +98,7 @@ export function useWebSocket(autoConnect = false) {
 
   onBeforeUnmount(() => {
     // 仅在组件级别使用时断开；全局使用不自动断开
+    unregisterListeners()
   })
 
   return {

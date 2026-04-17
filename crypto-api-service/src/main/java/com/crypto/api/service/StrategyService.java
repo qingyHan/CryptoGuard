@@ -41,6 +41,15 @@ public interface StrategyService {
     List<StrategyConfig> getAllEnabledStrategies();
 
     /**
+     * 查询所有需要由后台监控执行的启用策略。
+     *
+     * <p>该查询不应复用当前登录用户视角的过滤条件，否则后台任务会漏掉真实用户策略。</p>
+     *
+     * @return 策略列表
+     */
+    List<StrategyConfig> listEnabledStrategiesForMonitoring();
+
+    /**
      * 根据ID查询策略
      *
      * @param id 策略ID

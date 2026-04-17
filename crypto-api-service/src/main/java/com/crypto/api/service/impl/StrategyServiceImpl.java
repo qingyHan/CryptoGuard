@@ -84,6 +84,13 @@ public class StrategyServiceImpl implements StrategyService {
     }
 
     @Override
+    public List<StrategyConfig> listEnabledStrategiesForMonitoring() {
+        QueryWrapper<StrategyConfig> wrapper = new QueryWrapper<>();
+        wrapper.eq("enabled", 1).eq("is_deleted", 0);
+        return strategyConfigMapper.selectList(wrapper);
+    }
+
+    @Override
     public StrategyConfig getStrategyById(Long id) {
         StrategyConfig strategy = strategyConfigMapper.selectById(id);
         if (strategy != null && !isAuthorized(strategy)) {

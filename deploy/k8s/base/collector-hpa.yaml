@@ -8,7 +8,7 @@ spec:
     kind: Deployment
     name: crypto-collector
   minReplicas: 1
-  maxReplicas: 3
+  maxReplicas: 1  # Pinned until collector ownership/sharding exists
   metrics:
     - type: Resource
       resource:

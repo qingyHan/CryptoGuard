@@ -15,7 +15,7 @@
           最后更新: {{ lastUpdateTime }}
         </span>
         <span class="refresh-countdown">
-          下次刷新: {{ refreshCountdown }}s
+          {{ refreshPlan.label }}: {{ refreshCountdown }}s
         </span>
       </div>
       <div class="status-right">
@@ -354,6 +354,15 @@ import { useMarketStore } from '@/stores'
 import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2 } from '@/api/market'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { formatPrice, formatVolume } from '@/utils/formatters'
+import { clearPriceFlashFlags, mergeRealtimePriceUpdate } from '@/utils/marketRealtime'
+import { resolveMarketRefreshPlan } from '@/utils/marketRefreshPolicy'
+import {
+  getConnectionStatus,
+  offWebSocketEvent,
+  onWebSocketEvent,
+  subscribeToPriceUpdate,
+  unsubscribeFromPriceUpdate
+} from '@/utils/websocket'
 import {
   getUserSymbolPreferences,
   updateUserSymbolPreferences,
@@ -367,6 +376,7 @@ import MarketKlineChart from '@/components/MarketKlineChart.vue'
 import TimeRangeSelector from '@/components/TimeRangeSelector.vue'
 
 const marketStore = useMarketStore()
+const PRICE_FLASH_RESET_MS = 1000
 
 const marketData = ref([])
 const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
@@ -388,6 +398,7 @@ const initialLoading = ref(true)
 const loadError = ref(false)
 const autoRefresh = ref(true)
 const isLive = ref(false)
+const wsConnected = ref(getConnectionStatus())
 const lastUpdateTime = ref('')
 const refreshCountdown = ref(10)
 const searchKeyword = ref('')
@@ -417,7 +428,10 @@ const compareStats = reactive({
 })
 let refreshTimer = null
 let countdownTimer = null
+let flashResetTimer = null
 let previousPrices = {}
+const subscribedSymbols = new Set()
+const realtimeSubscriptionCount = ref(0)
 
 const normalizeSymbol = (rawSymbol) => {
   if (!rawSymbol) return ''
@@ -494,6 +508,11 @@ const compareSymbolOptions = computed(() => {
 const compareDisplayTimestamp = computed(() =>
   formatDateTime(compareStats.timestamp, { showDate: true, showSeconds: true })
 )
+
+const refreshPlan = computed(() => resolveMarketRefreshPlan({
+  websocketConnected: wsConnected.value,
+  subscribedSymbolsCount: realtimeSubscriptionCount.value
+}))
 
 const klineChartOption = ref({
   title: {
@@ -684,8 +703,23 @@ const updateLastUpdateTime = () => {
   lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
 }
 
-const startCountdown = () => {
-  refreshCountdown.value = 3  // 降低到3秒
+const getRefreshIntervalMs = () => (
+  refreshPlan.value.intervalMs
+)
+
+const syncLiveState = () => {
+  isLive.value = wsConnected.value && realtimeSubscriptionCount.value > 0
+}
+
+const scheduleFlashReset = () => {
+  if (flashResetTimer) clearTimeout(flashResetTimer)
+  flashResetTimer = setTimeout(() => {
+    marketData.value = clearPriceFlashFlags(marketData.value)
+  }, PRICE_FLASH_RESET_MS)
+}
+
+const startCountdown = (intervalMs = getRefreshIntervalMs()) => {
+  refreshCountdown.value = Math.max(1, Math.ceil(intervalMs / 1000))
   if (countdownTimer) clearInterval(countdownTimer)
   countdownTimer = setInterval(() => {
     if (refreshCountdown.value > 0) {
@@ -704,19 +738,94 @@ const toggleAutoRefresh = () => {
 }
 
 const startAutoRefresh = () => {
-  isLive.value = true
   if (refreshTimer) clearInterval(refreshTimer)
+  const plan = refreshPlan.value
+  const intervalMs = plan.intervalMs
+  syncLiveState()
   refreshTimer = setInterval(() => {
-    refreshData()
-    startCountdown()
-  }, 3000)  // 降低到3秒刷新
-  startCountdown()
+    refreshData({ silent: plan.mode === 'sync' })
+    startCountdown(intervalMs)
+  }, intervalMs)
+  startCountdown(intervalMs)
 }
 
 const stopAutoRefresh = () => {
-  isLive.value = false
   if (refreshTimer) clearInterval(refreshTimer)
   if (countdownTimer) clearInterval(countdownTimer)
+}
+
+const unsubscribeRealtimePrices = () => {
+  Array.from(subscribedSymbols).forEach(symbol => {
+    unsubscribeFromPriceUpdate(symbol)
+  })
+  subscribedSymbols.clear()
+  realtimeSubscriptionCount.value = 0
+  syncLiveState()
+}
+
+const handleRealtimePriceUpdate = (payload) => {
+  const result = mergeRealtimePriceUpdate(marketData.value, payload, previousPrices)
+  if (!result.updated) {
+    return
+  }
+
+  marketData.value = result.items
+  previousPrices = result.previousPrices
+  updateLastUpdateTime()
+  syncLiveState()
+
+  if (compareSymbol.value === result.payload?.symbol) {
+    compareStats.fusedPrice = result.payload.price
+    if (result.payload.timestamp) {
+      compareStats.timestamp = result.payload.timestamp
+    }
+  }
+
+  scheduleFlashReset()
+}
+
+const syncRealtimeSubscriptions = () => {
+  if (!wsConnected.value) {
+    unsubscribeRealtimePrices()
+    return
+  }
+
+  const nextSymbols = new Set(userSelectedSymbols.value.map(normalizeSymbol).filter(Boolean))
+
+  Array.from(subscribedSymbols).forEach(symbol => {
+    if (!nextSymbols.has(symbol)) {
+      unsubscribeFromPriceUpdate(symbol)
+      subscribedSymbols.delete(symbol)
+    }
+  })
+
+  nextSymbols.forEach(symbol => {
+    if (!subscribedSymbols.has(symbol)) {
+      const subscription = subscribeToPriceUpdate(symbol, handleRealtimePriceUpdate)
+      if (subscription) {
+        subscribedSymbols.add(symbol)
+      }
+    }
+  })
+
+  realtimeSubscriptionCount.value = subscribedSymbols.size
+  syncLiveState()
+}
+
+const handleWebSocketConnect = () => {
+  wsConnected.value = true
+  syncRealtimeSubscriptions()
+  if (autoRefresh.value) {
+    startAutoRefresh()
+  }
+}
+
+const handleWebSocketDisconnect = () => {
+  wsConnected.value = false
+  unsubscribeRealtimePrices()
+  if (autoRefresh.value) {
+    startAutoRefresh()
+  }
 }
 
 const loadUserSymbolPreferences = async () => {
@@ -749,6 +858,7 @@ const loadUserSymbolPreferences = async () => {
     if (!userSelectedSymbols.value.includes(compareSymbol.value)) {
       compareSymbol.value = userSelectedSymbols.value[0] || fallbackSymbols[0]
     }
+    syncRealtimeSubscriptions()
   } catch (error) {
     console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
   }
@@ -837,6 +947,7 @@ const savePreferenceSymbols = async () => {
     }
     preferenceDialogVisible.value = false
     ElMessage.success('交易对偏好已保存')
+    refreshRealtimeSubscriptions()
     await refreshData()
     await fetchKlineData()
     await loadCompareData()
@@ -847,8 +958,10 @@ const savePreferenceSymbols = async () => {
   }
 }
 
-const refreshData = async () => {
-  loading.value = true
+const refreshData = async ({ silent = false } = {}) => {
+  if (!silent) {
+    loading.value = true
+  }
   loadError.value = false
   try {
     let data = []
@@ -904,7 +1017,6 @@ const refreshData = async () => {
       }
     }
 
-    // 处理价格变动动画
     const newData = data.map(item => {
       const prevPrice = previousPrices[item.symbol]
       let priceDirection = null
@@ -943,23 +1055,18 @@ const refreshData = async () => {
 
     marketData.value = newData
     updateLastUpdateTime()
-    isLive.value = newData.some(item => item.lastPrice > 0)
+    syncLiveState()
 
-    // 清除闪烁效果
-    setTimeout(() => {
-      marketData.value = marketData.value.map(item => ({
-        ...item,
-        priceFlash: false,
-        priceDirection: null
-      }))
-    }, 1000)
+    scheduleFlashReset()
 
   } catch (error) {
     console.error('Failed to fetch market data:', error)
     loadError.value = error.message || '市场数据加载失败'
-    isLive.value = false
+    syncLiveState()
   } finally {
-    loading.value = false
+    if (!silent) {
+      loading.value = false
+    }
   }
 }
 
@@ -1109,12 +1216,23 @@ watch(compareSymbol, () => {
   loadCompareData()
 })
 
+watch(userSelectedSymbols, () => {
+  syncRealtimeSubscriptions()
+  if (autoRefresh.value) {
+    startAutoRefresh()
+  }
+}, { deep: true })
+
 onMounted(async () => {
   try {
+    onWebSocketEvent('connect', handleWebSocketConnect)
+    onWebSocketEvent('disconnect', handleWebSocketDisconnect)
+    wsConnected.value = getConnectionStatus()
     await Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()])
     await refreshData()
     fetchKlineData()
     loadCompareData()
+    syncRealtimeSubscriptions()
     startAutoRefresh()
   } catch (e) {
     console.error('Market initial load failed:', e)
@@ -1125,7 +1243,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  offWebSocketEvent('connect', handleWebSocketConnect)
+  offWebSocketEvent('disconnect', handleWebSocketDisconnect)
+  unsubscribeRealtimePrices()
   stopAutoRefresh()
+  if (flashResetTimer) clearTimeout(flashResetTimer)
 })
 </script>
 

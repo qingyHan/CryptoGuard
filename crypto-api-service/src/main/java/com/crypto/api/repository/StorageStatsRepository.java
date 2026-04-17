@@ -43,8 +43,6 @@ public class StorageStatsRepository {
             "event_time",
             "open_time",
             "close_time",
-            "window_end",
-            "snapshot_time",
             "ts");
 
     public StorageStatsRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {

@@ -11,8 +11,10 @@ import org.springframework.web.client.RestTemplate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 交易所符号映射客户端
@@ -105,6 +107,24 @@ public class SymbolMappingClient {
             std = exchangeMap.get(sourceSymbol.toUpperCase());
         }
         return std;
+    }
+
+    public List<String> getStdSymbols() {
+        if (!properties.isEnabled()) {
+            return Collections.emptyList();
+        }
+        Set<String> symbols = new LinkedHashSet<>();
+        for (Map<String, String> exchangeMapping : mappingByExchange.values()) {
+            if (exchangeMapping == null || exchangeMapping.isEmpty()) {
+                continue;
+            }
+            for (String stdSymbol : exchangeMapping.values()) {
+                if (stdSymbol != null && !stdSymbol.isBlank()) {
+                    symbols.add(stdSymbol.trim());
+                }
+            }
+        }
+        return List.copyOf(symbols);
     }
 
     private RestTemplate buildRestTemplate() {

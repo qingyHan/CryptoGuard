@@ -78,6 +78,12 @@ public class OkxApiProperties {
     private java.util.List<String> symbols = java.util.Arrays.asList("BTC-USDT", "ETH-USDT");
 
     /**
+     * 单条 OKX WebSocket 连接承载的最大订阅 symbol 数量。
+     * 通过单连接多 instId 订阅降低连接和心跳成本。
+     */
+    private int subscriptionBatchSize = 20;
+
+    /**
      * API 速率限制（请求/分钟）
      */
     private int rateLimit = 10;

@@ -1,0 +1,180 @@
+package com.crypto.collector.service;
+
+import com.crypto.collector.config.BinanceProperties;
+import com.crypto.collector.config.BybitProperties;
+import com.crypto.collector.config.OkxApiProperties;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.net.URISyntaxException;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@SuppressWarnings({"rawtypes", "unchecked"})
+class DataCollectorServiceSwitchTest {
+
+    @Mock
+    private BinanceEndpointManager binanceEndpointManager;
+
+    @Mock
+    private SourceHealthService sourceHealthService;
+
+    @Mock
+    private SymbolMappingClient symbolMappingClient;
+
+    @Mock
+    private TradeEventProcessor tradeEventProcessor;
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
+
+    private DataCollectorService service;
+
+    @BeforeEach
+    void setUp() {
+        OkxApiProperties okxApiProperties = new OkxApiProperties();
+        BinanceProperties binanceProperties = new BinanceProperties();
+        BybitProperties bybitProperties = new BybitProperties();
+
+        lenient().when(binanceEndpointManager.normalizeBinanceSubscriptionSymbol(anyString()))
+                .thenAnswer(invocation -> normalizeBinance(invocation.getArgument(0, String.class)));
+        lenient().when(binanceEndpointManager.resolveStdSymbol(anyString()))
+                .thenAnswer(invocation -> normalizeStd(invocation.getArgument(0, String.class)));
+        lenient().when(tradeEventProcessor.isIngressPressureMode()).thenReturn(true);
+        lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
+
+        service = new DataCollectorService(
+                okxApiProperties,
+                binanceProperties,
+                bybitProperties,
+                binanceEndpointManager,
+                sourceHealthService,
+                symbolMappingClient,
+                tradeEventProcessor,
+                redisTemplate,
+                subscriptionSwitcher);
+
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", true);
+        ReflectionTestUtils.setField(service, "loadSheddingActivationMs", 1_000L);
+        ReflectionTestUtils.setField(service, "loadSheddingRecoveryMs", 120_000L);
+        ReflectionTestUtils.setField(service, "loadSheddingCoreSymbols", List.of("BTC-USDT"));
+        ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(service, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
+        ReflectionTestUtils.setField(service, "configuredBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
+        ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        Set<String> trackedSymbols = (Set<String>) ReflectionTestUtils.getField(service, "trackedSymbols");
+        trackedSymbols.clear();
+        trackedSymbols.addAll(List.of("BTC-USDT", "ETH-USDT"));
+        ((AtomicLong) ReflectionTestUtils.getField(service, "pressureModeSinceMs")).set(System.currentTimeMillis() - 5_000L);
+        ((AtomicLong) ReflectionTestUtils.getField(service, "recoveryModeSinceMs")).set(0L);
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldCommitReducedProfileWhenSwitchSucceeds() throws Exception {
+        service.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("btcusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of("BTC-USDT"));
+        verify(sourceHealthService).refreshExpectedSourceCoverageBaseline(
+                List.of("BTC-USDT"),
+                List.of("btcusdt"),
+                List.of("BTC-USDT"));
+
+        Assertions.assertEquals(List.of("BTC-USDT"), service.getActiveOkxSymbols());
+        Assertions.assertEquals(List.of("btcusdt"), service.getActiveBinanceSymbols());
+        Assertions.assertEquals(List.of("BTC-USDT"), service.getActiveBybitSymbols());
+        Assertions.assertEquals(
+                Set.of("BTC-USDT"),
+                ReflectionTestUtils.getField(service, "trackedSymbols"));
+        Assertions.assertTrue(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldRollbackToPreviousProfileWhenSwitchFails() throws Exception {
+        doThrow(new URISyntaxException("wss://binance", "boom"))
+                .when(subscriptionSwitcher)
+                .rebuildBinance(List.of("btcusdt"));
+
+        service.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("btcusdt"));
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT", "ETH-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("btcusdt", "ethusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of("BTC-USDT", "ETH-USDT"));
+        verify(sourceHealthService).refreshExpectedSourceCoverageBaseline(
+                List.of("BTC-USDT", "ETH-USDT"),
+                List.of("btcusdt", "ethusdt"),
+                List.of("BTC-USDT", "ETH-USDT"));
+        verifyNoMoreInteractions(sourceHealthService);
+
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getActiveOkxSymbols());
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getActiveBybitSymbols());
+        Assertions.assertEquals(
+                Set.of("BTC-USDT", "ETH-USDT"),
+                ReflectionTestUtils.getField(service, "trackedSymbols"));
+        Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+    }
+
+    @Test
+    void resolveOkxReconnectGroupShouldStayWithinActiveSymbolsWhenLoadSheddingReducedProfile() {
+        ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT"));
+
+        List<String> group = (List<String>) ReflectionTestUtils.invokeMethod(service, "resolveOkxGroupSymbols", "BTC-USDT");
+
+        Assertions.assertEquals(List.of("BTC-USDT"), group);
+    }
+
+    @Test
+    void resolveBinanceReconnectGroupShouldStayWithinActiveSymbolsWhenLoadSheddingReducedProfile() {
+        ReflectionTestUtils.setField(service, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
+        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt"));
+
+        List<String> group = (List<String>) ReflectionTestUtils.invokeMethod(service, "resolveBinanceGroupSymbols", "BTC-USDT");
+
+        Assertions.assertEquals(List.of("btcusdt"), group);
+    }
+
+    private static String normalizeBinance(String symbol) {
+        if (symbol == null) {
+            return "";
+        }
+        return symbol.replace("-", "").trim().toLowerCase();
+    }
+
+    private static String normalizeStd(String symbol) {
+        if (symbol == null) {
+            return null;
+        }
+        String normalized = symbol.trim().toUpperCase().replace("-", "");
+        if (normalized.endsWith("USDT") && normalized.length() > 4) {
+            return normalized.substring(0, normalized.length() - 4) + "-USDT";
+        }
+        return normalized;
+    }
+}

@@ -2,6 +2,8 @@ package com.crypto.collector.service;
 
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -11,8 +13,14 @@ import com.crypto.common.constants.KafkaTopics;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.concurrent.BlockingDeque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -40,6 +48,9 @@ import java.util.function.ObjLongConsumer;
 @Component
 public class TradeEventProcessor {
 
+    private static final int INGRESS_COALESCE_SCAN_LIMIT = 128;
+    private static final int DEFAULT_HOT_KEY_SNAPSHOT_LIMIT = 5;
+
     private final KafkaTemplate<String, String>     kafkaTemplate;
     private final RedisTemplate<String, Object>     redisTemplate;
     private final SymbolMappingClient               symbolMappingClient;
@@ -48,12 +59,40 @@ public class TradeEventProcessor {
 
     /** 全局消息计数（也由 CollectorMonitorDaemon 读取）。*/
     private final AtomicLong messageCount            = new AtomicLong(0);
+    private final AtomicLong processedEventCount     = new AtomicLong(0);
+    private final AtomicLong droppedEventCount       = new AtomicLong(0);
+    private final AtomicLong throttledEventCount     = new AtomicLong(0);
+    private final AtomicLong coalescedEventCount     = new AtomicLong(0);
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
     private final AtomicLong lastRedisFailureLogTs   = new AtomicLong(0);
+    private final AtomicLong lastIngressDropLogTs    = new AtomicLong(0);
+    private final AtomicLong lastIngressGuardLogTs   = new AtomicLong(0);
+    private final AtomicLong lastIngressTrackerCleanupTs = new AtomicLong(0);
     private final AtomicBoolean redisUnavailable     = new AtomicBoolean(false);
+    private final AtomicBoolean ingressRunning       = new AtomicBoolean(false);
+    private final Map<String, IngressHotKeyTracker> ingressHotKeyTrackers = new ConcurrentHashMap<>();
+
+    private BlockingDeque<TradeEvent> ingressQueue;
+    private Thread ingressWorker;
 
     @Value("${collector.source-health.redis-error-log-interval-ms:30000}")
     private long redisErrorLogIntervalMs;
+    @Value("${collector.ingress.queue-capacity:10000}")
+    private int ingressQueueCapacity;
+    @Value("${collector.ingress.drop-log-interval-ms:30000}")
+    private long ingressDropLogIntervalMs;
+    @Value("${collector.ingress.pressure-threshold-ratio:0.8}")
+    private double ingressPressureThresholdRatio;
+    @Value("${collector.ingress.hot-key-window-ms:1000}")
+    private long ingressHotKeyWindowMs;
+    @Value("${collector.ingress.hot-key-max-events-per-window:200}")
+    private int ingressHotKeyMaxEventsPerWindow;
+    @Value("${collector.ingress.hot-key-min-spacing-ms-under-pressure:100}")
+    private long ingressHotKeyMinSpacingMsUnderPressure;
+    @Value("${collector.ingress.hot-key-state-ttl-ms:300000}")
+    private long ingressHotKeyStateTtlMs;
+    @Value("${collector.ingress.hot-key-log-interval-ms:30000}")
+    private long ingressHotKeyLogIntervalMs;
 
     /**
      * Kafka 消息发送回调（count, nowMs）——由 DataCollectorService 在构造 CollectorMonitorDaemon 后注入。
@@ -77,6 +116,26 @@ public class TradeEventProcessor {
         this.lakehouseParquetArchiveService = lakehouseParquetArchiveService;
     }
 
+    @PostConstruct
+    public void init() {
+        int capacity = Math.max(1, ingressQueueCapacity);
+        ingressQueue = new LinkedBlockingDeque<>(capacity);
+        ingressRunning.set(true);
+        ingressWorker = new Thread(this::runIngressLoop, "collector-trade-event-worker");
+        ingressWorker.setDaemon(true);
+        ingressWorker.start();
+        log.info("TradeEventProcessor ingress queue initialized: capacity={}", capacity);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        ingressRunning.set(false);
+        Thread worker = ingressWorker;
+        if (worker != null) {
+            worker.interrupt();
+        }
+    }
+
     /**
      * 注入 Kafka 消息发送后回调（DataCollectorService 初始化 CollectorMonitorDaemon 后调用）。
      */
@@ -96,6 +155,78 @@ public class TradeEventProcessor {
         return messageCount;
     }
 
+    public long getProcessedEventCount() {
+        return processedEventCount.get();
+    }
+
+    public long getDroppedEventCount() {
+        return droppedEventCount.get();
+    }
+
+    public long getThrottledEventCount() {
+        return throttledEventCount.get();
+    }
+
+    public long getCoalescedEventCount() {
+        return coalescedEventCount.get();
+    }
+
+    public int getIngressQueueDepth() {
+        BlockingDeque<TradeEvent> queue = ingressQueue;
+        return queue == null ? 0 : queue.size();
+    }
+
+    public int getIngressQueueCapacity() {
+        BlockingDeque<TradeEvent> queue = ingressQueue;
+        return queue == null ? Math.max(1, ingressQueueCapacity) : queue.size() + queue.remainingCapacity();
+    }
+
+    public boolean isIngressPressureMode() {
+        BlockingDeque<TradeEvent> queue = ingressQueue;
+        return queue != null && isIngressPressureMode(queue);
+    }
+
+    public double getIngressPressureRatio() {
+        int capacity = getIngressQueueCapacity();
+        if (capacity <= 0) {
+            return 0.0d;
+        }
+        return (double) getIngressQueueDepth() / capacity;
+    }
+
+    public List<Map<String, Object>> getIngressHotKeySnapshot() {
+        return getIngressHotKeySnapshot(DEFAULT_HOT_KEY_SNAPSHOT_LIMIT);
+    }
+
+    public List<Map<String, Object>> getIngressHotKeySnapshot(int limit) {
+        int maxItems = Math.max(1, limit);
+        long now = System.currentTimeMillis();
+        long windowMs = Math.max(1L, ingressHotKeyWindowMs);
+        List<Map<String, Object>> snapshot = new ArrayList<>();
+        ingressHotKeyTrackers.forEach((hotKey, tracker) -> {
+            IngressHotKeySnapshot item = tracker.snapshot(hotKey, now, windowMs);
+            if (item != null) {
+                Map<String, Object> row = new ConcurrentHashMap<>();
+                row.put("key", item.hotKey());
+                row.put("acceptedInWindow", item.acceptedInWindow());
+                row.put("totalAccepted", item.totalAccepted());
+                row.put("throttled", item.throttled());
+                row.put("coalesced", item.coalesced());
+                row.put("lastAcceptedAt", item.lastAcceptedAt());
+                row.put("lastSeenAt", item.lastSeenAt());
+                snapshot.add(row);
+            }
+        });
+        snapshot.sort(Comparator
+                .comparingLong((Map<String, Object> row) -> ((Number) row.get("acceptedInWindow")).longValue())
+                .thenComparingLong(row -> ((Number) row.get("totalAccepted")).longValue())
+                .reversed());
+        if (snapshot.size() <= maxItems) {
+            return snapshot;
+        }
+        return new ArrayList<>(snapshot.subList(0, maxItems));
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     /**
@@ -107,10 +238,82 @@ public class TradeEventProcessor {
      * @param tradeEvent 原始交易事件，允许来自 OKX / Binance / Bybit
      */
     public void process(TradeEvent tradeEvent) {
-        try {
-            if (tradeEvent == null) {
+        if (tradeEvent == null) {
+            return;
+        }
+        BlockingDeque<TradeEvent> queue = ingressQueue;
+        if (queue == null || !ingressRunning.get()) {
+            processInternal(tradeEvent);
+            processedEventCount.incrementAndGet();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        cleanupIngressHotKeyTrackersIfNeeded(now);
+        String hotKey = buildIngressHotKey(tradeEvent);
+        boolean pressureMode = isIngressPressureMode(queue);
+
+        if (shouldThrottleIngress(hotKey, pressureMode, now, tradeEvent)) {
+            return;
+        }
+
+        if (pressureMode && tryCoalesceQueuedEvent(queue, hotKey, tradeEvent, now)) {
+            markIngressAccepted(hotKey, now);
+            return;
+        }
+
+        if (queue.offerLast(tradeEvent)) {
+            markIngressAccepted(hotKey, now);
+            return;
+        }
+
+        if (pressureMode && tryCoalesceQueuedEvent(queue, hotKey, tradeEvent, now)) {
+            markIngressAccepted(hotKey, now);
+            return;
+        }
+
+        TradeEvent dropped = queue.pollFirst();
+        if (dropped != null) {
+            if (queue.offerLast(tradeEvent)) {
+                markIngressAccepted(hotKey, now);
+                droppedEventCount.incrementAndGet();
+                logIngressDrop("drop_oldest_and_keep_latest", tradeEvent);
                 return;
             }
+            if (!queue.offerFirst(dropped)) {
+                log.warn("Collector ingress queue failed to restore dropped event after contention: depth={}, capacity={}, symbol={}, source={}",
+                        getIngressQueueDepth(),
+                        getIngressQueueCapacity(),
+                        dropped.getSymbol(),
+                        dropped.getSourceExchange());
+            }
+        }
+
+        droppedEventCount.incrementAndGet();
+        logIngressDrop("drop_latest", tradeEvent);
+    }
+
+    private void runIngressLoop() {
+        while (ingressRunning.get() || (ingressQueue != null && !ingressQueue.isEmpty())) {
+            try {
+                TradeEvent tradeEvent = ingressQueue == null ? null : ingressQueue.pollFirst(1, TimeUnit.SECONDS);
+                if (tradeEvent == null) {
+                    continue;
+                }
+                processInternal(tradeEvent);
+                processedEventCount.incrementAndGet();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                if (!ingressRunning.get()) {
+                    break;
+                }
+            } catch (Exception ex) {
+                log.error("Collector ingress worker error: {}", ex.getMessage(), ex);
+            }
+        }
+    }
+
+    private void processInternal(TradeEvent tradeEvent) {
+        try {
             if (tradeEvent.getEventType() == null || tradeEvent.getEventType().isBlank()) {
                 tradeEvent.setEventType("trade");
             }
@@ -177,6 +380,156 @@ public class TradeEventProcessor {
     }
 
     // ── Internals ─────────────────────────────────────────────────────────────
+
+    private void logIngressDrop(String reason, TradeEvent event) {
+        long now = System.currentTimeMillis();
+        long last = lastIngressDropLogTs.get();
+        long interval = Math.max(1000L, ingressDropLogIntervalMs);
+        if ((now - last) >= interval && lastIngressDropLogTs.compareAndSet(last, now)) {
+            log.warn("Collector ingress queue overloaded: reason={}, depth={}, capacity={}, droppedTotal={}, symbol={}, source={}",
+                    reason,
+                    getIngressQueueDepth(),
+                    getIngressQueueCapacity(),
+                    droppedEventCount.get(),
+                    event == null ? "" : event.getSymbol(),
+                    event == null ? "" : event.getSourceExchange());
+        }
+    }
+
+    private void logIngressGuard(String reason, String hotKey, TradeEvent event) {
+        long now = System.currentTimeMillis();
+        long last = lastIngressGuardLogTs.get();
+        long interval = Math.max(1000L, ingressHotKeyLogIntervalMs);
+        if ((now - last) >= interval && lastIngressGuardLogTs.compareAndSet(last, now)) {
+            log.warn("Collector ingress guard engaged: reason={}, hotKey={}, depth={}, capacity={}, pressureMode={}, throttledTotal={}, coalescedTotal={}, droppedTotal={}, symbol={}, source={}",
+                    reason,
+                    hotKey,
+                    getIngressQueueDepth(),
+                    getIngressQueueCapacity(),
+                    isIngressPressureMode(),
+                    throttledEventCount.get(),
+                    coalescedEventCount.get(),
+                    droppedEventCount.get(),
+                    event == null ? "" : event.getSymbol(),
+                    event == null ? "" : event.getSourceExchange());
+        }
+    }
+
+    private boolean shouldThrottleIngress(String hotKey, boolean pressureMode, long now, TradeEvent tradeEvent) {
+        if (hotKey == null) {
+            return false;
+        }
+        IngressHotKeyTracker tracker = ingressHotKeyTrackers.computeIfAbsent(hotKey, ignored -> new IngressHotKeyTracker());
+        String reason = tracker.shouldThrottle(
+                now,
+                pressureMode,
+                Math.max(1L, ingressHotKeyWindowMs),
+                Math.max(1, ingressHotKeyMaxEventsPerWindow),
+                Math.max(0L, ingressHotKeyMinSpacingMsUnderPressure));
+        if (reason == null) {
+            return false;
+        }
+        throttledEventCount.incrementAndGet();
+        tracker.recordThrottle(now);
+        logIngressGuard(reason, hotKey, tradeEvent);
+        return true;
+    }
+
+    private void markIngressAccepted(String hotKey, long now) {
+        if (hotKey == null) {
+            return;
+        }
+        ingressHotKeyTrackers
+                .computeIfAbsent(hotKey, ignored -> new IngressHotKeyTracker())
+                .recordAccepted(now, Math.max(1L, ingressHotKeyWindowMs));
+    }
+
+    private boolean tryCoalesceQueuedEvent(BlockingDeque<TradeEvent> queue, String hotKey, TradeEvent latestEvent, long now) {
+        if (queue == null || hotKey == null || queue.isEmpty()) {
+            return false;
+        }
+        synchronized (queue) {
+            TradeEvent matched = null;
+            Iterator<TradeEvent> iterator = queue.descendingIterator();
+            int scanned = 0;
+            while (iterator.hasNext() && scanned < INGRESS_COALESCE_SCAN_LIMIT) {
+                TradeEvent queuedEvent = iterator.next();
+                scanned++;
+                if (hotKey.equals(buildIngressHotKey(queuedEvent))) {
+                    matched = queuedEvent;
+                    break;
+                }
+            }
+            if (matched == null || !queue.remove(matched)) {
+                return false;
+            }
+            if (queue.offerLast(latestEvent)) {
+                coalescedEventCount.incrementAndGet();
+                ingressHotKeyTrackers
+                        .computeIfAbsent(hotKey, ignored -> new IngressHotKeyTracker())
+                        .recordCoalesced(now);
+                logIngressGuard("coalesced_hot_key", hotKey, latestEvent);
+                return true;
+            }
+            if (!queue.offerFirst(matched)) {
+                log.warn("Collector ingress queue failed to restore coalesced event: hotKey={}, depth={}, capacity={}",
+                        hotKey, getIngressQueueDepth(), getIngressQueueCapacity());
+            }
+            return false;
+        }
+    }
+
+    private void cleanupIngressHotKeyTrackersIfNeeded(long now) {
+        long cleanupIntervalMs = Math.max(5_000L, Math.min(Math.max(1L, ingressHotKeyStateTtlMs), 60_000L));
+        long lastCleanup = lastIngressTrackerCleanupTs.get();
+        if ((now - lastCleanup) < cleanupIntervalMs || !lastIngressTrackerCleanupTs.compareAndSet(lastCleanup, now)) {
+            return;
+        }
+        long ttlMs = Math.max(cleanupIntervalMs, ingressHotKeyStateTtlMs);
+        ingressHotKeyTrackers.entrySet().removeIf(entry -> entry.getValue().isExpired(now, ttlMs));
+    }
+
+    private boolean isIngressPressureMode(BlockingDeque<TradeEvent> queue) {
+        int capacity = queue == null ? Math.max(1, ingressQueueCapacity) : queue.size() + queue.remainingCapacity();
+        if (capacity <= 0) {
+            return false;
+        }
+        double ratio = (double) queue.size() / capacity;
+        return ratio >= Math.max(0.0d, ingressPressureThresholdRatio);
+    }
+
+    private String buildIngressHotKey(TradeEvent tradeEvent) {
+        if (tradeEvent == null) {
+            return null;
+        }
+        String source = normalizeSource(tradeEvent.getSourceExchange());
+        String symbol = normalizeIngressSymbol(firstNonBlank(tradeEvent.getSourceSymbol(), tradeEvent.getSymbol()));
+        if (symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return source + "|" + symbol;
+    }
+
+    private String normalizeIngressSymbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return symbol.trim()
+                .replace('/', '-')
+                .replace('_', '-')
+                .replace(" ", "")
+                .toUpperCase();
+    }
+
+    private String firstNonBlank(String primary, String secondary) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        if (secondary != null && !secondary.isBlank()) {
+            return secondary;
+        }
+        return null;
+    }
 
     private String normalizeSource(String source) {
         if (source == null || source.isBlank()) {
@@ -257,5 +610,91 @@ public class TradeEventProcessor {
             log.debug("Redis failure suppressed during {} (source={}, symbol={}): {}",
                     stage, source, symbol, e.getMessage());
         }
+    }
+
+    private static final class IngressHotKeyTracker {
+        private long windowStartMs;
+        private int acceptedInWindow;
+        private long totalAccepted;
+        private long throttled;
+        private long coalesced;
+        private long lastAcceptedAt;
+        private long lastSeenAt;
+
+        synchronized String shouldThrottle(
+                long now,
+                boolean pressureMode,
+                long windowMs,
+                int maxEventsPerWindow,
+                long minSpacingMsUnderPressure) {
+            lastSeenAt = now;
+            if (windowStartMs <= 0 || (now - windowStartMs) >= windowMs) {
+                windowStartMs = now;
+                acceptedInWindow = 0;
+            }
+            if (acceptedInWindow >= maxEventsPerWindow) {
+                return "hot_key_window_limit";
+            }
+            if (pressureMode
+                    && minSpacingMsUnderPressure > 0
+                    && lastAcceptedAt > 0
+                    && (now - lastAcceptedAt) < minSpacingMsUnderPressure) {
+                return "hot_key_min_spacing_under_pressure";
+            }
+            return null;
+        }
+
+        synchronized void recordAccepted(long now, long windowMs) {
+            lastSeenAt = now;
+            if (windowStartMs <= 0 || (now - windowStartMs) >= windowMs) {
+                windowStartMs = now;
+                acceptedInWindow = 0;
+            }
+            acceptedInWindow++;
+            totalAccepted++;
+            lastAcceptedAt = now;
+        }
+
+        synchronized void recordThrottle(long now) {
+            lastSeenAt = now;
+            throttled++;
+        }
+
+        synchronized void recordCoalesced(long now) {
+            lastSeenAt = now;
+            coalesced++;
+        }
+
+        synchronized boolean isExpired(long now, long ttlMs) {
+            return lastSeenAt > 0 && (now - lastSeenAt) > ttlMs;
+        }
+
+        synchronized IngressHotKeySnapshot snapshot(String hotKey, long now, long windowMs) {
+            if (lastSeenAt <= 0) {
+                return null;
+            }
+            int currentWindowAccepted = acceptedInWindow;
+            if (windowStartMs > 0 && (now - windowStartMs) >= windowMs) {
+                currentWindowAccepted = 0;
+            }
+            return new IngressHotKeySnapshot(
+                    hotKey,
+                    currentWindowAccepted,
+                    totalAccepted,
+                    throttled,
+                    coalesced,
+                    lastAcceptedAt,
+                    lastSeenAt);
+        }
+    }
+
+    private record IngressHotKeySnapshot(
+            String hotKey,
+            int acceptedInWindow,
+            long totalAccepted,
+            long throttled,
+            long coalesced,
+            long lastAcceptedAt,
+            long lastSeenAt) {
     }
 }

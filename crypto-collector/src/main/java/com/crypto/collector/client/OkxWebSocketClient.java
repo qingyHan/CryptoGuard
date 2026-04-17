@@ -1,8 +1,11 @@
 package com.crypto.collector.client;
 
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.SymbolUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
@@ -10,6 +13,8 @@ import org.java_websocket.handshake.ServerHandshake;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -31,18 +36,24 @@ public class OkxWebSocketClient extends WebSocketClient {
     private static final long HEARTBEAT_INTERVAL_SECONDS = 20L;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final String symbol;                        // 交易对，如 BTC-USDT
+    private final List<String> symbols;                // 交易对列表，如 BTC-USDT/ETH-USDT
+    private final String connectionLabel;
     private final Consumer<TradeEvent> messageHandler;  // 消息处理回调
     private final ScheduledExecutorService heartbeatExecutor;
     private volatile ScheduledFuture<?> heartbeatTask;
     
     public OkxWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
+        this(serverUri, List.of(symbol), messageHandler);
+    }
+
+    public OkxWebSocketClient(URI serverUri, List<String> symbols, Consumer<TradeEvent> messageHandler) {
         super(serverUri);
-        this.symbol = symbol;
+        this.symbols = new ArrayList<>(symbols == null ? List.of() : symbols);
+        this.connectionLabel = this.symbols.isEmpty() ? "okx-stream" : String.join(",", this.symbols);
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);  // 60秒超时
         this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "okx-heartbeat-" + symbol);
+            Thread thread = new Thread(r, "okx-heartbeat-" + connectionLabel.replace(",", "_"));
             thread.setDaemon(true);
             return thread;
         });
@@ -50,7 +61,7 @@ public class OkxWebSocketClient extends WebSocketClient {
 
     @Override
     public void onOpen(ServerHandshake handshakedata) {
-        log.info("OKX WebSocket connected: {} - Status: {}", symbol, handshakedata.getHttpStatus());
+        log.info("OKX WebSocket connected: {} - Status: {}", connectionLabel, handshakedata.getHttpStatus());
         startHeartbeat();
 
         // 订阅交易频道
@@ -66,17 +77,25 @@ public class OkxWebSocketClient extends WebSocketClient {
      */
     private void subscribeToTrades() {
         try {
-            // OKX订阅格式: {"op":"subscribe","args":[{"channel":"trades","instId":"BTC-USDT"}]}
-            // 如果symbol已经包含连字符（如BTC-USDT），直接使用；否则转换（如BTCUSDT -> BTC-USDT）
-            String instId = symbol.contains("-") ? symbol : symbol.replace("USDT", "-USDT");
-            String subscribeMsg = String.format(
-                "{\"op\":\"subscribe\",\"args\":[{\"channel\":\"trades\",\"instId\":\"%s\"}]}",
-                instId
-            );
-            this.send(subscribeMsg);
-            log.info("Subscribed to OKX trades for: {}", instId);
+            ObjectNode request = MAPPER.createObjectNode();
+            request.put("op", "subscribe");
+            ArrayNode args = request.putArray("args");
+            for (String symbol : symbols) {
+                String instId = symbol.contains("-") ? symbol : SymbolUtils.normalizeSymbol(symbol);
+                if (instId == null || instId.isBlank()) {
+                    continue;
+                }
+                ObjectNode arg = args.addObject();
+                arg.put("channel", "trades");
+                arg.put("instId", instId);
+            }
+            if (args.isEmpty()) {
+                return;
+            }
+            this.send(MAPPER.writeValueAsString(request));
+            log.info("Subscribed to OKX trades for: {}", connectionLabel);
         } catch (Exception e) {
-            log.error("Failed to subscribe to trades for {}: {}", symbol, e.getMessage());
+            log.error("Failed to subscribe to trades for {}: {}", connectionLabel, e.getMessage());
         }
     }
 
@@ -122,7 +141,7 @@ public class OkxWebSocketClient extends WebSocketClient {
                 }
             }
         } catch (Exception e) {
-            log.error("Error processing OKX message for {}: {}", symbol, e.getMessage(), e);
+            log.error("Error processing OKX message for {}: {}", connectionLabel, e.getMessage(), e);
         }
     }
 
@@ -155,10 +174,11 @@ public class OkxWebSocketClient extends WebSocketClient {
         try {
             long tradeTs = Long.parseLong(trade.get("ts").asText());
             long now = Instant.now().toEpochMilli();
+            String rawSymbol = trade.has("instId") ? trade.get("instId").asText() : null;
             TradeEvent event = new TradeEvent();
-            event.setSymbol(symbol);
+            event.setSymbol(SymbolUtils.normalizeSymbol(rawSymbol));
             event.setSourceExchange("okx");
-            event.setSourceSymbol(trade.has("instId") ? trade.get("instId").asText() : symbol);
+            event.setSourceSymbol(rawSymbol);
             event.setTradeId(Long.parseLong(trade.get("tradeId").asText()));
             event.setPrice(new BigDecimal(trade.get("px").asText()));
             event.setQuantity(new BigDecimal(trade.get("sz").asText()));
@@ -182,17 +202,17 @@ public class OkxWebSocketClient extends WebSocketClient {
     @Override
     public void onClose(int code, String reason, boolean remote) {
         log.warn("OKX WebSocket closed: {} - Code: {}, Reason: {}, Remote: {}",
-                symbol, code, reason, remote);
+                connectionLabel, code, reason, remote);
         stopHeartbeat();
         // 重连由 DataCollectorService 统一调度，避免客户端级别重复重连风暴。
         if (remote) {
-            log.info("OKX reconnect for {} will be handled by monitor thread", symbol);
+            log.info("OKX reconnect for {} will be handled by monitor thread", connectionLabel);
         }
     }
 
     @Override
     public void onError(Exception ex) {
-        log.error("OKX WebSocket error for {}: {}", symbol, ex.getMessage(), ex);
+        log.error("OKX WebSocket error for {}: {}", connectionLabel, ex.getMessage(), ex);
     }
 
     private void startHeartbeat() {
@@ -204,7 +224,7 @@ public class OkxWebSocketClient extends WebSocketClient {
             try {
                 send("ping");
             } catch (Exception e) {
-                log.debug("Failed to send OKX heartbeat for {}: {}", symbol, e.getMessage());
+                log.debug("Failed to send OKX heartbeat for {}: {}", connectionLabel, e.getMessage());
             }
         }, HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
@@ -223,6 +243,10 @@ public class OkxWebSocketClient extends WebSocketClient {
     }
 
     public String getSymbol() {
-        return symbol;
+        return connectionLabel;
+    }
+
+    public List<String> getSymbols() {
+        return List.copyOf(symbols);
     }
 }

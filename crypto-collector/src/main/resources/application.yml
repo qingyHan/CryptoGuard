@@ -47,6 +47,7 @@ okx:
   api:
     ws-url: wss://ws.okx.com:8443/ws/v5/public
     base-url: https://www.okx.com
+    subscription-batch-size: ${OKX_WS_SUBSCRIPTION_BATCH_SIZE:20}
     # 监控4组主流交易对：BTC、ETH、BNB、SOL
     # 可通过环境变量 OKX_SYMBOLS 覆盖（格式：BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT）
     symbols:
@@ -62,6 +63,7 @@ binance:
   ws:
     enabled: ${BINANCE_ENABLED:true}
     base-url: ${BINANCE_WS_BASE_URL:wss://stream.binance.com:9443}
+    connection-batch-size: ${BINANCE_WS_CONNECTION_BATCH_SIZE:10}
     fallback-base-urls:
       - ${BINANCE_WS_FALLBACK_URL_0:wss://data-stream.binance.vision}
       - ${BINANCE_WS_FALLBACK_URL_1:wss://stream.binance.us:9443}
@@ -99,6 +101,45 @@ symbol-mapping:
   connect-timeout-ms: ${SYMBOL_MAPPING_CONNECT_TIMEOUT_MS:3000}
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
 
+collector:
+  ingress:
+    queue-capacity: ${COLLECTOR_INGRESS_QUEUE_CAPACITY:10000}
+    drop-log-interval-ms: ${COLLECTOR_INGRESS_DROP_LOG_INTERVAL_MS:30000}
+    # 队列占用达到该比例后进入压力态，启用热点事件合并与最小间隔节流
+    pressure-threshold-ratio: ${COLLECTOR_INGRESS_PRESSURE_THRESHOLD_RATIO:0.80}
+    # 单个热点 key 的滑动窗口大小（ms）
+    hot-key-window-ms: ${COLLECTOR_INGRESS_HOT_KEY_WINDOW_MS:1000}
+    # 单个热点 key 在窗口内允许进入 ingress 队列的最大事件数
+    hot-key-max-events-per-window: ${COLLECTOR_INGRESS_HOT_KEY_MAX_EVENTS_PER_WINDOW:200}
+    # 压力态下同一热点 key 的最小接收间隔（ms）
+    hot-key-min-spacing-ms-under-pressure: ${COLLECTOR_INGRESS_HOT_KEY_MIN_SPACING_MS_UNDER_PRESSURE:100}
+    # 热点 key 状态保留窗口（ms），避免长期堆积内存状态
+    hot-key-state-ttl-ms: ${COLLECTOR_INGRESS_HOT_KEY_STATE_TTL_MS:300000}
+    # 热点保护日志限频窗口（ms）
+    hot-key-log-interval-ms: ${COLLECTOR_INGRESS_HOT_KEY_LOG_INTERVAL_MS:30000}
+  load-shedding:
+    # 单机场景下默认启用压力态主动降载，只保留核心 symbol 订阅
+    enabled: ${COLLECTOR_LOAD_SHEDDING_ENABLED:true}
+    # ingress 压力态持续超过该时间后进入降载（ms）
+    activation-ms: ${COLLECTOR_LOAD_SHEDDING_ACTIVATION_MS:30000}
+    # ingress 恢复正常超过该时间后恢复全量订阅（ms）
+    recovery-ms: ${COLLECTOR_LOAD_SHEDDING_RECOVERY_MS:120000}
+    # 压力态下优先保留的核心交易对
+    core-symbols: ${COLLECTOR_LOAD_SHEDDING_CORE_SYMBOLS:BTC-USDT,ETH-USDT}
+  fusion:
+    enabled: ${COLLECTOR_FUSION_ENABLED:true}
+    refresh-interval-ms: ${COLLECTOR_FUSION_REFRESH_INTERVAL_MS:1000}
+    initial-delay-ms: ${COLLECTOR_FUSION_INITIAL_DELAY_MS:1000}
+  source-health:
+    # 覆盖率低于该阈值将判定为降级
+    min-healthy-coverage: ${SOURCE_HEALTH_MIN_COVERAGE:0.666}
+    # 健康快照保留窗口（ms），过旧symbol将从聚合统计中移除
+    health-stale-ms: ${SOURCE_HEALTH_STALE_MS:180000}
+    # 超过该窗口未收到源数据则触发自动重连（ms）
+    reconnect-stale-ms: ${SOURCE_RECONNECT_STALE_MS:120000}
+    # Redis 不可用时的错误日志窗口（ms），避免逐条事件刷屏
+    redis-error-log-interval-ms: ${SOURCE_REDIS_ERROR_LOG_INTERVAL_MS:30000}
+
 # Kafka自定义主题配置
 kafka-topics:
   trades: crypto-trades
@@ -116,18 +157,6 @@ lakehouse:
   parquet-path: ${LAKEHOUSE_PARQUET_PATH:lakehouse/parquet}
   parquet-batch-size: ${LAKEHOUSE_PARQUET_BATCH_SIZE:1000}
   parquet-flush-interval-ms: ${LAKEHOUSE_PARQUET_FLUSH_INTERVAL_MS:10000}
-
-# 多源健康与自动降级恢复策略
-collector:
-  source-health:
-    # 覆盖率低于该阈值将判定为降级
-    min-healthy-coverage: ${SOURCE_HEALTH_MIN_COVERAGE:0.666}
-    # 健康快照保留窗口（ms），过旧symbol将从聚合统计中移除
-    health-stale-ms: ${SOURCE_HEALTH_STALE_MS:180000}
-    # 超过该窗口未收到源数据则触发自动重连（ms）
-    reconnect-stale-ms: ${SOURCE_RECONNECT_STALE_MS:120000}
-    # Redis 不可用时的错误日志窗口（ms），避免逐条事件刷屏
-    redis-error-log-interval-ms: ${SOURCE_REDIS_ERROR_LOG_INTERVAL_MS:30000}
 
 # 日志配置
 logging:

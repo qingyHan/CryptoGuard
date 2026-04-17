@@ -73,6 +73,12 @@ public class BinanceProperties {
     private List<String> symbols;
 
     /**
+     * 单条 Binance WebSocket 连接承载的最大 symbol 数量。
+     * 使用 combined stream 聚合多个交易对，降低单机连接、线程和心跳开销。
+     */
+    private int connectionBatchSize = 10;
+
+    /**
      * 重连间隔(毫秒)
      */
     private long reconnectInterval = 5000;

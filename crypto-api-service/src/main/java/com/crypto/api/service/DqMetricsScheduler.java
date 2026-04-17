@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -17,17 +18,26 @@ import java.time.LocalDateTime;
 @Service
 public class DqMetricsScheduler {
 
+    private static final String JOB_NAME = "dq-metrics-persist";
+
     private final RedisTemplate<String, Object> redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     public DqMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
         this.redisTemplate = redisTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
     @Scheduled(fixedRateString = "${crypto.monitor.dqPersistIntervalMs:60000}")
     public void persistSnapshot() {
+        scheduledJobCoordinator.run(JOB_NAME, this::persistSnapshotInternal);
+    }
+
+    private void persistSnapshotInternal() {
         try {
             double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
             double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));

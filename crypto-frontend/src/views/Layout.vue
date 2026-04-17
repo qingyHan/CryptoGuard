@@ -241,15 +241,17 @@ const currentPageTitle = computed(() => route.meta?.title || '概览')
 
 const systemHealthClass = computed(() => ({
   'healthy': systemHealth.value === 'healthy',
-  'warning': systemHealth.value === 'warning',
-  'error': systemHealth.value === 'error'
+  'warning': systemHealth.value === 'warning' || systemHealth.value === 'degraded',
+  'error': systemHealth.value === 'error' || systemHealth.value === 'offline'
 }))
 
 const systemHealthText = computed(() => {
   const texts = {
     healthy: '系统运行正常',
     warning: '部分服务延迟',
-    error: '服务连接异常'
+    degraded: '部分服务延迟',
+    error: '服务连接异常',
+    offline: '服务连接异常'
   }
   return texts[systemHealth.value] || '检测中...'
 })

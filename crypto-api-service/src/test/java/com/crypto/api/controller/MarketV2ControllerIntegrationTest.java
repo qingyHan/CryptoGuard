@@ -1,0 +1,144 @@
+package com.crypto.api.controller;
+
+import com.crypto.api.config.AuditLogPersistService;
+import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.security.CustomUserDetailsService;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.MarketDataService;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = MarketV2Controller.class)
+@Import(SecurityConfig.class)
+@SuppressWarnings("null")
+class MarketV2ControllerIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private MarketDataService marketDataService;
+
+    @MockitoBean
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @MockitoBean
+    private CustomUserDetailsService customUserDetailsService;
+
+    @MockitoBean
+    private AuditLogPersistService auditLogPersistService;
+
+    @MockitoBean
+    private StringRedisTemplate stringRedisTemplate;
+
+    @BeforeEach
+    void passThroughJwtFilter() throws Exception {
+        doAnswer(invocation -> {
+            ServletRequest request = invocation.getArgument(0);
+            ServletResponse response = invocation.getArgument(1);
+            FilterChain chain = invocation.getArgument(2);
+            chain.doFilter(request, response);
+            return null;
+        }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    void getPriceShouldReturnCanonicalSymbolAndNormalizedSource() throws Exception {
+        when(marketDataService.getRealtimePrice("btcusdt", "mystery")).thenReturn(MarketDataDTO.PriceData.builder()
+                .symbol("BTC-USDT")
+                .price(new BigDecimal("63000"))
+                .changePercent(new BigDecimal("5.000000"))
+                .updateTime(LocalDateTime.of(2026, 4, 16, 19, 30))
+                .build());
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of("okx", new BigDecimal("62990")),
+                "sourceWeights", Map.of("okx", new BigDecimal("1")),
+                "confidence", new BigDecimal("0.98")));
+
+        mockMvc.perform(get("/api/v2/market/price")
+                        .param("symbol", "btcusdt")
+                        .param("source", "mystery"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.source").value("fused"))
+                .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990))
+                .andExpect(jsonPath("$.data.confidence").value(0.98));
+
+        verify(marketDataService).getRealtimePrice("btcusdt", "mystery");
+        verify(marketDataService).getFusedTicker("btcusdt");
+    }
+
+    @Test
+    void getKlineShouldNormalizeSourceInResponse() throws Exception {
+        when(marketDataService.getKlineData(any())).thenReturn(MarketDataDTO.KlineResponse.builder()
+                .symbol("BTC-USDT")
+                .interval("1m")
+                .count(1)
+                .data(java.util.List.of(MarketDataDTO.KlineData.builder()
+                        .openTime(LocalDateTime.of(2026, 4, 16, 19, 0))
+                        .open("60000")
+                        .high("61000")
+                        .low("59900")
+                        .close("60500")
+                        .volume("100")
+                        .quoteVolume("6050000")
+                        .trades(10)
+                        .build()))
+                .build());
+
+        mockMvc.perform(get("/api/v2/market/kline")
+                        .param("symbol", "BTCUSDT")
+                        .param("source", "unsupported")
+                        .param("interval", "1m"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.source").value("fused"))
+                .andExpect(jsonPath("$.data.count").value(1));
+    }
+
+    @Test
+    void getSpreadShouldReturnCanonicalSymbolFromFusedPayload() throws Exception {
+        when(marketDataService.getFusedTicker("ethusdt")).thenReturn(Map.of(
+                "stdSymbol", "ETH-USDT",
+                "sourcePrices", Map.of(
+                        "okx", new BigDecimal("3050"),
+                        "binance", new BigDecimal("3040")),
+                "timestamp", "2026-04-16T19:35:00"));
+
+        mockMvc.perform(get("/api/v2/market/spread")
+                        .param("symbol", "ethusdt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("ETH-USDT"))
+                .andExpect(jsonPath("$.data.highSourcePrice").value(3050))
+                .andExpect(jsonPath("$.data.lowSourcePrice").value(3040))
+                .andExpect(jsonPath("$.data.spread").value(10));
+
+        verify(marketDataService).getFusedTicker("ethusdt");
+    }
+}
