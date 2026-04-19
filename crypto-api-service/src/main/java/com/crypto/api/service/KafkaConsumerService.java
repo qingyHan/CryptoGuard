@@ -8,6 +8,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -56,14 +57,15 @@ public class KafkaConsumerService {
     /**
      * 消费预警消息
      * <p>
-     * 监听 {@link KafkaTopics#CRYPTO_ALERTS} 主题。
-     * 收到消息后，先存入数据库，然后匹配策略更新触发信息，最后通过 WebSocket 推送给前端。
+     * [P1-3 FIX] 使用 MANUAL ack 模式，确保消息在成功处理后才提交 offset。
+     * 如果 saveAlert() 或推送异常，offset 不会被提交，消息将被重新消费。
      * </p>
-     * 
+     *
      * @param message 预警 JSON 字符串
+     * @param ack     Kafka 手动确认句柄
      */
     @KafkaListener(topics = KafkaTopics.CRYPTO_ALERTS, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeAlert(String message) {
+    public void consumeAlert(String message, Acknowledgment ack) {
         try {
             log.debug("收到预警消息：{}", message);
 
@@ -72,6 +74,7 @@ public class KafkaConsumerService {
 
             if (alertRecord == null) {
                 log.warn("解析预警消息失败：{}", message);
+                ack.acknowledge(); // 无法解析的消息不值得重试
                 return;
             }
 
@@ -89,13 +92,21 @@ public class KafkaConsumerService {
 
                 // 通过WebSocket推送给前端
                 webSocketPushService.pushAlert(alertRecord);
+                // [E5 FIX] 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
+                if (alertRecord.getSymbol() != null) {
+                    webSocketPushService.pushAlertToSymbol(alertRecord.getSymbol(), alertRecord);
+                }
                 log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
             } else {
                 log.debug("预警未落库（可能重复或无效），跳过推送：alertId={}", alertRecord.getAlertId());
             }
 
+            // 成功处理后手动提交 offset
+            ack.acknowledge();
+
         } catch (Exception e) {
-            log.error("处理预警消息错误：{}", e.getMessage(), e);
+            log.error("处理预警消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
+            // 不调用 ack.acknowledge()，offset 不提交，Kafka 将重新投递消息
         }
     }
 

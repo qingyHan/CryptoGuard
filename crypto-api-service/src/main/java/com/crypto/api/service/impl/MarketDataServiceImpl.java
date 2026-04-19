@@ -62,6 +62,8 @@ public class MarketDataServiceImpl implements MarketDataService {
     private final KlineAggregationService klineAggregationService;
     private final ObjectMapper objectMapper;
     private final AtomicReference<CachedMarketDataList> marketDataListCache = new AtomicReference<>();
+    // [P1-7 FIX] 使用带容量限制的缓存，防止极端情况下的内存膨胀
+    private static final int MAX_REALTIME_PRICE_CACHE_SIZE = 200;
     private final Map<String, CachedRealtimePrice> realtimePriceCache = new ConcurrentHashMap<>();
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
@@ -105,6 +107,11 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         MarketDataDTO.PriceData loaded = loadRealtimePrice(normalizedSymbol, normalizedSource);
         if (loaded != null) {
+            // [P1-7 FIX] 超过容量上限时清理过期条目
+            if (realtimePriceCache.size() >= MAX_REALTIME_PRICE_CACHE_SIZE) {
+                long evictNow = System.currentTimeMillis();
+                realtimePriceCache.entrySet().removeIf(e -> !e.getValue().isFresh(evictNow));
+            }
             realtimePriceCache.put(cacheKey, new CachedRealtimePrice(
                     copyPriceData(loaded),
                     now + REALTIME_PRICE_CACHE_TTL_MS));
@@ -551,7 +558,9 @@ public class MarketDataServiceImpl implements MarketDataService {
         Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
         Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
 
-        List<MarketDataDTO> marketDataList = symbols.parallelStream()
+        // [P1-8 FIX] 使用顺序 stream 代替 parallelStream，
+        // symbol 数量少（≤7），parallelStream 会阻塞 ForkJoinPool.commonPool 的 I/O 线程
+        List<MarketDataDTO> marketDataList = symbols.stream()
                 .map(symbol -> loadMarketDataSafely(
                         symbol,
                         statsBySymbol.getOrDefault(symbol, Map.of()),

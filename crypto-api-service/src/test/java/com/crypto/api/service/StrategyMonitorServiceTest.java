@@ -4,6 +4,7 @@ import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.RedisTemplate;
 
 import java.util.List;
 
@@ -21,7 +22,8 @@ class StrategyMonitorServiceTest {
         StrategyMonitorService service = new StrategyMonitorService(
                 mock(StrategyService.class),
                 mock(AlertService.class),
-                scheduledJobCoordinator);
+                scheduledJobCoordinator,
+                mock(RedisTemplate.class));
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(1L)
@@ -36,7 +38,8 @@ class StrategyMonitorServiceTest {
         StrategyMonitorService service = new StrategyMonitorService(
                 mock(StrategyService.class),
                 mock(AlertService.class),
-                scheduledJobCoordinator);
+                scheduledJobCoordinator,
+                mock(RedisTemplate.class));
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(2L)
@@ -51,7 +54,8 @@ class StrategyMonitorServiceTest {
         StrategyMonitorService service = new StrategyMonitorService(
                 mock(StrategyService.class),
                 mock(AlertService.class),
-                scheduledJobCoordinator);
+                scheduledJobCoordinator,
+                mock(RedisTemplate.class));
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(3L)

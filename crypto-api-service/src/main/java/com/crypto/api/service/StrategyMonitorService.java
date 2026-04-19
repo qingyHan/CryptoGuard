@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.redis.core.RedisTemplate;
 
 /**
  * 策略监控服务 - 用户自定义策略的实时监控引擎
@@ -82,14 +83,15 @@ public class StrategyMonitorService {
     private final StrategyService strategyService;
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final RedisTemplate<String, Object> redisTemplate;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
-    // 预警冷却期（避免频繁触发同一策略）
-    private final Map<String, LocalDateTime> alertCooldown = new ConcurrentHashMap<>();
+    // [P1-2 FIX] 冷却期持久化到 Redis，重启不丢失
+    private static final String COOLDOWN_PREFIX = "strategy:cooldown:";
     private static final int COOLDOWN_MINUTES = 5;
     
     // 统一使用 BTC-USDT 格式，与策略配置和 OKX instrument id 保持一致
@@ -99,10 +101,12 @@ public class StrategyMonitorService {
 
     public StrategyMonitorService(StrategyService strategyService,
             AlertService alertService,
-            ScheduledJobCoordinator scheduledJobCoordinator) {
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            RedisTemplate<String, Object> redisTemplate) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.redisTemplate = redisTemplate;
         this.httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -338,25 +342,39 @@ public class StrategyMonitorService {
     }
 
     /**
-     * 从OKX获取当前价格
+     * [P1-1 FIX] 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为 OKX HTTP API
      */
     private Map<String, BigDecimal> fetchCurrentPrices() {
         Map<String, BigDecimal> prices = new HashMap<>();
         
-        try {
-            // 使用OKX的ticker API获取所有支持币种的价格
-            for (String symbol : SUPPORTED_SYMBOLS) {
+        // 优先从 Redis 读取 Collector 写入的融合价格
+        for (String symbol : SUPPORTED_SYMBOLS) {
+            try {
+                Object cachedPrice = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+                if (cachedPrice != null) {
+                    BigDecimal price = cachedPrice instanceof BigDecimal
+                            ? (BigDecimal) cachedPrice
+                            : new BigDecimal(cachedPrice.toString());
+                    if (price.compareTo(BigDecimal.ZERO) > 0) {
+                        prices.put(symbol, price);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Redis price read failed for {}: {}", symbol, e.getMessage());
+            }
+        }
+        
+        // 对 Redis 中缺失的 symbol，降级为 OKX API 单个获取
+        for (String symbol : SUPPORTED_SYMBOLS) {
+            if (!prices.containsKey(symbol)) {
                 try {
                     String url = "https://www.okx.com/api/v5/market/ticker?instId=" + symbol;
-                    
                     HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(url))
                         .timeout(Duration.ofSeconds(5))
                         .GET()
                         .build();
-                    
                     HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                    
                     if (response.statusCode() == 200) {
                         JsonNode root = objectMapper.readTree(response.body());
                         if ("0".equals(root.get("code").asText()) && root.has("data") && root.get("data").size() > 0) {
@@ -365,11 +383,9 @@ public class StrategyMonitorService {
                         }
                     }
                 } catch (Exception e) {
-                    log.warn("Failed to fetch price for {}: {}", symbol, e.getMessage());
+                    log.warn("Failed to fetch price from OKX for {}: {}", symbol, e.getMessage());
                 }
             }
-        } catch (Exception e) {
-            log.error("Error fetching prices from OKX: {}", e.getMessage());
         }
         
         return prices;
@@ -476,21 +492,28 @@ public class StrategyMonitorService {
     }
 
     /**
-     * 检查是否在冷却期内
+     * [P1-2 FIX] 检查冷却期 — 从 Redis 读取，重启后不丢失
      */
     private boolean isInCooldown(String key) {
-        LocalDateTime lastAlert = alertCooldown.get(key);
-        if (lastAlert == null) {
+        try {
+            return Boolean.TRUE.equals(redisTemplate.hasKey(COOLDOWN_PREFIX + key));
+        } catch (Exception e) {
+            log.debug("Redis cooldown check failed for {}: {}", key, e.getMessage());
             return false;
         }
-        return LocalDateTime.now().isBefore(lastAlert.plusMinutes(COOLDOWN_MINUTES));
     }
 
     /**
-     * 设置冷却期
+     * [P1-2 FIX] 设置冷却期 — 写入 Redis 并设置 TTL
      */
     private void setCooldown(String key) {
-        alertCooldown.put(key, LocalDateTime.now());
+        try {
+            redisTemplate.opsForValue().set(
+                    COOLDOWN_PREFIX + key, "1",
+                    COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
+        } catch (Exception e) {
+            log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());
+        }
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,20 +51,10 @@ public class ClickHouseRepository {
     }
 
     /**
-     * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
+     * [P2-2 FIX] 委托给 SymbolUtils.normalizeSymbol()，统一全局归一化逻辑
      */
     private String normalizeSymbol(String symbol) {
-        if (symbol == null)
-            return null;
-        if (symbol.contains("-"))
-            return symbol;
-        if (symbol.endsWith("USDT"))
-            return symbol.replace("USDT", "-USDT");
-        if (symbol.endsWith("BTC"))
-            return symbol.replace("BTC", "-BTC");
-        if (symbol.endsWith("ETH"))
-            return symbol.replace("ETH", "-ETH");
-        return symbol;
+        return SymbolUtils.normalizeSymbol(symbol);
     }
 
     private List<String> normalizeSymbols(List<String> symbols) {
@@ -119,16 +110,14 @@ public class ClickHouseRepository {
         }
 
         try {
-            Object[] params;
-            if (startTime != null && endTime != null && limit != null) {
-                params = new Object[] { dbSymbol, interval, startTime, endTime, limit };
-            } else if (startTime != null && endTime != null) {
-                params = new Object[] { dbSymbol, interval, startTime, endTime };
-            } else if (limit != null) {
-                params = new Object[] { dbSymbol, interval, limit };
-            } else {
-                params = new Object[] { dbSymbol, interval };
-            }
+            // [P1-5 FIX] 动态构建参数列表，覆盖所有 startTime/endTime/limit 组合
+            List<Object> paramList = new ArrayList<>();
+            paramList.add(dbSymbol);
+            paramList.add(interval);
+            if (startTime != null) paramList.add(startTime);
+            if (endTime != null) paramList.add(endTime);
+            if (limit != null && limit > 0) paramList.add(limit);
+            Object[] params = paramList.toArray();
 
             @SuppressWarnings("null")
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
@@ -237,17 +226,17 @@ public class ClickHouseRepository {
     public KlineData queryKlineByTimeOffset(String symbol, String interval, int minutesOffset) {
         String dbSymbol = normalizeSymbol(symbol);
         // 查询数据库中最新时间往前偏移指定分钟的K线
+        // [E10 FIX] 使用 subtractMinutes(now(), ?) 替代嵌套子查询，避免两次全表扫描
         String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND interval = ? " +
-                "AND open_time <= (SELECT max(open_time) - INTERVAL ? MINUTE FROM kline_data WHERE symbol = ? AND interval = ?) "
-                +
+                "AND open_time <= subtractMinutes(now(), ?) " +
                 "ORDER BY open_time DESC LIMIT 1";
 
         try {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
-                    dbSymbol, interval, minutesOffset, dbSymbol, interval);
+                    dbSymbol, interval, minutesOffset);
             return result.isEmpty() ? null : result.get(0);
 
         } catch (Exception e) {

@@ -123,7 +123,9 @@ public class FlinkMonitorService {
                             item.put("recordsPerSecond", rps);
                             item.put("throughput", rps);
                             item.put("totalProcessed", processed);
-                            jobList.add(item);
+                            if (isActiveFlinkState(state)) {
+                                jobList.add(item);
+                            }
 
                             if (isRunningState(state)) targetJob = job;
                         }

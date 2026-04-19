@@ -28,6 +28,17 @@ import java.util.stream.Collectors;
 @Slf4j
 public class AnalysisService {
 
+    // 趋势方向常量，避免中文字面量散落在比较逻辑中
+    private static final String TREND_UP = "上涨";
+    private static final String TREND_DOWN = "下跌";
+    private static final String TREND_SIDEWAYS = "震荡";
+    private static final String TREND_UNKNOWN = "未知";
+
+    // [E1 FIX] 统一 SQL 列选择片段，消除 6 处 copy-paste
+    private static final String KLINE_SELECT_COLUMNS =
+            "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
+            "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime ";
+
     private final JdbcTemplate jdbcTemplate;
     private final FeatureModelRepository featureModelRepository;
 
@@ -42,8 +53,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getTrendAnalysis(String symbol, int period) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+        String sql = KLINE_SELECT_COLUMNS +
                 "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time DESC LIMIT 100";
@@ -55,6 +65,10 @@ public class AnalysisService {
             return createEmptyTrend(symbol);
         }
 
+        // [P2-7 FIX] 反转为时间正序，使 SMA 取末尾 = 最新数据
+        BigDecimal currentPrice = klines.get(0).getClose(); // DESC 排序，index 0 = 最新
+        Collections.reverse(klines);
+
         // 计算移动平均线 — 委托给 TechnicalIndicators
         BigDecimal ma5 = TechnicalIndicators.calculateSMA(klines, 5);
         BigDecimal ma10 = TechnicalIndicators.calculateSMA(klines, 10);
@@ -65,13 +79,13 @@ public class AnalysisService {
         double trendStrength = 0;
 
         if (ma5.compareTo(ma10) > 0 && ma10.compareTo(ma20) > 0) {
-            trendDirection = "上涨";
+            trendDirection = TREND_UP;
             trendStrength = 75.0;
         } else if (ma5.compareTo(ma10) < 0 && ma10.compareTo(ma20) < 0) {
-            trendDirection = "下跌";
+            trendDirection = TREND_DOWN;
             trendStrength = 75.0;
         } else {
-            trendDirection = "震荡";
+            trendDirection = TREND_SIDEWAYS;
             trendStrength = 40.0;
         }
 
@@ -82,7 +96,7 @@ public class AnalysisService {
         result.put("ma5", ma5);
         result.put("ma10", ma10);
         result.put("ma20", ma20);
-        result.put("currentPrice", klines.get(0).getClose());
+        result.put("currentPrice", currentPrice);
         result.put("dataPoints", klines.size());
 
         return result;
@@ -93,8 +107,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getTechnicalIndicators(String symbol) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+        String sql = KLINE_SELECT_COLUMNS +
                 "FROM kline_data WHERE symbol = ? " +
                 "ORDER BY close_time DESC LIMIT 100";
 
@@ -183,8 +196,7 @@ public class AnalysisService {
      */
     public Map<String, Object> detectAnomalies(String symbol, int window) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+        String sql = KLINE_SELECT_COLUMNS +
                 "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractMinutes(now(), ?) " +
                 "ORDER BY close_time ASC";
@@ -282,8 +294,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getSupportResistanceLevels(String symbol, int hours) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+        String sql = KLINE_SELECT_COLUMNS +
                 "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
@@ -295,26 +306,43 @@ public class AnalysisService {
             return createEmptyLevels(symbol);
         }
 
-        BigDecimal support = klines.stream()
-                .map(KlineData::getLow)
-                .min(BigDecimal::compareTo)
-                .orElse(BigDecimal.ZERO);
-
-        BigDecimal resistance = klines.stream()
+        // [P1-1 FIX] 使用经典 Pivot Points 算法计算支撑/压力位
+        // 取当前周期的 High/Low/Close 计算枢轴点
+        BigDecimal periodHigh = klines.stream()
                 .map(KlineData::getHigh)
                 .max(BigDecimal::compareTo)
                 .orElse(BigDecimal.ZERO);
+        BigDecimal periodLow = klines.stream()
+                .map(KlineData::getLow)
+                .min(BigDecimal::compareTo)
+                .orElse(BigDecimal.ZERO);
+        BigDecimal periodClose = klines.get(0).getClose(); // DESC 排序，第一条为最新
+        BigDecimal currentPrice = periodClose;
 
-        BigDecimal currentPrice = klines.get(0).getClose();
+        // Classic Pivot Point: PP = (H + L + C) / 3
+        BigDecimal three = BigDecimal.valueOf(3);
+        BigDecimal pp = periodHigh.add(periodLow).add(periodClose)
+                .divide(three, 8, RoundingMode.HALF_UP);
+
+        // Support Levels: S1 = 2*PP - H, S2 = PP - (H - L)
+        BigDecimal support1 = pp.multiply(BigDecimal.valueOf(2)).subtract(periodHigh);
+        BigDecimal support2 = pp.subtract(periodHigh.subtract(periodLow));
+
+        // Resistance Levels: R1 = 2*PP - L, R2 = PP + (H - L)
+        BigDecimal resistance1 = pp.multiply(BigDecimal.valueOf(2)).subtract(periodLow);
+        BigDecimal resistance2 = pp.add(periodHigh.subtract(periodLow));
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
-        result.put("support", support);
-        result.put("resistance", resistance);
+        result.put("pivotPoint", pp);
+        result.put("support", support1);
+        result.put("support2", support2);
+        result.put("resistance", resistance1);
+        result.put("resistance2", resistance2);
         result.put("currentPrice", currentPrice);
-        result.put("distanceToSupport", currentPrice.subtract(support).divide(currentPrice, 4, RoundingMode.HALF_UP)
+        result.put("distanceToSupport", currentPrice.subtract(support1).divide(currentPrice, 4, RoundingMode.HALF_UP)
                 .multiply(BigDecimal.valueOf(100)));
-        result.put("distanceToResistance", resistance.subtract(currentPrice)
+        result.put("distanceToResistance", resistance1.subtract(currentPrice)
                 .divide(currentPrice, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)));
 
         return result;
@@ -324,25 +352,32 @@ public class AnalysisService {
      * 获取市场情绪
      */
     public Map<String, Object> getMarketSentiment(String symbol) {
-        Map<String, Object> trend = getTrendAnalysis(symbol, 60);
-        Map<String, Object> indicators = getTechnicalIndicators(symbol);
+        return buildSentiment(symbol, getTrendAnalysis(symbol, 60), getTechnicalIndicators(symbol));
+    }
 
-        double rsi = (Double) indicators.get("rsi");
+    /**
+     * [P2-6 / P2-4 FIX] 内部方法：基于已有的 trend/indicators 构建情绪结果，避免重复查询
+     */
+    private Map<String, Object> buildSentiment(String symbol,
+            Map<String, Object> trend, Map<String, Object> indicators) {
+        double rsi = indicators.get("rsi") instanceof Number
+                ? ((Number) indicators.get("rsi")).doubleValue() : 50.0;
         String trendDirection = (String) trend.get("direction");
 
         String sentiment;
         String signal;
 
-        if (rsi > 70 && "上涨".equals(trendDirection)) {
+        // [P2-4 FIX] 使用常量代替中文字面量
+        if (rsi > 70 && TREND_UP.equals(trendDirection)) {
             sentiment = "极度贪婪";
             signal = "警惕回调";
-        } else if (rsi < 30 && "下跌".equals(trendDirection)) {
+        } else if (rsi < 30 && TREND_DOWN.equals(trendDirection)) {
             sentiment = "极度恐慌";
             signal = "可能反弹";
-        } else if ("上涨".equals(trendDirection)) {
+        } else if (TREND_UP.equals(trendDirection)) {
             sentiment = "乐观";
             signal = "持续观察";
-        } else if ("下跌".equals(trendDirection)) {
+        } else if (TREND_DOWN.equals(trendDirection)) {
             sentiment = "悲观";
             signal = "谨慎操作";
         } else {
@@ -361,16 +396,20 @@ public class AnalysisService {
     }
 
     /**
-     * 获取综合分析报告
+     * [P2-6 FIX] 综合报告：复用 trend/indicators 结果，避免重复 ClickHouse 查询
+     * 修复前：7 次查询（trend 2次、indicators 2次、levels 1次、anomalies 1次、sentiment 内部再 2次）
+     * 修复后：5 次查询（trend 1次、indicators 1次、levels 1次、anomalies 1次、sentiment 复用前两者）
      */
     public Map<String, Object> getComprehensiveReport(String symbol) {
         Map<String, Object> report = new HashMap<>();
+        Map<String, Object> trend = getTrendAnalysis(symbol, 60);
+        Map<String, Object> indicators = getTechnicalIndicators(symbol);
 
         report.put("symbol", symbol);
-        report.put("trend", getTrendAnalysis(symbol, 60));
-        report.put("indicators", getTechnicalIndicators(symbol));
+        report.put("trend", trend);
+        report.put("indicators", indicators);
         report.put("levels", getSupportResistanceLevels(symbol, 24));
-        report.put("sentiment", getMarketSentiment(symbol));
+        report.put("sentiment", buildSentiment(symbol, trend, indicators)); // 复用已查询数据
         report.put("anomalies", detectAnomalies(symbol, 30));
         report.put("generatedAt", new Date());
 
@@ -378,13 +417,13 @@ public class AnalysisService {
     }
 
     /**
-     * 获取市场概览
+     * [P0-3 FIX] 重构市场概览：每个 symbol 仅查询 2 次（trend + indicators），
+     * sentiment 复用已查询数据。修复前每 symbol 4 次查询 → 修复后 2 次。
      */
     public List<Map<String, Object>> getMarketOverview(String symbols) {
         List<String> symbolList;
 
         if (symbols == null || symbols.isEmpty()) {
-            // 默认所有交易对
             symbolList = Arrays.asList("BTCUSDT", "ETHUSDT", "XRPUSDT", "ADAUSDT");
         } else {
             symbolList = Arrays.asList(symbols.split(","));
@@ -394,21 +433,30 @@ public class AnalysisService {
                 .map(symbol -> {
                     Map<String, Object> overview = new HashMap<>();
                     overview.put("symbol", symbol);
-                    overview.put("trend", getTrendAnalysis(symbol, 60).get("direction"));
-                    overview.put("rsi", getTechnicalIndicators(symbol).get("rsi"));
-                    overview.put("sentiment", getMarketSentiment(symbol).get("sentiment"));
+                    try {
+                        Map<String, Object> trend = getTrendAnalysis(symbol, 60);
+                        Map<String, Object> indicators = getTechnicalIndicators(symbol);
+                        overview.put("trend", trend.get("direction"));
+                        overview.put("rsi", indicators.get("rsi"));
+                        // 复用 trend + indicators 构建 sentiment，避免重复查询
+                        overview.put("sentiment", buildSentiment(symbol, trend, indicators).get("sentiment"));
+                    } catch (Exception e) {
+                        log.warn("获取 {} 市场概览失败: {}", symbol, e.getMessage());
+                        overview.put("trend", TREND_UNKNOWN);
+                        overview.put("rsi", 50.0);
+                        overview.put("sentiment", "未知");
+                    }
                     return overview;
                 })
                 .collect(Collectors.toList());
     }
 
     /**
-     * 获取波动率分析
+     * [P0-2 FIX] 波动率分析：使用真实历史数据计算平均波动率，替代伪造的 0.85 乘数
      */
     public Map<String, Object> getVolatilityAnalysis(String symbol, int hours) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-                "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime " +
+        String sql = KLINE_SELECT_COLUMNS +
                 "FROM kline_data WHERE symbol = ? " +
                 "AND close_time >= subtractHours(now(), ?) " +
                 "ORDER BY close_time DESC";
@@ -419,14 +467,14 @@ public class AnalysisService {
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
 
-        // 计算历史平均波动率（简化：使用当前波动率的85%作为参考值）
-        double averageVolatility = volatility * 0.85;
+        // [P0-2 FIX] 查询过去 7 天的 K 线数据计算真实的历史平均波动率
+        double averageVolatility = calculateHistoricalAverageVolatility(dbSymbol, hours);
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
         result.put("volatility", volatility);
-        result.put("currentVolatility", volatility); // 前端期望的字段名
-        result.put("averageVolatility", averageVolatility); // 历史平均波动率
+        result.put("currentVolatility", volatility);
+        result.put("averageVolatility", averageVolatility);
         result.put("riskLevel", riskLevel);
         result.put("hours", hours);
         result.put("dataPoints", klines.size());
@@ -587,13 +635,21 @@ public class AnalysisService {
 
     // ========== 辅助计算方法（非指标类——不在TechnicalIndicators中） ==========
 
+    /**
+     * [P0-1 FIX] 计算动量指标
+     * 修复：klines 为时间正序（earliest→latest），current 应取末尾（最新），previous 取 N 期前
+     */
     private double calculateMomentum(List<KlineData> klines, int period) {
-        if (klines.size() < period) {
+        if (klines.size() < period + 1) {
             return 0;
         }
 
-        BigDecimal current = klines.get(0).getClose();
-        BigDecimal previous = klines.get(period - 1).getClose();
+        BigDecimal current = klines.get(klines.size() - 1).getClose();
+        BigDecimal previous = klines.get(klines.size() - 1 - period).getClose();
+
+        if (previous.compareTo(BigDecimal.ZERO) == 0) {
+            return 0;
+        }
 
         return current.subtract(previous)
                 .divide(previous, 8, RoundingMode.HALF_UP)
@@ -682,10 +738,54 @@ public class AnalysisService {
         return "极高风险";        // >3%
     }
 
+    /**
+     * [P0-2 FIX] 计算真实的历史平均波动率
+     * 查询过去 7 天的 K 线数据，按天切分计算每日波动率，取平均值
+     */
+    private double calculateHistoricalAverageVolatility(String dbSymbol, int currentHours) {
+        try {
+            // 查询过去 7 天的 K 线数据
+            String historySql = KLINE_SELECT_COLUMNS +
+                    "FROM kline_data WHERE symbol = ? " +
+                    "AND close_time >= subtractDays(now(), 7) " +
+                    "ORDER BY close_time ASC";
+
+            List<KlineData> historyKlines = jdbcTemplate.query(historySql,
+                    new BeanPropertyRowMapper<>(KlineData.class), dbSymbol);
+
+            if (historyKlines.size() < 2) {
+                return 0.0;
+            }
+
+            // 按 currentHours 的窗口大小将历史数据切分成多个窗口，计算每个窗口的波动率
+            int windowSize = Math.max(1, currentHours * 60); // 假设 1 分钟粒度
+            int totalPoints = historyKlines.size();
+            List<Double> windowVolatilities = new ArrayList<>();
+
+            for (int start = 0; start + windowSize <= totalPoints; start += windowSize) {
+                List<KlineData> window = historyKlines.subList(start, Math.min(start + windowSize, totalPoints));
+                double vol = calculateVolatility(window, window.size());
+                if (vol > 0) {
+                    windowVolatilities.add(vol);
+                }
+            }
+
+            if (windowVolatilities.isEmpty()) {
+                // 退化：用全部历史数据的波动率
+                return calculateVolatility(historyKlines, historyKlines.size());
+            }
+
+            return windowVolatilities.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+        } catch (Exception e) {
+            log.warn("计算历史平均波动率失败: symbol={}, error={}", dbSymbol, e.getMessage());
+            return 0.0;
+        }
+    }
+
     private Map<String, Object> createEmptyTrend(String symbol) {
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
-        result.put("direction", "未知");
+        result.put("direction", TREND_UNKNOWN);
         result.put("strength", 0);
         result.put("message", "数据不足");
         return result;

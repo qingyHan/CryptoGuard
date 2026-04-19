@@ -6,6 +6,7 @@ import com.crypto.api.dto.Trade;
 import com.crypto.api.dto.EquityPoint;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.service.support.BacktestTradingEngine;
+import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +28,8 @@ import java.util.*;
 public class BacktestService {
 
     /**
-     * 计算简化版MACD指标
-     * 使用EMA12, EMA26, Signal=EMA9(MACD)
+     * [P2-1 FIX] 委托给 TechnicalIndicators.calculateMACD()（Single Source of Truth）
+     * 适配返回类型为 com.crypto.api.dto.MACDResult
      */
     private MACDResult calculateSimplifiedMACD(List<KlineData> klines) {
         if (klines.size() < 26) {
@@ -37,145 +38,21 @@ public class BacktestService {
             return result;
         }
 
-        // 计算EMA12和EMA26
-        double ema12 = calculateEMA(klines, 12);
-        double ema26 = calculateEMA(klines, 26);
-        double macd = ema12 - ema26;
-
-        // 计算Signal线(MACD的9日EMA)
-        // 简化实现：使用最近9个MACD值的EMA
-        double signal = macd; // 简化版，直接使用当前MACD作为signal
-        if (klines.size() >= 34) {
-            // 如果数据足够，计算更准确的signal
-            List<Double> macdValues = new ArrayList<>();
-            for (int i = Math.max(0, klines.size() - 34); i < klines.size(); i++) {
-                List<KlineData> window = klines.subList(0, i + 1);
-                if (window.size() >= 26) {
-                    double e12 = calculateEMA(window, 12);
-                    double e26 = calculateEMA(window, 26);
-                    macdValues.add(e12 - e26);
-                }
-            }
-            if (!macdValues.isEmpty()) {
-                signal = calculateSimpleEMA(macdValues, 9);
-            }
-        }
-
-        double histogram = macd - signal;
+        TechnicalIndicators.MACDResult tiResult = TechnicalIndicators.calculateMACD(klines);
 
         MACDResult result = new MACDResult();
-        result.setMacd(macd);
-        result.setSignal(signal);
-        result.setHistogram(histogram);
-
-        // 生成交易信号
-        if (histogram > 0 && macd > signal) {
-            result.setSignalType("BUY");
-        } else if (histogram < 0 && macd < signal) {
-            result.setSignalType("SELL");
-        } else {
-            result.setSignalType("HOLD");
-        }
-
+        result.setMacd(tiResult.dif().doubleValue());           // DIF 线值
+        result.setSignal(tiResult.dea().doubleValue());
+        result.setHistogram(tiResult.macd().doubleValue());
+        result.setSignalType(tiResult.signal());
         return result;
     }
 
     /**
-     * 计算EMA (指数移动平均)
-     */
-    private double calculateEMA(List<KlineData> klines, int period) {
-        if (klines.size() < period) {
-            return klines.stream()
-                    .mapToDouble(k -> k.getClose().doubleValue())
-                    .average()
-                    .orElse(0.0);
-        }
-
-        double multiplier = 2.0 / (period + 1);
-
-        // 初始EMA使用SMA
-        double ema = klines.subList(0, period).stream()
-                .mapToDouble(k -> k.getClose().doubleValue())
-                .average()
-                .orElse(0.0);
-
-        // 计算EMA
-        for (int i = period; i < klines.size(); i++) {
-            double price = klines.get(i).getClose().doubleValue();
-            ema = (price - ema) * multiplier + ema;
-        }
-
-        return ema;
-    }
-
-    /**
-     * 计算简单EMA (用于double列表)
-     */
-    private double calculateSimpleEMA(List<Double> values, int period) {
-        if (values.isEmpty()) {
-            return 0.0;
-        }
-
-        int actualPeriod = Math.min(period, values.size());
-        double multiplier = 2.0 / (actualPeriod + 1);
-
-        double ema = values.subList(0, actualPeriod).stream()
-                .mapToDouble(Double::doubleValue)
-                .average()
-                .orElse(0.0);
-
-        for (int i = actualPeriod; i < values.size(); i++) {
-            ema = (values.get(i) - ema) * multiplier + ema;
-        }
-
-        return ema;
-    }
-
-    /**
-     * 计算简化版RSI指标
+     * [P2-1 FIX] 委托给 TechnicalIndicators.calculateRSI()（Single Source of Truth）
      */
     private double calculateSimplifiedRSI(List<KlineData> klines, int period) {
-        if (klines.size() < period + 1) {
-            return 50.0; // 默认中性值
-        }
-
-        List<BigDecimal> gains = new ArrayList<>();
-        List<BigDecimal> losses = new ArrayList<>();
-
-        // 计算价格变动
-        for (int i = klines.size() - period; i < klines.size(); i++) {
-            if (i > 0) {
-                BigDecimal change = klines.get(i).getClose().subtract(klines.get(i - 1).getClose());
-                if (change.compareTo(BigDecimal.ZERO) > 0) {
-                    gains.add(change);
-                    losses.add(BigDecimal.ZERO);
-                } else {
-                    gains.add(BigDecimal.ZERO);
-                    losses.add(change.abs());
-                }
-            }
-        }
-
-        // 计算平均涨跌幅
-        BigDecimal avgGain = gains.stream()
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-
-        BigDecimal avgLoss = losses.stream()
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(period), 8, RoundingMode.HALF_UP);
-
-        if (avgLoss.compareTo(BigDecimal.ZERO) == 0) {
-            return 100.0;
-        }
-
-        // RSI = 100 - (100 / (1 + RS))
-        BigDecimal rs = avgGain.divide(avgLoss, 8, RoundingMode.HALF_UP);
-        BigDecimal rsi = BigDecimal.valueOf(100).subtract(
-                BigDecimal.valueOf(100).divide(
-                        BigDecimal.ONE.add(rs), 8, RoundingMode.HALF_UP));
-
-        return rsi.doubleValue();
+        return TechnicalIndicators.calculateRSI(klines, period);
     }
 
     /**

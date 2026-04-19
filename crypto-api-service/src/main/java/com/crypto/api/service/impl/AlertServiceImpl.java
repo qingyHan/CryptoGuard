@@ -230,11 +230,26 @@ public class AlertServiceImpl implements AlertService {
             return 0;
         }
 
-        LambdaQueryWrapper<AlertRecord> wrapper = new LambdaQueryWrapper<>();
-        wrapper.in(AlertRecord::getId, ids);
-        applyTenantFilter(wrapper);
-        int count = alertRecordMapper.delete(wrapper);
-        log.info("批量删除预警：成功删除{}条", count);
+        // [E6 FIX] 与 deleteAlert() 保持一致的用户级权限校验
+        // 先查询所有候选记录，过滤掉无权限的
+        LambdaQueryWrapper<AlertRecord> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.in(AlertRecord::getId, ids);
+        applyTenantFilter(queryWrapper);
+        List<AlertRecord> candidates = alertRecordMapper.selectList(queryWrapper);
+
+        List<Long> authorizedIds = candidates.stream()
+                .filter(this::isAuthorized)
+                .map(AlertRecord::getId)
+                .toList();
+
+        if (authorizedIds.isEmpty()) {
+            return 0;
+        }
+
+        LambdaQueryWrapper<AlertRecord> deleteWrapper = new LambdaQueryWrapper<>();
+        deleteWrapper.in(AlertRecord::getId, authorizedIds);
+        int count = alertRecordMapper.delete(deleteWrapper);
+        log.info("批量删除预警：请求{}条，授权{}条，成功删除{}条", ids.size(), authorizedIds.size(), count);
         return count;
     }
 

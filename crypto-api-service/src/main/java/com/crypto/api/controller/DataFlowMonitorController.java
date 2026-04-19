@@ -354,18 +354,23 @@ public class DataFlowMonitorController {
         Map<String, Object> data = new HashMap<>();
 
         try {
-            // 从Redis获取最近60秒的吞吐量数据（每秒一个数据点）
-            List<Map<String, Object>> throughputHistory = new ArrayList<>();
-
+            // [P2-5 FIX] 使用 multiGet 一次性获取 60 个 key，替代 60 次循环 GET
             long now = System.currentTimeMillis();
+            List<String> keys = new ArrayList<>(60);
+            List<Long> timestamps = new ArrayList<>(60);
             for (int i = 59; i >= 0; i--) {
                 long timestamp = now - (i * 1000);
-                String key = "monitor:throughput:" + (timestamp / 1000); // 使用秒级时间戳作为键
+                timestamps.add(timestamp);
+                keys.add("monitor:throughput:" + (timestamp / 1000));
+            }
 
-                Object value = redisTemplate.opsForValue().get(key);
+            List<Object> values = redisTemplate.opsForValue().multiGet(keys);
 
+            List<Map<String, Object>> throughputHistory = new ArrayList<>(60);
+            for (int i = 0; i < timestamps.size(); i++) {
                 Map<String, Object> point = new HashMap<>();
-                point.put("timestamp", timestamp);
+                point.put("timestamp", timestamps.get(i));
+                Object value = (values != null && i < values.size()) ? values.get(i) : null;
                 point.put("value", value != null ? MonitoringUtils.toDouble(value) : 0.0);
                 throughputHistory.add(point);
             }

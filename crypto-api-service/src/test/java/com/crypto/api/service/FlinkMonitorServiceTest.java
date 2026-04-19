@@ -171,6 +171,28 @@ class FlinkMonitorServiceTest {
     }
 
     @Test
+    @DisplayName("getJobStats: 终态作业不应留在 jobs 列表最前面")
+    void getJobStats_terminalJobsShouldBeExcludedFromVisibleJobList() {
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("DWD ETL Job — ODS→DWD Trade Normalization", "CANCELED", "job-canceled"),
+                job("Trade Ingest Job", "RUNNING", "job-001"),
+                job("Kline Aggregation Job", "RUNNING", "job-002"),
+                job("DWD ETL Job — ODS→DWD Trade Normalization", "RUNNING", "job-003")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        List<Map<String, Object>> jobs = (List<Map<String, Object>>) stats.get("jobs");
+        assertThat(jobs).extracting(job -> String.valueOf(job.get("jobId")))
+                .doesNotContain("job-canceled");
+        assertThat(jobs).allMatch(job -> {
+            String state = String.valueOf(job.get("status"));
+            return !state.equalsIgnoreCase("CANCELED");
+        });
+    }
+
+    @Test
     @DisplayName("getJobStats: 作业列表为空 → 返回兜底作业条目")
     void getJobStats_emptyJobs_returnsFallbackEntry() {
         Map<String, Object> body = Map.of("jobs", List.of());

@@ -441,6 +441,26 @@ const updateDateTime = () => {
   currentDateTime.value = formatMonthDayTime(new Date(), { showSeconds: true })
 }
 
+const activeFlinkStates = new Set([
+  'RUNNING',
+  'RESTARTING',
+  'CREATED',
+  'INITIALIZING',
+  'DEPLOYING',
+  'RECONCILING',
+  'CANCELLING',
+  'FAILING'
+])
+
+const pickPreferredFlinkJob = (jobs) => {
+  if (!Array.isArray(jobs) || jobs.length === 0) {
+    return null
+  }
+  return jobs.find(job => String(job?.status || '').toUpperCase() === 'RUNNING')
+    || jobs.find(job => activeFlinkStates.has(String(job?.status || '').toUpperCase()))
+    || jobs[0]
+}
+
 // 服务状态 — synced to Pinia
 const serviceStatus = computed(() => appStore.serviceStatus)
 
@@ -827,9 +847,9 @@ const updateDataFlowStats = async () => {
         const flinkData = overview.flink
         let flinkJob = null
         if (Array.isArray(flinkData)) {
-          flinkJob = flinkData.length > 0 ? flinkData[0] : null
+          flinkJob = pickPreferredFlinkJob(flinkData)
         } else if (flinkData.jobs && Array.isArray(flinkData.jobs)) {
-          flinkJob = flinkData.jobs.length > 0 ? flinkData.jobs[0] : null
+          flinkJob = pickPreferredFlinkJob(flinkData.jobs)
         } else {
           flinkJob = flinkData
         }

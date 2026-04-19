@@ -118,8 +118,16 @@ function mockApiHappyPath() {
   })
 }
 
-async function mountDashboard({ wsConnected = false, websocketOnline = false, subscribeReturn = true } = {}) {
+async function mountDashboard({
+  wsConnected = false,
+  websocketOnline = false,
+  subscribeReturn = true,
+  overviewOverride = null
+} = {}) {
   mockApiHappyPath()
+  if (overviewOverride) {
+    marketApi.getDataFlowOverview.mockResolvedValue(overviewOverride)
+  }
   websocketApi.getConnectionStatus.mockReturnValue(websocketOnline)
   websocketApi.subscribeToPriceUpdate.mockImplementation((symbol, callback) => {
     if (!subscribeReturn) {
@@ -225,5 +233,35 @@ describe('Dashboard_Optimized view', () => {
 
     expect(wrapper.text()).toContain('12,345.67')
     expect(wrapper.text()).toContain('+3.21%')
+  })
+
+  it('should prefer a running flink job when overview contains canceled historical jobs', async () => {
+    const overviewOverride = {
+      kafka: {
+        messagesReceived: 100,
+        messagesPerSecond: 10,
+        consumerLag: 0,
+        status: 'RUNNING'
+      },
+      flink: {
+        jobs: [
+          { name: 'DWD ETL Job — ODS→DWD Trade Normalization', status: 'CANCELED', recordsProcessed: 0 },
+          { name: 'Kline Aggregation Job', status: 'RUNNING', recordsProcessed: 4321 }
+        ]
+      },
+      clickhouse: {
+        recordsWritten: 100
+      }
+    }
+
+    const { wrapper, appStore } = await mountDashboard({
+      wsConnected: false,
+      websocketOnline: false,
+      subscribeReturn: false,
+      overviewOverride
+    })
+
+    expect(appStore.serviceStatus.flink).toBe('healthy')
+    expect(wrapper.text()).toContain('4,321')
   })
 })
