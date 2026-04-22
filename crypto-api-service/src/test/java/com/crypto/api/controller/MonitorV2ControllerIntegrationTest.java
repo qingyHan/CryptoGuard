@@ -5,8 +5,11 @@ import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.DqIncidentMonitorService;
+import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -17,17 +20,21 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -56,6 +63,9 @@ class MonitorV2ControllerIntegrationTest {
 
     @MockitoBean
     private ReleaseGateService releaseGateService;
+
+    @MockitoBean
+    private DqIncidentMonitorService dqIncidentMonitorService;
 
     @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -134,6 +144,56 @@ class MonitorV2ControllerIntegrationTest {
                         ),
                         List.of(),
                         List.of()),
+                new ReleaseGateService.DqQuarantineCheck(
+                        true,
+                        "PASS",
+                        300,
+                        50L,
+                        0L,
+                        null,
+                        List.of()),
+                new KafkaTopicMonitorService.TopicHealthSnapshot(
+                        "PASS",
+                        true,
+                        "crypto-trades-dwd",
+                        Set.of("crypto-trades", "crypto-trades-dwd"),
+                        Map.of(
+                                "crypto-trades", new KafkaTopicMonitorService.TopicSnapshot(
+                                        "crypto-trades", true, true, true, 10L, 1.0d, 1_776_419_990_000L, 10_000L, "RUNNING", "CollectorService"),
+                                "crypto-trades-dwd", new KafkaTopicMonitorService.TopicSnapshot(
+                                        "crypto-trades-dwd", true, true, true, 10L, 1.0d, 1_776_419_995_000L, 5_000L, "RUNNING", "DwdEtlJob")
+                        ),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of()),
+                new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
+                        "RUNNING",
+                        true,
+                        "redis",
+                        "REDIS",
+                        "api-1",
+                        true,
+                        900_000L,
+                        300_000L,
+                        true,
+                        "scheduler:guard:",
+                        60_000L,
+                        true,
+                        0L,
+                        -1L,
+                        "",
+                        0L,
+                        300_000L,
+                        0L,
+                        -1L,
+                        "",
+                        "",
+                        0L,
+                        List.of("feature-snapshot-build"),
+                        0L,
+                        List.of(),
+                        List.of()),
                 List.of()));
 
         mockMvc.perform(get("/api/v2/monitor/release-gate"))
@@ -147,6 +207,129 @@ class MonitorV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.flinkCheckpoint.status").value("PASS"))
                 .andExpect(jsonPath("$.data.websocketTransport.status").value("PASS"))
                 .andExpect(jsonPath("$.data.collectorIngress.status").value("PASS"))
-                .andExpect(jsonPath("$.data.freshness.status").value("PASS"));
+                .andExpect(jsonPath("$.data.freshness.status").value("PASS"))
+                .andExpect(jsonPath("$.data.dqQuarantine.status").value("PASS"))
+                .andExpect(jsonPath("$.data.schedulerCoordinator.status").value("RUNNING"));
+    }
+
+    @Test
+    void dqRemediationShouldExposeCurrentCollectorPlan() throws Exception {
+        when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
+                true,
+                "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
+                "SYMBOL",
+                "ALERT",
+                "BYBIT",
+                List.of("BTC-USDT", "ETH-USDT"),
+                true,
+                false,
+                "dqIncident=ALERT,exchange=BYBIT",
+                "quarantineBurst=23/20",
+                23L,
+                "INVALID_PRICE",
+                300_000L,
+                1_776_420_000_000L,
+                1_776_420_300_000L,
+                List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L))));
+
+        mockMvc.perform(get("/api/v2/monitor/dq/remediation"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.active").value(true))
+                .andExpect(jsonPath("$.data.action").value("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"))
+                .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.forceLoadShedding").value(true));
+    }
+
+    @Test
+    void dqRemediationHistoryShouldExposeRecentChanges() throws Exception {
+        when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(
+                Map.of(
+                        "changeType", "ACTIVATED",
+                        "action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
+                        "scope", "EXCHANGE",
+                        "exchange", "BYBIT",
+                        "pauseExchange", true)));
+
+        mockMvc.perform(get("/api/v2/monitor/dq/remediation/history").param("limit", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data[0].changeType").value("ACTIVATED"))
+                .andExpect(jsonPath("$.data[0].action").value("PAUSE_EXCHANGE_AND_REDUCE_LOAD"))
+                .andExpect(jsonPath("$.data[0].scope").value("EXCHANGE"))
+                .andExpect(jsonPath("$.data[0].pauseExchange").value(true));
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void applyDqManualOverrideShouldRequireOpsAndExposeCurrentOverride() throws Exception {
+        when(dqIncidentMonitorService.applyManualOverride(any())).thenReturn(
+                new DqIncidentMonitorService.DqManualOverrideSnapshot(
+                        true,
+                        "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
+                        "EXCHANGE",
+                        "BYBIT",
+                        List.of("BTC-USDT"),
+                        true,
+                        true,
+                        "ops-amy",
+                        "manual containment",
+                        "INC-42",
+                        1_776_420_000_000L,
+                        1_776_420_300_000L));
+
+        mockMvc.perform(post("/api/v2/monitor/dq/remediation/manual")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "operator":"ops-amy",
+                                  "note":"manual containment",
+                                  "ticketId":"INC-42",
+                                  "exchange":"BYBIT",
+                                  "suppressedSymbols":["BTC-USDT"],
+                                  "forceLoadShedding":true,
+                                  "pauseExchange":true,
+                                  "holdMs":300000
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.active").value(true))
+                .andExpect(jsonPath("$.data.action").value("PAUSE_EXCHANGE_AND_REDUCE_LOAD"))
+                .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.operator").value("ops-amy"))
+                .andExpect(jsonPath("$.data.ticketId").value("INC-42"));
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void acknowledgeDqIncidentShouldExposeAckPayload() throws Exception {
+        when(dqIncidentMonitorService.acknowledgeIncident(any())).thenReturn(
+                new DqIncidentMonitorService.DqIncidentAcknowledgement(
+                        true,
+                        "ops-amy",
+                        "triaged and watching source health",
+                        "INC-43",
+                        "ALERT",
+                        "quarantineBurst=12/8",
+                        1_776_420_000_000L,
+                        1_776_420_600_000L));
+
+        mockMvc.perform(post("/api/v2/monitor/dq/incident/ack")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "operator":"ops-amy",
+                                  "note":"triaged and watching source health",
+                                  "ticketId":"INC-43",
+                                  "holdMs":600000
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.active").value(true))
+                .andExpect(jsonPath("$.data.operator").value("ops-amy"))
+                .andExpect(jsonPath("$.data.ticketId").value("INC-43"))
+                .andExpect(jsonPath("$.data.incidentStatus").value("ALERT"));
     }
 }

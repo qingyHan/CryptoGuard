@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -10,6 +11,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -80,6 +82,8 @@ public class CollectorMonitorDaemon {
 
     private final AtomicLong lastStatsUpdateTime   = new AtomicLong(System.currentTimeMillis());
     private final AtomicLong lastStatsMessageCount = new AtomicLong(0);
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private volatile Thread monitorThread;
 
     public CollectorMonitorDaemon(
             OkxApiProperties okxApiProperties,
@@ -108,28 +112,45 @@ public class CollectorMonitorDaemon {
 
     /** 启动监控守护线程（Daemon 线程，不阻止 JVM 关闭）。*/
     public void start() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
         Thread t = new Thread(this::monitorLoop);
         t.setName("Exchange-WebSocket-Monitor");
         t.setDaemon(true);
+        monitorThread = t;
         t.start();
         log.info("Exchange monitoring thread started");
+    }
+
+    public void stop() {
+        running.set(false);
+        Thread thread = monitorThread;
+        if (thread != null) {
+            thread.interrupt();
+        }
     }
 
     // ── Monitor loop ──────────────────────────────────────────────────────────
 
     private void monitorLoop() {
-        while (!Thread.currentThread().isInterrupted()) {
-            try {
-                Thread.sleep(RECONNECT_CHECK_INTERVAL_MS);
-                checkAndReconnect();
-                log.info("Total messages processed: {}", messageCount.get());
-                log.info("=========================================");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception e) {
-                log.error("Monitor thread error: {}", e.getMessage());
+        try {
+            while (running.get() && !Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(RECONNECT_CHECK_INTERVAL_MS);
+                    checkAndReconnect();
+                    log.info("Total messages processed: {}", messageCount.get());
+                    log.info("=========================================");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (Exception e) {
+                    log.error("Monitor thread error: {}", e.getMessage());
+                }
             }
+        } finally {
+            running.set(false);
+            monitorThread = null;
         }
     }
 
@@ -261,6 +282,12 @@ public class CollectorMonitorDaemon {
             redisTemplate.opsForValue().set("monitor:kafka:messages_per_second", mps);
             redisTemplate.opsForValue().set("monitor:kafka:last_message_time",   currentTime);
             redisTemplate.opsForValue().set("monitor:kafka:status",             "RUNNING");
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_received", totalCount);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_per_second", String.format("%.2f", mps));
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_message_time", currentTime);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_update_time", currentTime);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":status", "RUNNING");
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":producer", "CollectorService");
 
             log.debug("Updated Kafka monitoring stats: total={}, rate={}/s",
                     totalCount, String.format("%.2f", mps));

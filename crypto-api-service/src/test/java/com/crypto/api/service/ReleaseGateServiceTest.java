@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,9 +29,12 @@ class ReleaseGateServiceTest {
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
         FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
         LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
-                repository, schemaSupport, flinkMonitorService, latencyMonitorService, restTemplate);
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -39,6 +43,8 @@ class ReleaseGateServiceTest {
                 "low", "close", "volume", "quote_volume", "trades"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
+        when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
 
         long now = System.currentTimeMillis();
@@ -58,6 +64,8 @@ class ReleaseGateServiceTest {
                 "DWD ETL Job", now - 28_000L));
         when(flinkMonitorService.getJobStats()).thenReturn(flinkStats);
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(healthyFreshnessSnapshots());
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(healthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
@@ -83,6 +91,9 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.websocketTransport().ready());
         assertTrue(snapshot.collectorIngress().ready());
         assertTrue(snapshot.freshness().ready());
+        assertTrue(snapshot.dqQuarantine().ready());
+        assertTrue(snapshot.kafkaTopics().ready());
+        assertTrue(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.failures().isEmpty());
     }
 
@@ -92,9 +103,12 @@ class ReleaseGateServiceTest {
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
         FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
         LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
-                repository, schemaSupport, flinkMonitorService, latencyMonitorService, restTemplate);
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -103,6 +117,9 @@ class ReleaseGateServiceTest {
                 "low", "close", "volume", "quote_volume"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "snapshot_time", "rsi", "macd", "vol", "trend"));
+        when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(77L);
+        when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at"))
+                .thenReturn(LocalDateTime.now().minusSeconds(30));
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(false);
 
         long now = System.currentTimeMillis();
@@ -125,6 +142,8 @@ class ReleaseGateServiceTest {
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
                         "trade_details", "event_time", LocalDateTime.now().minusMinutes(20), 1_200L, "STALE")
         ));
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(unhealthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(unhealthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"origins\":[\"*\"]}", HttpStatus.OK));
         when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
@@ -151,6 +170,9 @@ class ReleaseGateServiceTest {
         assertFalse(snapshot.websocketTransport().ready());
         assertFalse(snapshot.collectorIngress().ready());
         assertFalse(snapshot.freshness().ready());
+        assertFalse(snapshot.dqQuarantine().ready());
+        assertFalse(snapshot.kafkaTopics().ready());
+        assertFalse(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("missingRequiredJobs")));
         assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("requiredJobsWithoutCheckpoint")));
         assertTrue(snapshot.failures().contains("schema:dws_kline_1m"));
@@ -160,6 +182,9 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.failures().contains("websocket.transport"));
         assertTrue(snapshot.failures().contains("collector.ingress"));
         assertTrue(snapshot.failures().contains("freshness"));
+        assertTrue(snapshot.failures().contains("dq.quarantine"));
+        assertTrue(snapshot.failures().contains("kafka.topics"));
+        assertTrue(snapshot.failures().contains("scheduler.coordinator"));
     }
 
     @Test
@@ -168,9 +193,73 @@ class ReleaseGateServiceTest {
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
         FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
         LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
-                repository, schemaSupport, flinkMonitorService, latencyMonitorService, restTemplate);
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, restTemplate);
+        ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
+        ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
+
+        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
+                "std_symbol", "open_time", "close_time", "open", "high",
+                "low", "close", "volume", "quote_volume", "trades"));
+        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
+                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
+        when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
+        long now = System.currentTimeMillis();
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
+                "status", "RUNNING",
+                "checkpointCount", 2L,
+                "lastCheckpointTime", now - 20_000L,
+                "requiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "runningRequiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "requiredJobCheckpointCounts", Map.of(
+                        "Kline Aggregation Job", 2L,
+                        "Trade Ingest Job", 2L,
+                        "DWD ETL Job", 2L),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "Kline Aggregation Job", now - 20_000L,
+                        "Trade Ingest Job", now - 18_000L,
+                        "DWD ETL Job", now - 19_000L)
+        ));
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(healthyFreshnessSnapshots());
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(healthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
+        when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
+                .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
+        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
+                .thenReturn(new ResponseEntity<>(Map.of(
+                        "totalConnections", 2,
+                        "loadSheddingEnabled", true,
+                        "loadSheddingActive", false,
+                        "ingressPressureMode", true,
+                        "ingressPressureRatio", 0.92d,
+                        "throttledEvents", 0L,
+                        "coalescedEvents", 0L,
+                        "droppedEvents", 12L
+                ), HttpStatus.OK));
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
+
+        assertTrue(snapshot.collectorIngress().ready());
+    }
+
+    @Test
+    void evaluateShouldFailWhenCurrentTradeSourceTopicIsNotHealthy() {
+        StorageStatsRepository repository = mock(StorageStatsRepository.class);
+        BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
+        FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
+        LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        ReleaseGateService service = new ReleaseGateService(
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -197,6 +286,8 @@ class ReleaseGateServiceTest {
                         "DWD ETL Job", now - 19_000L)
         ));
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(healthyFreshnessSnapshots());
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(unhealthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
@@ -204,16 +295,19 @@ class ReleaseGateServiceTest {
                         "totalConnections", 2,
                         "loadSheddingEnabled", true,
                         "loadSheddingActive", false,
-                        "ingressPressureMode", true,
-                        "ingressPressureRatio", 0.92d,
+                        "ingressPressureMode", false,
+                        "ingressPressureRatio", 0.18d,
                         "throttledEvents", 0L,
                         "coalescedEvents", 0L,
-                        "droppedEvents", 12L
+                        "droppedEvents", 0L
                 ), HttpStatus.OK));
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
-        assertTrue(snapshot.collectorIngress().ready());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.kafkaTopics().ready());
+        assertTrue(snapshot.kafkaTopics().staleRequiredTopics().contains("crypto-trades-dwd"));
+        assertTrue(snapshot.failures().contains("kafka.topics"));
     }
 
     private Map<String, LatencyMonitorService.LatencySnapshot> healthyFreshnessSnapshots() {
@@ -221,12 +315,160 @@ class ReleaseGateServiceTest {
         return Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
                         "trade_details", "event_time", now, 30L, "HEALTHY"),
+                "ods_trade_raw", new LatencyMonitorService.LatencySnapshot(
+                        "ods_trade_raw", "event_time", now, 30L, "HEALTHY"),
+                "dwd_trade_norm", new LatencyMonitorService.LatencySnapshot(
+                        "dwd_trade_norm", "event_time", now, 30L, "HEALTHY"),
                 "kline_data", new LatencyMonitorService.LatencySnapshot(
                         "kline_data", "close_time", now, 30L, "HEALTHY"),
                 "dws_kline_1m", new LatencyMonitorService.LatencySnapshot(
                         "dws_kline_1m", "close_time", now, 30L, "HEALTHY"),
                 "ads_feature_snapshot_1m", new LatencyMonitorService.LatencySnapshot(
                         "ads_feature_snapshot_1m", "ts", now, 30L, "HEALTHY")
+        );
+    }
+
+    private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
+        long now = System.currentTimeMillis();
+        return new KafkaTopicMonitorService.TopicHealthSnapshot(
+                "PASS",
+                true,
+                "crypto-trades-dwd",
+                Set.of("crypto-trades", "crypto-trades-dwd"),
+                Map.of(
+                        "crypto-trades", new KafkaTopicMonitorService.TopicSnapshot(
+                                "crypto-trades", true, true, true, 100L, 12.5d, now - 10_000L, 10_000L, "RUNNING", "CollectorService"),
+                        "crypto-trades-dwd", new KafkaTopicMonitorService.TopicSnapshot(
+                                "crypto-trades-dwd", true, true, true, 95L, 11.7d, now - 8_000L, 8_000L, "RUNNING", "DwdEtlJob"),
+                        "crypto-alerts", new KafkaTopicMonitorService.TopicSnapshot(
+                                "crypto-alerts", false, true, true, 12L, 0.8d, now - 6_000L, 6_000L, "RUNNING", "KlineAggregationJob")
+                ),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of()
+        );
+    }
+
+    private KafkaTopicMonitorService.TopicHealthSnapshot unhealthyKafkaTopics() {
+        long now = System.currentTimeMillis();
+        return new KafkaTopicMonitorService.TopicHealthSnapshot(
+                "FAIL",
+                false,
+                "crypto-trades-dwd",
+                Set.of("crypto-trades", "crypto-trades-dwd"),
+                Map.of(
+                        "crypto-trades", new KafkaTopicMonitorService.TopicSnapshot(
+                                "crypto-trades", true, true, true, 100L, 12.5d, now - 10_000L, 10_000L, "RUNNING", "CollectorService"),
+                        "crypto-trades-dwd", new KafkaTopicMonitorService.TopicSnapshot(
+                                "crypto-trades-dwd", true, true, false, 95L, 0.0d, now - 500_000L, 500_000L, "STALE", "DwdEtlJob")
+                ),
+                List.of(),
+                List.of("crypto-trades-dwd"),
+                List.of(),
+                List.of("staleTopic=crypto-trades-dwd:500000ms")
+        );
+    }
+
+    private SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot healthySchedulerCoordinator() {
+        return new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
+                "RUNNING",
+                true,
+                "redis",
+                "REDIS",
+                "api-1",
+                true,
+                900_000L,
+                300_000L,
+                true,
+                "scheduler:guard:",
+                60_000L,
+                true,
+                0L,
+                -1L,
+                "",
+                0L,
+                300_000L,
+                0L,
+                -1L,
+                "",
+                "",
+                0L,
+                List.of("feature-snapshot-build"),
+                0L,
+                List.of(new SchedulerCoordinatorMonitorService.JobLockSnapshot(
+                        "feature-snapshot-build",
+                        "IDLE",
+                        false,
+                        "redis",
+                        "",
+                        "",
+                        0L,
+                        -1L,
+                        -1L,
+                        0L,
+                        0L,
+                        0,
+                        "",
+                        false,
+                        0L,
+                        false,
+                        0L,
+                        "",
+                        false,
+                        "no active lock")),
+                List.of()
+        );
+    }
+
+    private SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot unhealthySchedulerCoordinator() {
+        return new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
+                "DEGRADED",
+                false,
+                "redis",
+                "LOCAL_FALLBACK",
+                "api-1",
+                true,
+                900_000L,
+                300_000L,
+                true,
+                "scheduler:guard:",
+                60_000L,
+                true,
+                0L,
+                -1L,
+                "",
+                0L,
+                300_000L,
+                System.currentTimeMillis() - 1_000L,
+                1_000L,
+                "strategy-monitor",
+                "redis down",
+                1L,
+                List.of("strategy-monitor"),
+                0L,
+                List.of(new SchedulerCoordinatorMonitorService.JobLockSnapshot(
+                        "strategy-monitor",
+                        "IDLE",
+                        false,
+                        "redis",
+                        "",
+                        "",
+                        0L,
+                        -1L,
+                        -1L,
+                        0L,
+                        0L,
+                        0,
+                        "",
+                        false,
+                        0L,
+                        false,
+                        0L,
+                        "",
+                        false,
+                        "no active lock")),
+                List.of("recentLocalFallback=strategy-monitor")
         );
     }
 }

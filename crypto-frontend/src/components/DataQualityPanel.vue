@@ -2,12 +2,26 @@
   <div class="dq-panel">
     <div class="dq-header">
       <span class="title">数据质量（DQ）</span>
-      <el-tag
-        size="small"
-        :type="stats.avgScore >= 0.9 ? 'success' : (stats.avgScore >= 0.75 ? 'warning' : 'danger')"
-      >
-        评分 {{ (stats.avgScore * 100).toFixed(1) }}%
-      </el-tag>
+      <div class="header-tags">
+        <el-tag
+          size="small"
+          :type="incident.status === 'ALERT' ? 'danger' : (incident.status === 'WATCH' ? 'warning' : 'success')"
+        >
+          事件态 {{ incident.status || 'STARTING' }}
+        </el-tag>
+        <el-tag
+          size="small"
+          :type="remediation.active ? (remediation.forceLoadShedding ? 'danger' : 'warning') : 'info'"
+        >
+          处置态 {{ remediation.active ? remediation.action : 'NONE' }}
+        </el-tag>
+        <el-tag
+          size="small"
+          :type="stats.avgScore >= 0.9 ? 'success' : (stats.avgScore >= 0.75 ? 'warning' : 'danger')"
+        >
+          评分 {{ (stats.avgScore * 100).toFixed(1) }}%
+        </el-tag>
+      </div>
     </div>
 
     <div class="dq-grid">
@@ -37,6 +51,66 @@
         <div class="label">降级交易对</div>
         <div class="value" :class="sourceHealth.degradedSymbols > 0 ? 'danger' : ''">
           {{ sourceHealth.degradedSymbols }}/{{ sourceHealth.activeSymbols || 0 }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">隔离事件(24h)</div>
+        <div class="value" :class="quarantine.totalLast24h > 0 ? 'danger' : ''">
+          {{ quarantine.totalLast24h || 0 }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">主要原因</div>
+        <div class="value small" :class="quarantine.topReason ? 'warning' : ''">
+          {{ quarantine.topReason || '无' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">当前事件态</div>
+        <div class="value small" :class="incident.status === 'ALERT' ? 'danger' : (incident.status === 'WATCH' ? 'warning' : '')">
+          {{ incident.status || 'STARTING' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">升级原因</div>
+        <div class="value small" :class="incident.status !== 'PASS' ? 'danger' : ''">
+          {{ incident.statusReason || 'stable' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">自动处置</div>
+        <div class="value small" :class="remediation.active ? 'warning' : ''">
+          {{ remediation.active ? remediation.action : '未触发' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">处置来源</div>
+        <div class="value small" :class="remediation.exchange ? 'danger' : ''">
+          {{ remediation.exchange || '无' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">最近处置变更</div>
+        <div class="value small" :class="latestRemediation.changeType ? 'warning' : ''">
+          {{ latestRemediation.changeType || '无' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">最近处置动作</div>
+        <div class="value small" :class="latestRemediation.action ? 'danger' : ''">
+          {{ latestRemediation.action || '无' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">人工接管</div>
+        <div class="value small" :class="manualOverride.active ? 'warning' : ''">
+          {{ manualOverride.active ? manualOverride.action : 'AUTO' }}
+        </div>
+      </div>
+      <div class="dq-item">
+        <div class="label">人工确认</div>
+        <div class="value small" :class="acknowledgement.active ? 'warning' : ''">
+          {{ acknowledgement.active ? (acknowledgement.operator || 'ACKED') : '待确认' }}
         </div>
       </div>
     </div>
@@ -72,11 +146,52 @@ const props = defineProps({
     type: Object,
     default: () => ({ globalCoverage: 0, degradedSymbols: 0, activeSymbols: 0 })
   },
+  quarantine: {
+    type: Object,
+    default: () => ({ totalLast24h: 0, topReason: '' })
+  },
+  incident: {
+    type: Object,
+    default: () => ({ status: 'STARTING', statusReason: 'not-evaluated-yet' })
+  },
+  remediation: {
+    type: Object,
+    default: () => ({ active: false, action: 'NONE', exchange: '', forceLoadShedding: false })
+  },
+  remediationHistory: {
+    type: Array,
+    default: () => []
+  },
+  manualOverride: {
+    type: Object,
+    default: () => ({ active: false, action: 'AUTO' })
+  },
+  acknowledgement: {
+    type: Object,
+    default: () => ({ active: false, operator: '' })
+  },
   dqTrend:     { type: Array, default: () => [] },
   sourceTrend: { type: Array, default: () => [] }
 })
 
 const formatDqTime = (ts) => formatTimeOnly(ts, { showSeconds: false, fallback: '' })
+
+const latestRemediation = computed(() => {
+  const first = Array.isArray(props.remediationHistory) ? props.remediationHistory[0] : null
+  return first && typeof first === 'object'
+    ? {
+        changeType: first.changeType || '',
+        action: first.action || '',
+        scope: first.scope || '',
+        exchange: first.exchange || ''
+      }
+    : {
+        changeType: '',
+        action: '',
+        scope: '',
+        exchange: ''
+      }
+})
 
 const dqTrendOption = computed(() => ({
   tooltip: {
@@ -171,6 +286,12 @@ const sourceTrendOption = computed(() => ({
   margin-bottom: 12px;
 }
 
+.header-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .dq-header .title {
   font-size: 14px;
   font-weight: 600;
@@ -209,6 +330,11 @@ const sourceTrendOption = computed(() => ({
   font-size: 18px;
   font-weight: 700;
   color: #1e293b;
+}
+
+.dq-item .value.small {
+  font-size: 14px;
+  line-height: 1.3;
 }
 
 .dq-item .value.warning { color: #f59e0b; }

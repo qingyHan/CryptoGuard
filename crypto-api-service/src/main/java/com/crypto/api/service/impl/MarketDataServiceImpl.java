@@ -154,7 +154,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Nullable
     private MarketDataDTO.PriceData loadPriceFromClickHouse(String symbol, BigDecimal preferredBasePrice) {
         String cacheKey = RedisKeys.buildPriceKey(symbol);
-        KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
+        KlineData latestKline = clickHouseRepository.queryLatestCanonicalKline(symbol, "1m");
         if (latestKline == null) {
             log.warn("未找到K线数据：交易对={}", symbol);
             return null;
@@ -227,7 +227,8 @@ public class MarketDataServiceImpl implements MarketDataService {
     /**
      * 查询 K 线数据
      * <p>
-     * 支持多种时间周期。数据库只存储1分钟K线，其他周期通过实时聚合生成。
+     * 支持多种时间周期。优先读取 canonical `dws_kline_*`；
+     * 若目标周期暂无 canonical 表，则回退到 1m 聚合路径。
      * </p>
      * 
      * @param request 查询参数
@@ -253,11 +254,10 @@ public class MarketDataServiceImpl implements MarketDataService {
         List<KlineData> klineDataList;
 
         // 判断是否需要聚合
-        if ("1m".equals(interval)) {
-            // 1分钟数据直接查询
-            klineDataList = clickHouseRepository.queryKlineData(
+        if (clickHouseRepository.supportsCanonicalKlineInterval(interval)) {
+            klineDataList = clickHouseRepository.queryCanonicalKlineData(
                     normalizedSymbol,
-                    "1m",
+                    interval,
                     request.getStartTime(),
                     request.getEndTime(),
                     limit);
@@ -313,8 +313,8 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .filter(symbol -> !symbol.isBlank())
                 .distinct()
                 .collect(Collectors.toList());
-        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
-        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.queryCanonical24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getCanonicalOpenPriceBeforeBatch(symbols, 5);
 
         int totalSymbols = enabledSymbols.size();
         int risingCount = 0;
@@ -407,21 +407,21 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     public MarketDataDTO get24hMarketData(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(List.of(normalizedSymbol));
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.queryCanonical24hStatisticsBatch(List.of(normalizedSymbol));
         Map<String, Object> stats = statsBySymbol.getOrDefault(normalizedSymbol, Map.of());
         if (stats.isEmpty()) {
             log.warn("未找到K线数据：交易对={}", normalizedSymbol);
             return null;
         }
 
-        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(List.of(normalizedSymbol), 5);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of(normalizedSymbol), 5);
         return buildMarketData(normalizedSymbol, stats, basePrices.get(normalizedSymbol), true);
     }
 
     @Override
     public void refreshPriceCache(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        KlineData latestKline = clickHouseRepository.queryLatestKline(normalizedSymbol, "1m");
+        KlineData latestKline = clickHouseRepository.queryLatestCanonicalKline(normalizedSymbol, "1m");
         refreshPriceCacheInternal(normalizedSymbol, latestKline);
         invalidateMarketDataListCache();
     }
@@ -436,13 +436,13 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .filter(symbol -> !symbol.isBlank())
                         .distinct()
                         .toList();
-        Map<String, KlineData> latestKlines = clickHouseRepository.queryLatestKlinesBatch(normalizedSymbols, "1m");
+        Map<String, KlineData> latestKlines = clickHouseRepository.queryLatestCanonicalKlinesBatch(normalizedSymbols, "1m");
 
         for (String symbol : normalizedSymbols) {
             try {
                 KlineData latestKline = latestKlines.get(symbol);
                 if (latestKline == null) {
-                    latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
+                    latestKline = clickHouseRepository.queryLatestCanonicalKline(symbol, "1m");
                 }
                 refreshPriceCacheInternal(symbol, latestKline);
             } catch (Exception e) {
@@ -481,8 +481,8 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .filter(symbol -> !symbol.isBlank())
                 .distinct()
                 .collect(Collectors.toList());
-        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
-        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.queryCanonical24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getCanonicalOpenPriceBeforeBatch(symbols, 5);
 
         return configs.stream()
                 .map(config -> buildSymbolInfo(
@@ -555,8 +555,8 @@ public class MarketDataServiceImpl implements MarketDataService {
         }
 
         List<String> symbols = loadMarketDataSymbols();
-        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.query24hStatisticsBatch(symbols);
-        Map<String, BigDecimal> basePrices = clickHouseRepository.getOpenPriceBeforeBatch(symbols, 5);
+        Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.queryCanonical24hStatisticsBatch(symbols);
+        Map<String, BigDecimal> basePrices = clickHouseRepository.getCanonicalOpenPriceBeforeBatch(symbols, 5);
 
         // [P1-8 FIX] 使用顺序 stream 代替 parallelStream，
         // symbol 数量少（≤7），parallelStream 会阻塞 ForkJoinPool.commonPool 的 I/O 线程
@@ -792,7 +792,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     private BigDecimal loadPreferredBasePrice(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        return clickHouseRepository.getOpenPriceBeforeBatch(List.of(normalizedSymbol), 5).get(normalizedSymbol);
+        return clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of(normalizedSymbol), 5).get(normalizedSymbol);
     }
 
     private MarketDataDTO.PriceData getRealtimePriceForAggregation(String symbol, BigDecimal preferredBasePrice) {
@@ -848,7 +848,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
-        KlineData latestKline = clickHouseRepository.queryLatestKline(symbol, "1m");
+        KlineData latestKline = clickHouseRepository.queryLatestCanonicalKline(symbol, "1m");
         if (latestKline == null || latestKline.getClose() == null) {
             return null;
         }

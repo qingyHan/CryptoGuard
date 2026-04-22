@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import DqQuarantineWorkbench from './DqQuarantineWorkbench.vue'
+
+const analysisApi = vi.hoisted(() => ({
+  getDqQuarantine: vi.fn(),
+  acknowledgeDqIncident: vi.fn(),
+  applyManualDqOverride: vi.fn(),
+  releaseManualDqOverride: vi.fn()
+}))
+
+const websocketState = vi.hoisted(() => ({
+  handlers: new Map(),
+  connected: true
+}))
+
+vi.mock('@/api/analysis', () => analysisApi)
+vi.mock('@/utils/websocket', () => ({
+  getConnectionStatus: () => websocketState.connected,
+  onWebSocketEvent: (event, callback) => {
+    websocketState.handlers.set(event, callback)
+  },
+  offWebSocketEvent: (event) => {
+    websocketState.handlers.delete(event)
+  }
+}))
+
+const makeComponent = (name) => ({
+  name,
+  template: '<div><slot name="header" /><slot /></div>'
+})
+
+const makeStaticComponent = (name) => ({
+  name,
+  template: '<div></div>'
+})
+
+describe('DqQuarantineWorkbench', () => {
+  beforeEach(() => {
+    analysisApi.getDqQuarantine.mockReset()
+    websocketState.handlers.clear()
+    websocketState.connected = true
+  })
+
+  it('renders quarantine summary and merges live dq quarantine events', async () => {
+    analysisApi.getDqQuarantine.mockResolvedValue({
+      data: {
+        summary: {
+          quarantined_last_24h: 7,
+          total_quarantined: 18,
+          affected_symbols: 3,
+          affected_sources: 2,
+          avg_rejected_dq_score: 0.42,
+          latest_quarantined_at: 1713600000000
+        },
+        incident: {
+          status: 'WATCH',
+          statusReason: 'quarantineWarning=7/5',
+          recentQuarantinedEvents: 7
+        },
+        remediation: {
+          active: true,
+          action: 'SUPPRESS_SYMBOLS',
+          exchange: 'OKX',
+          forceLoadShedding: false,
+          suppressedSymbolCount: 1,
+          reason: 'dqIncident=WATCH,exchange=OKX'
+        },
+        remediationHistory: [
+          {
+            changeType: 'ACTIVATED',
+            action: 'SUPPRESS_SYMBOLS',
+            scope: 'SYMBOL',
+            exchange: 'OKX',
+            suppressedSymbolCount: 1,
+            pauseExchange: false,
+            updatedAt: 1713600000000
+          }
+        ],
+        manualOverride: {
+          active: true,
+          action: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
+          exchange: 'OKX',
+          operator: 'ops-amy',
+          ticketId: 'INC-42',
+          note: 'manual containment'
+        },
+        manualOverrideHistory: [
+          {
+            changeType: 'MANUAL_APPLIED',
+            action: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
+            exchange: 'OKX',
+            operator: 'ops-amy',
+            ticketId: 'INC-42',
+            updatedAt: 1713600000000
+          }
+        ],
+        acknowledgement: {
+          active: true,
+          operator: 'ops-bob',
+          ticketId: 'INC-43',
+          note: 'triaged and watching',
+          incidentStatus: 'WATCH'
+        },
+        acknowledgementHistory: [
+          {
+            changeType: 'ACKNOWLEDGED',
+            operator: 'ops-bob',
+            ticketId: 'INC-43',
+            note: 'triaged and watching',
+            updatedAt: 1713600000000
+          }
+        ],
+        topReasons: [
+          { reason_code: 'LOW_DQ_SCORE', rejected_count: 5, affected_symbols: 2 }
+        ],
+        items: [
+          { std_symbol: 'BTC-USDT', exchange: 'OKX', reason_code: 'LOW_DQ_SCORE', dq_score: 0.31 }
+        ]
+      }
+    })
+
+    const wrapper = shallowMount(DqQuarantineWorkbench, {
+      global: {
+        stubs: {
+          'el-row': makeComponent('ElRow'),
+          'el-col': makeComponent('ElCol'),
+          'el-card': makeComponent('ElCard'),
+          'el-form': makeComponent('ElForm'),
+          'el-form-item': makeComponent('ElFormItem'),
+          'el-select': makeComponent('ElSelect'),
+          'el-option': makeComponent('ElOption'),
+          'el-input': makeComponent('ElInput'),
+          'el-input-number': makeComponent('ElInputNumber'),
+          'el-switch': makeComponent('ElSwitch'),
+          'el-button': makeComponent('ElButton'),
+          'el-tag': makeComponent('ElTag'),
+          'el-table': makeComponent('ElTable'),
+          'el-table-column': makeStaticComponent('ElTableColumn'),
+          SymbolSelector: makeComponent('SymbolSelector')
+        },
+        directives: {
+          loading: () => {}
+        }
+      }
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('24h 隔离事件')
+    expect(wrapper.text()).toContain('自动升级态')
+    expect(wrapper.text()).toContain('自动处置基线')
+    expect(wrapper.text()).toContain('人工接管态')
+    expect(wrapper.text()).toContain('事件确认态')
+    expect(wrapper.text()).toContain('SUPPRESS_SYMBOLS')
+    expect(wrapper.text()).toContain('人工接管与回切')
+    expect(wrapper.text()).toContain('事件确认与追责')
+    expect(wrapper.text()).toContain('最近处置审计')
+    expect(wrapper.text()).toContain('人工接管审计')
+    expect(wrapper.text()).toContain('事件确认审计')
+    expect(wrapper.text()).toContain('ACTIVATED')
+    expect(wrapper.text()).toContain('Top 隔离原因')
+    expect(wrapper.text()).toContain('LOW_DQ_SCORE')
+    expect(wrapper.text()).toContain('DQ 隔离工作台')
+
+    websocketState.handlers.get('dqQuarantine')?.({
+      stdSymbol: 'ETH-USDT',
+      sourceExchange: 'Bybit',
+      reasonCode: 'INVALID_PRICE',
+      dqScore: 0.12,
+      quarantinedAt: 1713601000000
+    })
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('最近实时事件')
+
+    websocketState.handlers.get('dqIncident')?.({
+      status: 'ALERT',
+      statusReason: 'quarantineBurst=12/8',
+      recentQuarantinedEvents: 12,
+      remediation: {
+        active: true,
+        action: 'REDUCE_LOAD_AND_SUPPRESS_SYMBOLS',
+        exchange: 'BYBIT',
+        forceLoadShedding: true,
+        suppressedSymbolCount: 2
+      },
+      manualOverride: {
+        active: true,
+        action: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
+        exchange: 'BYBIT',
+        operator: 'ops-amy'
+      },
+      acknowledgement: {
+        active: true,
+        operator: 'ops-bob',
+        ticketId: 'INC-43'
+      }
+    })
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('ALERT')
+    expect(wrapper.text()).toContain('REDUCE_LOAD_AND_SUPPRESS_SYMBOLS')
+  })
+})

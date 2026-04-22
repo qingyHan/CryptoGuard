@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -8,8 +9,11 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * 定时落库DQ指标（ClickHouse）
@@ -22,13 +26,19 @@ public class DqMetricsScheduler {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final StorageStatsRepository storageStatsRepository;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+
+    @Value("${crypto.monitor.dqPersistIntervalMs:60000}")
+    private long dqPersistIntervalMs = 60_000L;
 
     public DqMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            StorageStatsRepository storageStatsRepository,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.redisTemplate = redisTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.storageStatsRepository = storageStatsRepository;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
@@ -39,6 +49,11 @@ public class DqMetricsScheduler {
 
     private void persistSnapshotInternal() {
         try {
+            LocalDateTime bucketTs = floorToInterval(LocalDateTime.now(), dqPersistIntervalMs);
+            if (storageStatsRepository.existsRowAtTimestamp("ads_dq_metrics_1m", "ts", bucketTs)) {
+                log.debug("Skip DQ metrics persistence because current bucket already exists: {}", bucketTs);
+                return;
+            }
             double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
             double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
             double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
@@ -56,7 +71,7 @@ public class DqMetricsScheduler {
                     "(ts, avg_score, missing_rate, outlier_rate, coverage, total_events, outliers) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?)";
             clickHouseJdbcTemplate.update(sql,
-                    LocalDateTime.now(),
+                    bucketTs,
                     avgScore,
                     missingRate,
                     outlierRate,
@@ -66,6 +81,14 @@ public class DqMetricsScheduler {
         } catch (Exception ex) {
             log.warn("Persist DQ metrics failed: {}", ex.getMessage());
         }
+    }
+
+    private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
+        long safeIntervalMs = Math.max(1_000L, intervalMs);
+        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+                .withNano(0);
     }
 
 }

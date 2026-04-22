@@ -27,6 +27,12 @@ public class TradeIngestJob {
         final ParameterTool params = ParameterTool.fromArgs(args);
         String kafkaServers = params.get("kafka.bootstrap.servers",
                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
+        String tradeSourceTopic = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.source.topic",
+                "trade.source.topic",
+                "RAW_TRADE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES);
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
@@ -42,11 +48,13 @@ public class TradeIngestJob {
 
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES)
+                .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
+
+        log.info("TradeIngestJob starting: sourceTopic={}", tradeSourceTopic);
 
         DataStream<TradeEvent> tradeStream = env.fromSource(
                 source,

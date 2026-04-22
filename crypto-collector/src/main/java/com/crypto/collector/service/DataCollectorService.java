@@ -7,26 +7,33 @@ import com.crypto.collector.client.WebSocketConnectionStability;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.MonitoringUtils;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -53,6 +60,33 @@ import java.util.function.Function;
 @Service
 public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDelegate {
 
+    private static final String DQ_REMEDIATION_KEY = "control:collector:dq:remediation:current";
+    private static final String COLLECTOR_LEADERSHIP_LOCK_KEY = "control:collector:leadership:lock";
+    private static final String LEADERSHIP_VALUE_SEPARATOR = "|";
+    private static final DefaultRedisScript<Long> RELEASE_LEADERSHIP_LOCK_SCRIPT;
+    private static final DefaultRedisScript<Long> RENEW_LEADERSHIP_LOCK_SCRIPT;
+
+    static {
+        RELEASE_LEADERSHIP_LOCK_SCRIPT = new DefaultRedisScript<>();
+        RELEASE_LEADERSHIP_LOCK_SCRIPT.setScriptText(
+                "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+                        "  return redis.call('DEL', KEYS[1]) " +
+                        "else " +
+                        "  return 0 " +
+                        "end");
+        RELEASE_LEADERSHIP_LOCK_SCRIPT.setResultType(Long.class);
+
+        RENEW_LEADERSHIP_LOCK_SCRIPT = new DefaultRedisScript<>();
+        RENEW_LEADERSHIP_LOCK_SCRIPT.setScriptText(
+                "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+                        "  redis.call('PSETEX', KEYS[1], ARGV[2], ARGV[3]) " +
+                        "  return 1 " +
+                        "else " +
+                        "  return 0 " +
+                        "end");
+        RENEW_LEADERSHIP_LOCK_SCRIPT.setResultType(Long.class);
+    }
+
     // ── Injected specialist services ──────────────────────────────────────────
 
     private final OkxApiProperties          okxApiProperties;
@@ -67,6 +101,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final BinanceClientFactory      binanceClientFactory;
     private final BybitClientFactory        bybitClientFactory;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
 
     @Value("${collector.source-health.reconnect-stale-ms:120000}")
     private long sourceReconnectStaleMs;
@@ -78,6 +113,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private long loadSheddingRecoveryMs;
     @Value("${collector.load-shedding.core-symbols:BTC-USDT,ETH-USDT}")
     private List<String> loadSheddingCoreSymbols;
+    @Value("${collector.remediation.enabled:true}")
+    private boolean externalRemediationEnabled;
+    @Value("${collector.leadership.enabled:true}")
+    private boolean leadershipEnabled;
+    @Value("${collector.leadership.lock-key:" + COLLECTOR_LEADERSHIP_LOCK_KEY + "}")
+    private String leadershipLockKey = COLLECTOR_LEADERSHIP_LOCK_KEY;
+    @Value("${collector.leadership.lock-ttl-ms:30000}")
+    private long leadershipLockTtlMs = 30_000L;
+    @Value("${collector.leadership.lock-renew-interval-ms:10000}")
+    private long leadershipLockRenewIntervalMs = 10_000L;
+    @Value("${collector.leadership.acquire-interval-ms:5000}")
+    private long leadershipAcquireIntervalMs = 5_000L;
+    @Value("${collector.leadership.instance-id:${HOSTNAME:${spring.application.name:crypto-collector}}}")
+    private String leadershipInstanceId = "crypto-collector";
 
     // ── WebSocket client registry ─────────────────────────────────────────────
 
@@ -93,8 +142,22 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private volatile List<String> activeBinanceSymbols = List.of();
     private volatile List<String> activeBybitSymbols = List.of();
     private final AtomicBoolean loadSheddingActive = new AtomicBoolean(false);
+    private final AtomicBoolean ingressLoadSheddingActive = new AtomicBoolean(false);
+    private final AtomicBoolean collectorRuntimeActive = new AtomicBoolean(false);
+    private final AtomicBoolean leadershipActive = new AtomicBoolean(false);
+    private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
     private final AtomicLong pressureModeSinceMs = new AtomicLong(0L);
     private final AtomicLong recoveryModeSinceMs = new AtomicLong(0L);
+    private final AtomicLong leadershipLastRenewAtMs = new AtomicLong(0L);
+    private final AtomicLong leadershipLastTransitionAtMs = new AtomicLong(0L);
+    private final AtomicReference<String> leadershipStatus = new AtomicReference<>("STARTING");
+    private final AtomicReference<String> leadershipReason = new AtomicReference<>("booting");
+    private final AtomicReference<String> observedLeaderInstanceId = new AtomicReference<>("");
+    private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
+    private volatile DqRemediationPlan currentDqRemediation = DqRemediationPlan.inactive("not-loaded");
+    private final String leadershipRunId = UUID.randomUUID().toString();
+    private volatile String leadershipLockToken = "";
+    private volatile Thread leadershipCoordinatorThread;
 
     /** 非 Spring 管理的守护线程，在 @PostConstruct 中构造并启动。*/
     private CollectorMonitorDaemon monitorDaemon;
@@ -110,7 +173,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
-            RedisTemplate<String, Object> redisTemplate) {
+            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate) {
         this(
                 okxApiProperties,
                 binanceProperties,
@@ -120,6 +184,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 symbolMappingClient,
                 tradeEventProcessor,
                 redisTemplate,
+                stringRedisTemplate,
                 null,
                 null,
                 null,
@@ -145,6 +210,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 symbolMappingClient,
                 tradeEventProcessor,
                 redisTemplate,
+                null,
                 subscriptionSwitcher,
                 null,
                 null,
@@ -160,6 +226,34 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
             RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
+            SubscriptionSwitcher subscriptionSwitcher) {
+        this(
+                okxApiProperties,
+                binanceProperties,
+                bybitProperties,
+                binanceEndpointManager,
+                sourceHealthService,
+                symbolMappingClient,
+                tradeEventProcessor,
+                redisTemplate,
+                stringRedisTemplate,
+                subscriptionSwitcher,
+                null,
+                null,
+                null);
+    }
+
+    DataCollectorService(
+            OkxApiProperties okxApiProperties,
+            BinanceProperties binanceProperties,
+            BybitProperties bybitProperties,
+            BinanceEndpointManager binanceEndpointManager,
+            SourceHealthService sourceHealthService,
+            SymbolMappingClient symbolMappingClient,
+            TradeEventProcessor tradeEventProcessor,
+            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
             SubscriptionSwitcher subscriptionSwitcher,
             OkxClientFactory okxClientFactory,
             BinanceClientFactory binanceClientFactory,
@@ -172,6 +266,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         this.symbolMappingClient    = symbolMappingClient;
         this.tradeEventProcessor    = tradeEventProcessor;
         this.redisTemplate          = redisTemplate;
+        this.stringRedisTemplate    = stringRedisTemplate;
         this.subscriptionSwitcher   = subscriptionSwitcher == null
                 ? new DefaultSubscriptionSwitcher()
                 : subscriptionSwitcher;
@@ -188,7 +283,25 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     @PostConstruct
     public void init() {
         log.info("Initializing Data Collector Service...");
-        symbolMappingClient.refreshMappings();
+        initializeSymbolPlan(false);
+        startLeadershipCoordinator();
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        log.info("Shutting down Data Collector Service...");
+        shutdownRequested.set(true);
+        stopLeadershipCoordinator();
+        stopCollectorRuntime("shutdown");
+        releaseLeadershipLeaseIfOwned("shutdown");
+        updateLeadershipStatus("SHUTDOWN", "shutdown");
+        log.info("Shutdown complete. Total messages: {}", tradeEventProcessor.getMessageCount().get());
+    }
+
+    private void initializeSymbolPlan(boolean refreshMappings) {
+        if (refreshMappings) {
+            symbolMappingClient.refreshMappings();
+        }
         sourceHealthService.setTrackedSymbols(trackedSymbols);
 
         configuredOkxSymbols = normalizeOkxSymbols(resolveSymbols("okx", okxApiProperties.getSymbols()));
@@ -198,10 +311,18 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         activeBinanceSymbols = configuredBinanceSymbols;
         activeBybitSymbols = configuredBybitSymbols;
         refreshTrackedSymbols();
+    }
+
+    private synchronized void startCollectorRuntime(String reason) {
+        if (collectorRuntimeActive.get()) {
+            return;
+        }
+        initializeSymbolPlan(true);
+
         List<List<String>> okxGroups = buildOkxConnectionGroups(activeOkxSymbols);
         List<List<String>> binanceGroups = buildBinanceConnectionGroups(activeBinanceSymbols);
-        log.info("Collector symbol plan: okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
-                activeOkxSymbols, okxGroups.size(), activeBinanceSymbols, binanceGroups.size(), activeBybitSymbols);
+        log.info("Starting collector runtime: reason={}, okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
+                reason, activeOkxSymbols, okxGroups.size(), activeBinanceSymbols, binanceGroups.size(), activeBybitSymbols);
 
         for (List<String> group : okxGroups) {
             try { connectToOkxGroup(group); }
@@ -219,7 +340,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
 
         sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
-        log.info("Collector initialized — okxConnections={}, okxSymbols={}, binanceConnections={}, binanceSymbols={}, bybit={}",
+        log.info("Collector runtime ready — okxConnections={}, okxSymbols={}, binanceConnections={}, binanceSymbols={}, bybit={}",
                 uniqueClientCount(clientMap.values()),
                 clientMap.size(),
                 uniqueClientCount(binanceClientMap.values()),
@@ -228,32 +349,282 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         initKafkaMonitorStats();
 
-        // 构建守护线程，传入 this 作为 ReconnectDelegate（避免循环依赖）
-        monitorDaemon = new CollectorMonitorDaemon(
+        CollectorMonitorDaemon daemon = new CollectorMonitorDaemon(
                 okxApiProperties, binanceProperties, bybitProperties,
                 sourceHealthService, symbolMappingClient, binanceEndpointManager,
                 redisTemplate, this, tradeEventProcessor.getMessageCount(), sourceReconnectStaleMs);
-
-        // 将 Kafka 统计回调注入 TradeEventProcessor（解耦循环依赖）
-        tradeEventProcessor.setOnMessageSentCallback((count, now) -> monitorDaemon.onMessageSent(count, now));
-        // 将 Binance 新鲜度回调注入 TradeEventProcessor
+        monitorDaemon = daemon;
+        tradeEventProcessor.setOnMessageSentCallback((count, now) -> {
+            CollectorMonitorDaemon currentDaemon = monitorDaemon;
+            if (currentDaemon != null) {
+                currentDaemon.onMessageSent(count, now);
+            }
+        });
         tradeEventProcessor.setOnBinanceFresh(binanceEndpointManager::markSymbolFresh);
-
-        monitorDaemon.start();
+        daemon.start();
+        collectorRuntimeActive.set(true);
     }
 
-    @PreDestroy
-    public void shutdown() {
-        log.info("Shutting down Data Collector Service...");
-        new LinkedHashSet<>(clientMap.values()).forEach(c -> { try { c.close(); } catch (Exception ignore) { /* ignore */ } });
-        new LinkedHashSet<>(binanceClientMap.values()).forEach(c -> { try { c.close(); } catch (Exception ignore) { /* ignore */ } });
-        if (bybitClient != null) { try { bybitClient.close(); } catch (Exception ignore) { /* ignore */ } }
-        clientMap.clear();
-        binanceClientMap.clear();
-        binanceEndpointManager.clearAllState();
+    private synchronized void stopCollectorRuntime(String reason) {
+        CollectorMonitorDaemon daemon = monitorDaemon;
+        monitorDaemon = null;
+        if (daemon != null) {
+            daemon.stop();
+        }
+        closeAllOkxClients();
+        closeAllBinanceClients();
+        closeBybitClientQuietly(bybitClient, null);
         bybitClient = null;
+        binanceEndpointManager.clearAllState();
         trackedSymbols.clear();
-        log.info("Shutdown complete. Total messages: {}", tradeEventProcessor.getMessageCount().get());
+        activeOkxSymbols = List.of();
+        activeBinanceSymbols = List.of();
+        activeBybitSymbols = List.of();
+        loadSheddingActive.set(false);
+        ingressLoadSheddingActive.set(false);
+        pressureModeSinceMs.set(0L);
+        recoveryModeSinceMs.set(0L);
+        currentDqRemediation = DqRemediationPlan.inactive(reason == null ? "runtime-stopped" : reason);
+        collectorRuntimeActive.set(false);
+        tradeEventProcessor.setOnMessageSentCallback(null);
+        tradeEventProcessor.setOnBinanceFresh(null);
+    }
+
+    private void startLeadershipCoordinator() {
+        if (!leadershipEnabled || stringRedisTemplate == null) {
+            String reason = !leadershipEnabled ? "leadership-disabled" : "stringRedisTemplate-missing";
+            if (leadershipEnabled && stringRedisTemplate == null) {
+                log.warn("Collector leadership requested but StringRedisTemplate is unavailable, fallback to standalone runtime");
+            }
+            leadershipActive.set(true);
+            leadershipLockToken = "";
+            observeLeadershipToken(buildLeadershipToken(System.currentTimeMillis(), System.currentTimeMillis()));
+            updateLeadershipStatus("STANDALONE", reason);
+            startCollectorRuntime(reason);
+            return;
+        }
+        Thread coordinator = new Thread(this::leadershipLoop, "Collector-Leadership-Coordinator");
+        coordinator.setDaemon(true);
+        leadershipCoordinatorThread = coordinator;
+        coordinator.start();
+    }
+
+    private void stopLeadershipCoordinator() {
+        Thread coordinator = leadershipCoordinatorThread;
+        leadershipCoordinatorThread = null;
+        if (coordinator != null) {
+            coordinator.interrupt();
+            if (coordinator != Thread.currentThread()) {
+                try {
+                    coordinator.join(2_000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private void leadershipLoop() {
+        while (!shutdownRequested.get() && !Thread.currentThread().isInterrupted()) {
+            try {
+                reconcileLeadershipOnce();
+                Thread.sleep(currentLeadershipPollIntervalMs());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                updateLeadershipStatus("DEGRADED", "leadership-loop-error");
+                log.error("Collector leadership loop failed: {}", e.getMessage(), e);
+            }
+        }
+    }
+
+    void reconcileLeadershipOnce() {
+        if (shutdownRequested.get()) {
+            return;
+        }
+        if (!leadershipEnabled || stringRedisTemplate == null) {
+            if (!collectorRuntimeActive.get()) {
+                startCollectorRuntime("standalone");
+            }
+            return;
+        }
+        if (leadershipActive.get()) {
+            if (renewLeadershipLease()) {
+                return;
+            }
+            leadershipActive.set(false);
+            leadershipLockToken = "";
+            updateLeadershipStatus("STANDBY", "ownership-lost");
+            stopCollectorRuntime("ownership-lost");
+            observeCurrentLeadershipLock();
+            return;
+        }
+        if (tryAcquireLeadership()) {
+            try {
+                startCollectorRuntime("leadership-acquired");
+            } catch (RuntimeException ex) {
+                stopCollectorRuntime("leadership-start-failed");
+                releaseLeadershipLeaseIfOwned("leadership-start-failed");
+                throw ex;
+            }
+            return;
+        }
+        observeCurrentLeadershipLock();
+        updateLeadershipStatus("STANDBY", "lock-held-by-peer");
+    }
+
+    private boolean tryAcquireLeadership() {
+        try {
+            long now = System.currentTimeMillis();
+            String token = buildLeadershipToken(now, now);
+            Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
+                    effectiveLeadershipLockKey(),
+                    token,
+                    Duration.ofMillis(normalizedLeadershipLockTtlMs()));
+            if (!Boolean.TRUE.equals(acquired)) {
+                return false;
+            }
+            leadershipActive.set(true);
+            leadershipLockToken = token;
+            leadershipLastRenewAtMs.set(now);
+            observeLeadershipToken(token);
+            updateLeadershipStatus("LEADER", "acquired");
+            return true;
+        } catch (Exception ex) {
+            updateLeadershipStatus("DEGRADED", "acquire-failed");
+            log.warn("Collector leadership acquire failed: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean renewLeadershipLease() {
+        String currentToken = leadershipLockToken;
+        if (currentToken == null || currentToken.isBlank()) {
+            return false;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            LeadershipLockPayload currentPayload = parseLeadershipToken(currentToken);
+            String renewedToken = buildLeadershipToken(
+                    currentPayload == null ? now : currentPayload.acquiredAtMs(),
+                    now);
+            Long renewed = stringRedisTemplate.execute(
+                    RENEW_LEADERSHIP_LOCK_SCRIPT,
+                    List.of(effectiveLeadershipLockKey()),
+                    currentToken,
+                    String.valueOf(normalizedLeadershipLockTtlMs()),
+                    renewedToken);
+            if (!Long.valueOf(1L).equals(renewed)) {
+                return false;
+            }
+            leadershipLockToken = renewedToken;
+            leadershipLastRenewAtMs.set(now);
+            observeLeadershipToken(renewedToken);
+            updateLeadershipStatus("LEADER", "renewed");
+            return true;
+        } catch (Exception ex) {
+            updateLeadershipStatus("DEGRADED", "renew-failed");
+            log.warn("Collector leadership renew failed: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    private void releaseLeadershipLeaseIfOwned(String reason) {
+        String token = leadershipLockToken;
+        leadershipLockToken = "";
+        leadershipActive.set(false);
+        if (stringRedisTemplate != null && token != null && !token.isBlank()) {
+            try {
+                stringRedisTemplate.execute(
+                        RELEASE_LEADERSHIP_LOCK_SCRIPT,
+                        List.of(effectiveLeadershipLockKey()),
+                        token);
+            } catch (Exception ex) {
+                log.warn("Collector leadership release failed: {}", ex.getMessage());
+            }
+        }
+        if (reason != null && !reason.isBlank()) {
+            updateLeadershipStatus("STANDBY", reason);
+        }
+    }
+
+    private void observeCurrentLeadershipLock() {
+        if (stringRedisTemplate == null) {
+            observedLeaderInstanceId.set("");
+            observedLeaderRunId.set("");
+            return;
+        }
+        try {
+            observeLeadershipToken(stringRedisTemplate.opsForValue().get(effectiveLeadershipLockKey()));
+        } catch (Exception ex) {
+            log.debug("Failed to observe collector leadership lock: {}", ex.getMessage());
+            observedLeaderInstanceId.set("");
+            observedLeaderRunId.set("");
+        }
+    }
+
+    private void observeLeadershipToken(String token) {
+        LeadershipLockPayload payload = parseLeadershipToken(token);
+        if (payload == null) {
+            observedLeaderInstanceId.set("");
+            observedLeaderRunId.set("");
+            return;
+        }
+        observedLeaderInstanceId.set(payload.instanceId());
+        observedLeaderRunId.set(payload.runId());
+    }
+
+    private void updateLeadershipStatus(String nextStatus, String reason) {
+        String status = nextStatus == null || nextStatus.isBlank() ? "UNKNOWN" : nextStatus.trim().toUpperCase();
+        String previous = leadershipStatus.getAndSet(status);
+        leadershipReason.set(reason == null ? "" : reason);
+        if (!status.equals(previous)) {
+            leadershipLastTransitionAtMs.set(System.currentTimeMillis());
+        }
+    }
+
+    private String effectiveLeadershipLockKey() {
+        return leadershipLockKey == null || leadershipLockKey.isBlank()
+                ? COLLECTOR_LEADERSHIP_LOCK_KEY
+                : leadershipLockKey.trim();
+    }
+
+    private long normalizedLeadershipLockTtlMs() {
+        return Math.max(10_000L, leadershipLockTtlMs);
+    }
+
+    private long currentLeadershipPollIntervalMs() {
+        long interval = leadershipActive.get() ? leadershipLockRenewIntervalMs : leadershipAcquireIntervalMs;
+        return Math.max(1_000L, interval);
+    }
+
+    private String buildLeadershipToken(long acquiredAtMs, long updatedAtMs) {
+        return String.join(
+                LEADERSHIP_VALUE_SEPARATOR,
+                leadershipInstanceId == null || leadershipInstanceId.isBlank() ? "crypto-collector" : leadershipInstanceId.trim(),
+                leadershipRunId,
+                String.valueOf(acquiredAtMs),
+                String.valueOf(updatedAtMs));
+    }
+
+    static LeadershipLockPayload parseLeadershipToken(String token) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        String[] parts = token.split("\\Q" + LEADERSHIP_VALUE_SEPARATOR + "\\E");
+        if (parts.length < 4) {
+            return null;
+        }
+        try {
+            return new LeadershipLockPayload(
+                    parts[0],
+                    parts[1],
+                    Long.parseLong(parts[2]),
+                    Long.parseLong(parts[3]));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     // ── ReconnectDelegate implementation ──────────────────────────────────────
@@ -345,6 +716,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         int okxConnectionCount = uniqueClientCount(clientMap.values());
         int binanceConnectionCount = uniqueClientCount(binanceClientMap.values());
         int bybitCount = isBybitOpen() ? 1 : 0;
+        String currentLeadershipStatus = leadershipStatus.get();
         status.put("totalConnections",  okxConnectionCount + binanceConnectionCount + bybitCount);
         status.put("okxSymbolCount", clientMap.size());
         status.put("okxConnectionGroups", okxConnectionCount);
@@ -352,9 +724,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("binanceConnectionGroups", binanceConnectionCount);
         status.put("loadSheddingEnabled", loadSheddingEnabled);
         status.put("loadSheddingActive", loadSheddingActive.get());
+        status.put("ingressLoadSheddingActive", ingressLoadSheddingActive.get());
         status.put("activeOkxSymbols", activeOkxSymbols);
         status.put("activeBinanceSymbols", activeBinanceSymbols);
         status.put("activeBybitSymbols", activeBybitSymbols);
+        status.put("dqRemediation", currentDqRemediation.toMap());
         status.put("messagesProcessed", tradeEventProcessor.getMessageCount().get());
         status.put("ingressQueueDepth", tradeEventProcessor.getIngressQueueDepth());
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
@@ -365,6 +739,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("coalescedEvents", tradeEventProcessor.getCoalescedEventCount());
         status.put("eventsDrained", tradeEventProcessor.getProcessedEventCount());
         status.put("hotKeys", tradeEventProcessor.getIngressHotKeySnapshot());
+        status.put("leadershipEnabled", leadershipEnabled && stringRedisTemplate != null);
+        status.put("leadershipStatus", currentLeadershipStatus);
+        status.put("leadershipReason", leadershipReason.get());
+        status.put("collectorRuntimeActive", collectorRuntimeActive.get());
+        status.put("isLeader", leadershipActive.get() && collectorRuntimeActive.get());
+        status.put("collectorRole", leadershipEnabled
+                ? (leadershipActive.get() && collectorRuntimeActive.get() ? "LEADER" : currentLeadershipStatus)
+                : "STANDALONE");
+        status.put("leadershipInstanceId", leadershipInstanceId);
+        status.put("leadershipRunId", leadershipRunId);
+        status.put("observedLeaderInstanceId", observedLeaderInstanceId.get());
+        status.put("observedLeaderRunId", observedLeaderRunId.get());
+        status.put("leadershipLastRenewAt", leadershipLastRenewAtMs.get());
+        status.put("leadershipLastTransitionAt", leadershipLastTransitionAtMs.get());
 
         Map<String, String> details = new ConcurrentHashMap<>();
         clientMap.forEach((sym, c)        -> details.put("OKX:"     + sym, c.getReadyState().toString()));
@@ -760,16 +1148,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             redisTemplate.opsForValue().set("monitor:kafka:messages_per_second", 0.0);
             redisTemplate.opsForValue().set("monitor:kafka:last_message_time",   now);
             redisTemplate.opsForValue().set("monitor:kafka:status",              "STARTING");
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_received", 0L);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_per_second", "0.0");
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_message_time", now);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_update_time", now);
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":status", "STARTING");
+            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":producer", "CollectorService");
         } catch (Exception e) {
             log.warn("Failed to init Kafka monitor stats: {}", e.getMessage());
         }
     }
 
     private synchronized void reconcileLoadSheddingState() {
+        DqRemediationPlan remediationPlan = loadDqRemediationPlan();
+        currentDqRemediation = remediationPlan;
         long now = System.currentTimeMillis();
         LoadSheddingDecision decision = evaluateLoadSheddingTransition(
                 loadSheddingEnabled,
-                loadSheddingActive.get(),
+                ingressLoadSheddingActive.get(),
                 tradeEventProcessor.isIngressPressureMode(),
                 now,
                 pressureModeSinceMs.get(),
@@ -780,16 +1176,49 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         pressureModeSinceMs.set(decision.nextPressureSinceMs());
         recoveryModeSinceMs.set(decision.nextRecoverySinceMs());
 
+        boolean nextIngressLoadSheddingActive = ingressLoadSheddingActive.get();
         if (decision.action() == LoadSheddingAction.ACTIVATE_REDUCED) {
-            applyLoadProfile(
-                    selectLoadSheddingSymbols(configuredOkxSymbols, normalizeStdSymbols(loadSheddingCoreSymbols)),
-                    selectLoadSheddingSymbols(configuredBinanceSymbols, normalizeBinanceSymbols(loadSheddingCoreSymbols)),
-                    selectLoadSheddingSymbols(configuredBybitSymbols, normalizeStdSymbols(loadSheddingCoreSymbols)),
-                    true,
-                    decision.reason());
+            nextIngressLoadSheddingActive = true;
         } else if (decision.action() == LoadSheddingAction.RESTORE_FULL) {
-            applyLoadProfile(configuredOkxSymbols, configuredBinanceSymbols, configuredBybitSymbols, false, decision.reason());
+            nextIngressLoadSheddingActive = false;
         }
+
+        List<String> nextOkxSymbols = configuredOkxSymbols;
+        List<String> nextBinanceSymbols = configuredBinanceSymbols;
+        List<String> nextBybitSymbols = configuredBybitSymbols;
+        if (remediationPlan.active()) {
+            nextOkxSymbols = applySuppressedSymbols(
+                    configuredOkxSymbols,
+                    remediationPlan,
+                    "OKX",
+                    Function.identity());
+            nextBinanceSymbols = applySuppressedSymbols(
+                    configuredBinanceSymbols,
+                    remediationPlan,
+                    "BINANCE",
+                    binanceEndpointManager::resolveStdSymbol);
+            nextBybitSymbols = applySuppressedSymbols(
+                    configuredBybitSymbols,
+                    remediationPlan,
+                    "BYBIT",
+                    BinanceEndpointManager::normalizeToStdSymbol);
+        }
+
+        boolean effectiveLoadShedding = nextIngressLoadSheddingActive || remediationPlan.forceLoadShedding();
+        if (effectiveLoadShedding) {
+            nextOkxSymbols = selectLoadSheddingSymbols(nextOkxSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
+            nextBinanceSymbols = selectLoadSheddingSymbols(nextBinanceSymbols, normalizeBinanceSymbols(loadSheddingCoreSymbols));
+            nextBybitSymbols = selectLoadSheddingSymbols(nextBybitSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
+        }
+
+        String reason = buildLoadProfileReason(decision, remediationPlan, nextIngressLoadSheddingActive, effectiveLoadShedding);
+        applyLoadProfile(
+                nextOkxSymbols,
+                nextBinanceSymbols,
+                nextBybitSymbols,
+                effectiveLoadShedding,
+                nextIngressLoadSheddingActive,
+                reason);
     }
 
     private void applyLoadProfile(
@@ -797,6 +1226,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             List<String> nextBinanceSymbols,
             List<String> nextBybitSymbols,
             boolean activateLoadShedding,
+            boolean activateIngressLoadShedding,
             String reason) {
         List<String> normalizedOkx = normalizeOkxSymbols(nextOkxSymbols);
         List<String> normalizedBinance = normalizeBinanceSymbols(nextBinanceSymbols);
@@ -805,11 +1235,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 activeOkxSymbols,
                 activeBinanceSymbols,
                 activeBybitSymbols,
-                loadSheddingActive.get());
+                loadSheddingActive.get(),
+                ingressLoadSheddingActive.get());
         boolean changed = !normalizedOkx.equals(activeOkxSymbols)
                 || !normalizedBinance.equals(activeBinanceSymbols)
                 || !normalizedBybit.equals(activeBybitSymbols)
-                || loadSheddingActive.get() != activateLoadShedding;
+                || loadSheddingActive.get() != activateLoadShedding
+                || ingressLoadSheddingActive.get() != activateIngressLoadShedding;
         if (!changed) {
             return;
         }
@@ -826,7 +1258,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         try {
             switchSubscriptions(normalizedOkx, normalizedBinance, normalizedBybit);
-            commitLoadProfile(normalizedOkx, normalizedBinance, normalizedBybit, activateLoadShedding);
+            commitLoadProfile(
+                    normalizedOkx,
+                    normalizedBinance,
+                    normalizedBybit,
+                    activateLoadShedding,
+                    activateIngressLoadShedding);
         } catch (Exception e) {
             log.error("Collector load profile switch failed: reason={}, err={}", reason, e.getMessage(), e);
             rollbackLoadProfile(previousState, reason, e);
@@ -846,11 +1283,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             List<String> okxSymbols,
             List<String> binanceSymbols,
             List<String> bybitSymbols,
-            boolean activateLoadShedding) {
+            boolean activateLoadShedding,
+            boolean activateIngressLoadShedding) {
         activeOkxSymbols = okxSymbols;
         activeBinanceSymbols = binanceSymbols;
         activeBybitSymbols = bybitSymbols;
         loadSheddingActive.set(activateLoadShedding);
+        ingressLoadSheddingActive.set(activateIngressLoadShedding);
         refreshTrackedSymbols();
         sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
     }
@@ -865,7 +1304,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                     previousState.okxSymbols(),
                     previousState.binanceSymbols(),
                     previousState.bybitSymbols(),
-                    previousState.loadSheddingActive());
+                    previousState.loadSheddingActive(),
+                    previousState.ingressLoadSheddingActive());
             log.warn("Collector load profile rollback succeeded: reason={}, loadSheddingActive={}",
                     reason, previousState.loadSheddingActive());
         } catch (Exception rollbackError) {
@@ -929,6 +1369,127 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 activeBybitSymbols,
                 activeBinanceSymbols,
                 binanceEndpointManager::resolveStdSymbol));
+    }
+
+    private DqRemediationPlan loadDqRemediationPlan() {
+        if (!externalRemediationEnabled) {
+            return DqRemediationPlan.inactive("disabled");
+        }
+        try {
+            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(DQ_REMEDIATION_KEY));
+            if (payload.isEmpty()) {
+                return DqRemediationPlan.inactive("missing-plan");
+            }
+            long now = System.currentTimeMillis();
+            long expireAt = MonitoringUtils.toLong(payload.get("expireAt"));
+            boolean active = toBoolean(payload.get("active"))
+                    && (expireAt <= 0L || expireAt > now);
+            String exchange = stringValue(payload.get("exchange")).toUpperCase();
+            List<String> suppressedSymbols = normalizeStdSymbols(toStringList(payload.get("suppressedSymbols")));
+            return new DqRemediationPlan(
+                    active,
+                    stringValue(payload.get("action")),
+                    stringValue(payload.get("scope")),
+                    exchange,
+                    suppressedSymbols,
+                    toBoolean(payload.get("forceLoadShedding")) && active,
+                    toBoolean(payload.get("pauseExchange")) && active,
+                    stringValue(payload.get("reason")),
+                    stringValue(payload.get("incidentStatus")),
+                    expireAt,
+                    MonitoringUtils.toLong(payload.get("updatedAt")));
+        } catch (Exception ex) {
+            log.warn("Failed to load DQ remediation plan: {}", ex.getMessage());
+            return DqRemediationPlan.inactive("read-error");
+        }
+    }
+
+    private List<String> applySuppressedSymbols(
+            List<String> configuredSymbols,
+            DqRemediationPlan remediationPlan,
+            String exchange,
+            Function<String, String> stdResolver) {
+        if (!remediationPlan.active()
+                || !exchange.equalsIgnoreCase(remediationPlan.exchange())) {
+            return configuredSymbols == null ? List.of() : List.copyOf(configuredSymbols);
+        }
+        if (remediationPlan.pauseExchange()) {
+            return List.of();
+        }
+        if (remediationPlan.suppressedSymbols().isEmpty()) {
+            return configuredSymbols == null ? List.of() : List.copyOf(configuredSymbols);
+        }
+        LinkedHashSet<String> suppressed = new LinkedHashSet<>(normalizeStdSymbols(remediationPlan.suppressedSymbols()));
+        List<String> filtered = new ArrayList<>();
+        for (String symbol : configuredSymbols == null ? List.<String>of() : configuredSymbols) {
+            String resolved = stdResolver == null ? null : stdResolver.apply(symbol);
+            String normalizedStd = BinanceEndpointManager.normalizeToStdSymbol(resolved);
+            if (normalizedStd == null || !suppressed.contains(normalizedStd)) {
+                filtered.add(symbol);
+            }
+        }
+        return List.copyOf(filtered);
+    }
+
+    private String buildLoadProfileReason(
+            LoadSheddingDecision decision,
+            DqRemediationPlan remediationPlan,
+            boolean ingressLoadShedding,
+            boolean effectiveLoadShedding) {
+        List<String> reasons = new ArrayList<>();
+        if (remediationPlan.active()) {
+            reasons.add("dq_remediation:" + remediationPlan.action().toLowerCase());
+            if (!remediationPlan.exchange().isBlank()) {
+                reasons.add("exchange=" + remediationPlan.exchange());
+            }
+            if (!remediationPlan.reason().isBlank()) {
+                reasons.add(remediationPlan.reason());
+            }
+        }
+        if (ingressLoadShedding && decision != null) {
+            reasons.add("ingress:" + decision.reason());
+        } else if (!effectiveLoadShedding && decision != null) {
+            reasons.add(decision.reason());
+        }
+        return reasons.isEmpty() ? "steady" : String.join(",", reasons);
+    }
+
+    private boolean toBoolean(Object value) {
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        return value != null && Boolean.parseBoolean(String.valueOf(value));
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private List<String> toStringList(Object value) {
+        if (value instanceof List<?> list) {
+            List<String> values = new ArrayList<>();
+            for (Object item : list) {
+                String str = stringValue(item);
+                if (!str.isBlank()) {
+                    values.add(str);
+                }
+            }
+            return values;
+        }
+        return List.of();
+    }
+
+    private Map<String, Object> toMap(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new ConcurrentHashMap<>();
+            map.forEach((key, item) -> {
+                if (key != null) {
+                    result.put(String.valueOf(key), item);
+                }
+            });
+            return result;
+        }
+        return Map.of();
     }
 
     private static void addAllNormalized(
@@ -998,6 +1559,60 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             List<String> okxSymbols,
             List<String> binanceSymbols,
             List<String> bybitSymbols,
-            boolean loadSheddingActive) {
+            boolean loadSheddingActive,
+            boolean ingressLoadSheddingActive) {
+    }
+
+    record LeadershipLockPayload(
+            String instanceId,
+            String runId,
+            long acquiredAtMs,
+            long updatedAtMs) {
+    }
+
+    private record DqRemediationPlan(
+            boolean active,
+            String action,
+            String scope,
+            String exchange,
+            List<String> suppressedSymbols,
+            boolean forceLoadShedding,
+            boolean pauseExchange,
+            String reason,
+            String incidentStatus,
+            long expireAt,
+            long updatedAt) {
+
+        static DqRemediationPlan inactive(String reason) {
+            return new DqRemediationPlan(
+                    false,
+                    "NONE",
+                    "NONE",
+                    "",
+                    List.of(),
+                    false,
+                    false,
+                    reason,
+                    "PASS",
+                    0L,
+                    System.currentTimeMillis());
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> payload = new ConcurrentHashMap<>();
+            payload.put("active", active);
+            payload.put("action", action);
+            payload.put("scope", scope);
+            payload.put("exchange", exchange);
+            payload.put("suppressedSymbols", suppressedSymbols);
+            payload.put("suppressedSymbolCount", suppressedSymbols == null ? 0 : suppressedSymbols.size());
+            payload.put("forceLoadShedding", forceLoadShedding);
+            payload.put("pauseExchange", pauseExchange);
+            payload.put("reason", reason);
+            payload.put("incidentStatus", incidentStatus);
+            payload.put("expireAt", expireAt);
+            payload.put("updatedAt", updatedAt);
+            return payload;
+        }
     }
 }

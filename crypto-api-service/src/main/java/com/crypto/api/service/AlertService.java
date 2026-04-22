@@ -109,6 +109,11 @@ public interface AlertService {
     List<AlertRecord> getRecentAlertsBySymbol(String symbol, int limit);
 
     /**
+     * 查询主链实时套利预警，并映射为套利工作台统一数据结构。
+     */
+    List<Map<String, Object>> getArbitrageWorkbenchItems(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit);
+
+    /**
      * 保存预警记录
      *
      * @param alertRecord 预警记录

@@ -1,0 +1,143 @@
+package com.crypto.api.service;
+
+import com.crypto.api.config.ModelProperties;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 基于信号后验评分卡给出当前模型选择建议。
+ *
+ * <p>这是 outcome-driven gating 的基线版本，只输出 recommendation，
+ * 不直接切换线上推理链路。</p>
+ */
+@Service
+public class ModelOutcomeRecommendationService {
+
+    private static final int MIN_PROMOTION_SAMPLE_COUNT = 20;
+    private static final double MIN_PROMOTION_HIT_RATE = 55.0d;
+    private static final double MIN_PROMOTION_ALIGNED_RETURN_BPS = 5.0d;
+    private static final double PROMOTION_MARGIN_BPS = 3.0d;
+
+    private final ModelProperties modelProperties;
+
+    public ModelOutcomeRecommendationService(ModelProperties modelProperties) {
+        this.modelProperties = modelProperties;
+    }
+
+    public Map<String, Object> recommend(String symbol, int recentHours, List<Map<String, Object>> scorecards) {
+        List<Map<String, Object>> safeScorecards = scorecards == null ? List.of() : scorecards;
+        Map<String, Object> baseline = findByModelName(safeScorecards, modelProperties.getBaselineModelName());
+        Map<String, Object> canary = findByModelName(safeScorecards, modelProperties.getCanaryModelName());
+        Map<String, Object> best = safeScorecards.isEmpty() ? Map.of() : safeScorecards.getFirst();
+
+        String status = "NO_DATA";
+        String recommendedModel = "";
+        String reason = "no-scorecard-data";
+        List<String> reasons = new java.util.ArrayList<>();
+
+        if (!best.isEmpty()) {
+            recommendedModel = stringValue(best.get("model_name"));
+            status = "KEEP_CURRENT";
+            reason = "best-scorecard=" + recommendedModel;
+            reasons.add(reason);
+
+            long bestSampleCount = toLong(best.get("sample_count"));
+            double bestHitRate = toDouble(best.get("hit_rate"));
+            double bestAlignedReturnBps = toDouble(best.get("avg_aligned_return_bps"));
+
+            if (recommendedModel.equals(modelProperties.getCanaryModelName()) && !baseline.isEmpty()) {
+                double baselineAlignedReturnBps = toDouble(baseline.get("avg_aligned_return_bps"));
+                if (bestSampleCount >= MIN_PROMOTION_SAMPLE_COUNT
+                        && bestHitRate >= MIN_PROMOTION_HIT_RATE
+                        && bestAlignedReturnBps >= MIN_PROMOTION_ALIGNED_RETURN_BPS
+                        && bestAlignedReturnBps >= baselineAlignedReturnBps + PROMOTION_MARGIN_BPS) {
+                    status = "PROMOTE_CANARY";
+                    reason = "canary-outperforms-baseline";
+                    reasons.clear();
+                    reasons.add("bestModel=" + recommendedModel);
+                    reasons.add("canaryAlignedReturnBps=" + bestAlignedReturnBps);
+                    reasons.add("baselineAlignedReturnBps=" + baselineAlignedReturnBps);
+                    reasons.add("sampleCount=" + bestSampleCount);
+                    reasons.add("hitRate=" + bestHitRate);
+                } else {
+                    status = "OBSERVE_CANARY";
+                    reason = "canary-best-but-promotion-threshold-not-met";
+                    reasons.add("sampleCount=" + bestSampleCount);
+                    reasons.add("hitRate=" + bestHitRate);
+                    reasons.add("alignedReturnBps=" + bestAlignedReturnBps);
+                }
+            } else if (recommendedModel.equals(modelProperties.getBaselineModelName())) {
+                status = "KEEP_BASELINE";
+                reason = "baseline-still-best";
+                reasons.clear();
+                reasons.add("bestModel=" + recommendedModel);
+                reasons.add("alignedReturnBps=" + bestAlignedReturnBps);
+                reasons.add("hitRate=" + bestHitRate);
+                reasons.add("sampleCount=" + bestSampleCount);
+            } else if (!recommendedModel.isBlank()) {
+                status = "OBSERVE_BEST";
+                reason = "non-canonical-best-model";
+                reasons.add("bestModel=" + recommendedModel);
+            }
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("symbol", symbol);
+        payload.put("recentHours", recentHours);
+        payload.put("status", status);
+        payload.put("recommendedModel", recommendedModel);
+        payload.put("baselineModelName", modelProperties.getBaselineModelName());
+        payload.put("canaryModelName", modelProperties.getCanaryModelName());
+        payload.put("reason", reason);
+        payload.put("reasons", reasons);
+        payload.put("best", best);
+        payload.put("baseline", baseline);
+        payload.put("canary", canary);
+        return payload;
+    }
+
+    private Map<String, Object> findByModelName(List<Map<String, Object>> rows, String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return Map.of();
+        }
+        return rows.stream()
+                .filter(row -> modelName.equalsIgnoreCase(stringValue(row.get("model_name"))))
+                .findFirst()
+                .orElse(Map.of());
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (Exception ex) {
+            return 0L;
+        }
+    }
+
+    private double toDouble(Object value) {
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        if (value == null) {
+            return 0.0d;
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value));
+        } catch (Exception ex) {
+            return 0.0d;
+        }
+    }
+}

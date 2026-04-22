@@ -21,6 +21,9 @@ const callbacks = {
   onDisconnect: new Set(),
   onError: new Set(),
   onAlert: new Set(),
+  onArbitrage: new Set(),
+  onDqQuarantine: new Set(),
+  onDqIncident: new Set(),
   onMarketStats: new Set(),
   onPriceUpdate: new Set()
 }
@@ -34,6 +37,12 @@ const eventAliases = {
   onError: 'onError',
   alert: 'onAlert',
   onAlert: 'onAlert',
+  arbitrage: 'onArbitrage',
+  onArbitrage: 'onArbitrage',
+  dqQuarantine: 'onDqQuarantine',
+  onDqQuarantine: 'onDqQuarantine',
+  dqIncident: 'onDqIncident',
+  onDqIncident: 'onDqIncident',
   marketStats: 'onMarketStats',
   onMarketStats: 'onMarketStats',
   priceUpdate: 'onPriceUpdate',
@@ -203,6 +212,36 @@ function subscribeToTopics() {
     }
   })
   subscriptions.set('alerts', alertSub)
+
+  const arbitrageSub = stompClient.subscribe('/topic/arbitrage', (message) => {
+    try {
+      const arbitrage = JSON.parse(message.body)
+      callbacks.onArbitrage.forEach(cb => cb(arbitrage))
+    } catch (e) {
+      console.error('[WebSocket] Failed to parse arbitrage message:', e)
+    }
+  })
+  subscriptions.set('arbitrage', arbitrageSub)
+
+  const dqSub = stompClient.subscribe('/topic/dq-quarantine', (message) => {
+    try {
+      const dqEvent = JSON.parse(message.body)
+      callbacks.onDqQuarantine.forEach(cb => cb(dqEvent))
+    } catch (e) {
+      console.error('[WebSocket] Failed to parse dq quarantine message:', e)
+    }
+  })
+  subscriptions.set('dq-quarantine', dqSub)
+
+  const dqIncidentSub = stompClient.subscribe('/topic/dq-quarantine/incident', (message) => {
+    try {
+      const incident = JSON.parse(message.body)
+      callbacks.onDqIncident.forEach(cb => cb(incident))
+    } catch (e) {
+      console.error('[WebSocket] Failed to parse dq incident message:', e)
+    }
+  })
+  subscriptions.set('dq-quarantine-incident', dqIncidentSub)
   
   // 订阅市场统计主题
   const statsSub = stompClient.subscribe('/topic/market-stats', (message) => {

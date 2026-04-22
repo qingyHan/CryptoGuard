@@ -24,6 +24,18 @@ public final class FlinkJobParameterUtils {
         return password;
     }
 
+    public static String resolveString(ParameterTool params,
+                                       String paramKey,
+                                       String systemPropertyKey,
+                                       String envKey,
+                                       String defaultValue) {
+        return firstNonBlank(
+                params != null && paramKey != null ? params.get(paramKey) : null,
+                systemPropertyKey != null ? System.getProperty(systemPropertyKey) : null,
+                envKey != null ? System.getenv(envKey) : null,
+                defaultValue);
+    }
+
     private static String firstNonBlank(String... candidates) {
         if (candidates == null) {
             return null;

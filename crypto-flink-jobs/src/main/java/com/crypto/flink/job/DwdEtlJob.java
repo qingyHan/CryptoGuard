@@ -1,32 +1,44 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.sink.DqRejectedTradeClickHouseSink;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
+import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
+import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.api.common.typeinfo.Types;
-import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.kafka.clients.producer.ProducerRecord;
 
 import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
+import org.apache.flink.streaming.api.functions.ProcessFunction;
 import org.apache.flink.util.Collector;
+import org.apache.flink.util.OutputTag;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
 
 /**
  * DWD 明细数仓层 ETL 作业
  *
- * 数据流向: Kafka(crypto-trades) → 数据质量过滤 → 去重(tradeId) → ClickHouse(dwd_trade_norm)
+ * 数据流向: Kafka(crypto-trades) → 数据质量过滤 → 去重(tradeId) → ClickHouse(dwd_trade_norm) + Kafka(crypto-trades-dwd)
  *
  * 与 TradeIngestJob 的区别:
  *   - TradeIngestJob: 原封不动落盘 ODS（含 raw_json），不做任何过滤
@@ -43,19 +55,51 @@ public class DwdEtlJob {
 
     /** 数据质量评分最低阈值 — 低于此值的交易事件视为脏数据 */
     private static final BigDecimal DQ_SCORE_THRESHOLD = new BigDecimal("0.5000");
+    private static final String DQ_STAGE_NAME = "DWD_ETL";
 
     public static void main(String[] args) throws Exception {
         // ========== 参数 ==========
         final var params = org.apache.flink.util.ParameterTool.fromArgs(args);
         String kafkaServers = params.get("kafka.bootstrap.servers",
                 System.getProperty("kafka.bootstrap.servers", "kafka:29092"));
+        String tradeSourceTopic = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.source.topic",
+                "trade.source.topic",
+                "RAW_TRADE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES);
+        String tradeOutputTopic = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.output.topic",
+                "trade.output.topic",
+                "DWD_TRADE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES_DWD);
+        String quarantineTopic = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.quarantine.topic",
+                "trade.quarantine.topic",
+                "DQ_QUARANTINE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE);
         String clickhouseUrl = params.get("clickhouse.url",
                 System.getProperty("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC"));
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
+        String redisHost = FlinkJobParameterUtils.resolveString(
+                params,
+                "redis.host",
+                "redis.host",
+                "REDIS_HOST",
+                "redis");
+        int redisPort = params.getInt("redis.port",
+                Integer.parseInt(System.getProperty("redis.port",
+                        System.getenv().getOrDefault("REDIS_PORT", "6379"))));
         String kafkaGroupId = params.get("kafka.group.id",
                 System.getProperty("kafka.group.id", "flink-dwd-etl"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
+
+        if (tradeSourceTopic.equals(tradeOutputTopic)) {
+            throw new IllegalArgumentException("trade.source.topic and trade.output.topic must be different to avoid Kafka feedback loops");
+        }
 
         // ========== 环境 ==========
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -66,11 +110,23 @@ public class DwdEtlJob {
         // ========== Kafka Source ==========
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES)
+                .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
+
+        KafkaSink<TradeEvent> dwdKafkaSink = KafkaSink.<TradeEvent>builder()
+                .setBootstrapServers(kafkaServers)
+                .setRecordSerializer(new TradeEventKafkaSerializationSchema(tradeOutputTopic))
+                .build();
+        KafkaSink<DqRejectedTradeEvent> quarantineKafkaSink = KafkaSink.<DqRejectedTradeEvent>builder()
+                .setBootstrapServers(kafkaServers)
+                .setRecordSerializer(new DqRejectedTradeKafkaSerializationSchema(quarantineTopic))
+                .build();
+
+        log.info("DwdEtlJob starting: sourceTopic={}, outputTopic={}, quarantineTopic={}",
+                tradeSourceTopic, tradeOutputTopic, quarantineTopic);
 
         DataStream<TradeEvent> rawStream = env.fromSource(
                 source,
@@ -80,18 +136,17 @@ public class DwdEtlJob {
                         .withIdleness(Duration.ofMinutes(1)),
                 "Kafka Trade Source (DWD)");
 
+        OutputTag<DqRejectedTradeEvent> quarantineTag = new OutputTag<>("dq-quarantine-events", Types.POJO(DqRejectedTradeEvent.class));
+
         // ========== ETL Pipeline ==========
-        DataStream<TradeEvent> dwdStream = rawStream
-                // Step 1: 空值 + 有效性校验
-                .filter(Objects::nonNull)
-                .filter(TradeEvent::isValid)
-                // Step 2: 数据质量过滤 — dqScore >= 0.5
-                .filter(event -> {
-                    BigDecimal score = event.getDqScore();
-                    return score != null && score.compareTo(DQ_SCORE_THRESHOLD) >= 0;
-                })
-                .name("DQ Score Filter (≥0.5)")
-                // Step 3: 按 symbol + tradeId 去重（KeyedProcessFunction + ValueState TTL）
+        SingleOutputStreamOperator<TradeEvent> routedStream = rawStream
+                .process(new TradeQualityGate(quarantineTag))
+                .name("Trade Quality Gate");
+
+        DataStream<DqRejectedTradeEvent> quarantineStream = routedStream.getSideOutput(quarantineTag);
+
+        DataStream<TradeEvent> dwdStream = routedStream
+                // Step 2: 按 symbol + tradeId 去重（KeyedProcessFunction + ValueState TTL）
                 .keyBy(event -> event.getSymbol() + "|" +
                         (event.getTradeId() == null
                                 ? "syn-" + event.getEventTime() + "-" + event.getPrice().hashCode()
@@ -103,8 +158,103 @@ public class DwdEtlJob {
         dwdStream
                 .sinkTo(new DwdTradeClickHouseSink(clickhouseUrl, clickhousePassword))
                 .name("DWD ClickHouse Sink (dwd_trade_norm)");
+        dwdStream
+                .sinkTo(dwdKafkaSink)
+                .name("DWD Kafka Sink (" + tradeOutputTopic + ")");
+        dwdStream
+                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        tradeOutputTopic,
+                        "DwdEtlJob",
+                        redisHost,
+                        redisPort))
+                .name("DWD Topic Monitor Sink (" + tradeOutputTopic + ")");
+        quarantineStream
+                .sinkTo(new DqRejectedTradeClickHouseSink(clickhouseUrl, clickhousePassword))
+                .name("DQ Quarantine ClickHouse Sink (ads_dq_event_quarantine)");
+        quarantineStream
+                .sinkTo(quarantineKafkaSink)
+                .name("DQ Quarantine Kafka Sink (" + quarantineTopic + ")");
+        quarantineStream
+                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        quarantineTopic,
+                        "DwdEtlJob",
+                        redisHost,
+                        redisPort))
+                .name("DQ Quarantine Topic Monitor Sink (" + quarantineTopic + ")");
 
         env.execute("DWD ETL Job — ODS→DWD Trade Normalization");
+    }
+
+    static DqRejectedTradeEvent classifyForQuarantine(TradeEvent event) {
+        if (event == null) {
+            return null;
+        }
+        if (!event.isValid()) {
+            return buildRejectedEvent(event, determineInvalidReasonCode(event), determineInvalidReasonDetail(event));
+        }
+        if (event.getDqScore() == null) {
+            return buildRejectedEvent(event, "MISSING_DQ_SCORE", "dqScore is missing");
+        }
+        if (event.getDqScore().compareTo(DQ_SCORE_THRESHOLD) < 0) {
+            return buildRejectedEvent(
+                    event,
+                    "LOW_DQ_SCORE",
+                    "dqScore=" + event.getDqScore() + " below threshold=" + DQ_SCORE_THRESHOLD);
+        }
+        return null;
+    }
+
+    private static DqRejectedTradeEvent buildRejectedEvent(TradeEvent event, String reasonCode, String reasonDetail) {
+        BigDecimal price = event.getPrice() == null ? BigDecimal.ZERO : event.getPrice();
+        BigDecimal quantity = event.getQuantity() == null ? BigDecimal.ZERO : event.getQuantity();
+        return DqRejectedTradeEvent.builder()
+                .eventTime(event.getEventTime())
+                .quarantinedAt(System.currentTimeMillis())
+                .stdSymbol(event.getSymbol())
+                .sourceExchange(event.getSourceExchange())
+                .sourceSymbol(event.getSourceSymbol())
+                .tradeId(event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()))
+                .side(Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY")
+                .price(event.getPrice())
+                .quantity(event.getQuantity())
+                .quoteQty(price.multiply(quantity))
+                .latencyMs(event.getLatencyMs())
+                .dqScore(event.getDqScore())
+                .reasonCode(reasonCode)
+                .reasonDetail(reasonDetail)
+                .stage(DQ_STAGE_NAME)
+                .rawEventJson(JsonUtil.toJson(event))
+                .build();
+    }
+
+    private static String determineInvalidReasonCode(TradeEvent event) {
+        if (event.getSymbol() == null || event.getSymbol().isBlank()) {
+            return "INVALID_SYMBOL";
+        }
+        if (event.getPrice() == null || event.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            return "INVALID_PRICE";
+        }
+        if (event.getQuantity() == null || event.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+            return "INVALID_QUANTITY";
+        }
+        if (event.getEventTime() == null || event.getEventTime() <= 0) {
+            return "INVALID_EVENT_TIME";
+        }
+        if (event.getTradeTime() == null || event.getTradeTime() <= 0) {
+            return "INVALID_TRADE_TIME";
+        }
+        return "INVALID_TRADE_EVENT";
+    }
+
+    private static String determineInvalidReasonDetail(TradeEvent event) {
+        return switch (determineInvalidReasonCode(event)) {
+            case "INVALID_SYMBOL" -> "symbol is blank";
+            case "INVALID_PRICE" -> "price is null or <= 0";
+            case "INVALID_QUANTITY" -> "quantity is null or <= 0";
+            case "INVALID_EVENT_TIME" -> "eventTime is null or <= 0";
+            case "INVALID_TRADE_TIME" -> "tradeTime is null or <= 0";
+            default -> "trade event failed isValid()";
+        };
     }
 
     /**
@@ -138,6 +288,83 @@ public class DwdEtlJob {
                 out.collect(event);
             }
             // else: 重复数据，丢弃
+        }
+    }
+
+    private static class TradeQualityGate extends ProcessFunction<TradeEvent, TradeEvent> {
+        private final OutputTag<DqRejectedTradeEvent> quarantineTag;
+
+        private TradeQualityGate(OutputTag<DqRejectedTradeEvent> quarantineTag) {
+            this.quarantineTag = quarantineTag;
+        }
+
+        @Override
+        public void processElement(TradeEvent event, Context ctx, Collector<TradeEvent> out) {
+            if (event == null) {
+                return;
+            }
+            DqRejectedTradeEvent rejected = classifyForQuarantine(event);
+            if (rejected != null) {
+                ctx.output(quarantineTag, rejected);
+                return;
+            }
+            out.collect(event);
+        }
+    }
+
+    private static class TradeEventKafkaSerializationSchema implements KafkaRecordSerializationSchema<TradeEvent> {
+        private static final long serialVersionUID = 1L;
+
+        private final String topic;
+        private final SerializationSchema<String> stringSchema = new SerializationSchema<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public byte[] serialize(String element) {
+                return element == null ? null : element.getBytes(StandardCharsets.UTF_8);
+            }
+        };
+
+        private TradeEventKafkaSerializationSchema(String topic) {
+            this.topic = topic;
+        }
+
+        @Override
+        public ProducerRecord<byte[], byte[]> serialize(
+                TradeEvent event,
+                KafkaRecordSerializationSchema.KafkaSinkContext context,
+                Long timestamp) {
+            byte[] key = stringSchema.serialize(event == null ? null : event.getSymbol());
+            byte[] value = stringSchema.serialize(JsonUtil.toJson(event));
+            return new ProducerRecord<>(topic, null, timestamp, key, value);
+        }
+    }
+
+    private static class DqRejectedTradeKafkaSerializationSchema implements KafkaRecordSerializationSchema<DqRejectedTradeEvent> {
+        private static final long serialVersionUID = 1L;
+
+        private final String topic;
+        private final SerializationSchema<String> stringSchema = new SerializationSchema<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public byte[] serialize(String element) {
+                return element == null ? null : element.getBytes(StandardCharsets.UTF_8);
+            }
+        };
+
+        private DqRejectedTradeKafkaSerializationSchema(String topic) {
+            this.topic = topic;
+        }
+
+        @Override
+        public ProducerRecord<byte[], byte[]> serialize(
+                DqRejectedTradeEvent event,
+                KafkaRecordSerializationSchema.KafkaSinkContext context,
+                Long timestamp) {
+            byte[] key = stringSchema.serialize(event == null ? null : event.getStdSymbol());
+            byte[] value = stringSchema.serialize(JsonUtil.toJson(event));
+            return new ProducerRecord<>(topic, null, timestamp, key, value);
         }
     }
 

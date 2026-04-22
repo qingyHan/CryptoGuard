@@ -55,7 +55,7 @@ class FeatureSnapshotSchedulerTest {
                 immediateCoordinator);
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
-        when(clickHouseRepository.queryKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
                 .thenReturn(buildKlines(latestTime, new BigDecimal("-5")));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", latestTime)).thenReturn(false);
 
@@ -85,7 +85,7 @@ class FeatureSnapshotSchedulerTest {
                 immediateCoordinator);
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
-        when(clickHouseRepository.queryKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
                 .thenReturn(buildKlines(latestTime, new BigDecimal("100")));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", latestTime)).thenReturn(true);
 

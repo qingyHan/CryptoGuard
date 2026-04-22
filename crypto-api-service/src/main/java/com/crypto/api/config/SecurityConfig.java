@@ -72,6 +72,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v2/admin/storage/**", "/api/v2/admin/lifecycle/**")
                         .hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/v2/admin/symbols/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v2/monitor/dq/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/v2/user/symbols/**").authenticated()
                         .requestMatchers("/api/v2/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()

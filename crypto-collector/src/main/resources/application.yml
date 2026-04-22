@@ -102,6 +102,14 @@ symbol-mapping:
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
 
 collector:
+  leadership:
+    # 多副本 collector 的 active-passive 协调；本地单实例开发可按需关闭
+    enabled: ${COLLECTOR_LEADERSHIP_ENABLED:true}
+    lock-key: ${COLLECTOR_LEADERSHIP_LOCK_KEY:control:collector:leadership:lock}
+    lock-ttl-ms: ${COLLECTOR_LEADERSHIP_LOCK_TTL_MS:30000}
+    lock-renew-interval-ms: ${COLLECTOR_LEADERSHIP_LOCK_RENEW_INTERVAL_MS:10000}
+    acquire-interval-ms: ${COLLECTOR_LEADERSHIP_ACQUIRE_INTERVAL_MS:5000}
+    instance-id: ${COLLECTOR_LEADERSHIP_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-collector}}}
   ingress:
     queue-capacity: ${COLLECTOR_INGRESS_QUEUE_CAPACITY:10000}
     drop-log-interval-ms: ${COLLECTOR_INGRESS_DROP_LOG_INTERVAL_MS:30000}
@@ -126,6 +134,9 @@ collector:
     recovery-ms: ${COLLECTOR_LOAD_SHEDDING_RECOVERY_MS:120000}
     # 压力态下优先保留的核心交易对
     core-symbols: ${COLLECTOR_LOAD_SHEDDING_CORE_SYMBOLS:BTC-USDT,ETH-USDT}
+  remediation:
+    # 允许 collector 执行来自 API DQ 事件态的外部处置计划
+    enabled: ${COLLECTOR_REMEDIATION_ENABLED:true}
   fusion:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
     refresh-interval-ms: ${COLLECTOR_FUSION_REFRESH_INTERVAL_MS:1000}

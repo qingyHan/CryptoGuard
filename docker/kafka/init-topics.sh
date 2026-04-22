@@ -24,6 +24,8 @@ create_topic() {
 
 # Retention follows layered strategy for local/dev footprint control.
 create_topic "crypto-trades" 12 86400000
+create_topic "crypto-trades-dwd" 12 86400000
+create_topic "crypto-trades-dq-quarantine" 6 259200000
 create_topic "crypto-kline" 6 259200000
 create_topic "crypto-alerts" 3 604800000
 create_topic "crypto-market-stats" 3 604800000
@@ -31,4 +33,3 @@ create_topic "crypto-market-stats" 3 604800000
 create_topic "crypto-arbitrage" 3 604800000
 
 echo "[kafka-topic-init] topics initialized successfully"
-

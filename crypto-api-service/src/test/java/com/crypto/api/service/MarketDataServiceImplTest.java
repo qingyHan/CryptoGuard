@@ -78,10 +78,10 @@ class MarketDataServiceImplTest {
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
                 symbol("BTC-USDT", "BTC", "USDT"),
                 symbol("ETH-USDT", "ETH", "USDT")));
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-USDT", stats("3300", "3000", "400", "1240000")));
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3000")));
 
@@ -100,8 +100,8 @@ class MarketDataServiceImplTest {
         assertEquals(first.get(0).getSymbol(), second.get(0).getSymbol());
 
         verify(symbolConfigMapper, times(1)).selectList(any());
-        verify(clickHouseRepository, times(1)).query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
         verify(clickHouseRepository, never()).queryKlineByTimeOffset(anyString(), anyString(), anyInt());
         verify(okxApiFallbackService, never()).fetchTicker(anyString());
@@ -110,9 +110,9 @@ class MarketDataServiceImplTest {
     @Test
     void getMarketDataListShouldFallbackToDefaultSymbolsWhenNoConfigExists() {
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of());
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT")))
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT")))
                 .thenReturn(Map.of());
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"), 5))
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"), 5))
                 .thenReturn(Map.of());
         when(okxApiFallbackService.fetchTicker(anyString())).thenReturn(null);
 
@@ -122,7 +122,7 @@ class MarketDataServiceImplTest {
                 marketDataList.stream().map(MarketDataDTO::getSymbol).toList());
         verify(symbolConfigMapper, times(1)).selectList(any());
         verify(clickHouseRepository, times(1))
-                .query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"));
+                .queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"));
         verify(okxApiFallbackService, times(4)).fetchTicker(anyString());
     }
 
@@ -131,10 +131,10 @@ class MarketDataServiceImplTest {
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
                 symbol("BTC-USDT", "BTC", "USDT"),
                 symbol("ETH-USDT", "ETH", "USDT")));
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-USDT", stats("3200", "3000", "400", "1240000")));
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3100")));
         when(valueOperations.get("market:fused:BTC-USDT"))
@@ -149,8 +149,8 @@ class MarketDataServiceImplTest {
         assertEquals(1, statistics.getFallingCount());
         assertEquals("BTC-USDT", statistics.getTopGainer().getSymbol());
         assertEquals("ETH-USDT", statistics.getTopLoser().getSymbol());
-        verify(clickHouseRepository, times(1)).query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
         verify(clickHouseRepository, never()).getOpenPriceBefore(anyString(), anyInt());
     }
 
@@ -159,10 +159,10 @@ class MarketDataServiceImplTest {
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
                 symbol("BTC-USDT", "BTC", "USDT"),
                 symbol("ETH-USDT", "ETH", "USDT")));
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"))).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000"),
                 "ETH-USDT", stats("3300", "3000", "400", "1240000")));
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3000")));
         when(valueOperations.get("market:fused:BTC-USDT"))
@@ -176,18 +176,18 @@ class MarketDataServiceImplTest {
         assertEquals("BTC-USDT", symbols.get(0).getSymbol());
         assertEquals(0, new BigDecimal("62000").compareTo(symbols.get(0).getLastPrice()));
         assertEquals(0, new BigDecimal("120").compareTo(symbols.get(0).getVolume24h()));
-        verify(clickHouseRepository, times(1)).query24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT", "ETH-USDT"));
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5);
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
-        verify(clickHouseRepository, never()).queryLatestKline(anyString(), anyString());
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
     }
 
     @Test
     void getAllSymbolsShouldAvoidClickHouseFallbackWhenListOnlyNeedsCatalogData() {
         when(symbolConfigMapper.selectList(any())).thenReturn(List.of(
                 symbol("DOGE-USDT", "DOGE", "USDT")));
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("DOGE-USDT"))).thenReturn(Map.of());
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("DOGE-USDT"), 5)).thenReturn(Map.of());
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("DOGE-USDT"))).thenReturn(Map.of());
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("DOGE-USDT"), 5)).thenReturn(Map.of());
 
         List<MarketDataDTO.SymbolInfo> symbols = marketDataService.getAllSymbols();
 
@@ -195,16 +195,16 @@ class MarketDataServiceImplTest {
         assertEquals("DOGE-USDT", symbols.get(0).getSymbol());
         assertNull(symbols.get(0).getLastPrice());
         assertNull(symbols.get(0).getVolume24h());
-        verify(clickHouseRepository, never()).queryLatestKline(anyString(), anyString());
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
         verify(clickHouseRepository, never()).getOpenPriceBefore(anyString(), anyInt());
     }
 
     @Test
     void get24hMarketDataShouldUseBatchQueriesAndUnifiedAssembly() {
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of(
                 "BTC-USDT", stats("65000", "60000", "120", "7440000")));
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(valueOperations.get("market:fused:BTC-USDT"))
                 .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
@@ -214,27 +214,27 @@ class MarketDataServiceImplTest {
         assertEquals("BTC-USDT", marketData.getSymbol());
         assertEquals(0, new BigDecimal("63000").compareTo(marketData.getPrice()));
         assertEquals(0, new BigDecimal("120").compareTo(marketData.getVolume24h()));
-        verify(clickHouseRepository, times(1)).query24hStatisticsBatch(List.of("BTC-USDT"));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT"));
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
         verify(clickHouseRepository, never()).getOpenPriceBefore(anyString(), anyInt());
     }
 
     @Test
     void get24hMarketDataShouldReturnNullWhenStatsMissing() {
-        when(clickHouseRepository.query24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of());
+        when(clickHouseRepository.queryCanonical24hStatisticsBatch(List.of("BTC-USDT"))).thenReturn(Map.of());
 
         MarketDataDTO marketData = marketDataService.get24hMarketData("BTC-USDT");
 
         assertNull(marketData);
-        verify(clickHouseRepository, times(1)).query24hStatisticsBatch(List.of("BTC-USDT"));
+        verify(clickHouseRepository, times(1)).queryCanonical24hStatisticsBatch(List.of("BTC-USDT"));
         verify(clickHouseRepository, never()).query24hStatistics(anyString());
         verify(clickHouseRepository, never()).getOpenPriceBefore(anyString(), anyInt());
     }
 
     @Test
     void getRealtimePriceShouldReuseShortLivedSnapshotCache() {
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(valueOperations.get("market:fused:BTC-USDT"))
                 .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
@@ -244,14 +244,14 @@ class MarketDataServiceImplTest {
 
         assertEquals(0, new BigDecimal("63000").compareTo(first.getPrice()));
         assertNotSame(first, second);
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
-        verify(clickHouseRepository, never()).queryLatestKline(anyString(), anyString());
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
         verify(clickHouseRepository, never()).queryKlineByTimeOffset(anyString(), anyString(), anyInt());
     }
 
     @Test
     void getRealtimePriceShouldUseLegacyRedisCacheWithoutOldFiveMinuteLookup() {
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(valueOperations.get("market:fused:BTC-USDT")).thenReturn(null);
         when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
@@ -264,14 +264,14 @@ class MarketDataServiceImplTest {
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice("BTC-USDT");
 
         assertEquals(0, new BigDecimal("62000").compareTo(priceData.getPrice()));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
-        verify(clickHouseRepository, never()).queryLatestKline(anyString(), anyString());
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
         verify(clickHouseRepository, never()).queryKlineByTimeOffset(anyString(), anyString(), anyInt());
     }
 
     @Test
     void getRealtimePriceShouldNormalizeRawSymbolForCanonicalCacheKeys() {
-        when(clickHouseRepository.getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
+        when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(valueOperations.get("market:fused:BTC-USDT"))
                 .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
@@ -280,14 +280,15 @@ class MarketDataServiceImplTest {
 
         assertEquals("BTC-USDT", priceData.getSymbol());
         assertEquals(0, new BigDecimal("63000").compareTo(priceData.getPrice()));
-        verify(clickHouseRepository, times(1)).getOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
+        verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
         verify(valueOperations, times(1)).get("market:fused:BTC-USDT");
         verify(valueOperations, never()).get("market:fused:btcusdt");
     }
 
     @Test
     void getKlineDataShouldNormalizeRawSymbolBeforeQueryAndResponse() {
-        when(clickHouseRepository.queryKlineData("BTC-USDT", "1m", null, null, 2)).thenReturn(List.of(
+        when(clickHouseRepository.supportsCanonicalKlineInterval("1m")).thenReturn(true);
+        when(clickHouseRepository.queryCanonicalKlineData("BTC-USDT", "1m", null, null, 2)).thenReturn(List.of(
                 kline("BTC-USDT", "1m", "60000", "61000")));
 
         MarketDataDTO.KlineResponse response = marketDataService.getKlineData(MarketDataDTO.KlineQueryRequest.builder()
@@ -298,19 +299,19 @@ class MarketDataServiceImplTest {
 
         assertEquals("BTC-USDT", response.getSymbol());
         assertEquals(1, response.getCount());
-        verify(clickHouseRepository, times(1)).queryKlineData("BTC-USDT", "1m", null, null, 2);
-        verify(clickHouseRepository, never()).queryKlineData("btcusdt", "1m", null, null, 2);
+        verify(clickHouseRepository, times(1)).queryCanonicalKlineData("BTC-USDT", "1m", null, null, 2);
+        verify(clickHouseRepository, never()).queryCanonicalKlineData("btcusdt", "1m", null, null, 2);
     }
 
     @Test
     void refreshPriceCacheShouldNormalizeRawSymbolBeforeWritingRedis() {
-        when(clickHouseRepository.queryLatestKline("BTC-USDT", "1m"))
+        when(clickHouseRepository.queryLatestCanonicalKline("BTC-USDT", "1m"))
                 .thenReturn(kline("BTC-USDT", "1m", "60000", "61000"));
 
         marketDataService.refreshPriceCache("btcusdt");
 
-        verify(clickHouseRepository, times(1)).queryLatestKline("BTC-USDT", "1m");
-        verify(clickHouseRepository, never()).queryLatestKline("btcusdt", "1m");
+        verify(clickHouseRepository, times(1)).queryLatestCanonicalKline("BTC-USDT", "1m");
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline("btcusdt", "1m");
         verify(valueOperations, times(1)).set(
                 eq(RedisKeys.buildPriceKey("BTC-USDT")),
                 any(MarketDataDTO.PriceData.class),
@@ -320,14 +321,14 @@ class MarketDataServiceImplTest {
 
     @Test
     void batchRefreshPriceCacheShouldUseBatchLatestKlinesAndNormalizedKeys() {
-        when(clickHouseRepository.queryLatestKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m")).thenReturn(Map.of(
+        when(clickHouseRepository.queryLatestCanonicalKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m")).thenReturn(Map.of(
                 "BTC-USDT", kline("BTC-USDT", "1m", "60000", "61000"),
                 "ETH-USDT", kline("ETH-USDT", "1m", "3000", "3050")));
 
         marketDataService.batchRefreshPriceCache(List.of("BTCUSDT", "ETHUSDT"));
 
-        verify(clickHouseRepository, times(1)).queryLatestKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m");
-        verify(clickHouseRepository, never()).queryLatestKline(anyString(), anyString());
+        verify(clickHouseRepository, times(1)).queryLatestCanonicalKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m");
+        verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
         verify(valueOperations, times(1)).set(
                 eq(RedisKeys.buildPriceKey("BTC-USDT")),
                 any(MarketDataDTO.PriceData.class),

@@ -77,9 +77,15 @@ describe('websocket utility', () => {
     const onConnect = vi.fn()
     const onLegacyConnect = vi.fn()
     const onAlert = vi.fn()
+    const onArbitrage = vi.fn()
+    const onDqQuarantine = vi.fn()
+    const onDqIncident = vi.fn()
     websocket.onWebSocketEvent('connect', onConnect)
     websocket.onWebSocketEvent('onConnect', onLegacyConnect)
     websocket.onWebSocketEvent('alert', onAlert)
+    websocket.onWebSocketEvent('arbitrage', onArbitrage)
+    websocket.onWebSocketEvent('dqQuarantine', onDqQuarantine)
+    websocket.onWebSocketEvent('dqIncident', onDqIncident)
 
     const connected = await websocket.initWebSocket()
 
@@ -88,6 +94,9 @@ describe('websocket utility', () => {
     expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
     expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/arbitrage', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine/incident', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/market-stats', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/system', expect.any(Function))
     expect(onConnect).toHaveBeenCalledTimes(1)
@@ -97,6 +106,18 @@ describe('websocket utility', () => {
     const alertSubscription = subscriptionHandles.find(item => item.destination === '/topic/alerts')
     alertSubscription.callback({ body: JSON.stringify({ id: 1, symbol: 'BTC-USDT' }) })
     expect(onAlert).toHaveBeenCalledWith({ id: 1, symbol: 'BTC-USDT' })
+
+    const arbitrageSubscription = subscriptionHandles.find(item => item.destination === '/topic/arbitrage')
+    arbitrageSubscription.callback({ body: JSON.stringify({ symbol: 'BTC-USDT', spreadPct: 0.42 }) })
+    expect(onArbitrage).toHaveBeenCalledWith({ symbol: 'BTC-USDT', spreadPct: 0.42 })
+
+    const dqSubscription = subscriptionHandles.find(item => item.destination === '/topic/dq-quarantine')
+    dqSubscription.callback({ body: JSON.stringify({ stdSymbol: 'BTC-USDT', reasonCode: 'LOW_DQ_SCORE' }) })
+    expect(onDqQuarantine).toHaveBeenCalledWith({ stdSymbol: 'BTC-USDT', reasonCode: 'LOW_DQ_SCORE' })
+
+    const dqIncidentSubscription = subscriptionHandles.find(item => item.destination === '/topic/dq-quarantine/incident')
+    dqIncidentSubscription.callback({ body: JSON.stringify({ status: 'ALERT', recentQuarantinedEvents: 12 }) })
+    expect(onDqIncident).toHaveBeenCalledWith({ status: 'ALERT', recentQuarantinedEvents: 12 })
   })
 
   it('should cleanup subscriptions and reset connection state when closed', async () => {

@@ -6,6 +6,9 @@ import com.crypto.api.dto.Trade;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
+import com.crypto.api.service.DqIncidentMonitorService;
+import com.crypto.api.service.ModelGateMonitorService;
+import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,15 +33,24 @@ public class AnalysisV2Controller {
     private final BacktestRunStore backtestRunStore;
     private final BacktestRunPersistenceService persistenceService;
     private final ClickHouseRepository clickHouseRepository;
+    private final DqIncidentMonitorService dqIncidentMonitorService;
+    private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
+    private final ModelGateMonitorService modelGateMonitorService;
 
     public AnalysisV2Controller(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
-            ClickHouseRepository clickHouseRepository) {
+            ClickHouseRepository clickHouseRepository,
+            DqIncidentMonitorService dqIncidentMonitorService,
+            ModelOutcomeRecommendationService modelOutcomeRecommendationService,
+            ModelGateMonitorService modelGateMonitorService) {
         this.analysisService = analysisService;
         this.backtestRunStore = backtestRunStore;
         this.persistenceService = persistenceService;
         this.clickHouseRepository = clickHouseRepository;
+        this.dqIncidentMonitorService = dqIncidentMonitorService;
+        this.modelOutcomeRecommendationService = modelOutcomeRecommendationService;
+        this.modelGateMonitorService = modelGateMonitorService;
     }
 
     @GetMapping("/factors")
@@ -195,6 +207,8 @@ public class AnalysisV2Controller {
         int safeLimit = Math.max(10, Math.min(limit, 500));
         List<Map<String, Object>> dqTrend = clickHouseRepository.queryDqMetrics(safeLimit);
         List<Map<String, Object>> sourceTrend = clickHouseRepository.querySourceHealthMetrics(safeLimit);
+        Map<String, Object> quarantineSummary = clickHouseRepository.queryDqQuarantineSummary(24);
+        List<Map<String, Object>> quarantineReasons = clickHouseRepository.queryDqQuarantineReasonSummary(24, 5);
 
         double avgDqScore = dqTrend.stream()
                 .map(row -> toDouble(row.get("avg_score")))
@@ -214,20 +228,40 @@ public class AnalysisV2Controller {
                 .mapToDouble(Double::doubleValue)
                 .average()
                 .orElse(0.0);
+        double avgOutlierRate = dqTrend.stream()
+                .map(row -> toDouble(row.get("outlier_rate")))
+                .filter(rate -> rate >= 0)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
         double avgSourceCoverage = sourceTrend.stream()
                 .map(row -> toDouble(row.get("global_coverage")))
                 .filter(coverage -> coverage >= 0)
                 .mapToDouble(Double::doubleValue)
                 .average()
                 .orElse(0.0);
+        Map<String, Object> latestDq = dqTrend.isEmpty() ? Map.of() : dqTrend.get(0);
+        Map<String, Object> latestSourceHealth = sourceTrend.isEmpty() ? Map.of() : sourceTrend.get(0);
 
         Map<String, Object> data = new HashMap<>();
         data.put("avgDqScore", avgDqScore);
         data.put("avgMissingRate", avgMissingRate);
         data.put("avgCoverage", avgCoverage);
+        data.put("avgOutlierRate", avgOutlierRate);
         data.put("avgSourceCoverage", avgSourceCoverage);
+        data.put("latestDq", latestDq);
+        data.put("latestSourceHealth", latestSourceHealth);
         data.put("dqTrend", dqTrend);
         data.put("sourceTrend", sourceTrend);
+        data.put("quarantineSummary", quarantineSummary);
+        data.put("quarantineReasons", quarantineReasons);
+        data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
+        data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
+        data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
+        data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
+        data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
+        data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
+        data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
     }
@@ -262,10 +296,22 @@ public class AnalysisV2Controller {
             @RequestParam(defaultValue = "BTC-USDT") String symbol,
             @RequestParam(required = false) String model,
             @RequestParam(defaultValue = "120") int limit) {
+        Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, 72);
+        ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, 72);
+        String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
+        boolean activeWritePath = model == null || model.isBlank();
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
-        data.put("model", model == null ? "" : model);
-        data.put("items", analysisService.getModelSignals(symbol, model, limit));
+        data.put("model", effectiveModel);
+        data.put("requestedModel", model == null ? "" : model);
+        data.put("effectiveModel", effectiveModel);
+        data.put("activeWritePath", activeWritePath);
+        data.put("recommendation", recommendation);
+        data.put("gate", gate);
+        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        data.put("items", activeWritePath
+                ? analysisService.getActiveModelSignals(symbol, limit)
+                : analysisService.getModelSignals(symbol, effectiveModel, limit));
         return ApiResponse.success(data);
     }
 
@@ -274,16 +320,143 @@ public class AnalysisV2Controller {
             @RequestParam(defaultValue = "BTC-USDT") String symbol,
             @RequestParam(required = false) String model,
             @RequestParam(defaultValue = "48") int limit) {
+        Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, 72);
+        ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, 72);
+        String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol);
+        data.put("model", effectiveModel);
+        data.put("requestedModel", model == null ? "" : model);
+        data.put("effectiveModel", effectiveModel);
+        data.put("recommendation", recommendation);
+        data.put("gate", gate);
+        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        data.put("items", analysisService.getModelDrift(symbol, effectiveModel, limit));
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/model/outcomes")
+    public ApiResponse<Map<String, Object>> modelOutcomes(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(required = false) String model,
+            @RequestParam(required = false) Integer horizonMinutes,
+            @RequestParam(defaultValue = "120") int limit) {
+        int effectiveRecentHours = horizonMinutes != null && horizonMinutes > 0
+                ? Math.max(24, Math.min(horizonMinutes * 2, 24 * 30))
+                : 72;
+        Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, effectiveRecentHours);
+        ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, effectiveRecentHours);
+        String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
+        List<Map<String, Object>> items = analysisService.getModelSignalOutcomes(symbol, effectiveModel, horizonMinutes, limit);
+        long hitCount = items.stream()
+                .filter(item -> "HIT".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
+                .count();
+        long missCount = items.stream()
+                .filter(item -> "MISS".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
+                .count();
+        long neutralCount = items.stream()
+                .filter(item -> "NEUTRAL".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
+                .count();
+        double avgReturnBps = items.stream()
+                .map(item -> toDouble(item.get("return_bps")))
+                .filter(value -> value > -999999)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
+        double avgAlignedReturnBps = items.stream()
+                .map(item -> toDouble(item.get("aligned_return_bps")))
+                .filter(value -> value > -999999)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol);
+        data.put("model", effectiveModel);
+        data.put("requestedModel", model == null ? "" : model);
+        data.put("effectiveModel", effectiveModel);
+        data.put("recommendation", recommendation);
+        data.put("gate", gate);
+        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        data.put("horizonMinutes", horizonMinutes == null ? 0 : horizonMinutes);
+        data.put("hitCount", hitCount);
+        data.put("missCount", missCount);
+        data.put("neutralCount", neutralCount);
+        data.put("hitRate", items.isEmpty() ? 0.0 : (double) hitCount / items.size() * 100);
+        data.put("avgReturnBps", avgReturnBps);
+        data.put("avgAlignedReturnBps", avgAlignedReturnBps);
+        data.put("items", items);
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/model/scorecard")
+    public ApiResponse<Map<String, Object>> modelOutcomeScorecard(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(required = false) String model,
+            @RequestParam(required = false) Integer recentHours,
+            @RequestParam(defaultValue = "12") int limit) {
+        int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : recentHours;
+        List<Map<String, Object>> items = analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit);
+        Map<String, Object> best = items.isEmpty() ? Map.of() : items.get(0);
+        ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, safeRecentHours);
+
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
         data.put("model", model == null ? "" : model);
-        data.put("items", analysisService.getModelDrift(symbol, model, limit));
+        data.put("recentHours", safeRecentHours);
+        data.put("best", best);
+        data.put("recommendation", modelOutcomeRecommendationService.recommend(symbol, safeRecentHours, items));
+        data.put("gate", gate);
+        data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
+        data.put("items", items);
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/model/gate")
+    public ApiResponse<Map<String, Object>> modelGate(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(required = false) Integer recentHours) {
+        int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : recentHours;
+        ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, safeRecentHours);
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol);
+        data.put("recentHours", safeRecentHours);
+        data.put("gate", gate);
+        data.put("history", modelGateMonitorService.getRecentGateAudits(symbol, 10));
+        return ApiResponse.success(data);
+    }
+
+    @GetMapping("/dq/quarantine")
+    public ApiResponse<Map<String, Object>> dqQuarantine(
+            @RequestParam(required = false) String symbol,
+            @RequestParam(required = false) String exchange,
+            @RequestParam(required = false) String reasonCode,
+            @RequestParam(defaultValue = "120") int limit) {
+        int safeLimit = Math.max(10, Math.min(limit, 500));
+        List<Map<String, Object>> items = analysisService.getDqQuarantineEvents(symbol, exchange, reasonCode, safeLimit);
+        Map<String, Object> summary = clickHouseRepository.queryDqQuarantineSummary(24);
+        List<Map<String, Object>> reasons = clickHouseRepository.queryDqQuarantineReasonSummary(24, 5);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol == null ? "" : symbol);
+        data.put("exchange", exchange == null ? "" : exchange);
+        data.put("reasonCode", reasonCode == null ? "" : reasonCode);
+        data.put("summary", summary);
+        data.put("topReasons", reasons);
+        data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
+        data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
+        data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
+        data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
+        data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
+        data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
+        data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
+        data.put("items", items);
         return ApiResponse.success(data);
     }
 
     private double toDouble(Object value) {
         if (value == null) {
-            return -1.0;
+            return -1000000.0;
         }
         if (value instanceof Number number) {
             return number.doubleValue();
@@ -291,7 +464,29 @@ public class AnalysisV2Controller {
         try {
             return Double.parseDouble(value.toString());
         } catch (Exception ex) {
-            return -1.0;
+            return -1000000.0;
         }
+    }
+
+    private Map<String, Object> resolveModelRecommendation(String symbol, String requestedModel, int recentHours) {
+        if (requestedModel != null && !requestedModel.isBlank()) {
+            return Map.of();
+        }
+        List<Map<String, Object>> scorecards = analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12);
+        return modelOutcomeRecommendationService.recommend(symbol, recentHours, scorecards);
+    }
+
+    private String resolveEffectiveModel(String requestedModel,
+            Map<String, Object> recommendation,
+            ModelGateMonitorService.ModelGateSnapshot gate) {
+        if (requestedModel != null && !requestedModel.isBlank()) {
+            return requestedModel;
+        }
+        String gatedSelectedModel = gate == null ? "" : gate.selectedModel();
+        if (gatedSelectedModel != null && !gatedSelectedModel.isBlank()) {
+            return gatedSelectedModel;
+        }
+        Object recommended = recommendation == null ? null : recommendation.get("recommendedModel");
+        return recommended == null ? "" : String.valueOf(recommended).trim();
     }
 }

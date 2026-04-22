@@ -16,8 +16,10 @@ class LatencyMonitorServiceTest {
     void measurePipelineLatencyShouldUseCanonicalTableColumns() {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         LocalDateTime now = LocalDateTime.now().minusSeconds(30);
-        when(repository.queryMaxTime("kline_data", "close_time")).thenReturn(now);
         when(repository.queryMaxTime("trade_details", "event_time")).thenReturn(now);
+        when(repository.queryMaxTime("ods_trade_raw", "event_time")).thenReturn(now);
+        when(repository.queryMaxTime("dwd_trade_norm", "event_time")).thenReturn(now);
+        when(repository.queryMaxTime("kline_data", "close_time")).thenReturn(now);
         when(repository.queryMaxTime("dws_kline_1m", "close_time")).thenReturn(now);
         when(repository.queryMaxTime("ads_feature_snapshot_1m", "ts")).thenReturn(now);
 
@@ -25,8 +27,10 @@ class LatencyMonitorServiceTest {
 
         service.measurePipelineLatency();
 
-        verify(repository).queryMaxTime("kline_data", "close_time");
         verify(repository).queryMaxTime("trade_details", "event_time");
+        verify(repository).queryMaxTime("ods_trade_raw", "event_time");
+        verify(repository).queryMaxTime("dwd_trade_norm", "event_time");
+        verify(repository).queryMaxTime("kline_data", "close_time");
         verify(repository).queryMaxTime("dws_kline_1m", "close_time");
         verify(repository).queryMaxTime("ads_feature_snapshot_1m", "ts");
     }

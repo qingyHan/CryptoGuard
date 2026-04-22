@@ -57,7 +57,10 @@ public class StorageGovernanceService {
             "dws_kline_1m",
             "ads_feature_snapshot_1m",
             "ads_model_signal_1m",
+            "ads_model_signal_active_1m",
             "ads_model_drift_1h",
+            "ads_signal_outcome_eval_1m",
+            "ads_dq_event_quarantine",
             "ads_dq_metrics_1m",
             "ads_source_health_1m");
 
@@ -292,7 +295,17 @@ public class StorageGovernanceService {
 
     public StorageUsageSnapshot captureSnapshot(String triggerMode, String note) {
         UsageSnapshot usage = collectUsageSnapshot();
-        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note));
+        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note), LocalDateTime.now());
+    }
+
+    public StorageUsageSnapshot captureSnapshotIfAbsent(String triggerMode, String note, LocalDateTime bucketTs) {
+        LocalDateTime normalizedBucketTs = bucketTs == null ? LocalDateTime.now().withNano(0) : bucketTs.withNano(0);
+        StorageUsageSnapshot existing = findSnapshotAt(normalizedBucketTs);
+        if (existing != null) {
+            return existing;
+        }
+        UsageSnapshot usage = collectUsageSnapshot();
+        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note), normalizedBucketTs);
     }
 
     private String normalizeJobType(String jobType) {
@@ -587,15 +600,20 @@ public class StorageGovernanceService {
     }
 
     private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata) {
+        return saveSnapshot(usage, metadata, LocalDateTime.now());
+    }
+
+    private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata, LocalDateTime ts) {
         if (usage == null) {
             return null;
         }
         StorageUsageSnapshot latest = latestSnapshot();
         long previousTotal = latest == null ? 0L : sumBytes(latest);
         BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
+        LocalDateTime snapshotTs = ts == null ? LocalDateTime.now() : ts.withNano(0);
 
         StorageUsageSnapshot snapshot = StorageUsageSnapshot.builder()
-                .ts(LocalDateTime.now())
+                .ts(snapshotTs)
                 .mysqlBytes(usage.mysqlBytes())
                 .clickhouseBytes(usage.clickhouseBytes())
                 .kafkaBytes(usage.kafkaBytes())
@@ -607,6 +625,17 @@ public class StorageGovernanceService {
                 .build();
         storageUsageSnapshotMapper.insert(snapshot);
         return snapshot;
+    }
+
+    private StorageUsageSnapshot findSnapshotAt(LocalDateTime ts) {
+        if (ts == null) {
+            return null;
+        }
+        LambdaQueryWrapper<StorageUsageSnapshot> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(StorageUsageSnapshot::getTs, ts)
+                .orderByDesc(StorageUsageSnapshot::getCreatedAt)
+                .last("LIMIT 1");
+        return storageUsageSnapshotMapper.selectOne(wrapper);
     }
 
     private StorageUsageSnapshot latestSnapshot() {
@@ -687,7 +716,10 @@ public class StorageGovernanceService {
             case "CLICKHOUSE_DWS_KLINE_1M" -> new LayerTableMapping("dws_kline_1m", "open_time");
             case "CLICKHOUSE_ADS_FEATURE_SNAPSHOT_1M" -> new LayerTableMapping("ads_feature_snapshot_1m", "ts");
             case "CLICKHOUSE_ADS_MODEL_SIGNAL_1M" -> new LayerTableMapping("ads_model_signal_1m", "ts");
+            case "CLICKHOUSE_ADS_MODEL_SIGNAL_ACTIVE_1M" -> new LayerTableMapping("ads_model_signal_active_1m", "ts");
             case "CLICKHOUSE_ADS_MODEL_DRIFT_1H" -> new LayerTableMapping("ads_model_drift_1h", "ts");
+            case "CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M" -> new LayerTableMapping("ads_signal_outcome_eval_1m", "signal_ts");
+            case "CLICKHOUSE_ADS_DQ_EVENT_QUARANTINE" -> new LayerTableMapping("ads_dq_event_quarantine", "quarantined_at");
             case "CLICKHOUSE_ADS_DQ_METRICS_1M" -> new LayerTableMapping("ads_dq_metrics_1m", "ts");
             case "CLICKHOUSE_ADS_SOURCE_HEALTH_1M" -> new LayerTableMapping("ads_source_health_1m", "ts");
             default -> null;

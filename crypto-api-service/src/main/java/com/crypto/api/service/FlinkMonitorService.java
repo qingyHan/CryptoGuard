@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -28,14 +29,18 @@ public class FlinkMonitorService {
     private static final String FLINK_JOBS_URL = "http://flink-jobmanager:8081/jobs/overview";
     private static final String FLINK_JOB_CONFIG_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/config";
     private static final String FLINK_CHECKPOINT_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/checkpoints";
-
-    private static final Set<String> REQUIRED_JOB_NAMES = Set.of(
-            "Kline Aggregation Job",
-            "Trade Ingest Job",
-            "DWD ETL Job");
+    private static final String DEFAULT_REQUIRED_JOBS =
+            "Kline Aggregation Job,Trade Ingest Job,DWD ETL Job";
+    private static final String ARBITRAGE_JOB_NAME = "Cross-Exchange Arbitrage Job";
 
     private final RestTemplate flinkRestTemplate;
     private final RedisTemplate<String, Object> redisTemplate;
+
+    @Value("${crypto.monitor.flink.required-jobs:" + DEFAULT_REQUIRED_JOBS + "}")
+    private String requiredJobsConfig = DEFAULT_REQUIRED_JOBS;
+
+    @Value("${crypto.monitor.flink.include-arbitrage-job:false}")
+    private boolean includeArbitrageJob = false;
 
     public FlinkMonitorService(
             @Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate,
@@ -49,6 +54,7 @@ public class FlinkMonitorService {
      */
     public Map<String, Object> getJobStats() {
         Map<String, Object> stats = new HashMap<>();
+        Set<String> requiredJobNames = getRequiredJobNames();
 
         try {
             String status = "STARTING";
@@ -72,6 +78,7 @@ public class FlinkMonitorService {
             int runningJobCount = 0;
             int restartingJobCount = 0;
             int failedJobCount = 0;
+            boolean hasDuplicateActiveJobs = false;
 
             try {
                 ResponseEntity<Map> response = flinkRestTemplate.getForEntity(FLINK_JOBS_URL, Map.class);
@@ -97,7 +104,7 @@ public class FlinkMonitorService {
 
                             if (isRunningState(state)) {
                                 runningJobCount++;
-                                String requiredName = matchRequiredJobName(name);
+                                String requiredName = matchRequiredJobName(name, requiredJobNames);
                                 if (requiredName != null) {
                                     runningRequiredJobs.add(requiredName);
                                     if (currentJobId != null && !currentJobId.isBlank()) {
@@ -135,9 +142,8 @@ public class FlinkMonitorService {
                         jobName = (String) targetJob.getOrDefault("name", "Kline Aggregation Job");
                         duration = ((Number) targetJob.getOrDefault("duration", 0)).longValue();
 
-                        boolean allRequiredRunning = runningRequiredJobs.containsAll(REQUIRED_JOB_NAMES);
-                        boolean hasDuplicateActiveJobs =
-                                activeJobNameCount.values().stream().anyMatch(count -> count > 1);
+                        boolean allRequiredRunning = runningRequiredJobs.containsAll(requiredJobNames);
+                        hasDuplicateActiveJobs = activeJobNameCount.values().stream().anyMatch(count -> count > 1);
 
                         if (allRequiredRunning && !hasDuplicateActiveJobs && restartingJobCount == 0) {
                             status = "RUNNING";
@@ -154,10 +160,6 @@ public class FlinkMonitorService {
                         stats.put("runningJobCount", runningJobCount);
                         stats.put("restartingJobCount", restartingJobCount);
                         stats.put("failedJobCount", failedJobCount);
-                        stats.put("requiredJobs", REQUIRED_JOB_NAMES);
-                        stats.put("runningRequiredJobs", runningRequiredJobs);
-                        stats.put("requiredJobCheckpointCounts", requiredJobCheckpointCounts);
-                        stats.put("requiredJobLastCheckpointTimes", requiredJobLastCheckpointTimes);
                         stats.put("hasDuplicateActiveJobs", hasDuplicateActiveJobs);
                         stats.put("activeJobNameCount", activeJobNameCount);
                     }
@@ -209,6 +211,14 @@ public class FlinkMonitorService {
             stats.put("parallelism", parallelism > 0 ? parallelism : null);
             stats.put("status", status);
             stats.put("runningTasks", runningTasks);
+            stats.put("requiredJobs", requiredJobNames);
+            stats.put("runningRequiredJobs", runningRequiredJobs);
+            stats.put("requiredJobCheckpointCounts", requiredJobCheckpointCounts);
+            stats.put("requiredJobLastCheckpointTimes", requiredJobLastCheckpointTimes);
+            stats.put("hasDuplicateActiveJobs", hasDuplicateActiveJobs);
+            stats.put("runningJobCount", runningJobCount);
+            stats.put("restartingJobCount", restartingJobCount);
+            stats.put("failedJobCount", failedJobCount);
             if (jobList.isEmpty()) {
                 Map<String, Object> job = new HashMap<>();
                 if (jobId != null) job.put("jobId", jobId);
@@ -306,16 +316,34 @@ public class FlinkMonitorService {
         return result;
     }
 
-    private String matchRequiredJobName(String actualJobName) {
+    private String matchRequiredJobName(String actualJobName, Set<String> requiredJobNames) {
         if (actualJobName == null || actualJobName.isBlank()) {
             return null;
         }
-        for (String requiredName : REQUIRED_JOB_NAMES) {
+        for (String requiredName : requiredJobNames) {
             if (actualJobName.startsWith(requiredName)) {
                 return requiredName;
             }
         }
         return null;
+    }
+
+    private Set<String> getRequiredJobNames() {
+        LinkedHashSet<String> requiredJobNames = new LinkedHashSet<>();
+        String config = requiredJobsConfig == null ? "" : requiredJobsConfig;
+        for (String candidate : config.split(",")) {
+            String jobName = candidate.trim();
+            if (!jobName.isEmpty()) {
+                requiredJobNames.add(jobName);
+            }
+        }
+        if (requiredJobNames.isEmpty()) {
+            requiredJobNames.addAll(List.of(DEFAULT_REQUIRED_JOBS.split(",")));
+        }
+        if (includeArbitrageJob) {
+            requiredJobNames.add(ARBITRAGE_JOB_NAME);
+        }
+        return Set.copyOf(requiredJobNames);
     }
 
     private boolean isRunningState(String state) {

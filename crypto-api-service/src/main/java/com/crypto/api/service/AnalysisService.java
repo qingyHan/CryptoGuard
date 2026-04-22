@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
@@ -40,12 +41,18 @@ public class AnalysisService {
             "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime ";
 
     private final JdbcTemplate jdbcTemplate;
+    private final ClickHouseRepository clickHouseRepository;
     private final FeatureModelRepository featureModelRepository;
+    private final AlertService alertService;
 
     public AnalysisService(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbcTemplate,
-            FeatureModelRepository featureModelRepository) {
+            ClickHouseRepository clickHouseRepository,
+            FeatureModelRepository featureModelRepository,
+            AlertService alertService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
+        this.alertService = alertService;
     }
 
     /**
@@ -410,6 +417,7 @@ public class AnalysisService {
         report.put("indicators", indicators);
         report.put("levels", getSupportResistanceLevels(symbol, 24));
         report.put("sentiment", buildSentiment(symbol, trend, indicators)); // 复用已查询数据
+        report.put("volatility", getVolatilityAnalysis(symbol, 24));
         report.put("anomalies", detectAnomalies(symbol, 30));
         report.put("generatedAt", new Date());
 
@@ -558,11 +566,59 @@ public class AnalysisService {
     }
 
     /**
+     * 获取当前生效模型信号。
+     */
+    public List<Map<String, Object>> getActiveModelSignals(String symbol, int limit) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        return featureModelRepository.queryActiveModelSignals(dbSymbol, limit);
+    }
+
+    /**
      * 获取模型漂移
      */
     public List<Map<String, Object>> getModelDrift(String symbol, String model, int limit) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         return featureModelRepository.queryModelDrifts(dbSymbol, model, limit);
+    }
+
+    /**
+     * 获取模型信号后验评估
+     */
+    public List<Map<String, Object>> getModelSignalOutcomes(String symbol, String model, Integer horizonMinutes, int limit) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        return featureModelRepository.querySignalOutcomeEvaluations(dbSymbol, model, horizonMinutes, limit);
+    }
+
+    /**
+     * 获取模型信号后验聚合评分卡
+     */
+    public List<Map<String, Object>> getModelOutcomeScorecards(String symbol, String model, Integer recentHours, int limit) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        return featureModelRepository.querySignalOutcomeScorecards(dbSymbol, model, recentHours, limit);
+    }
+
+    /**
+     * 获取套利机会明细
+     */
+    public List<Map<String, Object>> getArbitrageAlerts(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit) {
+        String dbSymbol = (symbol == null || symbol.isBlank()) ? null : SymbolUtils.normalizeSymbol(symbol);
+        return clickHouseRepository.queryArbitrageAlerts(dbSymbol, exchange, minSpreadPct, recentHours, limit);
+    }
+
+    /**
+     * 获取主链实时套利预警，并映射为套利工作台统一结构。
+     */
+    public List<Map<String, Object>> getMainlineArbitrageAlerts(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit) {
+        String dbSymbol = (symbol == null || symbol.isBlank()) ? null : SymbolUtils.normalizeSymbol(symbol);
+        return alertService.getArbitrageWorkbenchItems(dbSymbol, exchange, minSpreadPct, recentHours, limit);
+    }
+
+    /**
+     * 获取 DQ 隔离事件明细
+     */
+    public List<Map<String, Object>> getDqQuarantineEvents(String symbol, String exchange, String reasonCode, int limit) {
+        String dbSymbol = (symbol == null || symbol.isBlank()) ? null : SymbolUtils.normalizeSymbol(symbol);
+        return clickHouseRepository.queryDqQuarantineEvents(dbSymbol, exchange, reasonCode, limit);
     }
 
     /**

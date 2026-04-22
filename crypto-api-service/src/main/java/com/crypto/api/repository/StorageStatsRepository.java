@@ -25,28 +25,45 @@ public class StorageStatsRepository {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
-    private static final Set<String> ALLOWED_TABLES = Set.of(
+    private static final List<String> MONITORING_TABLES = List.of(
             "trade_details",
             "kline_data",
             "ods_trade_raw",
             "dwd_trade_norm",
             "dws_fused_ticker_1s",
             "dws_kline_1m",
+            "dws_kline_5m",
+            "dws_kline_15m",
+            "dws_kline_1h",
             "ads_feature_snapshot_1m",
             "ads_model_signal_1m",
+            "ads_model_signal_active_1m",
             "ads_model_drift_1h",
+            "ads_signal_outcome_eval_1m",
+            "ads_dq_event_quarantine",
             "ads_dq_metrics_1m",
-            "ads_source_health_1m");
+            "ads_source_health_1m",
+            "ads_arbitrage_alerts");
+
+    private static final Set<String> ALLOWED_TABLES = Set.copyOf(MONITORING_TABLES);
 
     private static final Set<String> ALLOWED_TIME_COLUMNS = Set.of(
             "insert_time",
             "event_time",
             "open_time",
             "close_time",
-            "ts");
+            "ts",
+            "detected_at",
+            "signal_ts",
+            "evaluated_at",
+            "quarantined_at");
 
     public StorageStatsRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+    }
+
+    public static List<String> monitoringTables() {
+        return MONITORING_TABLES;
     }
 
     /**
@@ -105,6 +122,23 @@ public class StorageStatsRepository {
         } catch (Exception e) {
             log.debug("查询{}最大时间失败: {}", table, e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 查询指定表是否已存在精确时间桶记录。
+     */
+    public boolean existsRowAtTimestamp(String table, String timeColumn, LocalDateTime timestamp) {
+        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || timestamp == null) {
+            return false;
+        }
+        String sql = "SELECT count() FROM " + table + " WHERE " + timeColumn + " = ?";
+        try {
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, timestamp);
+            return count != null && count > 0L;
+        } catch (Exception e) {
+            log.debug("查询{}时间桶{}是否存在失败: {}", table, timestamp, e.getMessage());
+            return false;
         }
     }
 

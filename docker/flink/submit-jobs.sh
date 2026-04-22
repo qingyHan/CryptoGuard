@@ -6,6 +6,12 @@ FLINK_CLI="${FLINK_CLI:-/opt/flink/bin/flink}"
 FLINK_JOBMANAGER="${FLINK_JOBMANAGER:-flink-jobmanager:8081}"
 FLINK_JAR_PATH="${FLINK_JAR_PATH:-/opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar}"
 KAFKA_BOOTSTRAP_SERVERS="${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}"
+RAW_TRADE_TOPIC="${RAW_TRADE_TOPIC:-crypto-trades}"
+DWD_TRADE_TOPIC="${DWD_TRADE_TOPIC:-crypto-trades-dwd}"
+DQ_QUARANTINE_TOPIC="${DQ_QUARANTINE_TOPIC:-crypto-trades-dq-quarantine}"
+KLINE_SOURCE_TOPIC="${KLINE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
+ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
+FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
 CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in environment}"
 REDIS_HOST="${REDIS_HOST:-redis}"
@@ -129,6 +135,7 @@ main() {
 
   wait_for_jobmanager
   wait_for_taskmanager
+  log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}"
 
   # ===================================================================
   # 核心作业（必须启动）
@@ -141,6 +148,7 @@ main() {
     --class com.crypto.flink.job.KlineAggregationJob \
     "${FLINK_JAR_PATH}" \
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --trade.source.topic "${KLINE_SOURCE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
@@ -154,6 +162,7 @@ main() {
     --class com.crypto.flink.job.TradeIngestJob \
     "${FLINK_JAR_PATH}" \
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --trade.source.topic "${RAW_TRADE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism 1 \
@@ -164,8 +173,13 @@ main() {
     --class com.crypto.flink.job.DwdEtlJob \
     "${FLINK_JAR_PATH}" \
     --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --trade.source.topic "${RAW_TRADE_TOPIC}" \
+    --trade.output.topic "${DWD_TRADE_TOPIC}" \
+    --trade.quarantine.topic "${DQ_QUARANTINE_TOPIC}" \
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --redis.host "${REDIS_HOST}" \
+    --redis.port "${REDIS_PORT}" \
     --parallelism 1 \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
@@ -174,17 +188,25 @@ main() {
   # ===================================================================
 
   # 4. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
-  #    初期流量较低，可根据需要启用。启用后额外占用 1 slot。
-  # submit_job_if_needed "Cross Exchange Arbitrage Job" \
-  #   --class com.crypto.flink.job.CrossExchangeArbitrageJob \
-  #   "${FLINK_JAR_PATH}" \
-  #   --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
-  #   --clickhouse.url "${CLICKHOUSE_URL}" \
-  #   --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
-  #   --arbitrage.spread.threshold 0.003 \
-  #   --arbitrage.min.duration.ms 5000 \
-  #   --parallelism 1 \
-  #   --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
+  #    通过单一开关控制是否进入 steady-state，避免提交脚本/门禁/监控口径分裂。
+  if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
+    submit_job_if_needed "Cross-Exchange Arbitrage Job" \
+      --class com.crypto.flink.job.CrossExchangeArbitrageJob \
+      "${FLINK_JAR_PATH}" \
+      --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+      --trade.source.topic "${ARBITRAGE_SOURCE_TOPIC}" \
+      --clickhouse.url "${CLICKHOUSE_URL}" \
+      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+      --redis.host "${REDIS_HOST}" \
+      --redis.port "${REDIS_PORT}" \
+      --arbitrage.spread.threshold 0.003 \
+      --arbitrage.min.duration.ms 5000 \
+      --parallelism 1 \
+      --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+      --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+  else
+    log "Skip optional job: Cross-Exchange Arbitrage Job disabled by FLINK_INCLUDE_ARBITRAGE_JOB=${FLINK_INCLUDE_ARBITRAGE_JOB}"
+  fi
 
   # ===================================================================
   # 已停用作业（勿取消注释，功能已被核心作业覆盖或非必要）
@@ -199,7 +221,7 @@ main() {
   #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
   # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
 
-  log "Submit workflow completed. (3 core jobs)"
+  log "Submit workflow completed. (3 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
 }

@@ -226,6 +226,7 @@ class DataCollectorServiceNetworkIntegrationTest {
                 null,
                 null,
                 null,
+                null,
                 null);
     }
 

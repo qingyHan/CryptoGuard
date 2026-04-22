@@ -16,6 +16,7 @@ import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.ClickHouseSink;
 import com.crypto.flink.sink.DwsKlineClickHouseSink;
+import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import com.crypto.flink.sink.RedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -47,7 +48,7 @@ import java.util.Objects;
  *
  * <h3>数据流</h3>
  * <pre>
- *   crypto-trades
+ *   crypto-trades-dwd (default，可通过 --trade.source.topic 回退到原始 topic)
  *     → ArbitrageAnalysisFunction（跨交易所价差检测，SideOutput: arbitrage-alerts）
  *     → TumblingEventTimeWindows(1m) → TradeToKlineAggregateFunction → KlineData
  *     → RealTimeAnalyzer（技术指标：趋势/RSI/支撑压力）→ AnalysisResult
@@ -68,6 +69,12 @@ public class KlineAggregationJob {
         String kafkaServers          = params.get("kafka.bootstrap.servers", "kafka:29092");
         String kafkaGroupId          = params.get("kafka.group.id",  "flink-kline-aggregation");
         String kafkaStartingOffsets  = params.get("kafka.starting.offsets", "latest");
+        String tradeSourceTopic      = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.source.topic",
+                "trade.source.topic",
+                "KLINE_SOURCE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES_DWD);
         String clickhouseUrl         = params.get("clickhouse.url",  "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword    = FlinkJobParameterUtils.resolveClickHousePassword(params);
         String redisHost             = params.get("redis.host",  "redis");
@@ -82,11 +89,13 @@ public class KlineAggregationJob {
         // ── Kafka Source ──────────────────────────────────────────────────────
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES)
+                .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
+
+        log.info("KlineAggregationJob starting: sourceTopic={}", tradeSourceTopic);
 
         DataStream<TradeEvent> rawTradeStream = env.fromSource(source, WatermarkStrategy
                 .<TradeEvent>forBoundedOutOfOrderness(Duration.ofSeconds(5))
@@ -187,6 +196,13 @@ public class KlineAggregationJob {
                 .returns(Types.STRING)
                 .sinkTo(alertSink)
                 .name("Alert Kafka Sink");
+        totalAlertStream
+                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        KafkaTopics.CRYPTO_ALERTS,
+                        "KlineAggregationJob",
+                        redisHost,
+                        redisPort))
+                .name("Alert Topic Monitor Sink");
 
         // ── 6. 持久化 Sinks（ClickHouse & Redis）────────────────────────────────
         enrichedKlineStream

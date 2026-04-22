@@ -1,0 +1,155 @@
+package com.crypto.api.service;
+
+import com.crypto.api.repository.StorageStatsRepository;
+import com.crypto.common.constants.KafkaTopics;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class RuntimeLineageServiceTest {
+
+    @Mock
+    private KafkaTopicMonitorService kafkaTopicMonitorService;
+
+    @Mock
+    private FlinkMonitorService flinkMonitorService;
+
+    @Mock
+    private LatencyMonitorService latencyMonitorService;
+
+    @Mock
+    private StorageStatsRepository storageStatsRepository;
+
+    @Test
+    void describeShouldExposeRuntimeNodeAndLinkStatuses() {
+        RuntimeLineageService service = new RuntimeLineageService(
+                kafkaTopicMonitorService,
+                flinkMonitorService,
+                latencyMonitorService,
+                storageStatsRepository
+        );
+
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(topicHealthSnapshot());
+        when(flinkMonitorService.getJobStats()).thenReturn(flinkStats());
+        doNothing().when(latencyMonitorService).measurePipelineLatency();
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(latencySnapshots());
+        when(storageStatsRepository.queryTableStorageStats(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
+                Map.of("table", "ads_signal_outcome_eval_1m", "rows", 12L, "last_write_time", LocalDateTime.now().minusMinutes(10)),
+                Map.of("table", "ads_model_drift_1h", "rows", 3L, "last_write_time", LocalDateTime.now().minusHours(1)),
+                Map.of("table", "ads_dq_event_quarantine", "rows", 7L, "last_write_time", LocalDateTime.now().minusMinutes(2))
+        ));
+
+        RuntimeLineageService.RuntimeLineageGraph graph = service.describe();
+
+        Map<String, Map<String, Object>> nodes = graph.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        node -> String.valueOf(node.get("name")),
+                        node -> node,
+                        (left, right) -> left,
+                        java.util.LinkedHashMap::new
+                ));
+
+        assertEquals("RUNNING", nodes.get("crypto-trades-dwd (cleaned)").get("status"));
+        assertEquals("DEGRADED", nodes.get("dws_kline_1m").get("status"));
+        assertEquals("STOPPED", nodes.get("CrossExchangeArbitrageJob").get("status"));
+        assertEquals("STALE", nodes.get("WebSocket Push").get("status"));
+        assertEquals("IDLE", nodes.get("ads_arbitrage_alerts").get("status"));
+        assertEquals("RUNNING", nodes.get("ads_signal_outcome_eval_1m").get("status"));
+        assertEquals("RUNNING", nodes.get("ads_model_signal_active_1m").get("status"));
+        assertEquals("RUNNING", nodes.get("crypto-liquidity (Kafka)").get("status"));
+        assertEquals("RUNNING", nodes.get("Liquidity Fusion Job").get("status"));
+        assertEquals("RUNNING", nodes.get("dws_liquidity_1m").get("status"));
+
+        Map<String, Map<String, Object>> links = graph.links().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        link -> link.get("source") + "->" + link.get("target"),
+                        link -> link,
+                        (left, right) -> left,
+                        java.util.LinkedHashMap::new
+                ));
+
+        assertEquals("DEGRADED", links.get("KlineAggregationJob->dws_kline_1m").get("status"));
+        assertEquals("STALE", links.get("crypto-alerts (Kafka)->WebSocket Push").get("status"));
+        assertEquals("RUNNING", links.get("Liquidity Fusion Job->crypto-liquidity (Kafka)").get("status"));
+        assertTrue(((Number) graph.summary().get("riskCount")).longValue() >= 2L);
+        assertTrue(((Map<?, ?>) graph.summary().get("statusCounts")).containsKey("DEGRADED"));
+    }
+
+    private KafkaTopicMonitorService.TopicHealthSnapshot topicHealthSnapshot() {
+        return new KafkaTopicMonitorService.TopicHealthSnapshot(
+                "FAIL",
+                false,
+                KafkaTopics.CRYPTO_TRADES_DWD,
+                java.util.Set.of(KafkaTopics.CRYPTO_TRADES, KafkaTopics.CRYPTO_TRADES_DWD),
+                Map.of(
+                        KafkaTopics.CRYPTO_TRADES,
+                        new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_TRADES, true, true, true,
+                                10_000L, 125.0d, System.currentTimeMillis() - 1_000L, 1_000L, "RUNNING", "CollectorService"),
+                        KafkaTopics.CRYPTO_TRADES_DWD,
+                        new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_TRADES_DWD, true, true, true,
+                                9_800L, 120.0d, System.currentTimeMillis() - 1_200L, 1_200L, "RUNNING", "DwdEtlJob"),
+                        KafkaTopics.CRYPTO_ALERTS,
+                        new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_ALERTS, false, true, false,
+                                5_000L, 0.5d, System.currentTimeMillis() - 500_000L, 500_000L, "STALE", "KlineAggregationJob"),
+                        "crypto-liquidity",
+                        new KafkaTopicMonitorService.TopicSnapshot("crypto-liquidity", false, true, true,
+                                2_400L, 15.0d, System.currentTimeMillis() - 3_000L, 3_000L, "RUNNING", "Liquidity Fusion Job")
+                ),
+                List.of(),
+                List.of(KafkaTopics.CRYPTO_ALERTS),
+                List.of(),
+                List.of("staleTopic=crypto-alerts")
+        );
+    }
+
+    private Map<String, Object> flinkStats() {
+        long checkpointTs = System.currentTimeMillis() - 30_000L;
+        return Map.of(
+                "status", "RUNNING",
+                "jobs", List.of(
+                        Map.of("name", "Trade Ingest Job", "status", "RUNNING", "recordsPerSecond", 120.0d),
+                        Map.of("name", "DWD ETL Job", "status", "RUNNING", "recordsPerSecond", 120.0d),
+                        Map.of("name", "Kline Aggregation Job", "status", "RUNNING", "recordsPerSecond", 110.0d),
+                        Map.of("name", "Liquidity Fusion Job", "status", "RUNNING", "recordsPerSecond", 22.0d)
+                ),
+                "requiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job"),
+                "runningRequiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job"),
+                "requiredJobCheckpointCounts", Map.of(
+                        "Trade Ingest Job", 3L,
+                        "DWD ETL Job", 3L,
+                        "Kline Aggregation Job", 3L
+                ),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "Trade Ingest Job", checkpointTs,
+                        "DWD ETL Job", checkpointTs,
+                        "Kline Aggregation Job", checkpointTs
+                )
+        );
+    }
+
+    private Map<String, LatencyMonitorService.LatencySnapshot> latencySnapshots() {
+        LocalDateTime now = LocalDateTime.now();
+        return Map.of(
+                "trade_details", new LatencyMonitorService.LatencySnapshot("trade_details", "insert_time", now.minusSeconds(10), 10L, "HEALTHY"),
+                "ods_trade_raw", new LatencyMonitorService.LatencySnapshot("ods_trade_raw", "event_time", now.minusSeconds(8), 8L, "HEALTHY"),
+                "dwd_trade_norm", new LatencyMonitorService.LatencySnapshot("dwd_trade_norm", "event_time", now.minusSeconds(7), 7L, "HEALTHY"),
+                "kline_data", new LatencyMonitorService.LatencySnapshot("kline_data", "close_time", now.minusSeconds(20), 20L, "HEALTHY"),
+                "dws_kline_1m", new LatencyMonitorService.LatencySnapshot("dws_kline_1m", "close_time", now.minusSeconds(180), 180L, "DEGRADED"),
+                "dws_liquidity_1m", new LatencyMonitorService.LatencySnapshot("dws_liquidity_1m", "ts", now.minusSeconds(15), 15L, "HEALTHY"),
+                "ads_feature_snapshot_1m", new LatencyMonitorService.LatencySnapshot("ads_feature_snapshot_1m", "ts", now.minusSeconds(45), 45L, "HEALTHY"),
+                "ads_model_signal_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_1m", "signal_ts", now.minusSeconds(80), 80L, "HEALTHY"),
+                "ads_model_signal_active_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_active_1m", "ts", now.minusSeconds(40), 40L, "HEALTHY")
+        );
+    }
+}

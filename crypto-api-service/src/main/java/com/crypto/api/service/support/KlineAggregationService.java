@@ -48,7 +48,7 @@ public class KlineAggregationService {
         }
 
         int minuteLimit = limit * minutesPerBar + minutesPerBar;
-        List<KlineData> minuteData = clickHouseRepository.queryKlineData(
+        List<KlineData> minuteData = clickHouseRepository.queryCanonicalKlineData(
                 symbol, "1m", startTime, endTime, minuteLimit);
 
         if (minuteData.isEmpty()) {

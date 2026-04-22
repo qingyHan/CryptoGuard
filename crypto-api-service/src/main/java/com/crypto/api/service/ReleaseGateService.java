@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,6 +46,8 @@ public class ReleaseGateService {
     );
     private static final List<String> REQUIRED_FRESHNESS_TABLES = List.of(
             "trade_details",
+            "ods_trade_raw",
+            "dwd_trade_norm",
             "kline_data",
             "dws_kline_1m",
             "ads_feature_snapshot_1m"
@@ -54,6 +57,8 @@ public class ReleaseGateService {
     private final BacktestRunSchemaSupport backtestRunSchemaSupport;
     private final FlinkMonitorService flinkMonitorService;
     private final LatencyMonitorService latencyMonitorService;
+    private final KafkaTopicMonitorService kafkaTopicMonitorService;
+    private final SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService;
     private final RestTemplate restTemplate;
 
     @Value("${release-gate.websocket-info-url:http://127.0.0.1:${server.port:8080}/ws/info}")
@@ -61,6 +66,12 @@ public class ReleaseGateService {
 
     @Value("${release-gate.collector-status-url:http://crypto-collector:8081/collector/status}")
     private String collectorStatusUrl;
+
+    @Value("${release-gate.dq-quarantine-window-seconds:300}")
+    private int dqQuarantineWindowSeconds = 300;
+
+    @Value("${release-gate.dq-quarantine-max-events:50}")
+    private long dqQuarantineMaxEvents = 50L;
 
     public ReleaseGateSnapshot evaluate() {
         Map<String, SchemaTableCheck> schemaTables = new LinkedHashMap<>();
@@ -183,9 +194,28 @@ public class ReleaseGateService {
             failures.add("freshness");
         }
 
+        DqQuarantineCheck dqQuarantineCheck = evaluateDqQuarantine();
+        if (!dqQuarantineCheck.ready()) {
+            failures.add("dq.quarantine");
+        }
+
+        KafkaTopicMonitorService.TopicHealthSnapshot kafkaTopicCheck = kafkaTopicMonitorService.evaluate();
+        if (!kafkaTopicCheck.ready()) {
+            failures.add("kafka.topics");
+        }
+
+        SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinatorCheck =
+                schedulerCoordinatorMonitorService.evaluate();
+        if (!schedulerCoordinatorCheck.ready()) {
+            failures.add("scheduler.coordinator");
+        }
+
         boolean ready = schemaReady && backtestReady && flinkReady
                 && webSocketCheck.ready() && collectorCheck.ready()
-                && freshnessCheck.ready();
+                && freshnessCheck.ready()
+                && dqQuarantineCheck.ready()
+                && kafkaTopicCheck.ready()
+                && schedulerCoordinatorCheck.ready();
         return new ReleaseGateSnapshot(
                 ready ? "PASS" : "FAIL",
                 ready,
@@ -197,6 +227,9 @@ public class ReleaseGateService {
                 webSocketCheck,
                 collectorCheck,
                 freshnessCheck,
+                dqQuarantineCheck,
+                kafkaTopicCheck,
+                schedulerCoordinatorCheck,
                 failures);
     }
 
@@ -334,6 +367,33 @@ public class ReleaseGateService {
         );
     }
 
+    private DqQuarantineCheck evaluateDqQuarantine() {
+        int safeWindowSeconds = Math.max(60, dqQuarantineWindowSeconds);
+        long safeMaxEvents = Math.max(0L, dqQuarantineMaxEvents);
+        long recentQuarantinedEvents = storageStatsRepository.countRowsLastSeconds(
+                "ads_dq_event_quarantine",
+                "quarantined_at",
+                safeWindowSeconds);
+        java.time.LocalDateTime latestQuarantinedAt = storageStatsRepository.queryMaxTime(
+                "ads_dq_event_quarantine",
+                "quarantined_at");
+
+        List<String> reasons = new ArrayList<>();
+        if (recentQuarantinedEvents > safeMaxEvents) {
+            reasons.add("recentQuarantineBurst=" + recentQuarantinedEvents + "/" + safeMaxEvents);
+        }
+
+        boolean ready = reasons.isEmpty();
+        return new DqQuarantineCheck(
+                ready,
+                ready ? "PASS" : "FAIL",
+                safeWindowSeconds,
+                safeMaxEvents,
+                recentQuarantinedEvents,
+                latestQuarantinedAt,
+                reasons);
+    }
+
     private Set<String> toStringSet(Object value) {
         if (value == null) {
             return Set.of();
@@ -409,6 +469,9 @@ public class ReleaseGateService {
             WebSocketTransportCheck websocketTransport,
             CollectorIngressCheck collectorIngress,
             FreshnessCheck freshness,
+            DqQuarantineCheck dqQuarantine,
+            KafkaTopicMonitorService.TopicHealthSnapshot kafkaTopics,
+            SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinator,
             List<String> failures
     ) {}
 
@@ -466,6 +529,16 @@ public class ReleaseGateService {
             String status,
             Map<String, FreshnessTableCheck> tables,
             List<String> staleTables,
+            List<String> reasons
+    ) {}
+
+    public record DqQuarantineCheck(
+            boolean ready,
+            String status,
+            int windowSeconds,
+            long maxAllowedEvents,
+            long recentQuarantinedEvents,
+            java.time.LocalDateTime latestQuarantinedAt,
             List<String> reasons
     ) {}
 

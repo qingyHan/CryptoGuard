@@ -172,7 +172,8 @@ import {
   Setting,
   SwitchButton,
   TrendCharts,
-  User
+  User,
+  WarningFilled
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -203,12 +204,20 @@ const allMenuRoutes = [
     meta: { title: '预警管理', icon: BellFilled }
   },
   {
+    path: '/arbitrage',
+    meta: { title: '套利监控', icon: TrendCharts }
+  },
+  {
     path: '/strategies',
     meta: { title: '策略配置', icon: Setting }
   },
   {
     path: '/analysis',
     meta: { title: '数据分析', icon: PieChart }
+  },
+  {
+    path: '/dq-quarantine',
+    meta: { title: 'DQ隔离', icon: WarningFilled }
   },
   {
     path: '/backtest',

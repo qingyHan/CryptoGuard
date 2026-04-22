@@ -237,6 +237,29 @@ if ($null -ne $releaseGate) {
         $lines += "- details: missing releaseGate.freshness"
     }
     $lines += ""
+
+    $lines += "### Kafka Topic Gate"
+    if (Has-Property -Object $releaseGate -Name "kafkaTopics") {
+        $lines += "- status: $($releaseGate.kafkaTopics.status)"
+        $lines += "- ready: $($releaseGate.kafkaTopics.ready)"
+        $lines += "- currentTradeSourceTopic: $($releaseGate.kafkaTopics.currentTradeSourceTopic)"
+        $lines += "- missingRequiredTopics: $([string]::Join(', ', @($releaseGate.kafkaTopics.missingRequiredTopics)))"
+        $lines += "- staleRequiredTopics: $([string]::Join(', ', @($releaseGate.kafkaTopics.staleRequiredTopics)))"
+        $lines += "- inactiveRequiredTopics: $([string]::Join(', ', @($releaseGate.kafkaTopics.inactiveRequiredTopics)))"
+        $lines += "- reasons: $([string]::Join(', ', @($releaseGate.kafkaTopics.reasons)))"
+        if (Has-Property -Object $releaseGate.kafkaTopics -Name "topics") {
+            $lines += "| Topic | Required | Status | Age Ms | Producer |"
+            $lines += "| --- | --- | --- | --- | --- |"
+            foreach ($entry in $releaseGate.kafkaTopics.topics.PSObject.Properties) {
+                $topic = $entry.Name
+                $check = $entry.Value
+                $lines += "| $topic | $($check.required) | $($check.status) | $($check.lastMessageAgeMs) | $($check.producer) |"
+            }
+        }
+    } else {
+        $lines += "- details: missing releaseGate.kafkaTopics"
+    }
+    $lines += ""
 }
 
 if ($null -ne $pipeline) {

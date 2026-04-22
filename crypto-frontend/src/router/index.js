@@ -39,6 +39,12 @@ const routes = [
         meta: { title: '预警管理', icon: 'BellFilled' }
       },
       {
+        path: '/arbitrage',
+        name: 'ArbitrageWorkbench',
+        component: () => import('@/views/ArbitrageWorkbench.vue'),
+        meta: { title: '套利监控', icon: 'TrendCharts' }
+      },
+      {
         path: '/strategies',
         name: 'Strategies',
         component: () => import('@/views/Strategies.vue'),
@@ -49,6 +55,12 @@ const routes = [
         name: 'Analysis',
         component: () => import('@/views/Analysis.vue'),
         meta: { title: '数据分析', icon: 'PieChart' }
+      },
+      {
+        path: '/dq-quarantine',
+        name: 'DqQuarantineWorkbench',
+        component: () => import('@/views/DqQuarantineWorkbench.vue'),
+        meta: { title: 'DQ隔离', icon: 'WarningFilled' }
       },
       {
         path: '/backtest',

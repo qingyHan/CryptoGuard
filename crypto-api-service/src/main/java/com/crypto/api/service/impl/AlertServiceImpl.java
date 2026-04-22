@@ -10,12 +10,17 @@ import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -320,10 +325,70 @@ public class AlertServiceImpl implements AlertService {
         if (limit > 100) {
             limit = 100;
         }
+        String normalizedSymbol = symbol == null ? null : symbol.trim();
         QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq("symbol", symbol).orderByDesc("trigger_time").last("LIMIT " + limit);
+        if (normalizedSymbol != null && !normalizedSymbol.isEmpty()) {
+            wrapper.eq("symbol", normalizedSymbol);
+        }
+        wrapper.orderByDesc("trigger_time").last("LIMIT " + limit);
         applyTenantFilter(wrapper);
         return alertRecordMapper.selectList(wrapper);
+    }
+
+    @Override
+    public List<Map<String, Object>> getArbitrageWorkbenchItems(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        int safeLimit = Math.max(10, Math.min(limit, 500));
+        int fetchLimit = Math.max(safeLimit * 5, 1000);
+
+        QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
+        wrapper.eq("alert_type", AlertType.ARBITRAGE_OPPORTUNITY.name())
+                .ge("trigger_time", LocalDateTime.now().minusHours(safeHours))
+                .orderByDesc("trigger_time")
+                .last("LIMIT " + fetchLimit);
+        if (symbol != null && !symbol.isBlank()) {
+            wrapper.eq("symbol", symbol.trim());
+        }
+        applyTenantFilter(wrapper);
+
+        List<AlertRecord> rows = alertRecordMapper.selectList(wrapper);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+
+        String safeExchange = exchange == null ? "" : exchange.trim();
+        double safeMinSpreadPct = minSpreadPct == null ? 0.0d : Math.max(minSpreadPct, 0.0d);
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (AlertRecord row : rows) {
+            Map<String, Object> item = toArbitrageWorkbenchItem(row);
+            if (item.isEmpty()) {
+                continue;
+            }
+            double rowSpreadPct = toDouble(item.get("spread_pct"));
+            if (rowSpreadPct < safeMinSpreadPct) {
+                continue;
+            }
+            if (!safeExchange.isBlank()) {
+                String lowExchange = stringValue(item.get("low_exchange"));
+                String highExchange = stringValue(item.get("high_exchange"));
+                if (!safeExchange.equalsIgnoreCase(lowExchange) && !safeExchange.equalsIgnoreCase(highExchange)) {
+                    continue;
+                }
+            }
+            items.add(item);
+        }
+
+        items.sort(Comparator.comparing(
+                item -> {
+                    Object detectedAt = item.get("detected_at");
+                    return detectedAt instanceof LocalDateTime time ? time : LocalDateTime.MIN;
+                },
+                Comparator.reverseOrder()));
+        if (items.size() > safeLimit) {
+            return List.copyOf(items.subList(0, safeLimit));
+        }
+        return List.copyOf(items);
     }
 
     /**
@@ -411,6 +476,78 @@ public class AlertServiceImpl implements AlertService {
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
             wrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
+        }
+    }
+
+    private Map<String, Object> toArbitrageWorkbenchItem(AlertRecord alertRecord) {
+        if (alertRecord == null || alertRecord.getAlertType() != AlertType.ARBITRAGE_OPPORTUNITY) {
+            return Map.of();
+        }
+        Map<String, Object> metadata = alertRecord.getMetadata() == null ? Map.of() : alertRecord.getMetadata();
+        String lowExchange = stringValue(metadata.get("minExchange"));
+        String highExchange = stringValue(metadata.get("maxExchange"));
+        if (lowExchange.isBlank() || highExchange.isBlank()) {
+            return Map.of();
+        }
+
+        BigDecimal lowPrice = toBigDecimal(metadata.get("minPrice"));
+        BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
+        double spreadPct = toDouble(metadata.get("spreadPct"));
+        if (spreadPct <= 0.0d && alertRecord.getChangePercent() != null) {
+            spreadPct = alertRecord.getChangePercent().doubleValue();
+        }
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("symbol", alertRecord.getSymbol());
+        item.put("route", lowExchange + " -> " + highExchange);
+        item.put("spread_pct", spreadPct);
+        item.put("spread", toBigDecimal(metadata.get("spread")));
+        item.put("duration_ms", 0L);
+        item.put("high_exchange", highExchange);
+        item.put("high_price", highPrice);
+        item.put("low_exchange", lowExchange);
+        item.put("low_price", lowPrice);
+        item.put("exchange_count", 2);
+        item.put("detected_at", alertRecord.getTriggerTime());
+        item.put("source_type", "mainline_alert");
+        item.put("source_label", "主链实时套利预警");
+        item.put("severity", alertRecord.getSeverity() == null ? "" : alertRecord.getSeverity().name());
+        item.put("alert_id", alertRecord.getAlertId());
+        return item;
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private double toDouble(Object value) {
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        if (value == null) {
+            return 0.0d;
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value));
+        } catch (Exception ex) {
+            return 0.0d;
+        }
+    }
+
+    private BigDecimal toBigDecimal(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return BigDecimal.valueOf(number.doubleValue());
+        }
+        if (value == null) {
+            return BigDecimal.ZERO;
+        }
+        try {
+            return new BigDecimal(String.valueOf(value));
+        } catch (Exception ex) {
+            return BigDecimal.ZERO;
         }
     }
 

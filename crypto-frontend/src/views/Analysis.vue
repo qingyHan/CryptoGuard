@@ -36,6 +36,73 @@
       :rows="8"
       @retry="loadAnalysisData"
     >
+    <el-row :gutter="16" class="ops-section">
+      <el-col :xs="24" :lg="12">
+        <el-card shadow="hover" class="pipeline-card">
+          <template #header>
+            <div class="card-header">
+              <span class="card-title">🩺 数据管道体征</span>
+              <el-tag :type="getStatusTagType(pipelineSnapshot.overallStatus)" size="small">
+                {{ formatStatusText(pipelineSnapshot.overallStatus) }}
+              </el-tag>
+            </div>
+          </template>
+          <div class="pipeline-grid">
+            <div class="pipeline-item">
+              <div class="pipeline-label">Kafka</div>
+              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.kafkaMessagesReceived) }}</div>
+              <div class="pipeline-meta">
+                <el-tag :type="getStatusTagType(pipelineSnapshot.kafkaStatus)" size="small">
+                  {{ formatStatusText(pipelineSnapshot.kafkaStatus) }}
+                </el-tag>
+                <span>Lag {{ formatNumber(pipelineSnapshot.kafkaLag) }}</span>
+              </div>
+            </div>
+            <div class="pipeline-item">
+              <div class="pipeline-label">Flink</div>
+              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.flinkProcessed) }}</div>
+              <div class="pipeline-meta">
+                <el-tag :type="getStatusTagType(pipelineSnapshot.flinkStatus)" size="small">
+                  {{ formatStatusText(pipelineSnapshot.flinkStatus) }}
+                </el-tag>
+              </div>
+            </div>
+            <div class="pipeline-item">
+              <div class="pipeline-label">ClickHouse</div>
+              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.clickhouseRecordsWritten) }}</div>
+              <div class="pipeline-meta">
+                <el-tag :type="getStatusTagType(pipelineSnapshot.clickhouseStatus)" size="small">
+                  {{ formatStatusText(pipelineSnapshot.clickhouseStatus) }}
+                </el-tag>
+                <span>{{ Number(pipelineSnapshot.clickhouseWritesPerSecond || 0).toFixed(2) }}/s</span>
+              </div>
+            </div>
+            <div class="pipeline-item">
+              <div class="pipeline-label">最近写入</div>
+              <div class="pipeline-value">{{ formatAgeSeconds(pipelineSnapshot.clickhouseLastWriteTime) }}</div>
+              <div class="pipeline-meta">
+                <span>全链路状态由 `/v2/monitor/pipeline` 提供</span>
+              </div>
+            </div>
+          </div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :lg="12">
+        <DataQualityPanel
+          :stats="dqStats"
+          :source-health="sourceHealth"
+          :quarantine="dqQuarantine"
+          :incident="dqIncident"
+          :remediation="dqRemediation"
+          :remediation-history="dqRemediationHistory"
+          :manual-override="dqManualOverride"
+          :acknowledgement="dqAcknowledgement"
+          :dq-trend="dqTrend"
+          :source-trend="sourceTrend"
+        />
+      </el-col>
+    </el-row>
+
     <!-- 综合分析报告卡片 -->
     <el-row :gutter="16" class="report-section">
       <el-col :span="24">
@@ -333,6 +400,19 @@
       </el-col>
     </el-row>
 
+    <el-row :gutter="16" style="margin-top: 16px">
+      <el-col :xs="24" :lg="24">
+        <ModelOutcomePanel
+          :summary="modelOutcomeSummary"
+          :items="modelOutcomes"
+          :scorecards="modelOutcomeScorecards"
+          :recommendation="modelOutcomeRecommendation"
+          :gate="modelGate"
+          :gate-history="modelGateHistory"
+        />
+      </el-col>
+    </el-row>
+
     <!-- 回测归因分析 -->
     <el-row :gutter="16" style="margin-top: 16px">
       <el-col :xs="24" :lg="24">
@@ -413,18 +493,19 @@ import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import AnalysisReportCard from '@/components/AnalysisReportCard.vue'
 import TechnicalIndicatorsPanel from '@/components/TechnicalIndicatorsPanel.vue'
 import ModelSignalDriftPanel from '@/components/ModelSignalDriftPanel.vue'
+import ModelOutcomePanel from '@/components/ModelOutcomePanel.vue'
 import BacktestAttributionPanel from '@/components/BacktestAttributionPanel.vue'
+import DataQualityPanel from '@/components/DataQualityPanel.vue'
 import { 
-  getTrendAnalysis, 
-  getTechnicalIndicators, 
-  getSupportResistanceLevels,
-  getMarketSentiment,
-  getVolatilityAnalysis,
+  getComprehensiveReport,
   getCorrelationAnalysis,
-  detectAnomalies,
+  getQualityReport,
+  getPipelineStatus,
   getBacktestAttributionV2,
   getModelSignals,
-  getModelDrift
+  getModelDrift,
+  getModelOutcomes,
+  getModelOutcomeScorecard
 } from '@/api/analysis'
 import { getKlineData } from '@/api/market'
 
@@ -432,7 +513,6 @@ import { getKlineData } from '@/api/market'
 const loading = ref(false)
 const initialLoading = ref(true)
 const loadError = ref(false)
-const systemStatus = ref('healthy')
 const marketStore = useMarketStore()
 // Two-way bind to Pinia for cross-view state sharing
 const selectedSymbol = computed({
@@ -461,6 +541,65 @@ const indicators = reactive({ rsi: 0, macd: {}, bollinger: {}, kdj: {} })
 const levels = reactive({ support: [], resistance: [] })
 const correlationMatrix = ref([])
 const priceCompareData = ref({})
+const dqStats = reactive({ avgScore: 0, missingRate: 0, outlierRate: 0, coverage: 0 })
+const sourceHealth = reactive({
+  globalCoverage: 0,
+  degradedSymbols: 0,
+  healthySymbols: 0,
+  activeSymbols: 0,
+  status: 'STARTING'
+})
+const dqQuarantine = reactive({
+  totalLast24h: 0,
+  total: 0,
+  affectedSymbols: 0,
+  latestAt: 0,
+  topReason: ''
+})
+const dqIncident = reactive({
+  status: 'STARTING',
+  severity: 'INFO',
+  statusReason: 'not-evaluated-yet',
+  recentQuarantinedEvents: 0
+})
+const dqRemediation = reactive({
+  active: false,
+  action: 'NONE',
+  exchange: '',
+  forceLoadShedding: false,
+  suppressedSymbolCount: 0,
+  reason: 'not-evaluated-yet'
+})
+const dqRemediationHistory = ref([])
+const dqManualOverride = reactive({
+  active: false,
+  action: 'AUTO',
+  exchange: '',
+  operator: '',
+  ticketId: '',
+  note: ''
+})
+const dqAcknowledgement = reactive({
+  active: false,
+  operator: '',
+  ticketId: '',
+  note: '',
+  incidentStatus: 'PASS'
+})
+const dqTrend = ref([])
+const sourceTrend = ref([])
+const pipelineSnapshot = reactive({
+  overallStatus: 'STARTING',
+  kafkaStatus: 'STARTING',
+  kafkaMessagesReceived: 0,
+  kafkaLag: 0,
+  flinkStatus: 'STARTING',
+  flinkProcessed: 0,
+  clickhouseStatus: 'STARTING',
+  clickhouseRecordsWritten: 0,
+  clickhouseWritesPerSecond: 0,
+  clickhouseLastWriteTime: 0
+})
 const anomalyData = reactive({
   method: '',
   windowMinutes: 0,
@@ -470,6 +609,35 @@ const anomalyData = reactive({
 })
 const modelSignals = ref([])
 const modelDrifts = ref([])
+const modelOutcomes = ref([])
+const modelOutcomeScorecards = ref([])
+const modelOutcomeSummary = reactive({
+  hitCount: 0,
+  missCount: 0,
+  neutralCount: 0,
+  hitRate: 0,
+  avgReturnBps: 0,
+  avgAlignedReturnBps: 0,
+  horizonMinutes: 0
+})
+const modelOutcomeRecommendation = reactive({
+  status: 'NO_DATA',
+  recommendedModel: '',
+  reason: 'no-scorecard-data'
+})
+const modelGate = reactive({
+  gateStatus: 'NO_DATA',
+  gateAction: 'HOLD_BASELINE',
+  selectedModel: '',
+  recommendedModel: '',
+  switchAllowed: false
+})
+const modelGateHistory = ref([])
+const systemStatus = computed(() => {
+  const pipelineHealthy = ['HEALTHY', 'RUNNING'].includes(String(pipelineSnapshot.overallStatus || '').toUpperCase())
+  const dqHealthy = dqStats.avgScore >= 0.75 && sourceHealth.globalCoverage >= 0.67
+  return pipelineHealthy && dqHealthy ? 'healthy' : 'warning'
+})
 
 // 图表（使用 useECharts 组合式函数）
 const { chartRef: priceChartRef, setOption: setPriceChartOption } = useECharts()
@@ -506,112 +674,322 @@ const getCorrelationColor = (val) => {
   if (val >= 0.5) return 'rgba(59, 130, 246, 0.15)'
   return 'rgba(59, 130, 246, 0.05)'
 }
+const getStatusTagType = (status) => {
+  switch (String(status || '').toUpperCase()) {
+    case 'HEALTHY':
+    case 'RUNNING':
+      return 'success'
+    case 'DEGRADED':
+    case 'WARNING':
+      return 'warning'
+    case 'ERROR':
+    case 'FAILED':
+      return 'danger'
+    default:
+      return 'info'
+  }
+}
+
+const formatStatusText = (status) => {
+  switch (String(status || '').toUpperCase()) {
+    case 'HEALTHY':
+      return '健康'
+    case 'RUNNING':
+      return '运行中'
+    case 'DEGRADED':
+      return '降级'
+    case 'WARNING':
+      return '告警'
+    case 'ERROR':
+      return '异常'
+    case 'FAILED':
+      return '失败'
+    case 'STARTING':
+      return '启动中'
+    default:
+      return status || '未知'
+  }
+}
+
+const formatAgeSeconds = (timestamp) => {
+  if (!timestamp) return '-'
+  const ageMs = Math.max(Date.now() - Number(timestamp), 0)
+  return `${Math.round(ageMs / 1000)}s`
+}
+
+const applyComprehensiveReport = (payload) => {
+  const data = payload?.data || payload || {}
+  const trend = data.trend || {}
+  const technicals = data.indicators || {}
+  const levelData = data.levels || {}
+  const sentiment = data.sentiment || {}
+  const volatility = data.volatility || {}
+  const anomalies = data.anomalies || {}
+  const current = trend.currentPrice || levelData.currentPrice || currentPrice.value || 0
+
+  trendData.direction = trend.direction || trend.trend || ''
+  trendData.strength = trend.strength || 50
+  if (trend.currentPrice && trend.ma20) {
+    trendData.priceChange = (trend.currentPrice - trend.ma20) / trend.ma20
+  } else {
+    trendData.priceChange = trend.priceChange || trend.changePercent || 0
+  }
+
+  indicators.rsi = technicals.rsi || technicals.RSI || 50
+  const macd = technicals.macd || technicals.MACD || {}
+  indicators.macd = {
+    ...macd,
+    histogram: macd.histogram ?? macd.macd ?? 0
+  }
+  indicators.bollinger = technicals.bollinger || technicals.bollingerBands || {}
+  indicators.kdj = technicals.kdj || technicals.KDJ || {}
+
+  levels.support = levelData.supportLevels || (levelData.support ? [levelData.support] : [])
+  levels.resistance = levelData.resistanceLevels || (levelData.resistance ? [levelData.resistance] : [])
+
+  sentimentData.sentiment = sentiment.sentiment || 'NEUTRAL'
+  sentimentData.score = sentiment.score || sentiment.sentimentScore || Math.round(sentiment.rsi || indicators.rsi || 50)
+
+  volatilityData.current = volatility.currentVolatility || volatility.volatility || 0
+  volatilityData.average = volatility.averageVolatility || volatility.average || 0
+
+  anomalyData.method = anomalies.method || 'EWMA/CUSUM'
+  anomalyData.windowMinutes = anomalies.windowMinutes || 0
+  anomalyData.totalAnomalies = anomalies.totalAnomalies || 0
+  anomalyData.priceAnomalies = anomalies.priceAnomalies || []
+  anomalyData.volumeAnomalies = anomalies.volumeAnomalies || []
+
+  currentPrice.value = current
+  lastUpdateTime.value = data.generatedAt ? new Date(data.generatedAt) : new Date()
+}
+
+const applyCorrelationMatrix = (payload) => {
+  const data = payload?.data || payload || {}
+  if (Array.isArray(data.matrix)) {
+    correlationMatrix.value = data.matrix
+    return
+  }
+  if (Array.isArray(symbols.value) && symbols.value.length > 0) {
+    correlationMatrix.value = symbols.value.map(() => symbols.value.map(() => 1))
+    return
+  }
+  correlationMatrix.value = []
+}
+
+const applyQualityReport = (payload) => {
+  const data = payload?.data || payload || {}
+  const latestSource = data.latestSourceHealth || {}
+
+  dqStats.avgScore = Number(data.avgDqScore || 0)
+  dqStats.missingRate = Number(data.avgMissingRate || 0)
+  dqStats.outlierRate = Number(data.avgOutlierRate || 0)
+  dqStats.coverage = Number(data.avgCoverage || 0)
+
+  sourceHealth.globalCoverage = Number(data.avgSourceCoverage ?? latestSource.global_coverage ?? latestSource.globalCoverage ?? 0)
+  sourceHealth.degradedSymbols = Number(latestSource.degraded_symbols ?? latestSource.degradedSymbols ?? 0)
+  sourceHealth.healthySymbols = Number(latestSource.healthy_symbols ?? latestSource.healthySymbols ?? 0)
+  sourceHealth.activeSymbols = Number(latestSource.active_symbols ?? latestSource.activeSymbols ?? 0)
+  sourceHealth.status = latestSource.status || 'STARTING'
+
+  const quarantineSummary = data.quarantineSummary || {}
+  const quarantineReasons = data.quarantineReasons || []
+  const incident = data.incident || {}
+  const remediation = data.remediation || {}
+  const manualOverride = data.manualOverride || {}
+  const acknowledgement = data.acknowledgement || {}
+  dqRemediationHistory.value = Array.isArray(data.remediationHistory) ? data.remediationHistory : []
+  dqQuarantine.totalLast24h = Number(quarantineSummary.quarantined_last_24h || quarantineSummary.quarantinedLast24h || 0)
+  dqQuarantine.total = Number(quarantineSummary.total_quarantined || quarantineSummary.totalQuarantined || 0)
+  dqQuarantine.affectedSymbols = Number(quarantineSummary.affected_symbols || quarantineSummary.affectedSymbols || 0)
+  dqQuarantine.latestAt = quarantineSummary.latest_quarantined_at || quarantineSummary.latestQuarantinedAt || 0
+  dqQuarantine.topReason = quarantineReasons[0]?.reason_code || quarantineReasons[0]?.reasonCode || ''
+  dqIncident.status = incident.status || 'STARTING'
+  dqIncident.severity = incident.severity || 'INFO'
+  dqIncident.statusReason = incident.statusReason || 'stable'
+  dqIncident.recentQuarantinedEvents = Number(incident.recentQuarantinedEvents || 0)
+  dqRemediation.active = Boolean(remediation.active)
+  dqRemediation.action = remediation.action || 'NONE'
+  dqRemediation.exchange = remediation.exchange || ''
+  dqRemediation.forceLoadShedding = Boolean(remediation.forceLoadShedding)
+  dqRemediation.suppressedSymbolCount = Number(remediation.suppressedSymbolCount || 0)
+  dqRemediation.reason = remediation.reason || 'stable'
+  dqManualOverride.active = Boolean(manualOverride.active)
+  dqManualOverride.action = manualOverride.action || 'AUTO'
+  dqManualOverride.exchange = manualOverride.exchange || ''
+  dqManualOverride.operator = manualOverride.operator || ''
+  dqManualOverride.ticketId = manualOverride.ticketId || ''
+  dqManualOverride.note = manualOverride.note || ''
+  dqAcknowledgement.active = Boolean(acknowledgement.active)
+  dqAcknowledgement.operator = acknowledgement.operator || ''
+  dqAcknowledgement.ticketId = acknowledgement.ticketId || ''
+  dqAcknowledgement.note = acknowledgement.note || ''
+  dqAcknowledgement.incidentStatus = acknowledgement.incidentStatus || 'PASS'
+
+  dqTrend.value = [...(data.dqTrend || [])].reverse()
+  sourceTrend.value = [...(data.sourceTrend || [])].reverse()
+}
+
+const applyPipelineStatus = (payload) => {
+  const data = payload?.data || payload || {}
+  const kafka = data.kafka || {}
+  const flink = data.flink || {}
+  const clickhouse = data.clickhouse || {}
+
+  pipelineSnapshot.overallStatus = data.status || 'STARTING'
+  pipelineSnapshot.kafkaStatus = kafka.status || 'STARTING'
+  pipelineSnapshot.kafkaMessagesReceived = Number(kafka.messagesReceived || 0)
+  pipelineSnapshot.kafkaLag = Number(kafka.consumerLag || kafka.lag || 0)
+  pipelineSnapshot.flinkStatus = flink.status || 'STARTING'
+  pipelineSnapshot.flinkProcessed = Number(flink.recordsProcessed || 0)
+  pipelineSnapshot.clickhouseStatus = clickhouse.status || 'STARTING'
+  pipelineSnapshot.clickhouseRecordsWritten = Number(clickhouse.recordsWritten || 0)
+  pipelineSnapshot.clickhouseWritesPerSecond = Number(clickhouse.writesPerSecond || 0)
+  pipelineSnapshot.clickhouseLastWriteTime = Number(clickhouse.lastWriteTime || 0)
+}
+
+const applyModelOutcomes = (payload) => {
+  const data = payload?.data || payload || {}
+  modelOutcomes.value = data.items || []
+  modelOutcomeSummary.hitCount = Number(data.hitCount || 0)
+  modelOutcomeSummary.missCount = Number(data.missCount || 0)
+  modelOutcomeSummary.neutralCount = Number(data.neutralCount || 0)
+  modelOutcomeSummary.hitRate = Number(data.hitRate || 0)
+  modelOutcomeSummary.avgReturnBps = Number(data.avgReturnBps || 0)
+  modelOutcomeSummary.avgAlignedReturnBps = Number(data.avgAlignedReturnBps || 0)
+  modelOutcomeSummary.horizonMinutes = Number(data.horizonMinutes || 0)
+}
+
+const applyModelOutcomeScorecard = (payload) => {
+  const data = payload?.data || payload || {}
+  modelOutcomeScorecards.value = data.items || []
+  const recommendation = data.recommendation || {}
+  const gate = data.gate || {}
+  modelOutcomeRecommendation.status = recommendation.status || 'NO_DATA'
+  modelOutcomeRecommendation.recommendedModel = recommendation.recommendedModel || ''
+  modelOutcomeRecommendation.reason = recommendation.reason || 'no-scorecard-data'
+  modelGate.gateStatus = gate.gateStatus || 'NO_DATA'
+  modelGate.gateAction = gate.gateAction || 'HOLD_BASELINE'
+  modelGate.selectedModel = gate.selectedModel || ''
+  modelGate.recommendedModel = gate.recommendedModel || ''
+  modelGate.switchAllowed = Boolean(gate.switchAllowed)
+  modelGateHistory.value = Array.isArray(data.gateHistory) ? data.gateHistory : []
+}
+
+const loadPrimaryAnalysisData = async () => {
+  const [reportRes, modelSignalsRes] = await Promise.allSettled([
+    getComprehensiveReport(selectedSymbol.value),
+    getModelSignals(selectedSymbol.value)
+  ])
+
+  if (reportRes.status === 'fulfilled' && reportRes.value) {
+    applyComprehensiveReport(reportRes.value)
+  } else {
+    throw reportRes.reason || new Error('综合分析报告加载失败')
+  }
+
+  if (modelSignalsRes.status === 'fulfilled' && modelSignalsRes.value) {
+    const data = modelSignalsRes.value.data || modelSignalsRes.value
+    modelSignals.value = data.items || data.signals || data || []
+  } else {
+    console.warn('加载模型信号失败:', modelSignalsRes.reason)
+  }
+}
+
+const loadGovernanceData = async () => {
+  const canLoadCorrelation = Array.isArray(symbols.value) && symbols.value.length >= 2
+  const [correlationRes, qualityRes, pipelineRes] = await Promise.allSettled([
+    canLoadCorrelation ? getCorrelationAnalysis(symbols.value, 24) : Promise.resolve(null),
+    getQualityReport({ limit: 120 }),
+    getPipelineStatus()
+  ])
+
+  if (canLoadCorrelation && correlationRes.status === 'fulfilled' && correlationRes.value) {
+    applyCorrelationMatrix(correlationRes.value)
+  } else if (!canLoadCorrelation) {
+    correlationMatrix.value = []
+  }
+
+  if (qualityRes.status === 'fulfilled' && qualityRes.value) {
+    applyQualityReport(qualityRes.value)
+  } else {
+    console.warn('加载质量报告失败:', qualityRes.reason)
+  }
+
+  if (pipelineRes.status === 'fulfilled' && pipelineRes.value) {
+    applyPipelineStatus(pipelineRes.value)
+  } else {
+    console.warn('加载管道状态失败:', pipelineRes.reason)
+  }
+}
+
+const loadSlowModelData = async () => {
+  const [driftRes, outcomeRes, scorecardRes] = await Promise.allSettled([
+    getModelDrift(selectedSymbol.value),
+    getModelOutcomes(selectedSymbol.value),
+    getModelOutcomeScorecard(selectedSymbol.value)
+  ])
+
+  if (driftRes.status === 'fulfilled' && driftRes.value) {
+    const data = driftRes.value?.data || driftRes.value
+    modelDrifts.value = data.items || data.drifts || data || []
+  } else {
+    console.warn('加载模型漂移失败:', driftRes.reason)
+  }
+
+  if (outcomeRes.status === 'fulfilled' && outcomeRes.value) {
+    applyModelOutcomes(outcomeRes.value)
+  } else {
+    console.warn('加载模型后验评估失败:', outcomeRes.reason)
+  }
+
+  if (scorecardRes.status === 'fulfilled' && scorecardRes.value) {
+    applyModelOutcomeScorecard(scorecardRes.value)
+  } else {
+    console.warn('加载模型评分卡失败:', scorecardRes.reason)
+  }
+}
 
 // 加载分析数据
-const loadAnalysisData = async () => {
-  loading.value = true
-  loadError.value = false
+const loadAnalysisData = async ({
+  includeGovernance = true,
+  includeDrift = true,
+  includeCompare = true,
+  silent = false
+} = {}) => {
+  if (!silent) {
+    loading.value = true
+    loadError.value = false
+  }
+
+  let primaryError = null
   try {
-    // 并行请求所有分析数据
-    const [trendRes, indicatorsRes, levelsRes, sentimentRes, volatilityRes, correlationRes, anomalyRes, modelSignalsRes, modelDriftRes] = await Promise.allSettled([
-      getTrendAnalysis(selectedSymbol.value, 60),
-      getTechnicalIndicators(selectedSymbol.value),
-      getSupportResistanceLevels(selectedSymbol.value, 24),
-      getMarketSentiment(selectedSymbol.value),
-      getVolatilityAnalysis(selectedSymbol.value, 24),
-      getCorrelationAnalysis(symbols.value, 24),
-      detectAnomalies(selectedSymbol.value, 60),
-      getModelSignals(selectedSymbol.value),
-      getModelDrift(selectedSymbol.value)
-    ])
-
-    // 处理趋势数据 - request拦截器已解包，value直接是数据
-    if (trendRes.status === 'fulfilled' && trendRes.value) {
-      const data = trendRes.value.data || trendRes.value
-      trendData.direction = data.direction || data.trend || ''
-      trendData.strength = data.strength || 50
-      // 计算价格变化: (currentPrice - ma20) / ma20
-      if (data.currentPrice && data.ma20) {
-        trendData.priceChange = (data.currentPrice - data.ma20) / data.ma20
-      } else {
-        trendData.priceChange = data.priceChange || data.changePercent || 0
-      }
-      currentPrice.value = data.currentPrice || 0
-    }
-
-    // 处理技术指标
-    if (indicatorsRes.status === 'fulfilled' && indicatorsRes.value) {
-      const data = indicatorsRes.value.data || indicatorsRes.value
-      indicators.rsi = data.rsi || data.RSI || 50
-      indicators.macd = data.macd || data.MACD || {}
-      indicators.bollinger = data.bollinger || data.bollingerBands || {}
-      indicators.kdj = data.kdj || data.KDJ || {}
-    }
-
-    // 处理支撑压力位 - 后端返回单个值，转换为数组
-    if (levelsRes.status === 'fulfilled' && levelsRes.value) {
-      const data = levelsRes.value.data || levelsRes.value
-      // 后端返回 { support: number, resistance: number, currentPrice: number }
-      levels.support = data.supportLevels || (data.support ? [data.support] : [])
-      levels.resistance = data.resistanceLevels || (data.resistance ? [data.resistance] : [])
-      if (data.currentPrice) {
-        currentPrice.value = data.currentPrice
-      }
-    }
-
-    // 处理市场情绪 - 后端返回 { sentiment: '乐观', trend: '上涨', rsi: number }
-    if (sentimentRes.status === 'fulfilled' && sentimentRes.value) {
-      const data = sentimentRes.value.data || sentimentRes.value
-      sentimentData.sentiment = data.sentiment || 'NEUTRAL'
-      // 根据RSI计算情绪分数 (0-100)
-      sentimentData.score = data.score || data.sentimentScore || Math.round(data.rsi || 50)
-    }
-
-    // 处理波动率
-    if (volatilityRes.status === 'fulfilled' && volatilityRes.value) {
-      const data = volatilityRes.value.data || volatilityRes.value
-      volatilityData.current = data.currentVolatility || data.volatility || 0
-      volatilityData.average = data.averageVolatility || data.average || 0
-    }
-
-    // 处理相关性矩阵
-    if (correlationRes.status === 'fulfilled' && correlationRes.value) {
-      const data = correlationRes.value.data || correlationRes.value
-      if (Array.isArray(data.matrix)) {
-        correlationMatrix.value = data.matrix
-      } else if (data.correlations) {
-        // 构建矩阵
-        const matrix = symbols.value.map(() => symbols.value.map(() => 1))
-        correlationMatrix.value = matrix
-      }
-    }
-
-    if (anomalyRes.status === 'fulfilled' && anomalyRes.value) {
-      const data = anomalyRes.value.data || anomalyRes.value
-      anomalyData.method = data.method || 'EWMA/CUSUM'
-      anomalyData.windowMinutes = data.windowMinutes || 0
-      anomalyData.totalAnomalies = data.totalAnomalies || 0
-      anomalyData.priceAnomalies = data.priceAnomalies || []
-      anomalyData.volumeAnomalies = data.volumeAnomalies || []
-    }
-
-    if (modelSignalsRes.status === 'fulfilled' && modelSignalsRes.value) {
-      const data = modelSignalsRes.value.data || modelSignalsRes.value
-      modelSignals.value = data.items || data.signals || data || []
-    }
-
-    if (modelDriftRes.status === 'fulfilled' && modelDriftRes.value) {
-      const data = modelDriftRes.value.data || modelDriftRes.value
-      modelDrifts.value = data.items || data.drifts || data || []
-    }
-
-    lastUpdateTime.value = new Date()
-    systemStatus.value = 'healthy'
+    await loadPrimaryAnalysisData()
   } catch (error) {
-    console.error('加载分析数据失败:', error)
-    loadError.value = error.message || '分析数据加载失败'
-    systemStatus.value = 'warning'
-  } finally {
+    primaryError = error
+    console.error('加载分析主报告失败:', error)
+  }
+
+  const sidecarTasks = []
+  if (includeGovernance) {
+    sidecarTasks.push(loadGovernanceData())
+  }
+  if (includeDrift) {
+    sidecarTasks.push(loadSlowModelData())
+  }
+  if (includeCompare) {
+    sidecarTasks.push(loadPriceCompareData())
+  }
+  if (sidecarTasks.length > 0) {
+    await Promise.allSettled(sidecarTasks)
+  }
+
+  if (primaryError && !silent) {
+    loadError.value = primaryError.message || '分析数据加载失败'
+  } else if (!primaryError) {
+    loadError.value = false
+  }
+
+  if (!silent) {
     loading.value = false
   }
 }
@@ -644,6 +1022,12 @@ const loadAttributionById = async (runId) => {
 
 // 加载价格对比数据 - 使用1分钟数据
 const loadPriceCompareData = async () => {
+  if (!selectedCompareSymbols.value.length) {
+    priceCompareData.value = {}
+    renderPriceChart()
+    return
+  }
+
   const promises = selectedCompareSymbols.value.map(async (symbol) => {
     try {
       // 使用1m间隔，获取最近60个数据点（约1小时）
@@ -735,23 +1119,46 @@ watch(selectedCompareSymbols, () => {
 })
 
 // 定时刷新
-let refreshTimer = null
+let primaryRefreshTimer = null
+let governanceRefreshTimer = null
+let driftRefreshTimer = null
+let compareRefreshTimer = null
 
 onMounted(async () => {
-  try {
-    await loadAnalysisData()
+  await loadAnalysisData({
+    includeGovernance: true,
+    includeDrift: true,
+    includeCompare: true
+  })
+  initialLoading.value = false
+
+  primaryRefreshTimer = setInterval(() => {
+    loadAnalysisData({
+      includeGovernance: false,
+      includeDrift: false,
+      includeCompare: false,
+      silent: true
+    })
+  }, 60000)
+
+  governanceRefreshTimer = setInterval(() => {
+    loadGovernanceData()
+  }, 180000)
+
+  driftRefreshTimer = setInterval(() => {
+    loadSlowModelData()
+  }, 300000)
+
+  compareRefreshTimer = setInterval(() => {
     loadPriceCompareData()
-    refreshTimer = setInterval(loadAnalysisData, 60000)
-  } catch (e) {
-    console.error('Analysis initial load failed:', e)
-    loadError.value = e.message || '分析数据加载失败'
-  } finally {
-    initialLoading.value = false
-  }
+  }, 120000)
 })
 
 onUnmounted(() => {
-  if (refreshTimer) clearInterval(refreshTimer)
+  if (primaryRefreshTimer) clearInterval(primaryRefreshTimer)
+  if (governanceRefreshTimer) clearInterval(governanceRefreshTimer)
+  if (driftRefreshTimer) clearInterval(driftRefreshTimer)
+  if (compareRefreshTimer) clearInterval(compareRefreshTimer)
   // useECharts handles cleanup automatically
 })
 </script>
@@ -808,6 +1215,50 @@ onUnmounted(() => {
 .update-time {
   font-size: 12px;
   color: #94a3b8;
+}
+
+.ops-section {
+  margin-bottom: 16px;
+}
+
+.pipeline-card {
+  min-height: 100%;
+}
+
+.pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pipeline-item {
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pipeline-label {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.pipeline-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.pipeline-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #64748b;
 }
 
 /* 综合报告: now owned by AnalysisReportCard */
@@ -954,6 +1405,10 @@ onUnmounted(() => {
   .header-right {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .pipeline-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

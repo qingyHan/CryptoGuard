@@ -89,7 +89,7 @@ public class FeatureSnapshotScheduler {
             return null;
         }
 
-        List<KlineData> klines = clickHouseRepository.queryKlineData(stdSymbol, "1m", null, null, lookbackBars);
+        List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(stdSymbol, "1m", null, null, lookbackBars);
         if (klines == null || klines.size() < 30) {
             return null;
         }

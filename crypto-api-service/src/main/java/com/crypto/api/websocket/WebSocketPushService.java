@@ -107,6 +107,88 @@ public class WebSocketPushService {
     }
 
     /**
+     * 推送套利机会到全量主题。
+     */
+    public void pushArbitrage(Object arbitragePayload) {
+        if (arbitragePayload == null) {
+            log.warn("尝试推送空的套利机会");
+            return;
+        }
+        try {
+            messagingTemplate.convertAndSend("/topic/arbitrage", arbitragePayload);
+            log.debug("推送套利机会到WebSocket全量主题");
+        } catch (Exception e) {
+            log.error("通过WebSocket推送套利机会失败：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 推送套利机会到指定交易对主题。
+     */
+    public void pushArbitrageToSymbol(String symbol, Object arbitragePayload) {
+        if (symbol == null || symbol.isBlank() || arbitragePayload == null) {
+            log.warn("pushArbitrageToSymbol参数无效：交易对={}", symbol);
+            return;
+        }
+        try {
+            String destination = "/topic/arbitrage/" + symbol;
+            messagingTemplate.convertAndSend(destination, arbitragePayload);
+            log.debug("推送套利机会到WebSocket主题：{}", destination);
+        } catch (Exception e) {
+            log.error("推送套利机会到交易对主题失败：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 推送 DQ 隔离事件到全量主题。
+     */
+    public void pushDqQuarantine(Object dqPayload) {
+        if (dqPayload == null) {
+            log.warn("尝试推送空的 DQ 隔离事件");
+            return;
+        }
+        try {
+            messagingTemplate.convertAndSend("/topic/dq-quarantine", dqPayload);
+            log.debug("推送 DQ 隔离事件到 WebSocket 全量主题");
+        } catch (Exception e) {
+            log.error("通过 WebSocket 推送 DQ 隔离事件失败：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 推送 DQ 隔离事件到指定交易对主题。
+     */
+    public void pushDqQuarantineToSymbol(String symbol, Object dqPayload) {
+        if (symbol == null || symbol.isBlank() || dqPayload == null) {
+            log.warn("pushDqQuarantineToSymbol 参数无效：交易对={}", symbol);
+            return;
+        }
+        try {
+            String destination = "/topic/dq-quarantine/" + symbol;
+            messagingTemplate.convertAndSend(destination, dqPayload);
+            log.debug("推送 DQ 隔离事件到 WebSocket 主题：{}", destination);
+        } catch (Exception e) {
+            log.error("推送 DQ 隔离事件到交易对主题失败：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 推送 DQ 事件态到工作台主题。
+     */
+    public void pushDqIncident(Object incidentPayload) {
+        if (incidentPayload == null) {
+            log.warn("尝试推送空的 DQ 事件态");
+            return;
+        }
+        try {
+            messagingTemplate.convertAndSend("/topic/dq-quarantine/incident", incidentPayload);
+            log.debug("推送 DQ 事件态到 WebSocket 主题");
+        } catch (Exception e) {
+            log.error("通过 WebSocket 推送 DQ 事件态失败：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
      * 推送价格更新到指定交易对
      * <p>
      * 客户端需要订阅 /topic/price/{symbol} 主题

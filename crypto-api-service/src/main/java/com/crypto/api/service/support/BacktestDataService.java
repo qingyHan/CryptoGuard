@@ -1,6 +1,7 @@
 package com.crypto.api.service.support;
 
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.BacktestRunPersistenceService.BacktestDataMeta;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
@@ -36,9 +37,12 @@ import java.util.List;
 @Service
 public class BacktestDataService {
 
+    private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate clickHouseJdbcTemplate;
 
-    public BacktestDataService(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+    public BacktestDataService(ClickHouseRepository clickHouseRepository,
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+        this.clickHouseRepository = clickHouseRepository;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }
 
@@ -80,39 +84,14 @@ public class BacktestDataService {
             return bars;
         }
 
-        String dbSymbol = normalizeSymbol(params.getSymbol());
-        String startStr = DateTimeUtil.timestampToUtcString(params.getStartTime());
-        String endStr   = DateTimeUtil.timestampToUtcString(params.getEndTime());
-
-        String sql = "SELECT symbol, `interval`, open_time, open, high, low, close, volume, " +
-                "quote_volume, insert_time " +
-                "FROM kline_data " +
-                "WHERE symbol = ? AND open_time >= ? AND open_time <= ? " +
-                "ORDER BY open_time ASC";
-
-        List<KlineData> bars = clickHouseJdbcTemplate.query(sql, (rs, rowNum) -> {
-            KlineData kline = new KlineData();
-            kline.setSymbol(rs.getString("symbol"));
-            kline.setInterval(rs.getString("interval"));
-
-            Timestamp openTime = rs.getTimestamp("open_time");
-            if (openTime != null) {
-                kline.setOpenTime(openTime.toLocalDateTime());
-                kline.setCloseTime(openTime.toLocalDateTime());
-            }
-
-            kline.setOpen(rs.getBigDecimal("open"));
-            kline.setHigh(rs.getBigDecimal("high"));
-            kline.setLow(rs.getBigDecimal("low"));
-            kline.setClose(rs.getBigDecimal("close"));
-            kline.setVolume(rs.getBigDecimal("volume"));
-            kline.setQuoteVolume(rs.getBigDecimal("quote_volume"));
-            kline.setTrades(0);
-
-            Timestamp insertTime = rs.getTimestamp("insert_time");
-            kline.setInsertTime(insertTime != null ? insertTime.toLocalDateTime() : DateTimeUtil.nowUtc());
-            return kline;
-        }, dbSymbol, startStr, endStr);
+        List<KlineData> bars = clickHouseRepository.queryCanonicalKlineData(
+                params.getSymbol(),
+                interval,
+                DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
+                DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
+                null);
+        bars = new ArrayList<>(bars);
+        bars.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
 
         fillDataMeta(dataMeta, bars);
         dataMeta.dataVersion = computeDataVersion(params, dataMeta);

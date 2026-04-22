@@ -1,18 +1,21 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.ActiveModelSignalRecord;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.lang.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -43,6 +46,10 @@ public class RuleBasedSignalScheduler {
     private final FeatureModelRepository featureModelRepository;
     private final ModelProperties properties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final ModelGateMonitorService modelGateMonitorService;
+
+    @Value("${crypto.model.gate.lookbackHours:72}")
+    private int gateLookbackHours;
 
     /**
      * ONNX 推断端口（可选注入）。若 {@link OnnxInferenceService#isReady()} 为 false
@@ -54,10 +61,12 @@ public class RuleBasedSignalScheduler {
 
     public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository,
             ModelProperties properties,
-            ScheduledJobCoordinator scheduledJobCoordinator) {
+            ScheduledJobCoordinator scheduledJobCoordinator,
+            ModelGateMonitorService modelGateMonitorService) {
         this.featureModelRepository = featureModelRepository;
         this.properties = properties;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.modelGateMonitorService = modelGateMonitorService;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
@@ -79,43 +88,96 @@ public class RuleBasedSignalScheduler {
         }
 
         List<ModelSignalRecord> signals = new ArrayList<>();
+        List<ActiveModelSignalRecord> activeSignals = new ArrayList<>();
         for (Map<String, Object> row : snapshots) {
             FeatureSnapshot snapshot = FeatureSnapshot.from(row);
             if (!snapshot.isValid()) {
                 continue;
             }
 
+            ModelGateMonitorService.ModelGateSnapshot gateSnapshot =
+                    modelGateMonitorService.getCurrentOrEvaluateGate(snapshot.symbol(), Math.max(24, gateLookbackHours));
+            String baselineModel = properties.getBaselineModelName();
+            String canaryModel = properties.getCanaryModelName();
+            String selectedModel = gateSnapshot == null || gateSnapshot.selectedModel() == null
+                    || gateSnapshot.selectedModel().isBlank()
+                    ? baselineModel
+                    : gateSnapshot.selectedModel();
+
             double baselineScore = computeBaselineScore(snapshot);
             String baselineSignal = toSignal(baselineScore);
-            String baselineModel = properties.getBaselineModelName();
+            ModelSignalRecord baselineRecord = new ModelSignalRecord(
+                    snapshot.symbol(),
+                    snapshot.ts(),
+                    baselineModel,
+                    baselineSignal,
+                    toScore(baselineScore));
             if (!featureModelRepository.existsModelSignal(snapshot.symbol(), baselineModel, snapshot.ts())) {
-                signals.add(new ModelSignalRecord(
-                        snapshot.symbol(),
-                        snapshot.ts(),
-                        baselineModel,
-                        baselineSignal,
-                        toScore(baselineScore)));
+                signals.add(baselineRecord);
             }
 
-            if (properties.getCanaryRatio() > 0 && isCanary(snapshot)) {
+            ModelSignalRecord canaryRecord = null;
+            boolean canarySampled = properties.getCanaryRatio() > 0 && isCanary(snapshot);
+            boolean canarySelected = canaryModel != null && canaryModel.equalsIgnoreCase(selectedModel);
+            if ((properties.getCanaryRatio() > 0 && canarySampled) || canarySelected) {
                 double canaryScore = computeCanaryScore(snapshot);
                 String canarySignal = toSignal(canaryScore);
-                String canaryModel = properties.getCanaryModelName();
+                canaryRecord = new ModelSignalRecord(
+                        snapshot.symbol(),
+                        snapshot.ts(),
+                        canaryModel,
+                        canarySignal,
+                        toScore(canaryScore));
                 if (!featureModelRepository.existsModelSignal(snapshot.symbol(), canaryModel, snapshot.ts())) {
-                    signals.add(new ModelSignalRecord(
-                            snapshot.symbol(),
-                            snapshot.ts(),
-                            canaryModel,
-                            canarySignal,
-                            toScore(canaryScore)));
+                    signals.add(canaryRecord);
                 }
             }
+
+            if (featureModelRepository.existsActiveModelSignal(snapshot.symbol(), snapshot.ts())) {
+                continue;
+            }
+
+            ModelSignalRecord activeRecord = resolveActiveRecord(selectedModel, baselineRecord, canaryRecord);
+            if (activeRecord == null) {
+                continue;
+            }
+            activeSignals.add(new ActiveModelSignalRecord(
+                    activeRecord.stdSymbol(),
+                    activeRecord.ts(),
+                    activeRecord.modelName(),
+                    activeRecord.signal(),
+                    activeRecord.score(),
+                    gateSnapshot == null ? "NO_GATE" : gateSnapshot.gateStatus(),
+                    gateSnapshot == null ? "HOLD_BASELINE" : gateSnapshot.gateAction(),
+                    gateSnapshot == null ? "" : gateSnapshot.recommendationStatus(),
+                    LocalDateTime.now()));
         }
 
         if (!signals.isEmpty()) {
             featureModelRepository.insertModelSignals(signals);
-            log.debug("Model inference wrote {} signals", signals.size());
+            log.debug("Model inference wrote {} raw signals", signals.size());
         }
+        if (!activeSignals.isEmpty()) {
+            featureModelRepository.insertActiveModelSignals(activeSignals);
+            log.debug("Model inference wrote {} active signals", activeSignals.size());
+        }
+    }
+
+    private ModelSignalRecord resolveActiveRecord(String selectedModel,
+            ModelSignalRecord baselineRecord,
+            @Nullable ModelSignalRecord canaryRecord) {
+        if (selectedModel != null && !selectedModel.isBlank()) {
+            if (baselineRecord != null && selectedModel.equalsIgnoreCase(baselineRecord.modelName())) {
+                return baselineRecord;
+            }
+            if (canaryRecord != null && selectedModel.equalsIgnoreCase(canaryRecord.modelName())) {
+                return canaryRecord;
+            }
+        }
+        if (canaryRecord != null && canaryRecord.modelName() != null && canaryRecord.modelName().equalsIgnoreCase(selectedModel)) {
+            return canaryRecord;
+        }
+        return baselineRecord;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.driftIntervalMs:3600000}")
@@ -134,10 +196,11 @@ public class RuleBasedSignalScheduler {
 
         int windowMinutes = Math.max(10, properties.getDrift().getWindowMinutes());
         LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
-        LocalDateTime start = now.minusMinutes(windowMinutes * 2L);
-        LocalDateTime split = now.minusMinutes(windowMinutes);
+        LocalDateTime driftBucketTs = floorToInterval(now, properties.getDriftIntervalMs());
+        LocalDateTime start = driftBucketTs.minusMinutes(windowMinutes * 2L);
+        LocalDateTime split = driftBucketTs.minusMinutes(windowMinutes);
 
-        List<Map<String, Object>> snapshots = featureModelRepository.queryFeatureSnapshots(symbols, start, now);
+        List<Map<String, Object>> snapshots = featureModelRepository.queryFeatureSnapshots(symbols, start, driftBucketTs);
         if (snapshots.isEmpty()) {
             return;
         }
@@ -148,35 +211,41 @@ public class RuleBasedSignalScheduler {
         for (Map.Entry<String, List<FeaturePoint>> entry : grouped.entrySet()) {
             String symbol = entry.getKey();
             List<FeaturePoint> points = entry.getValue();
-            DriftStats stats = DriftStats.compute(points, start, split, now);
+            DriftStats stats = DriftStats.compute(points, start, split, driftBucketTs);
             if (!stats.valid()) {
                 continue;
             }
 
             double driftScore = stats.driftScore();
             String status = driftStatus(driftScore);
-            ModelDriftRecord baselineRecord = new ModelDriftRecord(
-                    symbol,
-                    now,
-                    properties.getBaselineModelName(),
-                    toScore(driftScore),
-                    toScore(stats.rsiShift()),
-                    toScore(stats.macdShift()),
-                    toScore(stats.volShift()),
-                    status);
-            driftRecords.add(baselineRecord);
-
-            if (properties.getCanaryRatio() > 0) {
-                ModelDriftRecord canaryRecord = new ModelDriftRecord(
+            String baselineModelName = properties.getBaselineModelName();
+            if (!featureModelRepository.existsModelDrift(symbol, baselineModelName, driftBucketTs)) {
+                ModelDriftRecord baselineRecord = new ModelDriftRecord(
                         symbol,
-                        now,
-                        properties.getCanaryModelName(),
+                        driftBucketTs,
+                        baselineModelName,
                         toScore(driftScore),
                         toScore(stats.rsiShift()),
                         toScore(stats.macdShift()),
                         toScore(stats.volShift()),
                         status);
-                driftRecords.add(canaryRecord);
+                driftRecords.add(baselineRecord);
+            }
+
+            if (properties.getCanaryRatio() > 0) {
+                String canaryModelName = properties.getCanaryModelName();
+                if (!featureModelRepository.existsModelDrift(symbol, canaryModelName, driftBucketTs)) {
+                    ModelDriftRecord canaryRecord = new ModelDriftRecord(
+                            symbol,
+                            driftBucketTs,
+                            canaryModelName,
+                            toScore(driftScore),
+                            toScore(stats.rsiShift()),
+                            toScore(stats.macdShift()),
+                            toScore(stats.volShift()),
+                            status);
+                    driftRecords.add(canaryRecord);
+                }
             }
         }
 
@@ -184,6 +253,14 @@ public class RuleBasedSignalScheduler {
             featureModelRepository.insertModelDrifts(driftRecords);
             log.debug("Model drift wrote {} records", driftRecords.size());
         }
+    }
+
+    private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
+        long safeIntervalMs = Math.max(60_000L, intervalMs);
+        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+                .withNano(0);
     }
 
     private Map<String, List<FeaturePoint>> groupBySymbol(List<Map<String, Object>> rows) {

@@ -2,6 +2,9 @@ package com.crypto.api.controller;
 
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.FlinkMonitorService;
+import com.crypto.api.service.KafkaTopicMonitorService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisCallback;
@@ -13,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,13 +54,19 @@ public class DataFlowMonitorController {
     private final RedisTemplate<String, Object> redisTemplate;
     private final StorageStatsRepository storageStatsRepository;
     private final FlinkMonitorService flinkMonitorService;
+    private final KafkaTopicMonitorService kafkaTopicMonitorService;
+    private final SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService;
 
     public DataFlowMonitorController(RedisTemplate<String, Object> redisTemplate,
             StorageStatsRepository storageStatsRepository,
-            FlinkMonitorService flinkMonitorService) {
+            FlinkMonitorService flinkMonitorService,
+            KafkaTopicMonitorService kafkaTopicMonitorService,
+            SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService) {
         this.redisTemplate = redisTemplate;
         this.storageStatsRepository = storageStatsRepository;
         this.flinkMonitorService = flinkMonitorService;
+        this.kafkaTopicMonitorService = kafkaTopicMonitorService;
+        this.schedulerCoordinatorMonitorService = schedulerCoordinatorMonitorService;
     }
 
     /**
@@ -102,6 +110,7 @@ public class DataFlowMonitorController {
             }
             long lastMessageAgeMs = Math.max(0L, System.currentTimeMillis() - lastMessageTs);
             boolean stale = received > 0 && lastMessageAgeMs > KAFKA_MESSAGE_STALE_THRESHOLD_MS;
+            KafkaTopicMonitorService.TopicHealthSnapshot topicHealth = kafkaTopicMonitorService.evaluate();
 
             stats.put("messagesReceived", received);
             stats.put("messagesPerSecond", mps);
@@ -109,6 +118,11 @@ public class DataFlowMonitorController {
             stats.put("lastMessageAgeMs", lastMessageAgeMs);
             stats.put("consumerLag", lag);
             stats.put("lag", lag); // 别名
+            stats.put("topicStats", topicHealth.topics());
+            stats.put("requiredTopics", topicHealth.requiredTopics());
+            stats.put("currentTradeSourceTopic", topicHealth.currentTradeSourceTopic());
+            stats.put("topicGateStatus", topicHealth.status());
+            stats.put("topicGateReasons", topicHealth.reasons());
             if (received > 0) {
                 stats.put("status", stale ? "DEGRADED" : "RUNNING");
                 if (stale) {
@@ -117,7 +131,11 @@ public class DataFlowMonitorController {
             } else {
                 stats.put("status", "STARTING");
             }
-            stats.put("topics", Arrays.asList("crypto-trades", "crypto-alerts"));
+            stats.put("topics", List.copyOf(topicHealth.topics().keySet()));
+            if (!topicHealth.ready()) {
+                stats.put("status", received > 0 ? "DEGRADED" : "STARTING");
+                stats.put("statusReason", String.join(",", topicHealth.reasons()));
+            }
 
         } catch (Exception e) {
             log.error("获取Kafka统计信息失败：{}", e.getMessage(), e);
@@ -163,18 +181,7 @@ public class DataFlowMonitorController {
             Object lastWriteTime = redisTemplate.opsForValue().get("monitor:clickhouse:last_write_time");
             Object tableSize = redisTemplate.opsForValue().get("monitor:clickhouse:table_size");
 
-            List<String> tables = Arrays.asList(
-                    "trade_details",
-                    "kline_data",
-                    "ods_trade_raw",
-                    "dwd_trade_norm",
-                    "dws_fused_ticker_1s",
-                    "dws_kline_1m",
-                    "ads_feature_snapshot_1m",
-                    "ads_model_signal_1m",
-                    "ads_model_drift_1h",
-                    "ads_dq_metrics_1m",
-                    "ads_source_health_1m");
+            List<String> tables = StorageStatsRepository.monitoringTables();
 
             long totalBytes = 0L;
             long totalRows = 0L;
@@ -191,11 +198,13 @@ public class DataFlowMonitorController {
 
             long recentKlines = storageStatsRepository.countRowsLastSeconds("kline_data", "insert_time", 60);
             long recentTrades = storageStatsRepository.countRowsLastSeconds("trade_details", "insert_time", 60);
-            double wps = (recentKlines + recentTrades) / 60.0;
+            long recentQuarantine = storageStatsRepository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 60);
+            double wps = (recentKlines + recentTrades + recentQuarantine) / 60.0;
 
             java.time.LocalDateTime lastKline = storageStatsRepository.queryMaxTime("kline_data", "insert_time");
             java.time.LocalDateTime lastTrade = storageStatsRepository.queryMaxTime("trade_details", "insert_time");
-            java.time.LocalDateTime lastWriteCandidate = MonitoringUtils.maxDateTime(lastWriteTs, lastKline, lastTrade);
+            java.time.LocalDateTime lastQuarantine = storageStatsRepository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at");
+            java.time.LocalDateTime lastWriteCandidate = MonitoringUtils.maxDateTime(lastWriteTs, lastKline, lastTrade, lastQuarantine);
 
             long written = totalRows > 0 ? totalRows : MonitoringUtils.toLong(recordsWritten);
             if (wps <= 0) {
@@ -270,6 +279,11 @@ public class DataFlowMonitorController {
         return stats;
     }
 
+    @GetMapping("/scheduler/stats")
+    public SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot getSchedulerStats() {
+        return schedulerCoordinatorMonitorService.evaluate();
+    }
+
     /**
      * 获取完整的数据流监控概览
      * <p>
@@ -295,29 +309,35 @@ public class DataFlowMonitorController {
             Map<String, Object> flinkStats = getFlinkJobStats();
             Map<String, Object> clickhouseStats = getClickHouseStats();
             Map<String, Object> redisStats = getRedisStats();
+            SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerStats = getSchedulerStats();
 
             overview.put("kafka", kafkaStats);
             overview.put("flink", flinkStats);
             overview.put("clickhouse", clickhouseStats);
             overview.put("redis", redisStats);
+            overview.put("scheduler", schedulerStats);
             overview.put("timestamp", System.currentTimeMillis());
 
             // 判断整体系统健康状态
             String kafkaStatus = (String) kafkaStats.getOrDefault("status", "STARTING");
             String flinkStatus = (String) flinkStats.getOrDefault("status", "STARTING");
             String clickhouseStatus = (String) clickhouseStats.getOrDefault("status", "STARTING");
+            String schedulerStatus = schedulerStats.status();
 
             if ("ERROR".equals(kafkaStatus) || "ERROR".equals(flinkStatus) || "ERROR".equals(clickhouseStatus)
-                    || "FAILED".equals(flinkStatus)) {
+                    || "FAILED".equals(flinkStatus)
+                    || "ERROR".equals(schedulerStatus)) {
                 overview.put("status", "ERROR");
             } else if ("RUNNING".equals(kafkaStatus)
                     && "RUNNING".equals(flinkStatus)
-                    && "RUNNING".equals(clickhouseStatus)) {
+                    && "RUNNING".equals(clickhouseStatus)
+                    && ("RUNNING".equals(schedulerStatus) || "LOCAL".equals(schedulerStatus))) {
                 overview.put("status", "HEALTHY");
             } else if ("DEGRADED".equals(kafkaStatus)
                     || "DEGRADED".equals(flinkStatus)
                     || "DISCONNECTED".equals(flinkStatus)
-                    || "STOPPED".equals(flinkStatus)) {
+                    || "STOPPED".equals(flinkStatus)
+                    || "DEGRADED".equals(schedulerStatus)) {
                 overview.put("status", "DEGRADED");
             } else {
                 overview.put("status", "STARTING");
@@ -333,6 +353,7 @@ public class DataFlowMonitorController {
             overview.put("flink", new HashMap<>());
             overview.put("clickhouse", new HashMap<>());
             overview.put("redis", new HashMap<>());
+            overview.put("scheduler", new HashMap<>());
         }
 
         return overview;

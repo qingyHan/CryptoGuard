@@ -9,6 +9,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -62,5 +63,49 @@ class StorageStatsRepositoryTest {
                 "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
                 String.class,
                 "ads_feature_snapshot_1m");
+    }
+
+    @Test
+    void queryMaxTimeShouldAllowArbitrageDetectedAtColumn() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        LocalDateTime expected = LocalDateTime.of(2026, 4, 18, 8, 15);
+
+        when(jdbcTemplate.queryForObject(
+                "SELECT max(detected_at) FROM ads_arbitrage_alerts",
+                LocalDateTime.class)).thenReturn(expected);
+
+        LocalDateTime actual = repository.queryMaxTime("ads_arbitrage_alerts", "detected_at");
+
+        assertEquals(expected, actual);
+        verify(jdbcTemplate).queryForObject("SELECT max(detected_at) FROM ads_arbitrage_alerts", LocalDateTime.class);
+    }
+
+    @Test
+    void queryMaxTimeShouldAllowQuarantineTimestampColumn() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        LocalDateTime expected = LocalDateTime.of(2026, 4, 20, 9, 45);
+
+        when(jdbcTemplate.queryForObject(
+                "SELECT max(quarantined_at) FROM ads_dq_event_quarantine",
+                LocalDateTime.class)).thenReturn(expected);
+
+        LocalDateTime actual = repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at");
+
+        assertEquals(expected, actual);
+        verify(jdbcTemplate).queryForObject("SELECT max(quarantined_at) FROM ads_dq_event_quarantine", LocalDateTime.class);
+    }
+
+    @Test
+    void monitoringTablesShouldExposeExtendedCoverage() {
+        List<String> tables = StorageStatsRepository.monitoringTables();
+
+        assertTrue(tables.contains("dws_kline_5m"));
+        assertTrue(tables.contains("dws_kline_15m"));
+        assertTrue(tables.contains("dws_kline_1h"));
+        assertTrue(tables.contains("ads_dq_event_quarantine"));
+        assertTrue(tables.contains("ads_arbitrage_alerts"));
+        assertTrue(tables.contains("ads_model_signal_active_1m"));
     }
 }

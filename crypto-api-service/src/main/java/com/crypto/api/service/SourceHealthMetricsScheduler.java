@@ -1,16 +1,20 @@
 package com.crypto.api.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Map;
 
 /**
@@ -24,15 +28,21 @@ public class SourceHealthMetricsScheduler {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final StorageStatsRepository storageStatsRepository;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    @Value("${crypto.monitor.sourcePersistIntervalMs:60000}")
+    private long sourcePersistIntervalMs = 60_000L;
+
     public SourceHealthMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            StorageStatsRepository storageStatsRepository,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.redisTemplate = redisTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.storageStatsRepository = storageStatsRepository;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
     }
 
@@ -43,6 +53,11 @@ public class SourceHealthMetricsScheduler {
 
     private void persistSnapshotInternal() {
         try {
+            LocalDateTime bucketTs = floorToInterval(LocalDateTime.now(), sourcePersistIntervalMs);
+            if (storageStatsRepository.existsRowAtTimestamp("ads_source_health_1m", "ts", bucketTs)) {
+                log.debug("Skip source health metrics persistence because current bucket already exists: {}", bucketTs);
+                return;
+            }
             Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
             if (payload.isEmpty()) {
                 return;
@@ -64,7 +79,7 @@ public class SourceHealthMetricsScheduler {
                     "source_okx_active, source_binance_active, source_bybit_active, status) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             clickHouseJdbcTemplate.update(sql,
-                    LocalDateTime.now(),
+                    bucketTs,
                     globalCoverage,
                     healthySymbols,
                     degradedSymbols,
@@ -108,5 +123,13 @@ public class SourceHealthMetricsScheduler {
             }
         }
         return Map.of();
+    }
+
+    private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
+        long safeIntervalMs = Math.max(1_000L, intervalMs);
+        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+                .withNano(0);
     }
 }

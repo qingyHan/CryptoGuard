@@ -11,11 +11,13 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -81,6 +83,25 @@ class FlinkMonitorServiceTest {
 
         assertThat(stats.get("status")).isEqualTo("RUNNING");
         assertThat(stats.get("runningJobCount")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("getJobStats: 开启套利必需作业且存在运行实例 → status=RUNNING")
+    void getJobStats_includeArbitrageJobWhenConfigured_returnsRunning() {
+        ReflectionTestUtils.setField(flinkMonitorService, "includeArbitrageJob", true);
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job", "RUNNING", "job-001"),
+                job("Trade Ingest Job", "RUNNING", "job-002"),
+                job("DWD ETL Job", "RUNNING", "job-003"),
+                job("Cross-Exchange Arbitrage Job", "RUNNING", "job-004")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("RUNNING");
+        assertThat((Set<String>) stats.get("requiredJobs")).contains("Cross-Exchange Arbitrage Job");
+        assertThat((Set<String>) stats.get("runningRequiredJobs")).contains("Cross-Exchange Arbitrage Job");
     }
 
     @Test

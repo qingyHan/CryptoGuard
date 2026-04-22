@@ -11,9 +11,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,7 +50,15 @@ class StorageGovernanceSchedulerTest {
 
         scheduler.captureSnapshot();
 
-        verify(storageGovernanceService).captureSnapshot("auto", "periodic");
+        verify(storageGovernanceService).captureSnapshotIfAbsent(
+                eq("auto"),
+                eq("periodic"),
+                argThat(ts -> {
+                    assertNotNull(ts);
+                    assertEquals(0, ts.getSecond());
+                    assertEquals(0, ts.getNano());
+                    return ts.getMinute() % 5 == 0;
+                }));
         verify(storageGovernanceService).getStorageOverview();
     }
 

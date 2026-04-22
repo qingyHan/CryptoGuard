@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +23,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -82,6 +85,34 @@ class StorageGovernanceServiceTest {
         assertEquals("CRITICAL", risk.get("level"));
         assertEquals("docker-wsl-over-critical-threshold", risk.get("reason"));
         assertEquals("READY", risk.get("auditReportStatus"));
+    }
+
+    @Test
+    void captureSnapshotIfAbsentShouldSkipDuplicateBucketInsert() {
+        StorageGovernanceProperties properties = new StorageGovernanceProperties();
+        properties.setDockerAuditReportPath(tempDir.resolve("missing-report.json").toString());
+        properties.setLakehouseOdsPath(tempDir.resolve("lakehouse-ods").toString());
+        properties.setLakehouseDwdPath(tempDir.resolve("lakehouse-dwd").toString());
+        properties.setLakehouseParquetPath(tempDir.resolve("lakehouse-parquet").toString());
+
+        StorageGovernanceService service = new StorageGovernanceService(
+                dataRetentionPolicyMapper,
+                lifecycleJobRunMapper,
+                storageUsageSnapshotMapper,
+                storageStatsRepository,
+                mysqlJdbcTemplate,
+                clickHouseJdbcTemplate,
+                properties);
+        LocalDateTime bucketTs = LocalDateTime.of(2026, 4, 20, 19, 35, 0);
+        when(storageUsageSnapshotMapper.selectOne(any()))
+                .thenReturn(com.crypto.api.entity.StorageUsageSnapshot.builder()
+                        .id(1L)
+                        .ts(bucketTs)
+                        .build());
+
+        service.captureSnapshotIfAbsent("auto", "periodic", bucketTs);
+
+        verify(storageUsageSnapshotMapper, never()).insert(any());
     }
 
     private StorageGovernanceService buildService(Path auditReportPath) {

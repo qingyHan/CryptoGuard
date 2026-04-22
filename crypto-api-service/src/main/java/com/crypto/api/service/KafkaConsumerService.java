@@ -5,6 +5,8 @@ import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.websocket.WebSocketPushService;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.entity.ArbitrageAlertEvent;
+import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.enums.AlertType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -23,6 +25,8 @@ import java.util.List;
  * <ol>
  *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
  *   <li><strong>市场统计</strong>: 消费 {@code crypto-market-stats} &rarr; WebSocket 广播。</li>
+ *   <li><strong>套利机会</strong>: 消费 {@code crypto-arbitrage} &rarr; 直接 WebSocket 推送到套利工作台。</li>
+ *   <li><strong>DQ 隔离事件</strong>: 消费 {@code crypto-trades-dq-quarantine} &rarr; 直接 WebSocket 推送到 DQ 工作台。</li>
  * </ol>
  * 
  * <h3>消费策略：</h3>
@@ -95,6 +99,13 @@ public class KafkaConsumerService {
                 // [E5 FIX] 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
                 if (alertRecord.getSymbol() != null) {
                     webSocketPushService.pushAlertToSymbol(alertRecord.getSymbol(), alertRecord);
+                }
+                if (alertRecord.getAlertType() == AlertType.ARBITRAGE_OPPORTUNITY) {
+                    ArbitrageAlertEvent arbitragePayload = toArbitrageAlertEvent(alertRecord);
+                    if (arbitragePayload != null) {
+                        webSocketPushService.pushArbitrage(arbitragePayload);
+                        webSocketPushService.pushArbitrageToSymbol(alertRecord.getSymbol(), arbitragePayload);
+                    }
                 }
                 log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
             } else {
@@ -187,6 +198,104 @@ public class KafkaConsumerService {
 
         } catch (Exception e) {
             log.error("处理市场统计数据消息错误：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 消费独立套利作业的套利机会消息。
+     */
+    @KafkaListener(topics = KafkaTopics.CRYPTO_ARBITRAGE, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
+    public void consumeArbitrage(String message, Acknowledgment ack) {
+        try {
+            log.debug("收到套利机会消息：{}", message);
+            ArbitrageAlertEvent event = objectMapper.readValue(message, ArbitrageAlertEvent.class);
+            if (event == null || event.getSymbol() == null || event.getSymbol().isBlank()) {
+                log.warn("解析套利机会消息失败：{}", message);
+                ack.acknowledge();
+                return;
+            }
+            if (event.getSourceType() == null || event.getSourceType().isBlank()) {
+                event.setSourceType("independent_job");
+            }
+            if (event.getSourceLabel() == null || event.getSourceLabel().isBlank()) {
+                event.setSourceLabel("独立套利作业");
+            }
+
+            webSocketPushService.pushArbitrage(event);
+            webSocketPushService.pushArbitrageToSymbol(event.getSymbol(), event);
+            ack.acknowledge();
+        } catch (Exception e) {
+            log.error("处理套利机会消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 消费 DQ 隔离事件消息。
+     */
+    @KafkaListener(topics = KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
+    public void consumeDqQuarantine(String message, Acknowledgment ack) {
+        try {
+            log.debug("收到 DQ 隔离事件消息：{}", message);
+            DqRejectedTradeEvent event = objectMapper.readValue(message, DqRejectedTradeEvent.class);
+            if (event == null || event.getStdSymbol() == null || event.getStdSymbol().isBlank()) {
+                log.warn("解析 DQ 隔离事件消息失败：{}", message);
+                ack.acknowledge();
+                return;
+            }
+
+            webSocketPushService.pushDqQuarantine(event);
+            webSocketPushService.pushDqQuarantineToSymbol(event.getStdSymbol(), event);
+            ack.acknowledge();
+        } catch (Exception e) {
+            log.error("处理 DQ 隔离事件消息错误（offset 未提交，将重试）：{}", e.getMessage(), e);
+        }
+    }
+
+    private ArbitrageAlertEvent toArbitrageAlertEvent(AlertRecord alertRecord) {
+        if (alertRecord == null || alertRecord.getAlertType() != AlertType.ARBITRAGE_OPPORTUNITY
+                || alertRecord.getMetadata() == null) {
+            return null;
+        }
+        String symbol = alertRecord.getSymbol();
+        if (symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        Object lowExchange = alertRecord.getMetadata().get("minExchange");
+        Object highExchange = alertRecord.getMetadata().get("maxExchange");
+        if (lowExchange == null || highExchange == null) {
+            return null;
+        }
+        return ArbitrageAlertEvent.builder()
+                .symbol(symbol)
+                .detectedAt(alertRecord.getTriggerTime() == null ? System.currentTimeMillis()
+                        : alertRecord.getTriggerTime().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+                .highExchange(String.valueOf(highExchange))
+                .highPrice(toBigDecimal(alertRecord.getMetadata().get("maxPrice")))
+                .lowExchange(String.valueOf(lowExchange))
+                .lowPrice(toBigDecimal(alertRecord.getMetadata().get("minPrice")))
+                .spread(toBigDecimal(alertRecord.getMetadata().get("spread")))
+                .spreadPct(toBigDecimal(alertRecord.getMetadata().get("spreadPct")))
+                .durationMs(0L)
+                .exchangeCount(2)
+                .sourceType("mainline_alert")
+                .sourceLabel("主链实时套利预警")
+                .build();
+    }
+
+    private java.math.BigDecimal toBigDecimal(Object value) {
+        if (value instanceof java.math.BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return java.math.BigDecimal.valueOf(number.doubleValue());
+        }
+        if (value == null) {
+            return java.math.BigDecimal.ZERO;
+        }
+        try {
+            return new java.math.BigDecimal(String.valueOf(value));
+        } catch (Exception ex) {
+            return java.math.BigDecimal.ZERO;
         }
     }
 }

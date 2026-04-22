@@ -7,6 +7,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Map;
 
 /**
@@ -68,7 +71,8 @@ public class StorageGovernanceScheduler {
     }
 
     private void captureSnapshotInternal() {
-        storageGovernanceService.captureSnapshot("auto", "periodic");
+        LocalDateTime bucketTs = floorToInterval(LocalDateTime.now(), properties.getSnapshotIntervalMs());
+        storageGovernanceService.captureSnapshotIfAbsent("auto", "periodic", bucketTs);
         Map<String, Object> overview = storageGovernanceService.getStorageOverview();
         Object riskObj = overview.get("storageRisk");
         if (!(riskObj instanceof Map<?, ?> risk)) {
@@ -87,5 +91,13 @@ public class StorageGovernanceScheduler {
         } else if ("UNKNOWN".equalsIgnoreCase(level)) {
             log.warn("Storage risk UNKNOWN: reason={}, dockerWslUsedBytes={}, usageRate={}", reason, usedBytes, usageRate);
         }
+    }
+
+    private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
+        long safeIntervalMs = Math.max(1_000L, intervalMs);
+        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+                .withNano(0);
     }
 }

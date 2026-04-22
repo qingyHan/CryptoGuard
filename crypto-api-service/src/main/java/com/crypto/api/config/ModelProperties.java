@@ -45,6 +45,11 @@ public class ModelProperties {
     private long driftIntervalMs = 3600000;
 
     /**
+     * 信号后验评估任务间隔（毫秒）
+     */
+    private long outcomeEvalIntervalMs = 300000;
+
+    /**
      * Canary流量比例（0~1）
      */
     private double canaryRatio = 0.1;
@@ -66,6 +71,7 @@ public class ModelProperties {
 
     private SignalThreshold signal = new SignalThreshold();
     private DriftThreshold drift = new DriftThreshold();
+    private OutcomeThreshold outcome = new OutcomeThreshold();
 
     @Data
     public static class SignalThreshold {
@@ -78,5 +84,14 @@ public class ModelProperties {
         private int windowMinutes = 60;
         private double warnThreshold = 1.5;
         private double alertThreshold = 2.5;
+    }
+
+    @Data
+    public static class OutcomeThreshold {
+        private boolean enabled = true;
+        private List<Integer> horizonMinutes = List.of(5, 15, 60);
+        private int lookbackHours = 24;
+        private int batchLimit = 240;
+        private double neutralThresholdBps = 8.0;
     }
 }

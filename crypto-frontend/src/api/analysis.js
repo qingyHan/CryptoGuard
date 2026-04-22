@@ -158,6 +158,36 @@ export const getModelDrift = (symbol, model = '', limit = 48) => {
 }
 
 /**
+ * v2: 获取模型信号后验评估
+ * @param {string} symbol - 交易对
+ * @param {string} model - 模型名称（可选）
+ * @param {number} horizonMinutes - 评估窗口（分钟，可选）
+ * @param {number} limit - 返回条数
+ */
+export const getModelOutcomes = (symbol, model = '', horizonMinutes = undefined, limit = 120) => {
+  return request({
+    url: '/v2/analysis/model/outcomes',
+    method: 'get',
+    params: { symbol, model, horizonMinutes, limit }
+  })
+}
+
+/**
+ * v2: 获取模型后验聚合评分卡
+ * @param {string} symbol - 交易对
+ * @param {string} model - 模型名称（可选）
+ * @param {number} recentHours - 最近统计窗口（小时）
+ * @param {number} limit - 返回条数
+ */
+export const getModelOutcomeScorecard = (symbol, model = '', recentHours = 72, limit = 12) => {
+  return request({
+    url: '/v2/analysis/model/scorecard',
+    method: 'get',
+    params: { symbol, model, recentHours, limit }
+  })
+}
+
+/**
  * v2: 获取数据质量报告（跨交易对汇总）
  * @param {Object} params - 查询参数 { symbols, range }
  */
@@ -166,6 +196,54 @@ export const getQualityReport = (params = {}) => {
     url: '/v2/analysis/quality-report',
     method: 'get',
     params
+  })
+}
+
+/**
+ * v2: 获取 DQ 隔离事件明细
+ * @param {Object} params - 查询参数 { symbol, exchange, reasonCode, limit }
+ */
+export const getDqQuarantine = (params = {}) => {
+  return request({
+    url: '/v2/analysis/dq/quarantine',
+    method: 'get',
+    params
+  })
+}
+
+/**
+ * v2: 人工确认当前 DQ incident
+ * @param {Object} payload - { operator, note, ticketId, holdMs }
+ */
+export const acknowledgeDqIncident = (payload = {}) => {
+  return request({
+    url: '/v2/monitor/dq/incident/ack',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * v2: 应用人工 DQ remediation override
+ * @param {Object} payload - { operator, note, ticketId, exchange, suppressedSymbols, forceLoadShedding, pauseExchange, holdMs }
+ */
+export const applyManualDqOverride = (payload = {}) => {
+  return request({
+    url: '/v2/monitor/dq/remediation/manual',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * v2: 释放人工 DQ remediation override
+ * @param {Object} payload - { operator, note, ticketId }
+ */
+export const releaseManualDqOverride = (payload = {}) => {
+  return request({
+    url: '/v2/monitor/dq/remediation/manual/release',
+    method: 'post',
+    data: payload
   })
 }
 

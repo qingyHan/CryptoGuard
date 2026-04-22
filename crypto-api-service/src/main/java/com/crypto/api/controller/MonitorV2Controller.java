@@ -3,11 +3,15 @@ package com.crypto.api.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.utils.MonitoringUtils;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,6 +33,7 @@ public class MonitorV2Controller {
     private final ClickHouseRepository clickHouseRepository;
     private final LatencyMonitorService latencyMonitorService;
     private final ReleaseGateService releaseGateService;
+    private final DqIncidentMonitorService dqIncidentMonitorService;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -36,12 +41,14 @@ public class MonitorV2Controller {
             DataFlowMonitorController dataFlowMonitorController,
             ClickHouseRepository clickHouseRepository,
             LatencyMonitorService latencyMonitorService,
-            ReleaseGateService releaseGateService) {
+            ReleaseGateService releaseGateService,
+            DqIncidentMonitorService dqIncidentMonitorService) {
         this.redisTemplate = redisTemplate;
         this.dataFlowMonitorController = dataFlowMonitorController;
         this.clickHouseRepository = clickHouseRepository;
         this.latencyMonitorService = latencyMonitorService;
         this.releaseGateService = releaseGateService;
+        this.dqIncidentMonitorService = dqIncidentMonitorService;
     }
 
     @GetMapping("/latency")
@@ -89,9 +96,91 @@ public class MonitorV2Controller {
         return ApiResponse.success(rows);
     }
 
+    @GetMapping("/dq/incident")
+    public ApiResponse<DqIncidentMonitorService.DqIncidentSnapshot> dqIncident() {
+        return ApiResponse.success(dqIncidentMonitorService.getCurrentSnapshot());
+    }
+
+    @GetMapping("/dq/remediation")
+    public ApiResponse<DqIncidentMonitorService.DqRemediationPlan> dqRemediation() {
+        return ApiResponse.success(dqIncidentMonitorService.getCurrentRemediationPlan());
+    }
+
+    @GetMapping("/dq/remediation/history")
+    public ApiResponse<List<Map<String, Object>>> dqRemediationHistory(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(dqIncidentMonitorService.getRecentRemediationAudits(limit));
+    }
+
+    @GetMapping("/dq/remediation/manual")
+    public ApiResponse<DqIncidentMonitorService.DqManualOverrideSnapshot> dqManualOverride() {
+        return ApiResponse.success(dqIncidentMonitorService.getCurrentManualOverride());
+    }
+
+    @GetMapping("/dq/remediation/manual/history")
+    public ApiResponse<List<Map<String, Object>>> dqManualOverrideHistory(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(dqIncidentMonitorService.getRecentManualOverrideAudits(limit));
+    }
+
+    @PostMapping("/dq/remediation/manual")
+    public ApiResponse<DqIncidentMonitorService.DqManualOverrideSnapshot> applyDqManualOverride(
+            @RequestBody(required = false) DqManualOverrideRequest request) {
+        DqIncidentMonitorService.DqManualOverrideSnapshot snapshot = dqIncidentMonitorService.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        request == null ? "" : request.operator(),
+                        request == null ? "" : request.note(),
+                        request == null ? "" : request.ticketId(),
+                        request == null ? "" : request.exchange(),
+                        request == null ? List.of() : request.suppressedSymbols(),
+                        request != null && request.forceLoadShedding(),
+                        request != null && request.pauseExchange(),
+                        request == null || request.holdMs() == null ? 0L : request.holdMs()));
+        return ApiResponse.success("DQ manual override applied", snapshot);
+    }
+
+    @PostMapping("/dq/remediation/manual/release")
+    public ApiResponse<DqIncidentMonitorService.DqManualOverrideSnapshot> releaseDqManualOverride(
+            @RequestBody(required = false) DqManualReleaseRequest request) {
+        DqIncidentMonitorService.DqManualOverrideSnapshot snapshot = dqIncidentMonitorService.releaseManualOverride(
+                new DqIncidentMonitorService.DqManualReleaseCommand(
+                        request == null ? "" : request.operator(),
+                        request == null ? "" : request.note(),
+                        request == null ? "" : request.ticketId()));
+        return ApiResponse.success("DQ manual override released", snapshot);
+    }
+
+    @GetMapping("/dq/incident/ack")
+    public ApiResponse<DqIncidentMonitorService.DqIncidentAcknowledgement> dqIncidentAcknowledgement() {
+        return ApiResponse.success(dqIncidentMonitorService.getCurrentAcknowledgement());
+    }
+
+    @GetMapping("/dq/incident/ack/history")
+    public ApiResponse<List<Map<String, Object>>> dqIncidentAcknowledgementHistory(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(dqIncidentMonitorService.getRecentAcknowledgementAudits(limit));
+    }
+
+    @PostMapping("/dq/incident/ack")
+    public ApiResponse<DqIncidentMonitorService.DqIncidentAcknowledgement> acknowledgeDqIncident(
+            @RequestBody(required = false) DqIncidentAckRequest request) {
+        DqIncidentMonitorService.DqIncidentAcknowledgement acknowledgement = dqIncidentMonitorService.acknowledgeIncident(
+                new DqIncidentMonitorService.DqIncidentAckCommand(
+                        request == null ? "" : request.operator(),
+                        request == null ? "" : request.note(),
+                        request == null ? "" : request.ticketId(),
+                        request == null || request.holdMs() == null ? 0L : request.holdMs()));
+        return ApiResponse.success("DQ incident acknowledged", acknowledgement);
+    }
+
     @GetMapping("/pipeline")
     public ApiResponse<Map<String, Object>> pipeline() {
         return ApiResponse.success(dataFlowMonitorController.getDataFlowOverview());
+    }
+
+    @GetMapping("/scheduler")
+    public ApiResponse<SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot> scheduler() {
+        return ApiResponse.success(dataFlowMonitorController.getSchedulerStats());
     }
 
     @GetMapping("/release-gate")
@@ -186,5 +275,29 @@ public class MonitorV2Controller {
             }
         }
         return Map.of();
+    }
+
+    private record DqManualOverrideRequest(
+            String operator,
+            String note,
+            String ticketId,
+            String exchange,
+            List<String> suppressedSymbols,
+            boolean forceLoadShedding,
+            boolean pauseExchange,
+            Long holdMs) {
+    }
+
+    private record DqManualReleaseRequest(
+            String operator,
+            String note,
+            String ticketId) {
+    }
+
+    private record DqIncidentAckRequest(
+            String operator,
+            String note,
+            String ticketId,
+            Long holdMs) {
     }
 }

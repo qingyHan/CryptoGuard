@@ -27,8 +27,8 @@
       <el-card shadow="hover" class="indicator-card">
         <div class="indicator-header">
           <span class="indicator-name">MACD</span>
-          <el-tag :type="indicators.macd?.histogram > 0 ? 'success' : 'danger'" size="small">
-            {{ indicators.macd?.histogram > 0 ? '多头' : '空头' }}
+          <el-tag :type="getMacdHistogram(indicators.macd) > 0 ? 'success' : 'danger'" size="small">
+            {{ getMacdHistogram(indicators.macd) > 0 ? '多头' : '空头' }}
           </el-tag>
         </div>
         <div class="macd-values">
@@ -42,8 +42,8 @@
           </div>
           <div class="macd-item">
             <span class="label">柱</span>
-            <span class="value" :class="indicators.macd?.histogram > 0 ? 'text-success' : 'text-danger'">
-              {{ formatNumber(indicators.macd?.histogram) }}
+            <span class="value" :class="getMacdHistogram(indicators.macd) > 0 ? 'text-success' : 'text-danger'">
+              {{ formatNumber(getMacdHistogram(indicators.macd)) }}
             </span>
           </div>
         </div>
@@ -126,6 +126,11 @@ const getRSIColor = (rsi) => {
   if (rsi > 70) return '#ef4444'
   if (rsi < 30) return '#10b981'
   return '#3b82f6'
+}
+
+const getMacdHistogram = (macd) => {
+  if (!macd) return 0
+  return macd.histogram ?? macd.macd ?? 0
 }
 
 const bollingerStatus = computed(() => {

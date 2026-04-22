@@ -10,10 +10,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URISyntaxException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -44,6 +46,9 @@ class DataCollectorServiceSwitchTest {
     private RedisTemplate<String, Object> redisTemplate;
 
     @Mock
+    private ValueOperations<String, Object> valueOperations;
+
+    @Mock
     private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
 
     private DataCollectorService service;
@@ -60,6 +65,8 @@ class DataCollectorServiceSwitchTest {
                 .thenAnswer(invocation -> normalizeStd(invocation.getArgument(0, String.class)));
         lenient().when(tradeEventProcessor.isIngressPressureMode()).thenReturn(true);
         lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of());
 
         service = new DataCollectorService(
                 okxApiProperties,
@@ -76,6 +83,7 @@ class DataCollectorServiceSwitchTest {
         ReflectionTestUtils.setField(service, "loadSheddingActivationMs", 1_000L);
         ReflectionTestUtils.setField(service, "loadSheddingRecoveryMs", 120_000L);
         ReflectionTestUtils.setField(service, "loadSheddingCoreSymbols", List.of("BTC-USDT"));
+        ReflectionTestUtils.setField(service, "externalRemediationEnabled", true);
         ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
         ReflectionTestUtils.setField(service, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
         ReflectionTestUtils.setField(service, "configuredBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
@@ -137,6 +145,82 @@ class DataCollectorServiceSwitchTest {
                 Set.of("BTC-USDT", "ETH-USDT"),
                 ReflectionTestUtils.getField(service, "trackedSymbols"));
         Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldApplyExternalSuppressionWithoutForcingGlobalLoadShedding() throws Exception {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of(
+                "active", true,
+                "action", "SUPPRESS_SYMBOLS",
+                "exchange", "BINANCE",
+                "suppressedSymbols", List.of("BTC-USDT"),
+                "forceLoadShedding", false,
+                "reason", "dqIncident=WATCH,exchange=BINANCE",
+                "incidentStatus", "WATCH",
+                "expireAt", System.currentTimeMillis() + 120_000L,
+                "updatedAt", System.currentTimeMillis()));
+
+        service.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT", "ETH-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("ethusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of("BTC-USDT", "ETH-USDT"));
+        Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+        Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "ingressLoadSheddingActive")).get());
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldForceReducedProfileWhenExternalRemediationRequiresIt() throws Exception {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of(
+                "active", true,
+                "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
+                "exchange", "BYBIT",
+                "suppressedSymbols", List.of("BTC-USDT"),
+                "forceLoadShedding", true,
+                "reason", "dqIncident=ALERT,exchange=BYBIT",
+                "incidentStatus", "ALERT",
+                "expireAt", System.currentTimeMillis() + 120_000L,
+                "updatedAt", System.currentTimeMillis()));
+
+        service.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("btcusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of("ETH-USDT"));
+        Assertions.assertTrue(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+        Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "ingressLoadSheddingActive")).get());
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldPauseExchangeWhenRemediationRequiresFullExchangeStop() throws Exception {
+        ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
+        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.ofEntries(
+                Map.entry("active", true),
+                Map.entry("action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD"),
+                Map.entry("scope", "EXCHANGE"),
+                Map.entry("exchange", "BYBIT"),
+                Map.entry("suppressedSymbols", List.of("BTC-USDT", "ETH-USDT")),
+                Map.entry("forceLoadShedding", true),
+                Map.entry("pauseExchange", true),
+                Map.entry("reason", "dqIncident=ALERT,exchange=BYBIT"),
+                Map.entry("incidentStatus", "ALERT"),
+                Map.entry("expireAt", System.currentTimeMillis() + 120_000L),
+                Map.entry("updatedAt", System.currentTimeMillis())));
+
+        service.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("btcusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of());
+        Assertions.assertEquals(List.of(), service.getActiveBybitSymbols());
+        Assertions.assertTrue(((java.util.concurrent.atomic.AtomicBoolean)
                 ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
     }
 

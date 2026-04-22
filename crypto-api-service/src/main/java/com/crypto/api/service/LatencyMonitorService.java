@@ -51,10 +51,13 @@ public class LatencyMonitorService {
      */
     @Scheduled(fixedRate = 30_000, initialDelay = 10_000)
     public void measurePipelineLatency() {
-        measureTableFreshness("kline_data", "close_time");
         measureTableFreshness("trade_details", "event_time");
+        measureTableFreshness("ods_trade_raw", "event_time");
+        measureTableFreshness("dwd_trade_norm", "event_time");
+        measureTableFreshness("kline_data", "close_time");
         measureTableFreshness("dws_kline_1m", "close_time");
         measureTableFreshness("ads_feature_snapshot_1m", "ts");
+        measureTableFreshness("ads_model_signal_active_1m", "ts");
     }
 
     private void measureTableFreshness(String table, String timeColumn) {

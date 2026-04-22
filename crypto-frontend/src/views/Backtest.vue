@@ -738,6 +738,7 @@ const runBacktest = async () => {
   loading.value = true
   try {
     const params = {
+      strategyType: backtestForm.strategy,
       symbol: backtestForm.symbol,
       startTime: backtestForm.startTime.getTime(), // 毫秒时间戳
       endTime: backtestForm.endTime.getTime(), // 毫秒时间戳
@@ -752,14 +753,12 @@ const runBacktest = async () => {
     }
 
     if (backtestForm.strategy === 'MACD') {
-      params.strategyType = 'MACD'
       params.strategyParams = {
         fastPeriod: backtestForm.fastPeriod,
         slowPeriod: backtestForm.slowPeriod,
         signalPeriod: backtestForm.signalPeriod
       }
     } else if (backtestForm.strategy === 'RSI') {
-      params.strategyType = 'RSI'
       params.strategyParams = {
         rsiPeriod: backtestForm.rsiPeriod,
         oversoldThreshold: backtestForm.oversoldThreshold,

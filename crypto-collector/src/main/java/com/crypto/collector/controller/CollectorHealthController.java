@@ -35,15 +35,33 @@ public class CollectorHealthController {
     public Map<String, Object> health() {
         Map<String, Object> health = new HashMap<>();
         Map<String, Object> status = dataCollectorService.getConnectionStatus();
-        
+
         int totalConnections = (Integer) status.getOrDefault("totalConnections", 0);
         long messagesProcessed = ((Number) status.getOrDefault("messagesProcessed", 0L)).longValue();
-        
-        health.put("status", totalConnections > 0 ? "UP" : "DOWN");
+        boolean runtimeActive = Boolean.TRUE.equals(status.get("collectorRuntimeActive"));
+        boolean leadershipEnabled = Boolean.TRUE.equals(status.get("leadershipEnabled"));
+        String leadershipStatus = String.valueOf(status.getOrDefault("leadershipStatus", "UNKNOWN"));
+
+        String healthStatus;
+        if (runtimeActive && totalConnections > 0) {
+            healthStatus = "UP";
+        } else if (runtimeActive) {
+            healthStatus = "DEGRADED";
+        } else if (leadershipEnabled && "STANDBY".equalsIgnoreCase(leadershipStatus)) {
+            healthStatus = "UP_STANDBY";
+        } else if ("STARTING".equalsIgnoreCase(leadershipStatus)) {
+            healthStatus = "STARTING";
+        } else {
+            healthStatus = "DOWN";
+        }
+
+        health.put("status", healthStatus);
         health.put("connections", totalConnections);
         health.put("messagesProcessed", messagesProcessed);
+        health.put("leadershipStatus", leadershipStatus);
+        health.put("collectorRole", status.getOrDefault("collectorRole", leadershipStatus));
         health.put("timestamp", System.currentTimeMillis());
-        
+
         return health;
     }
 

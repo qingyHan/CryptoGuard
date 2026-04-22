@@ -201,20 +201,28 @@
             <version>2.3.0</version>
         </dependency>
 
-        <!-- ONNX Runtime — canary ML inference (signal_model.onnx)
-             OnnxInferenceService 通过反射加载，编译时不需要此 JAR。
-             部署时将 onnxruntime-1.17.3.jar 放入 classpath 并提供模型文件即可启用推理。
+        <!-- ONNX Runtime — canary ML inference (signal_model.onnx) -->
         <dependency>
             <groupId>com.microsoft.onnxruntime</groupId>
             <artifactId>onnxruntime</artifactId>
             <version>1.17.3</version>
             <scope>runtime</scope>
-            <optional>true</optional>
         </dependency>
-        -->
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${project.basedir}/../docker/clickhouse/init</directory>
+                <includes>
+                    <include>20-layered-schema.sql</include>
+                </includes>
+                <targetPath>db/clickhouse</targetPath>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -44,6 +44,11 @@ import java.util.Objects;
 @Repository
 public class ClickHouseRepository {
 
+    private static final String CANONICAL_KLINE_1M_TABLE = "dws_kline_1m";
+    private static final String CANONICAL_KLINE_5M_TABLE = "dws_kline_5m";
+    private static final String CANONICAL_KLINE_15M_TABLE = "dws_kline_15m";
+    private static final String CANONICAL_KLINE_1H_TABLE = "dws_kline_1h";
+
     private final JdbcTemplate clickHouseJdbcTemplate;
 
     public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
@@ -71,6 +76,10 @@ public class ClickHouseRepository {
 
     private String buildInClausePlaceholders(int size) {
         return String.join(",", Collections.nCopies(size, "?"));
+    }
+
+    public boolean supportsCanonicalKlineInterval(String interval) {
+        return resolveCanonicalKlineSpec(interval) != null;
     }
 
     /**
@@ -131,6 +140,59 @@ public class ClickHouseRepository {
     }
 
     /**
+     * 查询 canonical K 线数据。
+     *
+     * <p>优先读取 `dws_kline_*`，若 interval 当前没有 canonical 表或查询失败，
+     * 自动回退到 legacy `kline_data`，保证迁移期间服务路径稳定。</p>
+     */
+    public List<KlineData> queryCanonicalKlineData(String symbol, String interval,
+            LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
+        CanonicalKlineSpec spec = resolveCanonicalKlineSpec(interval);
+        if (spec == null) {
+            return queryKlineData(symbol, interval, startTime, endTime, limit);
+        }
+
+        String dbSymbol = normalizeSymbol(symbol);
+        StringBuilder sql = new StringBuilder();
+        sql.append("SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, ")
+                .append("volume, quote_volume, trades, close_time AS insert_time ")
+                .append("FROM ").append(spec.tableName()).append(" ")
+                .append("WHERE std_symbol = ? ");
+
+        if (startTime != null) {
+            sql.append("AND open_time >= ? ");
+        }
+        if (endTime != null) {
+            sql.append("AND open_time <= ? ");
+        }
+
+        sql.append("ORDER BY open_time DESC ");
+        if (limit != null && limit > 0) {
+            sql.append("LIMIT ?");
+        }
+
+        try {
+            List<Object> paramList = new ArrayList<>();
+            paramList.add(dbSymbol);
+            if (startTime != null) paramList.add(startTime);
+            if (endTime != null) paramList.add(endTime);
+            if (limit != null && limit > 0) paramList.add(limit);
+
+            @SuppressWarnings("null")
+            List<KlineData> result = clickHouseJdbcTemplate.query(
+                    sql.toString(),
+                    new CanonicalKlineDataRowMapper(spec.interval()),
+                    paramList.toArray());
+            log.debug("查询canonical K线数据：交易对={}，周期={}，返回{}条", dbSymbol, spec.interval(), result.size());
+            return result;
+        } catch (Exception e) {
+            log.warn("查询canonical K线数据失败，回退legacy表：symbol={}, interval={}, err={}",
+                    dbSymbol, spec.interval(), e.getMessage());
+            return queryKlineData(symbol, interval, startTime, endTime, limit);
+        }
+    }
+
+    /**
      * 查询最新的K线数据
      *
      * @param symbol   交易对符号
@@ -153,6 +215,32 @@ public class ClickHouseRepository {
         } catch (Exception e) {
             log.error("从ClickHouse查询最新K线数据失败：{}", e.getMessage(), e);
             return null;
+        }
+    }
+
+    public KlineData queryLatestCanonicalKline(String symbol, String interval) {
+        CanonicalKlineSpec spec = resolveCanonicalKlineSpec(interval);
+        if (spec == null) {
+            return queryLatestKline(symbol, interval);
+        }
+
+        String dbSymbol = normalizeSymbol(symbol);
+        String sql = "SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, " +
+                "volume, quote_volume, trades, close_time AS insert_time " +
+                "FROM " + spec.tableName() + " " +
+                "WHERE std_symbol = ? " +
+                "ORDER BY open_time DESC LIMIT 1";
+
+        try {
+            List<KlineData> result = clickHouseJdbcTemplate.query(
+                    sql,
+                    new CanonicalKlineDataRowMapper(spec.interval()),
+                    dbSymbol);
+            return result.isEmpty() ? null : result.get(0);
+        } catch (Exception e) {
+            log.warn("查询canonical最新K线失败，回退legacy表：symbol={}, interval={}, err={}",
+                    dbSymbol, spec.interval(), e.getMessage());
+            return queryLatestKline(symbol, interval);
         }
     }
 
@@ -214,6 +302,57 @@ public class ClickHouseRepository {
         }
     }
 
+    public Map<String, KlineData> queryLatestCanonicalKlinesBatch(List<String> symbols, String interval) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        CanonicalKlineSpec spec = resolveCanonicalKlineSpec(interval);
+        if (normalizedSymbols.isEmpty()) {
+            return Map.of();
+        }
+        if (spec == null) {
+            return queryLatestKlinesBatch(normalizedSymbols, interval);
+        }
+
+        String sql = "SELECT " +
+                "std_symbol AS symbol, " +
+                "max(open_time) as open_time, " +
+                "argMax(close_time, open_time) as close_time, " +
+                "argMax(open, open_time) as open, " +
+                "argMax(high, open_time) as high, " +
+                "argMax(low, open_time) as low, " +
+                "argMax(close, open_time) as close, " +
+                "argMax(volume, open_time) as volume, " +
+                "argMax(quote_volume, open_time) as quote_volume, " +
+                "argMax(trades, open_time) as trades, " +
+                "argMax(close_time, open_time) as insert_time " +
+                "FROM " + spec.tableName() + " " +
+                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "GROUP BY std_symbol";
+
+        try {
+            Map<String, KlineData> rows = clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, KlineData> result = new LinkedHashMap<>();
+                CanonicalKlineDataRowMapper rowMapper = new CanonicalKlineDataRowMapper(spec.interval());
+                while (rs.next()) {
+                    KlineData kline = rowMapper.mapRow(rs, rs.getRow());
+                    result.put(kline.getSymbol(), kline);
+                }
+                return result;
+            }, normalizedSymbols.toArray());
+
+            Map<String, KlineData> ordered = new LinkedHashMap<>();
+            for (String symbol : normalizedSymbols) {
+                KlineData latest = rows.get(symbol);
+                if (latest != null) {
+                    ordered.put(symbol, latest);
+                }
+            }
+            return ordered;
+        } catch (Exception e) {
+            log.warn("批量查询canonical最新K线失败，回退legacy表：interval={}, err={}", spec.interval(), e.getMessage());
+            return queryLatestKlinesBatch(normalizedSymbols, interval);
+        }
+    }
+
     /**
      * 查询指定分钟前的K线数据
      * 用于计算涨跌幅
@@ -264,6 +403,11 @@ public class ClickHouseRepository {
             log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, symbol, e.getMessage());
             return null;
         }
+    }
+
+    public java.math.BigDecimal getCanonicalOpenPriceBefore(String symbol, int minutes) {
+        String normalizedSymbol = normalizeSymbol(symbol);
+        return getCanonicalOpenPriceBeforeBatch(List.of(normalizedSymbol), minutes).get(normalizedSymbol);
     }
 
     /**
@@ -343,6 +487,46 @@ public class ClickHouseRepository {
         }
     }
 
+    public Map<String, Map<String, Object>> queryCanonical24hStatisticsBatch(List<String> symbols) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        if (normalizedSymbols.isEmpty()) {
+            return Map.of();
+        }
+
+        String sql = "SELECT " +
+                "std_symbol AS symbol, " +
+                "max(high) as high_24h, " +
+                "min(low) as low_24h, " +
+                "sum(volume) as volume_24h, " +
+                "sum(quote_volume) as quote_volume_24h, " +
+                "argMin(open, open_time) as open_24h, " +
+                "count(*) as kline_count " +
+                "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
+                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "AND open_time >= subtractHours(now(), 24) " +
+                "GROUP BY std_symbol";
+
+        try {
+            return clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("high_24h", rs.getBigDecimal("high_24h"));
+                    row.put("low_24h", rs.getBigDecimal("low_24h"));
+                    row.put("volume_24h", rs.getBigDecimal("volume_24h"));
+                    row.put("quote_volume_24h", rs.getBigDecimal("quote_volume_24h"));
+                    row.put("open_24h", rs.getBigDecimal("open_24h"));
+                    row.put("kline_count", rs.getLong("kline_count"));
+                    result.put(rs.getString("symbol"), row);
+                }
+                return result;
+            }, normalizedSymbols.toArray());
+        } catch (Exception e) {
+            log.warn("查询canonical 24h统计失败，回退legacy表：err={}", e.getMessage());
+            return query24hStatisticsBatch(normalizedSymbols);
+        }
+    }
+
     /**
      * 批量获取N分钟前的开盘价
      *
@@ -378,6 +562,36 @@ public class ClickHouseRepository {
         } catch (Exception e) {
             log.warn("批量获取{}分钟前价格失败: err={}", minutes, e.getMessage());
             return Map.of();
+        }
+    }
+
+    public Map<String, java.math.BigDecimal> getCanonicalOpenPriceBeforeBatch(List<String> symbols, int minutes) {
+        List<String> normalizedSymbols = normalizeSymbols(symbols);
+        if (normalizedSymbols.isEmpty()) {
+            return Map.of();
+        }
+
+        String sql = "SELECT " +
+                "std_symbol AS symbol, " +
+                "argMin(open, open_time) as open_price " +
+                "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
+                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "AND open_time >= subtractMinutes(now(), ?) " +
+                "GROUP BY std_symbol";
+
+        try {
+            List<Object> params = new ArrayList<>(normalizedSymbols);
+            params.add(minutes);
+            return clickHouseJdbcTemplate.query(sql, rs -> {
+                Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
+                while (rs.next()) {
+                    result.put(rs.getString("symbol"), rs.getBigDecimal("open_price"));
+                }
+                return result;
+            }, params.toArray());
+        } catch (Exception e) {
+            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, e.getMessage());
+            return getOpenPriceBeforeBatch(normalizedSymbols, minutes);
         }
     }
 
@@ -469,6 +683,315 @@ public class ClickHouseRepository {
         }
     }
 
+    /**
+     * 查询套利机会摘要。
+     */
+    public java.util.Map<String, Object> queryArbitrageSummary(int recentHours) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        String sql = "SELECT count() AS total_alerts, " +
+                "countIf(detected_at >= subtractHours(now(), 24)) AS alerts_last_24h, " +
+                "uniqExact(symbol) AS active_symbols, " +
+                "max(detected_at) AS latest_detected_at, " +
+                "avg(spread_pct) * 100 AS avg_spread_pct, " +
+                "max(spread_pct) * 100 AS max_spread_pct, " +
+                "avg(duration_ms) AS avg_duration_ms, " +
+                "max(duration_ms) AS max_duration_ms " +
+                "FROM ads_arbitrage_alerts " +
+                "WHERE detected_at >= subtractHours(now(), ?)";
+        try {
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeHours);
+            return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
+        } catch (Exception e) {
+            log.warn("查询套利摘要失败: {}", e.getMessage());
+            return java.util.Map.of();
+        }
+    }
+
+    /**
+     * 查询套利活跃交易对 TopN。
+     */
+    public List<java.util.Map<String, Object>> queryArbitrageSymbolSummary(int recentHours, int limit) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        String sql = "SELECT symbol, count() AS alert_count, " +
+                "avg(spread_pct) * 100 AS avg_spread_pct, " +
+                "max(spread_pct) * 100 AS max_spread_pct, " +
+                "max(detected_at) AS latest_detected_at " +
+                "FROM ads_arbitrage_alerts " +
+                "WHERE detected_at >= subtractHours(now(), ?) " +
+                "GROUP BY symbol " +
+                "ORDER BY alert_count DESC, max_spread_pct DESC, symbol ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+        } catch (Exception e) {
+            log.warn("查询套利活跃交易对摘要失败: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询套利交易所路线 TopN。
+     */
+    public List<java.util.Map<String, Object>> queryArbitrageRouteSummary(int recentHours, int limit) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        String sql = "SELECT concat(low_exchange, ' -> ', high_exchange) AS route, " +
+                "low_exchange, high_exchange, count() AS alert_count, " +
+                "avg(spread_pct) * 100 AS avg_spread_pct, " +
+                "max(spread_pct) * 100 AS max_spread_pct, " +
+                "max(detected_at) AS latest_detected_at " +
+                "FROM ads_arbitrage_alerts " +
+                "WHERE detected_at >= subtractHours(now(), ?) " +
+                "GROUP BY low_exchange, high_exchange " +
+                "ORDER BY alert_count DESC, max_spread_pct DESC, route ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+        } catch (Exception e) {
+            log.warn("查询套利路线摘要失败: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询套利明细。
+     */
+    public List<java.util.Map<String, Object>> queryArbitrageAlerts(String symbol, String exchange, Double minSpreadPct, int recentHours, int limit) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        double safeMinSpreadPct = minSpreadPct == null ? 0.0d : Math.max(minSpreadPct, 0.0d);
+
+        StringBuilder sql = new StringBuilder("SELECT symbol, detected_at, " +
+                "concat(low_exchange, ' -> ', high_exchange) AS route, " +
+                "high_exchange, high_price, low_exchange, low_price, spread, " +
+                "spread_pct * 100 AS spread_pct, duration_ms, exchange_count " +
+                "FROM ads_arbitrage_alerts WHERE detected_at >= subtractHours(now(), ?) ");
+        List<Object> params = new ArrayList<>();
+        params.add(safeHours);
+
+        String normalizedSymbol = normalizeNullableSymbol(symbol);
+        if (normalizedSymbol != null) {
+            sql.append("AND symbol = ? ");
+            params.add(normalizedSymbol);
+        }
+        if (exchange != null && !exchange.isBlank()) {
+            sql.append("AND (high_exchange = ? OR low_exchange = ?) ");
+            params.add(exchange.trim());
+            params.add(exchange.trim());
+        }
+        if (safeMinSpreadPct > 0.0d) {
+            sql.append("AND spread_pct >= ? ");
+            params.add(safeMinSpreadPct / 100.0d);
+        }
+
+        sql.append("ORDER BY detected_at DESC, spread_pct DESC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            log.warn("查询套利明细失败: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询 DQ 隔离事件摘要
+     */
+    public java.util.Map<String, Object> queryDqQuarantineSummary(int recentHours) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        String sql = "SELECT count() AS total_quarantined, " +
+                "countIf(quarantined_at >= subtractHours(now(), 24)) AS quarantined_last_24h, " +
+                "uniqExact(std_symbol) AS affected_symbols, " +
+                "uniqExact(exchange) AS affected_sources, " +
+                "max(quarantined_at) AS latest_quarantined_at, " +
+                "avg(dq_score) AS avg_rejected_dq_score, " +
+                "min(dq_score) AS min_rejected_dq_score " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractHours(now(), ?)";
+        try {
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeHours);
+            return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
+        } catch (Exception e) {
+            log.warn("查询DQ隔离摘要失败: {}", e.getMessage());
+            return java.util.Map.of();
+        }
+    }
+
+    /**
+     * 查询 DQ 隔离原因 TopN
+     */
+    public List<java.util.Map<String, Object>> queryDqQuarantineReasonSummary(int recentHours, int limit) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        String sql = "SELECT reason_code, count() AS rejected_count, " +
+                "uniqExact(std_symbol) AS affected_symbols, " +
+                "max(quarantined_at) AS latest_quarantined_at " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractHours(now(), ?) " +
+                "GROUP BY reason_code " +
+                "ORDER BY rejected_count DESC, reason_code ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+        } catch (Exception e) {
+            log.warn("查询DQ隔离原因摘要失败: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询最近 N 分钟的 DQ 隔离摘要。
+     */
+    public java.util.Map<String, Object> queryDqQuarantineSummaryByRecentMinutes(int recentMinutes) {
+        int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
+        String sql = "SELECT count() AS recent_quarantined, " +
+                "uniqExact(std_symbol) AS affected_symbols, " +
+                "uniqExact(exchange) AS affected_sources, " +
+                "max(quarantined_at) AS latest_quarantined_at, " +
+                "avg(dq_score) AS avg_rejected_dq_score, " +
+                "min(dq_score) AS min_rejected_dq_score " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractMinutes(now(), ?)";
+        try {
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeMinutes);
+            return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
+        } catch (Exception e) {
+            log.warn("查询最近{}分钟DQ隔离摘要失败: {}", safeMinutes, e.getMessage());
+            return java.util.Map.of();
+        }
+    }
+
+    /**
+     * 查询最近 N 分钟的 DQ 隔离原因 TopN。
+     */
+    public List<java.util.Map<String, Object>> queryDqQuarantineReasonSummaryByRecentMinutes(int recentMinutes, int limit) {
+        int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        String sql = "SELECT reason_code, count() AS rejected_count, " +
+                "uniqExact(std_symbol) AS affected_symbols, " +
+                "uniqExact(exchange) AS affected_sources, " +
+                "max(quarantined_at) AS latest_quarantined_at " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "GROUP BY reason_code " +
+                "ORDER BY rejected_count DESC, reason_code ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, safeLimit);
+        } catch (Exception e) {
+            log.warn("查询最近{}分钟DQ隔离原因摘要失败: {}", safeMinutes, e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询最近 N 分钟的 DQ 隔离来源交易所 TopN。
+     */
+    public List<java.util.Map<String, Object>> queryDqQuarantineExchangeSummary(int recentMinutes, int limit) {
+        int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        String sql = "SELECT exchange, count() AS rejected_count, " +
+                "uniqExact(std_symbol) AS affected_symbols, " +
+                "avg(dq_score) AS avg_rejected_dq_score, " +
+                "max(quarantined_at) AS latest_quarantined_at " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "GROUP BY exchange " +
+                "ORDER BY rejected_count DESC, exchange ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, safeLimit);
+        } catch (Exception e) {
+            log.warn("查询最近{}分钟DQ隔离来源摘要失败: {}", safeMinutes, e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询最近 N 分钟某交易所的 DQ 隔离交易对 TopN。
+     */
+    public List<java.util.Map<String, Object>> queryDqQuarantineSymbolSummaryByRecentMinutes(
+            int recentMinutes,
+            String exchange,
+            int limit) {
+        int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        if (exchange == null || exchange.isBlank()) {
+            return java.util.List.of();
+        }
+        String sql = "SELECT std_symbol, count() AS rejected_count, " +
+                "avg(dq_score) AS avg_rejected_dq_score, " +
+                "min(dq_score) AS min_rejected_dq_score, " +
+                "max(quarantined_at) AS latest_quarantined_at " +
+                "FROM ads_dq_event_quarantine " +
+                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "AND upper(exchange) = upper(?) " +
+                "GROUP BY std_symbol " +
+                "ORDER BY rejected_count DESC, avg_rejected_dq_score ASC, std_symbol ASC " +
+                "LIMIT ?";
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, exchange.trim(), safeLimit);
+        } catch (Exception e) {
+            log.warn("查询最近{}分钟DQ隔离交易对摘要失败: exchange={}, err={}",
+                    safeMinutes, exchange, e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * 查询 DQ 隔离事件明细
+     */
+    public List<java.util.Map<String, Object>> queryDqQuarantineEvents(String symbol, String exchange, String reasonCode, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        StringBuilder sql = new StringBuilder("SELECT exchange, source_symbol, std_symbol, event_time, quarantined_at, " +
+                "trade_id, side, price, qty, quote_qty, latency_ms, dq_score, reason_code, reason_detail, stage " +
+                "FROM ads_dq_event_quarantine WHERE 1=1 ");
+        List<Object> params = new ArrayList<>();
+
+        String normalizedSymbol = normalizeNullableSymbol(symbol);
+        if (normalizedSymbol != null) {
+            sql.append("AND std_symbol = ? ");
+            params.add(normalizedSymbol);
+        }
+        if (exchange != null && !exchange.isBlank()) {
+            sql.append("AND exchange = ? ");
+            params.add(exchange.trim());
+        }
+        if (reasonCode != null && !reasonCode.isBlank()) {
+            sql.append("AND reason_code = ? ");
+            params.add(reasonCode.trim());
+        }
+        sql.append("ORDER BY quarantined_at DESC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            log.warn("查询DQ隔离事件明细失败: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    private String normalizeNullableSymbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return normalizeSymbol(symbol);
+    }
+
+    private CanonicalKlineSpec resolveCanonicalKlineSpec(String interval) {
+        if (interval == null || interval.isBlank()) {
+            return null;
+        }
+        return switch (interval.trim()) {
+            case "1m" -> new CanonicalKlineSpec(CANONICAL_KLINE_1M_TABLE, "1m");
+            case "5m" -> new CanonicalKlineSpec(CANONICAL_KLINE_5M_TABLE, "5m");
+            case "15m" -> new CanonicalKlineSpec(CANONICAL_KLINE_15M_TABLE, "15m");
+            case "1h" -> new CanonicalKlineSpec(CANONICAL_KLINE_1H_TABLE, "1h");
+            default -> null;
+        };
+    }
+
 
 
     /**
@@ -493,4 +1016,32 @@ public class ClickHouseRepository {
                     .build();
         }
     }
+
+    private static class CanonicalKlineDataRowMapper implements RowMapper<KlineData> {
+        private final String interval;
+
+        private CanonicalKlineDataRowMapper(String interval) {
+            this.interval = interval;
+        }
+
+        @Override
+        public KlineData mapRow(@NonNull ResultSet rs, int rowNum) throws SQLException {
+            return KlineData.builder()
+                    .symbol(rs.getString("symbol"))
+                    .interval(interval)
+                    .openTime(rs.getObject("open_time", LocalDateTime.class))
+                    .closeTime(rs.getObject("close_time", LocalDateTime.class))
+                    .open(rs.getBigDecimal("open"))
+                    .high(rs.getBigDecimal("high"))
+                    .low(rs.getBigDecimal("low"))
+                    .close(rs.getBigDecimal("close"))
+                    .volume(rs.getBigDecimal("volume"))
+                    .quoteVolume(rs.getBigDecimal("quote_volume"))
+                    .trades(rs.getInt("trades"))
+                    .insertTime(rs.getObject("insert_time", LocalDateTime.class))
+                    .build();
+        }
+    }
+
+    private record CanonicalKlineSpec(String tableName, String interval) {}
 }

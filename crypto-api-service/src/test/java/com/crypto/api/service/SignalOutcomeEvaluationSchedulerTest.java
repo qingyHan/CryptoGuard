@@ -1,0 +1,124 @@
+package com.crypto.api.service;
+
+import com.crypto.api.config.ModelProperties;
+import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.entity.KlineData;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class SignalOutcomeEvaluationSchedulerTest {
+
+    @Mock
+    private FeatureModelRepository featureModelRepository;
+
+    @Mock
+    private ClickHouseRepository clickHouseRepository;
+
+    private final ScheduledJobCoordinator immediateCoordinator = (jobName, action) -> {
+        action.run();
+        return true;
+    };
+
+    @Test
+    void runOutcomeEvaluationShouldWriteDirectionalOutcomes() {
+        ModelProperties properties = new ModelProperties();
+        properties.setEnabled(true);
+        properties.setSymbols(List.of("BTC-USDT"));
+        properties.setOutcomeEvalIntervalMs(300000);
+        properties.getOutcome().setEnabled(true);
+        properties.getOutcome().setLookbackHours(6);
+        properties.getOutcome().setBatchLimit(50);
+        properties.getOutcome().setHorizonMinutes(List.of(5));
+        properties.getOutcome().setNeutralThresholdBps(8.0);
+
+        SignalOutcomeEvaluationScheduler scheduler = new SignalOutcomeEvaluationScheduler(
+                featureModelRepository,
+                clickHouseRepository,
+                properties,
+                immediateCoordinator);
+
+        LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+        LocalDateTime buyTs = now.minusMinutes(20);
+        LocalDateTime sellTs = now.minusMinutes(10);
+        when(featureModelRepository.querySignalsForOutcomeEvaluation(eq(List.of("BTC-USDT")), any(), any(), eq(50)))
+                .thenReturn(List.of(
+                        Map.of("std_symbol", "BTC-USDT", "ts", buyTs, "model_name", "stat-v1", "signal", "BUY", "score", new BigDecimal("0.81")),
+                        Map.of("std_symbol", "BTC-USDT", "ts", sellTs, "model_name", "stat-v1", "signal", "SELL", "score", new BigDecimal("0.24"))));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), eq(buyTs), eq(sellTs.plusMinutes(5)), isNull()))
+                .thenReturn(buildOutcomeKlines(buyTs, sellTs));
+        when(featureModelRepository.existsSignalOutcome(any(), any(), any(), eq(5))).thenReturn(false);
+
+        scheduler.runOutcomeEvaluationInternal();
+
+        ArgumentCaptor<List<ModelSignalOutcomeRecord>> captor = ArgumentCaptor.forClass(List.class);
+        verify(featureModelRepository).insertSignalOutcomeEvaluations(captor.capture());
+        List<ModelSignalOutcomeRecord> outcomes = captor.getValue();
+        assertEquals(2, outcomes.size());
+
+        ModelSignalOutcomeRecord buyOutcome = outcomes.stream()
+                .filter(item -> "BUY".equals(item.signal()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("HIT", buyOutcome.outcome());
+        assertTrue(buyOutcome.returnBps().compareTo(BigDecimal.ZERO) > 0);
+        assertEquals(0, buyOutcome.returnBps().compareTo(buyOutcome.alignedReturnBps()));
+
+        ModelSignalOutcomeRecord sellOutcome = outcomes.stream()
+                .filter(item -> "SELL".equals(item.signal()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("HIT", sellOutcome.outcome());
+        assertTrue(sellOutcome.returnBps().compareTo(BigDecimal.ZERO) < 0);
+        assertTrue(sellOutcome.alignedReturnBps().compareTo(BigDecimal.ZERO) > 0);
+    }
+
+    private List<KlineData> buildOutcomeKlines(LocalDateTime buyTs, LocalDateTime sellTs) {
+        List<KlineData> klines = new ArrayList<>();
+        LocalDateTime cursor = buyTs;
+        while (!cursor.isAfter(sellTs.plusMinutes(5))) {
+            BigDecimal close = switch ((int) java.time.Duration.between(buyTs, cursor).toMinutes()) {
+                case 0 -> new BigDecimal("100.00");
+                case 5 -> new BigDecimal("101.20");
+                case 10 -> new BigDecimal("110.00");
+                case 15 -> new BigDecimal("108.10");
+                default -> new BigDecimal("100.50");
+            };
+            klines.add(KlineData.builder()
+                    .symbol("BTC-USDT")
+                    .interval("1m")
+                    .openTime(cursor)
+                    .closeTime(cursor.plusSeconds(59))
+                    .open(close)
+                    .high(close)
+                    .low(close)
+                    .close(close)
+                    .volume(BigDecimal.ONE)
+                    .quoteVolume(BigDecimal.TEN)
+                    .trades(1)
+                    .build());
+            cursor = cursor.plusMinutes(1);
+        }
+        return klines;
+    }
+}

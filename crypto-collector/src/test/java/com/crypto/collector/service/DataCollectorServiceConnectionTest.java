@@ -111,6 +111,7 @@ class DataCollectorServiceConnectionTest {
                 symbolMappingClient,
                 tradeEventProcessor,
                 redisTemplate,
+                null,
                 subscriptionSwitcher,
                 okxClientFactory,
                 binanceClientFactory,

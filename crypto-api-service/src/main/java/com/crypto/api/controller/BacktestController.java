@@ -3,19 +3,18 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.BacktestService;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
-import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -32,12 +31,12 @@ import java.util.Map;
 public class BacktestController {
 
     private final BacktestService backtestService;
-    private final JdbcTemplate clickHouseJdbcTemplate;
+    private final ClickHouseRepository clickHouseRepository;
 
     public BacktestController(BacktestService backtestService,
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
+            ClickHouseRepository clickHouseRepository) {
         this.backtestService = backtestService;
-        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.clickHouseRepository = clickHouseRepository;
     }
 
     /**
@@ -115,59 +114,21 @@ public class BacktestController {
      */
     private List<KlineData> loadHistoricalKlines(BacktestParams params) {
         String dbSymbol = normalizeSymbol(params.getSymbol());
+        String interval = params.getInterval() == null || params.getInterval().isBlank()
+                ? "1m"
+                : params.getInterval().trim();
 
-        // 将时间戳转换为字符串，避免ClickHouse JDBC的Timestamp格式问题
-        String startStr = com.crypto.common.utils.DateTimeUtil.timestampToUtcString(params.getStartTime());
-        String endStr = com.crypto.common.utils.DateTimeUtil.timestampToUtcString(params.getEndTime());
+        log.info("加载历史K线数据: symbol={}, interval={}, start={}, end={}",
+                dbSymbol, interval, params.getStartTime(), params.getEndTime());
 
-        log.info("加载历史K线数据: symbol={}, startTime={}, endTime={}", dbSymbol, startStr, endStr);
-
-        // 注意：interval 是 ClickHouse 保留字，使用反引号转义
-        String sql = "SELECT " +
-                "symbol, `interval`, open_time, open, high, low, close, volume, " +
-                "quote_volume, insert_time " +
-                "FROM kline_data " +
-                "WHERE symbol = ? " +
-                "AND open_time >= ? " +
-                "AND open_time <= ? " +
-                "ORDER BY open_time ASC";
-
-        return clickHouseJdbcTemplate.query(
-                sql,
-                (rs, rowNum) -> {
-                    KlineData kline = new KlineData();
-                    kline.setSymbol(rs.getString("symbol"));
-                    kline.setInterval(rs.getString("interval"));
-
-                    // 使用 open_time 字段
-                    Timestamp openTime = rs.getTimestamp("open_time");
-                    if (openTime != null) {
-                        kline.setOpenTime(openTime.toLocalDateTime());
-                        kline.setCloseTime(openTime.toLocalDateTime());
-                    }
-
-                    kline.setOpen(rs.getBigDecimal("open"));
-                    kline.setHigh(rs.getBigDecimal("high"));
-                    kline.setLow(rs.getBigDecimal("low"));
-                    kline.setClose(rs.getBigDecimal("close"));
-                    kline.setVolume(rs.getBigDecimal("volume"));
-                    kline.setQuoteVolume(rs.getBigDecimal("quote_volume"));
-
-                    // trades字段设置为默认值
-                    kline.setTrades(0);
-
-                    // insertTime
-                    Timestamp insertTime = rs.getTimestamp("insert_time");
-                    if (insertTime != null) {
-                        kline.setInsertTime(insertTime.toLocalDateTime());
-                    } else {
-                        kline.setInsertTime(com.crypto.common.utils.DateTimeUtil.nowUtc());
-                    }
-
-                    return kline;
-                },
+        List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(
                 dbSymbol,
-                startStr,
-                endStr);
+                interval,
+                com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
+                com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
+                null);
+        List<KlineData> ordered = new ArrayList<>(klines);
+        ordered.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
+        return ordered;
     }
 }

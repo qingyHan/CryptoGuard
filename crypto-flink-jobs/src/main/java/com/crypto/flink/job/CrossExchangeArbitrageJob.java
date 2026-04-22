@@ -6,6 +6,7 @@ import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -49,7 +50,7 @@ import java.util.Objects;
  *
  * <h3>算法流程：</h3>
  * <ol>
- *   <li>从 {@code crypto-trades} 消费 {@link TradeEvent} 流。</li>
+ *   <li>默认从 {@code crypto-trades-dwd} 消费 {@link TradeEvent} 流；必要时可通过参数回退。</li>
  *   <li>{@code keyBy(symbol)} — 每个交易对独立维护各来源最新价格状态。</li>
  *   <li>{@link SpreadMonitorFunction} — 每次收到事件后：
  *     <ul>
@@ -85,6 +86,12 @@ public class CrossExchangeArbitrageJob {
                 System.getProperty("kafka.group.id", "flink-arbitrage"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
+        String tradeSourceTopic = FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.source.topic",
+                "trade.source.topic",
+                "ARBITRAGE_SOURCE_TOPIC",
+                KafkaTopics.CRYPTO_TRADES_DWD);
 
         // Spread threshold as a decimal fraction (e.g. 0.003 = 0.3%)
         double spreadThreshold = params.getDouble("arbitrage.spread.threshold",
@@ -93,6 +100,9 @@ public class CrossExchangeArbitrageJob {
                 Long.parseLong(System.getProperty("arbitrage.min.duration.ms", "5000")));
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled",
                 Boolean.parseBoolean(System.getProperty("debug.print.enabled", "false")));
+        String redisHost = params.get("redis.host", System.getProperty("redis.host", "redis"));
+        int redisPort = params.getInt("redis.port",
+                Integer.parseInt(System.getProperty("redis.port", "6379")));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -101,11 +111,12 @@ public class CrossExchangeArbitrageJob {
 
         log.info("CrossExchangeArbitrageJob starting: spreadThreshold={}%, minDurationMs={}",
                 spreadThreshold * 100, minDurationMs);
+        log.info("CrossExchangeArbitrageJob sourceTopic={}", tradeSourceTopic);
 
         // ── Source ────────────────────────────────────────────────────────────
         KafkaSource<TradeEvent> source = KafkaSource.<TradeEvent>builder()
                 .setBootstrapServers(kafkaServers)
-                .setTopics(KafkaTopics.CRYPTO_TRADES)
+                .setTopics(tradeSourceTopic)
                 .setGroupId(kafkaGroupId)
                 .setStartingOffsets(FlinkCheckpointUtils.resolveOffsetsInitializer(kafkaStartingOffsets))
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
@@ -145,6 +156,13 @@ public class CrossExchangeArbitrageJob {
                 .map(JsonUtil::toJson)
                 .sinkTo(kafkaSink)
                 .name("Kafka Arbitrage Alert Sink");
+        alertStream
+                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        KafkaTopics.CRYPTO_ARBITRAGE,
+                        "CrossExchangeArbitrageJob",
+                        redisHost,
+                        redisPort))
+                .name("Arbitrage Topic Monitor Sink");
 
         // ── Sink: ClickHouse ads_arbitrage_alerts ──────────────────────────────
         alertStream

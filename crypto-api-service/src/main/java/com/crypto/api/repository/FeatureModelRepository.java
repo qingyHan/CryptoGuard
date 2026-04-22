@@ -1,8 +1,10 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.dto.ActiveModelSignalRecord;
 import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
+import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -238,6 +240,188 @@ public class FeatureModelRepository {
     }
 
     /**
+     * 判断当前生效模型信号是否已存在（用于避免同一时间桶重复写入 active write-path）。
+     */
+    public boolean existsActiveModelSignal(String stdSymbol, LocalDateTime ts) {
+        if (stdSymbol == null || stdSymbol.isBlank() || ts == null) {
+            return false;
+        }
+        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
+        if (safeSymbols.isEmpty()) {
+            return false;
+        }
+        String safeSymbol = safeSymbols.get(0).replace("'", "''");
+        String time = ts.format(CLICKHOUSE_DT_FORMATTER);
+        String sql = "SELECT count() FROM ads_model_signal_active_1m " +
+                "WHERE std_symbol = '" + safeSymbol + "' " +
+                "AND ts = toDateTime('" + time + "')";
+        try {
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.debug("查询 active 模型信号是否存在失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 写入当前生效模型信号。
+     */
+    public void insertActiveModelSignals(List<ActiveModelSignalRecord> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        String sql = "INSERT INTO ads_model_signal_active_1m " +
+                "(std_symbol, ts, model_name, signal, score, gate_status, gate_action, recommendation_status, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
+                ActiveModelSignalRecord record = records.get(i);
+                ps.setString(1, record.stdSymbol());
+                ps.setObject(2, record.ts());
+                ps.setString(3, record.modelName());
+                ps.setString(4, record.signal());
+                ps.setBigDecimal(5, record.score() == null ? BigDecimal.ZERO : record.score());
+                ps.setString(6, record.gateStatus());
+                ps.setString(7, record.gateAction());
+                ps.setString(8, record.recommendationStatus());
+                ps.setObject(9, record.updatedAt());
+            }
+
+            @Override
+            public int getBatchSize() {
+                return records.size();
+            }
+        });
+    }
+
+    /**
+     * 判断模型漂移记录是否已存在（用于避免同一时间桶重复写入）
+     */
+    public boolean existsModelDrift(String stdSymbol, String modelName, LocalDateTime ts) {
+        if (stdSymbol == null || stdSymbol.isBlank() || modelName == null || modelName.isBlank() || ts == null) {
+            return false;
+        }
+        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
+        if (safeSymbols.isEmpty() || !SAFE_MODEL_PATTERN.matcher(modelName).matches()) {
+            return false;
+        }
+        String safeSymbol = safeSymbols.get(0).replace("'", "''");
+        String safeModel = modelName.replace("'", "''");
+        String time = ts.format(CLICKHOUSE_DT_FORMATTER);
+        String sql = "SELECT count() FROM ads_model_drift_1h " +
+                "WHERE std_symbol = '" + safeSymbol + "' " +
+                "AND model_name = '" + safeModel + "' " +
+                "AND ts = toDateTime('" + time + "')";
+        try {
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.debug("查询模型漂移是否存在失败: symbol={}, model={}, ts={}, err={}",
+                    stdSymbol, modelName, ts, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 查询待评估的模型信号
+     */
+    public List<Map<String, Object>> querySignalsForOutcomeEvaluation(List<String> symbols,
+            LocalDateTime start, LocalDateTime end, int limit) {
+        if (symbols == null || symbols.isEmpty() || start == null || end == null) {
+            return List.of();
+        }
+        List<String> safeSymbols = sanitizeSymbols(symbols);
+        if (safeSymbols.isEmpty()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 1000));
+        String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
+        String sql = "SELECT std_symbol, ts, model_name, signal, score " +
+                "FROM ads_model_signal_1m " +
+                "WHERE std_symbol IN (" + placeholders + ") " +
+                "AND ts >= ? AND ts <= ? " +
+                "ORDER BY ts DESC LIMIT ?";
+        List<Object> params = new ArrayList<>(safeSymbols);
+        params.add(start);
+        params.add(end);
+        params.add(safeLimit);
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
+        } catch (Exception e) {
+            log.warn("查询待评估模型信号失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 判断信号后验评估是否已存在
+     */
+    public boolean existsSignalOutcome(String stdSymbol, String modelName, LocalDateTime signalTs, int horizonMinutes) {
+        if (stdSymbol == null || stdSymbol.isBlank() || modelName == null || modelName.isBlank()
+                || signalTs == null || horizonMinutes <= 0) {
+            return false;
+        }
+        List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
+        if (safeSymbols.isEmpty() || !SAFE_MODEL_PATTERN.matcher(modelName).matches()) {
+            return false;
+        }
+        String safeSymbol = safeSymbols.get(0).replace("'", "''");
+        String safeModel = modelName.replace("'", "''");
+        String time = signalTs.format(CLICKHOUSE_DT_FORMATTER);
+        String sql = "SELECT count() FROM ads_signal_outcome_eval_1m " +
+                "WHERE std_symbol = '" + safeSymbol + "' " +
+                "AND model_name = '" + safeModel + "' " +
+                "AND signal_ts = toDateTime('" + time + "') " +
+                "AND horizon_minutes = " + horizonMinutes;
+        try {
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, err={}",
+                    stdSymbol, modelName, signalTs, horizonMinutes, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 写入信号后验评估结果
+     */
+    public void insertSignalOutcomeEvaluations(List<ModelSignalOutcomeRecord> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        String sql = "INSERT INTO ads_signal_outcome_eval_1m " +
+                "(std_symbol, signal_ts, model_name, signal, score, horizon_minutes, evaluated_at, " +
+                "entry_price, exit_price, return_bps, aligned_return_bps, outcome) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
+                ModelSignalOutcomeRecord record = records.get(i);
+                ps.setString(1, record.stdSymbol());
+                ps.setObject(2, record.signalTs());
+                ps.setString(3, record.modelName());
+                ps.setString(4, record.signal());
+                ps.setBigDecimal(5, record.score() == null ? BigDecimal.ZERO : record.score());
+                ps.setInt(6, record.horizonMinutes() == null ? 0 : record.horizonMinutes());
+                ps.setObject(7, record.evaluatedAt());
+                ps.setBigDecimal(8, record.entryPrice() == null ? BigDecimal.ZERO : record.entryPrice());
+                ps.setBigDecimal(9, record.exitPrice() == null ? BigDecimal.ZERO : record.exitPrice());
+                ps.setBigDecimal(10, record.returnBps() == null ? BigDecimal.ZERO : record.returnBps());
+                ps.setBigDecimal(11, record.alignedReturnBps() == null ? BigDecimal.ZERO : record.alignedReturnBps());
+                ps.setString(12, record.outcome());
+            }
+
+            @Override
+            public int getBatchSize() {
+                return records.size();
+            }
+        });
+    }
+
+    /**
      * 查询模型信号
      */
     public List<Map<String, Object>> queryModelSignals(String symbol, String modelName, int limit) {
@@ -261,6 +445,27 @@ public class FeatureModelRepository {
             return signalResult;
         } catch (Exception e) {
             log.warn("查询模型信号失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 查询当前生效模型信号。
+     */
+    public List<Map<String, Object>> queryActiveModelSignals(String symbol, int limit) {
+        if (symbol == null || symbol.isBlank()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        String sql = "SELECT std_symbol, ts, model_name, signal, score, gate_status, gate_action, recommendation_status, updated_at " +
+                "FROM ads_model_signal_active_1m WHERE std_symbol = ? " +
+                "ORDER BY ts DESC LIMIT ?";
+        try {
+            @SuppressWarnings("null")
+            var signalResult = clickHouseJdbcTemplate.queryForList(sql, symbol, safeLimit);
+            return signalResult;
+        } catch (Exception e) {
+            log.warn("查询 active 模型信号失败: {}", e.getMessage());
             return List.of();
         }
     }
@@ -290,6 +495,84 @@ public class FeatureModelRepository {
             return driftResult;
         } catch (Exception e) {
             log.warn("查询模型漂移失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 查询信号后验评估结果
+     */
+    public List<Map<String, Object>> querySignalOutcomeEvaluations(String symbol, String modelName,
+            Integer horizonMinutes, int limit) {
+        if (symbol == null || symbol.isBlank()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        StringBuilder sql = new StringBuilder("SELECT std_symbol, signal_ts, model_name, signal, score, " +
+                "horizon_minutes, evaluated_at, entry_price, exit_price, return_bps, aligned_return_bps, outcome " +
+                "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        if (modelName != null && !modelName.isBlank()) {
+            sql.append("AND model_name = ? ");
+            params.add(modelName);
+        }
+        if (horizonMinutes != null && horizonMinutes > 0) {
+            sql.append("AND horizon_minutes = ? ");
+            params.add(horizonMinutes);
+        }
+        sql.append("ORDER BY signal_ts DESC, horizon_minutes ASC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            @SuppressWarnings("null")
+            var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            return outcomeResult;
+        } catch (Exception e) {
+            log.warn("查询信号后验评估失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 查询信号后验聚合评分卡
+     */
+    public List<Map<String, Object>> querySignalOutcomeScorecards(String symbol, String modelName,
+            Integer recentHours, int limit) {
+        if (symbol == null || symbol.isBlank()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        int safeRecentHours = recentHours == null || recentHours <= 0
+                ? 72
+                : Math.min(recentHours, 24 * 30);
+        StringBuilder sql = new StringBuilder("SELECT std_symbol, model_name, horizon_minutes, " +
+                "count() AS sample_count, " +
+                "countIf(outcome = 'HIT') AS hit_count, " +
+                "countIf(outcome = 'MISS') AS miss_count, " +
+                "countIf(outcome = 'NEUTRAL') AS neutral_count, " +
+                "round(if(count() = 0, 0, countIf(outcome = 'HIT') / count() * 100), 2) AS hit_rate, " +
+                "round(avg(return_bps), 2) AS avg_return_bps, " +
+                "round(avg(aligned_return_bps), 2) AS avg_aligned_return_bps, " +
+                "max(signal_ts) AS latest_signal_ts, " +
+                "max(evaluated_at) AS latest_evaluated_at " +
+                "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? " +
+                "AND signal_ts >= subtractHours(now(), ?) ");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        params.add(safeRecentHours);
+        if (modelName != null && !modelName.isBlank()) {
+            sql.append("AND model_name = ? ");
+            params.add(modelName);
+        }
+        sql.append("GROUP BY std_symbol, model_name, horizon_minutes " +
+                "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            @SuppressWarnings("null")
+            var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            return scorecards;
+        } catch (Exception e) {
+            log.warn("查询信号后验评分卡失败: {}", e.getMessage());
             return List.of();
         }
     }

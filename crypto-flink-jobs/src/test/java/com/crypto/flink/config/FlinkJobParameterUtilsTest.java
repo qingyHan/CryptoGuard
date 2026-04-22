@@ -39,6 +39,54 @@ class FlinkJobParameterUtilsTest {
         }
     }
 
+    @Test
+    void resolveStringShouldPreferArgsOverSystemPropertyAndDefault() {
+        String previous = System.getProperty("trade.source.topic");
+        try {
+            System.setProperty("trade.source.topic", "system-topic");
+            ParameterTool params = ParameterTool.fromArgs(new String[]{"--trade.source.topic", "args-topic"});
+
+            assertEquals("args-topic", FlinkJobParameterUtils.resolveString(
+                    params,
+                    "trade.source.topic",
+                    "trade.source.topic",
+                    "TRADE_SOURCE_TOPIC",
+                    "default-topic"));
+        } finally {
+            restoreSystemProperty("trade.source.topic", previous);
+        }
+    }
+
+    @Test
+    void resolveStringShouldFallbackToSystemPropertyWhenArgsMissing() {
+        String previous = System.getProperty("trade.output.topic");
+        try {
+            System.setProperty("trade.output.topic", "system-output-topic");
+            ParameterTool params = ParameterTool.fromArgs(new String[0]);
+
+            assertEquals("system-output-topic", FlinkJobParameterUtils.resolveString(
+                    params,
+                    "trade.output.topic",
+                    "trade.output.topic",
+                    "DWD_TRADE_TOPIC",
+                    "default-output-topic"));
+        } finally {
+            restoreSystemProperty("trade.output.topic", previous);
+        }
+    }
+
+    @Test
+    void resolveStringShouldFallbackToDefaultWhenNoOverridesProvided() {
+        ParameterTool params = ParameterTool.fromArgs(new String[0]);
+
+        assertEquals("default-topic", FlinkJobParameterUtils.resolveString(
+                params,
+                "trade.source.topic",
+                "missing.system.property",
+                "MISSING_ENV",
+                "default-topic"));
+    }
+
     private static void restoreSystemProperty(String key, String value) {
         if (value == null) {
             System.clearProperty(key);

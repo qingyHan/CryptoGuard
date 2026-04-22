@@ -1,0 +1,274 @@
+-- ========================================
+-- Shared canonical schema for ODS / DWD / DWS / ADS tables
+-- Used by:
+-- 1. ClickHouse docker init directory (`/docker-entrypoint-initdb.d`)
+-- 2. API ClickHouseSchemaInitializer classpath bootstrap
+--
+-- Note:
+-- Docker may execute this file independently from `init.sql`, so it must
+-- remain self-sufficient at the database-selection level.
+-- ========================================
+
+CREATE DATABASE IF NOT EXISTS crypto_data;
+
+USE crypto_data;
+
+CREATE TABLE IF NOT EXISTS ods_trade_raw (
+    exchange String CODEC(ZSTD(3)),
+    source_symbol String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    trade_id String CODEC(ZSTD(3)),
+    side String CODEC(ZSTD(3)),
+    price Decimal(18, 8) CODEC(ZSTD(3)),
+    qty Decimal(18, 8) CODEC(ZSTD(3)),
+    quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    dq_score Decimal(5, 4) CODEC(ZSTD(3)),
+    raw_json String CODEC(ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(event_time)
+ORDER BY (std_symbol, event_time)
+TTL event_time + INTERVAL 30 DAY;
+
+CREATE TABLE IF NOT EXISTS dwd_trade_norm (
+    exchange String CODEC(ZSTD(3)),
+    source_symbol String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    trade_id String CODEC(ZSTD(3)),
+    side String CODEC(ZSTD(3)),
+    price Decimal(18, 8) CODEC(ZSTD(3)),
+    qty Decimal(18, 8) CODEC(ZSTD(3)),
+    quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    dq_score Decimal(5, 4) CODEC(ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(event_time)
+ORDER BY (std_symbol, event_time)
+TTL event_time + INTERVAL 60 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
+    std_symbol String CODEC(ZSTD(3)),
+    fused_price Decimal(18, 8) CODEC(ZSTD(3)),
+    source_prices Map(String, Decimal(18, 8)),
+    source_weights Map(String, Decimal(10, 6)),
+    confidence Decimal(5, 4) CODEC(ZSTD(3)),
+    ts DateTime CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY (std_symbol, ts)
+TTL ts + INTERVAL 30 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_1m (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_5m (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_15m (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 365 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_kline_1h (
+    std_symbol String CODEC(ZSTD(3)),
+    open_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    close_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    open Decimal(18, 8) CODEC(ZSTD(3)),
+    high Decimal(18, 8) CODEC(ZSTD(3)),
+    low Decimal(18, 8) CODEC(ZSTD(3)),
+    close Decimal(18, 8) CODEC(ZSTD(3)),
+    volume Decimal(28, 8) CODEC(ZSTD(3)),
+    quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
+    trades UInt32 CODEC(T64, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(open_time)
+ORDER BY (std_symbol, open_time)
+TTL open_time + INTERVAL 730 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_feature_snapshot_1m (
+    std_symbol String CODEC(ZSTD(3)),
+    ts DateTime CODEC(DoubleDelta, ZSTD(3)),
+    rsi Decimal(10, 4) CODEC(ZSTD(3)),
+    macd Decimal(10, 6) CODEC(ZSTD(3)),
+    vol Decimal(18, 8) CODEC(ZSTD(3)),
+    trend String CODEC(ZSTD(3)),
+    INDEX idx_rsi rsi TYPE minmax GRANULARITY 4,
+    INDEX idx_trend trend TYPE set(10) GRANULARITY 4
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY (std_symbol, ts)
+TTL ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_model_signal_1m (
+    std_symbol String,
+    ts DateTime,
+    model_name String,
+    signal String,
+    score Decimal(8, 6)
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY (std_symbol, ts)
+TTL ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_model_signal_active_1m (
+    std_symbol String CODEC(ZSTD(3)),
+    ts DateTime CODEC(DoubleDelta, ZSTD(3)),
+    model_name String CODEC(ZSTD(3)),
+    signal String CODEC(ZSTD(3)),
+    score Decimal(8, 6) CODEC(ZSTD(3)),
+    gate_status String CODEC(ZSTD(3)),
+    gate_action String CODEC(ZSTD(3)),
+    recommendation_status String CODEC(ZSTD(3)),
+    updated_at DateTime CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_active_model model_name TYPE set(20) GRANULARITY 4,
+    INDEX idx_gate_status gate_status TYPE set(10) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY (std_symbol, ts)
+TTL ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_model_drift_1h (
+    std_symbol String,
+    ts DateTime,
+    model_name String,
+    drift_score Decimal(8, 6),
+    rsi_shift Decimal(8, 6),
+    macd_shift Decimal(8, 6),
+    vol_shift Decimal(8, 6),
+    status String
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY (std_symbol, ts)
+TTL ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (
+    std_symbol String CODEC(ZSTD(3)),
+    signal_ts DateTime CODEC(DoubleDelta, ZSTD(3)),
+    model_name String CODEC(ZSTD(3)),
+    signal String CODEC(ZSTD(3)),
+    score Decimal(8, 6) CODEC(ZSTD(3)),
+    horizon_minutes UInt16 CODEC(T64, ZSTD(3)),
+    evaluated_at DateTime CODEC(DoubleDelta, ZSTD(3)),
+    entry_price Decimal(18, 8) CODEC(ZSTD(3)),
+    exit_price Decimal(18, 8) CODEC(ZSTD(3)),
+    return_bps Decimal(12, 4) CODEC(ZSTD(3)),
+    aligned_return_bps Decimal(12, 4) CODEC(ZSTD(3)),
+    outcome String CODEC(ZSTD(3)),
+    INDEX idx_model model_name TYPE set(20) GRANULARITY 4,
+    INDEX idx_outcome outcome TYPE set(10) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(evaluated_at)
+PARTITION BY toYYYYMMDD(signal_ts)
+ORDER BY (std_symbol, model_name, signal_ts, horizon_minutes)
+TTL signal_ts + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (
+    exchange String CODEC(ZSTD(3)),
+    source_symbol String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    quarantined_at DateTime CODEC(DoubleDelta, ZSTD(3)),
+    trade_id String CODEC(ZSTD(3)),
+    side String CODEC(ZSTD(3)),
+    price Decimal(18, 8) CODEC(ZSTD(3)),
+    qty Decimal(18, 8) CODEC(ZSTD(3)),
+    quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    dq_score Decimal(5, 4) CODEC(ZSTD(3)),
+    reason_code String CODEC(ZSTD(3)),
+    reason_detail String CODEC(ZSTD(3)),
+    stage String CODEC(ZSTD(3)),
+    raw_event_json String CODEC(ZSTD(3)),
+    INDEX idx_reason_code reason_code TYPE set(20) GRANULARITY 4,
+    INDEX idx_exchange exchange TYPE set(20) GRANULARITY 4
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(quarantined_at)
+ORDER BY (std_symbol, quarantined_at, reason_code)
+TTL quarantined_at + INTERVAL 60 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_dq_metrics_1m (
+    ts DateTime,
+    avg_score Decimal(6, 4),
+    missing_rate Decimal(8, 6),
+    outlier_rate Decimal(8, 6),
+    coverage Decimal(8, 6),
+    total_events UInt64,
+    outliers UInt64
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY ts
+TTL ts + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_source_health_1m (
+    ts DateTime,
+    global_coverage Decimal(8, 6),
+    healthy_symbols UInt32,
+    degraded_symbols UInt32,
+    active_symbols UInt32,
+    tracked_symbols UInt32,
+    source_okx_active UInt32,
+    source_binance_active UInt32,
+    source_bybit_active UInt32,
+    status String
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(ts)
+ORDER BY ts
+TTL ts + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_arbitrage_alerts (
+    symbol String CODEC(ZSTD(3)),
+    detected_at DateTime CODEC(DoubleDelta, ZSTD(3)),
+    high_exchange String CODEC(ZSTD(3)),
+    high_price Decimal(18, 8) CODEC(ZSTD(3)),
+    low_exchange String CODEC(ZSTD(3)),
+    low_price Decimal(18, 8) CODEC(ZSTD(3)),
+    spread Decimal(18, 8) CODEC(ZSTD(3)),
+    spread_pct Decimal(10, 8) CODEC(ZSTD(3)),
+    duration_ms UInt64 CODEC(T64, ZSTD(3)),
+    exchange_count UInt8,
+    INDEX idx_symbol symbol TYPE set(50) GRANULARITY 4,
+    INDEX idx_spread_pct spread_pct TYPE minmax GRANULARITY 4
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(detected_at)
+ORDER BY (symbol, detected_at)
+TTL detected_at + INTERVAL 180 DAY;

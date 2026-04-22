@@ -173,6 +173,29 @@ crypto:
   monitor:
     dqPersistIntervalMs: ${DQ_PERSIST_INTERVAL_MS:60000}
     sourcePersistIntervalMs: ${SOURCE_PERSIST_INTERVAL_MS:60000}
+    dqIncidentIntervalMs: ${DQ_INCIDENT_INTERVAL_MS:60000}
+    dqIncidentWindowMinutes: ${DQ_INCIDENT_WINDOW_MINUTES:15}
+    dqIncidentWarningCount: ${DQ_INCIDENT_WARNING_COUNT:5}
+    dqIncidentAlertCount: ${DQ_INCIDENT_ALERT_COUNT:20}
+    dqIncidentBroadcastCooldownMs: ${DQ_INCIDENT_BROADCAST_COOLDOWN_MS:300000}
+    dqIncidentSourceCoverageWarning: ${DQ_INCIDENT_SOURCE_COVERAGE_WARNING:0.80}
+    dqRemediationEnabled: ${DQ_REMEDIATION_ENABLED:true}
+    dqRemediationHoldMs: ${DQ_REMEDIATION_HOLD_MS:300000}
+    dqRemediationSymbolLimit: ${DQ_REMEDIATION_SYMBOL_LIMIT:3}
+    dqRemediationAuditLimit: ${DQ_REMEDIATION_AUDIT_LIMIT:50}
+    dqManualOverrideAuditLimit: ${DQ_MANUAL_OVERRIDE_AUDIT_LIMIT:50}
+    dqManualOverrideMaxHoldMs: ${DQ_MANUAL_OVERRIDE_MAX_HOLD_MS:21600000}
+    dqIncidentAckAuditLimit: ${DQ_INCIDENT_ACK_AUDIT_LIMIT:50}
+    dqIncidentAckTtlMs: ${DQ_INCIDENT_ACK_TTL_MS:14400000}
+    kafka:
+      required-topics: ${KAFKA_REQUIRED_TOPICS:crypto-trades,crypto-trades-dwd}
+      observed-topics: ${KAFKA_OBSERVED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-trades-dq-quarantine,crypto-alerts,crypto-arbitrage}
+      current-trade-source-topic: ${KLINE_SOURCE_TOPIC:${DWD_TRADE_TOPIC:crypto-trades-dwd}}
+      include-arbitrage-topic: ${KAFKA_INCLUDE_ARBITRAGE_TOPIC:${FLINK_INCLUDE_ARBITRAGE_JOB:false}}
+      topic-freshness-threshold-ms: ${KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS:120000}
+    flink:
+      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Trade Ingest Job,DWD ETL Job}
+      include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}
   storage:
     autoCron: "${STORAGE_AUTO_CRON:0 0 2 * * *}"
     maxRetries: ${STORAGE_AUTO_MAX_RETRIES:2}
@@ -206,6 +229,27 @@ crypto:
       windowMinutes: ${MODEL_DRIFT_WINDOW_MINUTES:60}
       warnThreshold: ${MODEL_DRIFT_WARN:1.5}
       alertThreshold: ${MODEL_DRIFT_ALERT:2.5}
+    gate:
+      refreshEnabled: ${MODEL_GATE_REFRESH_ENABLED:true}
+      refreshIntervalMs: ${MODEL_GATE_REFRESH_INTERVAL_MS:300000}
+      lookbackHours: ${MODEL_GATE_LOOKBACK_HOURS:72}
+      scorecardLimit: ${MODEL_GATE_SCORECARD_LIMIT:12}
+      auditLimit: ${MODEL_GATE_AUDIT_LIMIT:50}
+  scheduler:
+    coordinator:
+      mode: ${SCHEDULED_JOB_COORDINATOR_MODE:redis}
+    lock-key-prefix: ${SCHEDULED_JOB_COORDINATOR_KEY_PREFIX:scheduler:lock:}
+    redis-lock-ttl-ms: ${SCHEDULED_JOB_COORDINATOR_LOCK_TTL_MS:900000}
+    redis-lock-renew-interval-ms: ${SCHEDULED_JOB_COORDINATOR_LOCK_RENEW_INTERVAL_MS:300000}
+    execution-guard-enabled: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_ENABLED:true}
+    execution-guard-key-prefix: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_KEY_PREFIX:scheduler:guard:}
+    execution-guard-default-window-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_DEFAULT_WINDOW_MS:60000}
+    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000}
+    interrupt-on-ownership-lost: ${SCHEDULED_JOB_COORDINATOR_INTERRUPT_ON_OWNERSHIP_LOST:true}
+    fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:true}
+    instance-id: ${SCHEDULED_JOB_COORDINATOR_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-api-service}}}
+    observed-jobs: ${SCHEDULED_JOB_COORDINATOR_OBSERVED_JOBS:feature-snapshot-build,rule-based-signal-inference,rule-based-drift-monitor,signal-outcome-evaluation,dq-metrics-persist,source-health-metrics-persist,dq-incident-monitor,storage-governance-auto-lifecycle,storage-governance-snapshot,strategy-monitor}
+    fallback-alert-window-ms: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_ALERT_WINDOW_MS:300000}
 
 # Actuator监控端点配置
 management:
