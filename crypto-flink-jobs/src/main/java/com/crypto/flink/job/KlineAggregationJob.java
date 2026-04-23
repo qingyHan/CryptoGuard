@@ -23,6 +23,8 @@ import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.functions.RichMapFunction;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
+import org.apache.flink.api.common.state.MapState;
+import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeHint;
@@ -40,7 +42,10 @@ import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -160,22 +165,35 @@ public class KlineAggregationJob {
 
         // ── 4. 多维度预警生成（类型统一为 AlertRecord）──────────────────────────
         DataStream<AlertRecord> normalAlerts = analysisStream
-                .map(new RichMapFunction<AnalysisResult, List<AlertRecord>>() {
+                .keyBy(AnalysisResult::getSymbol)
+                .process(new KeyedProcessFunction<String, AnalysisResult, AlertRecord>() {
                     private transient EnhancedAlertEngine engine;
+                    private transient MapState<String, LocalDateTime> recentAlertsState;
+                    private transient ValueState<EnhancedAlertEngine.ThresholdConfig> thresholdState;
+                    private transient EnhancedAlertEngine.AlertStateStore stateStore;
 
                     @Override
                     public void open(OpenContext ctx) {
                         engine = new EnhancedAlertEngine();
+                        recentAlertsState = getRuntimeContext().getMapState(
+                                new MapStateDescriptor<>(
+                                        "enhanced-alert-recent-alerts",
+                                        Types.STRING,
+                                        Types.LOCAL_DATE_TIME));
+                        thresholdState = getRuntimeContext().getState(
+                                new ValueStateDescriptor<>(
+                                        "enhanced-alert-threshold-config",
+                                        TypeInformation.of(EnhancedAlertEngine.ThresholdConfig.class)));
+                        stateStore = new FlinkAlertStateStore(recentAlertsState, thresholdState);
                     }
 
                     @Override
-                    public List<AlertRecord> map(AnalysisResult analysis) {
-                        return engine.analyzeAndAlert(analysis);
+                    public void processElement(AnalysisResult analysis, Context ctx, Collector<AlertRecord> out) {
+                        List<AlertRecord> alerts = engine.analyzeAndAlert(analysis, stateStore);
+                        if (alerts != null) {
+                            alerts.forEach(out::collect);
+                        }
                     }
-                })
-                .returns(new TypeHint<List<AlertRecord>>() {}.getTypeInfo())
-                .flatMap((List<AlertRecord> alerts, Collector<AlertRecord> out) -> {
-                    if (alerts != null) alerts.forEach(out::collect);
                 })
                 .returns(TypeInformation.of(AlertRecord.class))
                 .name("Normal Alert Gen");
@@ -255,6 +273,73 @@ public class KlineAggregationJob {
             this.duration  = duration;
             this.label     = label;
             this.dwsTable  = dwsTable;
+        }
+    }
+
+    private static final class FlinkAlertStateStore implements EnhancedAlertEngine.AlertStateStore {
+        private static final long serialVersionUID = 1L;
+
+        private final MapState<String, LocalDateTime> recentAlertsState;
+        private final ValueState<EnhancedAlertEngine.ThresholdConfig> thresholdState;
+
+        private FlinkAlertStateStore(
+                MapState<String, LocalDateTime> recentAlertsState,
+                ValueState<EnhancedAlertEngine.ThresholdConfig> thresholdState) {
+            this.recentAlertsState = recentAlertsState;
+            this.thresholdState = thresholdState;
+        }
+
+        @Override
+        public LocalDateTime getRecentAlert(String cooldownKey) {
+            try {
+                return recentAlertsState.get(cooldownKey);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to read recent alert state", ex);
+            }
+        }
+
+        @Override
+        public void putRecentAlert(String cooldownKey, LocalDateTime triggerTime) {
+            try {
+                recentAlertsState.put(cooldownKey, triggerTime);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to update recent alert state", ex);
+            }
+        }
+
+        @Override
+        public void removeRecentAlertsBefore(LocalDateTime cutoff) {
+            try {
+                List<String> expiredKeys = new ArrayList<>();
+                for (Map.Entry<String, LocalDateTime> entry : recentAlertsState.entries()) {
+                    if (entry.getValue() != null && entry.getValue().isBefore(cutoff)) {
+                        expiredKeys.add(entry.getKey());
+                    }
+                }
+                for (String key : expiredKeys) {
+                    recentAlertsState.remove(key);
+                }
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to purge recent alert state", ex);
+            }
+        }
+
+        @Override
+        public EnhancedAlertEngine.ThresholdConfig getThresholdConfig(String symbol) {
+            try {
+                return thresholdState.value();
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to read threshold state", ex);
+            }
+        }
+
+        @Override
+        public void putThresholdConfig(String symbol, EnhancedAlertEngine.ThresholdConfig config) {
+            try {
+                thresholdState.update(config);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to update threshold state", ex);
+            }
         }
     }
 }

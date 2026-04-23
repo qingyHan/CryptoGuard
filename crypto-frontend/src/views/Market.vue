@@ -947,7 +947,7 @@ const savePreferenceSymbols = async () => {
     }
     preferenceDialogVisible.value = false
     ElMessage.success('交易对偏好已保存')
-    refreshRealtimeSubscriptions()
+    syncRealtimeSubscriptions()
     await refreshData()
     await fetchKlineData()
     await loadCompareData()

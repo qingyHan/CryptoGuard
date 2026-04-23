@@ -11,6 +11,7 @@ import com.crypto.api.service.AlertService;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -97,11 +98,13 @@ public class AlertServiceImpl implements AlertService {
         }
 
         // 时间范围
-        if (queryDTO.getStartTime() != null) {
-            queryWrapper.ge(AlertRecord::getTriggerTime, queryDTO.getStartTime());
+        LocalDateTime parsedStartTime = queryDTO.getParsedStartTime();
+        LocalDateTime parsedEndTime = queryDTO.getParsedEndTime();
+        if (parsedStartTime != null) {
+            queryWrapper.ge(AlertRecord::getTriggerTime, parsedStartTime);
         }
-        if (queryDTO.getEndTime() != null) {
-            queryWrapper.le(AlertRecord::getTriggerTime, queryDTO.getEndTime());
+        if (parsedEndTime != null) {
+            queryWrapper.le(AlertRecord::getTriggerTime, parsedEndTime);
         }
 
         // 排序
@@ -167,7 +170,7 @@ public class AlertServiceImpl implements AlertService {
         LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.eq(AlertRecord::getId, id)
                 .set(AlertRecord::getIsRead, true)
-                .set(AlertRecord::getUpdatedAt, LocalDateTime.now());
+                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
 
         int updated = alertRecordMapper.update(null, updateWrapper);
         log.debug("标记预警为已读：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
@@ -192,7 +195,7 @@ public class AlertServiceImpl implements AlertService {
         LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.in(AlertRecord::getId, ids)
                 .set(AlertRecord::getIsRead, true)
-                .set(AlertRecord::getUpdatedAt, LocalDateTime.now());
+                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
         applyTenantFilter(updateWrapper);
 
         int count = alertRecordMapper.update(null, updateWrapper);
@@ -260,8 +263,8 @@ public class AlertServiceImpl implements AlertService {
 
     @Override
     public Map<String, Object> getAlertStatistics(LocalDateTime startTime, LocalDateTime endTime) {
-        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
-        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         Map<String, Object> result = alertRecordMapper.getAlertStatistics(safeStart, safeEnd, tenantId);
         return result != null ? result : Map.of(
@@ -276,8 +279,8 @@ public class AlertServiceImpl implements AlertService {
 
     @Override
     public List<Map<String, Object>> countByType(LocalDateTime startTime, LocalDateTime endTime) {
-        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
-        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         List<Map<String, Object>> result = alertRecordMapper.countByType(safeStart, safeEnd, tenantId);
         return result != null ? result : List.of();
@@ -285,8 +288,8 @@ public class AlertServiceImpl implements AlertService {
 
     @Override
     public List<Map<String, Object>> countBySeverity(LocalDateTime startTime, LocalDateTime endTime) {
-        LocalDateTime safeStart = startTime != null ? startTime : LocalDateTime.now().minusHours(24);
-        LocalDateTime safeEnd = endTime != null ? endTime : LocalDateTime.now();
+        LocalDateTime safeStart = startTime != null ? startTime : DateTimeUtil.nowUtc().minusHours(24);
+        LocalDateTime safeEnd = endTime != null ? endTime : DateTimeUtil.nowUtc();
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         List<Map<String, Object>> result = alertRecordMapper.countBySeverity(safeStart, safeEnd, tenantId);
         return result != null ? result : List.of();
@@ -343,7 +346,7 @@ public class AlertServiceImpl implements AlertService {
 
         QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
         wrapper.eq("alert_type", AlertType.ARBITRAGE_OPPORTUNITY.name())
-                .ge("trigger_time", LocalDateTime.now().minusHours(safeHours))
+                .ge("trigger_time", DateTimeUtil.nowUtc().minusHours(safeHours))
                 .orderByDesc("trigger_time")
                 .last("LIMIT " + fetchLimit);
         if (symbol != null && !symbol.isBlank()) {
@@ -416,10 +419,10 @@ public class AlertServiceImpl implements AlertService {
 
         // 设置创建时间和更新时间（如果未设置）
         if (alertRecord.getCreatedAt() == null) {
-            alertRecord.setCreatedAt(LocalDateTime.now());
+            alertRecord.setCreatedAt(DateTimeUtil.nowUtc());
         }
         if (alertRecord.getUpdatedAt() == null) {
-            alertRecord.setUpdatedAt(LocalDateTime.now());
+            alertRecord.setUpdatedAt(DateTimeUtil.nowUtc());
         }
 
         // 默认未读状态
@@ -502,12 +505,12 @@ public class AlertServiceImpl implements AlertService {
         item.put("route", lowExchange + " -> " + highExchange);
         item.put("spread_pct", spreadPct);
         item.put("spread", toBigDecimal(metadata.get("spread")));
-        item.put("duration_ms", 0L);
+        item.put("duration_ms", toNullableLong(metadata.get("durationMs")));
         item.put("high_exchange", highExchange);
         item.put("high_price", highPrice);
         item.put("low_exchange", lowExchange);
         item.put("low_price", lowPrice);
-        item.put("exchange_count", 2);
+        item.put("exchange_count", toNullableInt(metadata.get("exchangeCount")));
         item.put("detected_at", alertRecord.getTriggerTime());
         item.put("source_type", "mainline_alert");
         item.put("source_label", "主链实时套利预警");
@@ -531,6 +534,34 @@ public class AlertServiceImpl implements AlertService {
             return Double.parseDouble(String.valueOf(value));
         } catch (Exception ex) {
             return 0.0d;
+        }
+    }
+
+    private Long toNullableLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Integer toNullableInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
         }
     }
 

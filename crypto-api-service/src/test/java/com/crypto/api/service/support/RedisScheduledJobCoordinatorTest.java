@@ -123,8 +123,12 @@ class RedisScheduledJobCoordinatorTest {
                 ArgumentMatchers.anyString(),
                 ArgumentMatchers.eq(Duration.ofMillis(60L))))
                 .thenReturn(true);
+        CountDownLatch renewed = new CountDownLatch(1);
         when(redisTemplate.execute(any(), ArgumentMatchers.eq(List.of("scheduler:lock:job-renew")), ArgumentMatchers.anyString(), ArgumentMatchers.eq("60")))
-                .thenReturn(1L);
+                .thenAnswer(invocation -> {
+                    renewed.countDown();
+                    return 1L;
+                });
         when(redisTemplate.execute(any(), ArgumentMatchers.eq(List.of("scheduler:lock:job-renew")), ArgumentMatchers.anyString()))
                 .thenReturn(1L);
 
@@ -154,13 +158,15 @@ class RedisScheduledJobCoordinatorTest {
             waitUntil(() -> {
                 RedisScheduledJobCoordinator.DistributedJobSnapshot snapshot =
                         coordinator.snapshotActiveJobs().get("job-renew");
-                return snapshot != null && snapshot.lastRenewAttemptAtMs() > 0L;
+                return snapshot != null && snapshot.lastRenewSuccessAtMs() > snapshot.acquiredAtMs();
             }, 1_000L);
+            Assertions.assertTrue(renewed.await(1, TimeUnit.SECONDS));
 
             RedisScheduledJobCoordinator.DistributedJobSnapshot snapshot =
                     coordinator.snapshotActiveJobs().get("job-renew");
             Assertions.assertNotNull(snapshot);
             Assertions.assertTrue(snapshot.lastRenewAttemptAtMs() > 0L);
+            Assertions.assertTrue(snapshot.lastRenewSuccessAtMs() > snapshot.acquiredAtMs());
             Assertions.assertEquals(0, snapshot.renewFailureCount());
             Assertions.assertFalse(snapshot.ownerLost());
 

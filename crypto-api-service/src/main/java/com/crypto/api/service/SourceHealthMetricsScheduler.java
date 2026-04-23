@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -14,7 +15,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Map;
 
 /**
@@ -53,7 +53,7 @@ public class SourceHealthMetricsScheduler {
 
     private void persistSnapshotInternal() {
         try {
-            LocalDateTime bucketTs = floorToInterval(LocalDateTime.now(), sourcePersistIntervalMs);
+            LocalDateTime bucketTs = floorToInterval(DateTimeUtil.nowUtc(), sourcePersistIntervalMs);
             if (storageStatsRepository.existsRowAtTimestamp("ads_source_health_1m", "ts", bucketTs)) {
                 log.debug("Skip source health metrics persistence because current bucket already exists: {}", bucketTs);
                 return;
@@ -127,9 +127,9 @@ public class SourceHealthMetricsScheduler {
 
     private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
         long safeIntervalMs = Math.max(1_000L, intervalMs);
-        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long epochMillis = time.atZone(DateTimeUtil.UTC_ZONE).toInstant().toEpochMilli();
         long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE)
                 .withNano(0);
     }
 }

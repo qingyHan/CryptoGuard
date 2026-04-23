@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.entity.InstrumentDim;
 import com.crypto.api.repository.InstrumentDimMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -309,7 +310,7 @@ public class ExchangeSymbolSyncService {
                 .eq(InstrumentDim::getSourceSymbol, seed.sourceSymbol())
                 .last("LIMIT 1");
         InstrumentDim existed = instrumentDimMapper.selectOne(wrapper);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         if (existed == null) {
             InstrumentDim insert = InstrumentDim.builder()
                     .exchange(seed.exchange())

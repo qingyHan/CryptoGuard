@@ -1,0 +1,128 @@
+package com.crypto.api.controller;
+
+import com.crypto.api.config.AuditLogPersistService;
+import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.security.CustomUserDetailsService;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.StrategyService;
+import com.crypto.common.exception.DataValidationException;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.LocalDateTime;
+import java.util.Map;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = StrategyController.class)
+@Import(SecurityConfig.class)
+@SuppressWarnings("null")
+class StrategyControllerIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private StrategyService strategyService;
+
+    @MockitoBean
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @MockitoBean
+    private CustomUserDetailsService customUserDetailsService;
+
+    @MockitoBean
+    private AuditLogPersistService auditLogPersistService;
+
+    @MockitoBean
+    private StringRedisTemplate stringRedisTemplate;
+
+    @BeforeEach
+    void passThroughJwtFilter() throws Exception {
+        doAnswer(invocation -> {
+            ServletRequest request = invocation.getArgument(0);
+            ServletResponse response = invocation.getArgument(1);
+            FilterChain chain = invocation.getArgument(2);
+            chain.doFilter(request, response);
+            return null;
+        }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    @WithMockUser
+    void getStrategyByIdShouldReturnUtcInstantFields() throws Exception {
+        StrategyConfig strategy = StrategyConfig.builder()
+                .id(7L)
+                .strategyName("BTC Breakout")
+                .strategyType("PRICE_SPIKE")
+                .symbols("BTC-USDT")
+                .enabled(true)
+                .parameters(Map.of("threshold", 3))
+                .lastTriggerTime(LocalDateTime.of(2026, 4, 23, 1, 2, 3))
+                .createdAt(LocalDateTime.of(2026, 4, 23, 1, 4, 5))
+                .updatedAt(LocalDateTime.of(2026, 4, 23, 1, 6, 7))
+                .build();
+        when(strategyService.getStrategyById(7L)).thenReturn(strategy);
+
+        mockMvc.perform(get("/api/strategies/7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.lastTriggerTime").value("2026-04-23T01:02:03Z"))
+                .andExpect(jsonPath("$.data.createdAt").value("2026-04-23T01:04:05Z"))
+                .andExpect(jsonPath("$.data.updatedAt").value("2026-04-23T01:06:07Z"));
+    }
+
+    @Test
+    @WithMockUser
+    void createStrategyShouldReturn400ForValidationFailure() throws Exception {
+        when(strategyService.createStrategy(any()))
+                .thenThrow(new DataValidationException("Invalid strategy configuration"));
+
+        mockMvc.perform(post("/api/strategies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "strategyName":"BTC Breakout",
+                                  "strategyType":"PRICE_SPIKE",
+                                  "symbols":"BTC-USDT",
+                                  "enabled":true,
+                                  "parameters":{"threshold":3}
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001))
+                .andExpect(jsonPath("$.message").value("Invalid strategy configuration"));
+    }
+
+    @Test
+    @WithMockUser
+    void toggleStrategyShouldReturn404WhenStrategyMissing() throws Exception {
+        when(strategyService.toggleStrategyEnabled(eq(7L), eq(Boolean.FALSE))).thenReturn(false);
+
+        mockMvc.perform(put("/api/strategies/7/toggle")
+                        .param("enabled", "false"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(10002))
+                .andExpect(jsonPath("$.message").value("策略配置 不存在"));
+    }
+}

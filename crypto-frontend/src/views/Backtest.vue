@@ -637,7 +637,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoPlay, TrendCharts } from '@element-plus/icons-vue'
 // ECharts tree-shaken imports
-import { use } from 'echarts/core'
+import { graphic, use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
 import {
@@ -871,7 +871,7 @@ const renderEquityChart = () => {
           shadowBlur: 10
         },
         areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          color: new graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: 'rgba(59, 130, 246, 0.2)' },
             { offset: 1, color: 'rgba(59, 130, 246, 0.01)' }
           ])

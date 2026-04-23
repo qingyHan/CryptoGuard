@@ -406,6 +406,7 @@
           :summary="modelOutcomeSummary"
           :items="modelOutcomes"
           :scorecards="modelOutcomeScorecards"
+          :active-scorecards="modelActiveOutcomeScorecards"
           :recommendation="modelOutcomeRecommendation"
           :gate="modelGate"
           :gate-history="modelGateHistory"
@@ -611,6 +612,7 @@ const modelSignals = ref([])
 const modelDrifts = ref([])
 const modelOutcomes = ref([])
 const modelOutcomeScorecards = ref([])
+const modelActiveOutcomeScorecards = ref([])
 const modelOutcomeSummary = reactive({
   hitCount: 0,
   missCount: 0,
@@ -618,7 +620,8 @@ const modelOutcomeSummary = reactive({
   hitRate: 0,
   avgReturnBps: 0,
   avgAlignedReturnBps: 0,
-  horizonMinutes: 0
+  horizonMinutes: 0,
+  pathType: 'ACTIVE'
 })
 const modelOutcomeRecommendation = reactive({
   status: 'NO_DATA',
@@ -857,11 +860,13 @@ const applyModelOutcomes = (payload) => {
   modelOutcomeSummary.avgReturnBps = Number(data.avgReturnBps || 0)
   modelOutcomeSummary.avgAlignedReturnBps = Number(data.avgAlignedReturnBps || 0)
   modelOutcomeSummary.horizonMinutes = Number(data.horizonMinutes || 0)
+  modelOutcomeSummary.pathType = data.pathType || 'ACTIVE'
 }
 
 const applyModelOutcomeScorecard = (payload) => {
   const data = payload?.data || payload || {}
   modelOutcomeScorecards.value = data.items || []
+  modelActiveOutcomeScorecards.value = data.activeItems || []
   const recommendation = data.recommendation || {}
   const gate = data.gate || {}
   modelOutcomeRecommendation.status = recommendation.status || 'NO_DATA'

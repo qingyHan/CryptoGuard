@@ -6,6 +6,7 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -58,7 +59,7 @@ class SignalOutcomeEvaluationSchedulerTest {
                 properties,
                 immediateCoordinator);
 
-        LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+        LocalDateTime now = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
         LocalDateTime buyTs = now.minusMinutes(20);
         LocalDateTime sellTs = now.minusMinutes(10);
         when(featureModelRepository.querySignalsForOutcomeEvaluation(eq(List.of("BTC-USDT")), any(), any(), eq(50)))

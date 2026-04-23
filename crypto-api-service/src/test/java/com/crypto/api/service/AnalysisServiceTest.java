@@ -3,15 +3,19 @@ package com.crypto.api.service;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,6 +71,30 @@ class AnalysisServiceTest {
                 eq("BTC-USDT"), eq("1m"), any(LocalDateTime.class), isNull(), eq(10000));
         verify(clickHouseRepository).queryCanonicalKlineData(
                 eq("ETH-USDT"), eq("1m"), any(LocalDateTime.class), isNull(), eq(10000));
+    }
+
+    @Test
+    void getTrendAnalysisShouldUseUtcLookbackBoundary() {
+        TimeZone original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+        try {
+            AnalysisService service = new AnalysisService(clickHouseRepository, featureModelRepository, alertService);
+            when(clickHouseRepository.queryCanonicalKlineData(
+                    eq("BTC-USDT"), eq("1m"), any(LocalDateTime.class), isNull(), eq(100)))
+                    .thenReturn(latestFirstKlines("BTC-USDT", 30));
+
+            service.getTrendAnalysis("BTC-USDT", 60);
+
+            ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(clickHouseRepository).queryCanonicalKlineData(
+                    eq("BTC-USDT"), eq("1m"), startCaptor.capture(), isNull(), eq(100));
+
+            LocalDateTime capturedStart = startCaptor.getValue();
+            LocalDateTime expected = DateTimeUtil.nowUtc().minusMinutes(60);
+            assertTrue(Math.abs(Duration.between(expected, capturedStart).getSeconds()) <= 3);
+        } finally {
+            TimeZone.setDefault(original);
+        }
     }
 
     private List<KlineData> latestFirstKlines(String symbol, int count) {

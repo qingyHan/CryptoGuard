@@ -4,8 +4,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.SymbolBatchImportRequest;
+import com.crypto.api.dto.SymbolConfigWriteRequest;
+import com.crypto.api.dto.SymbolConfigView;
 import com.crypto.api.dto.SymbolValidationRequest;
 import com.crypto.api.entity.SymbolConfig;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.SymbolConfigService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,9 +54,9 @@ public class SymbolConfigController {
      * @return 启用的交易对列表
      */
     @GetMapping("/active")
-    public ApiResponse<List<SymbolConfig>> getActiveSymbols() {
+    public ApiResponse<List<SymbolConfigView>> getActiveSymbols() {
         List<SymbolConfig> symbols = symbolConfigService.getAllActiveSymbols();
-        return ApiResponse.success(symbols);
+        return ApiResponse.success(toSymbolConfigViewList(symbols));
     }
 
     /**
@@ -70,7 +73,7 @@ public class SymbolConfigController {
      * @return 交易对配置分页结果
      */
     @GetMapping("/page")
-    public ApiResponse<PageResult<SymbolConfig>> querySymbolConfigs(
+    public ApiResponse<PageResult<SymbolConfigView>> querySymbolConfigs(
             @RequestParam(defaultValue = "1") Long current,
             @RequestParam(defaultValue = "20") Long size,
             @RequestParam(required = false) String symbol,
@@ -78,8 +81,8 @@ public class SymbolConfigController {
 
         Page<SymbolConfig> page = symbolConfigService.querySymbolConfigs(current, size, symbol, isActive);
 
-        PageResult<SymbolConfig> result = new PageResult<>();
-        result.setRecords(page.getRecords());
+        PageResult<SymbolConfigView> result = new PageResult<>();
+        result.setRecords(toSymbolConfigViewList(page.getRecords()));
         result.setTotal(page.getTotal());
         result.setPages(page.getPages());
         result.setCurrent(page.getCurrent());
@@ -99,12 +102,12 @@ public class SymbolConfigController {
      * @return 交易对配置对象，如果不存在返回错误
      */
     @GetMapping("/{id}")
-    public ApiResponse<SymbolConfig> getSymbolConfigById(@PathVariable Long id) {
+    public ApiResponse<SymbolConfigView> getSymbolConfigById(@PathVariable Long id) {
         SymbolConfig config = symbolConfigService.getById(id);
         if (config == null) {
-            return ApiResponse.error("交易对配置不存在");
+            throw BusinessException.notFound("交易对配置");
         }
-        return ApiResponse.success(config);
+        return ApiResponse.success(SymbolConfigView.from(config));
     }
 
     /**
@@ -120,25 +123,26 @@ public class SymbolConfigController {
      * @return 操作结果，成功返回成功消息，失败返回错误信息
      */
     @PostMapping
-    public ApiResponse<String> addSymbolConfig(@Valid @RequestBody SymbolConfig config) {
-        // 参数校验：检查必填字段
-        if (config.getSymbol() == null || config.getSymbol().isEmpty()) {
-            return ApiResponse.error("交易对符号不能为空");
+    public ApiResponse<String> addSymbolConfig(@Valid @RequestBody SymbolConfigWriteRequest request) {
+        if (request == null) {
+            throw BusinessException.badRequest("请求体不能为空");
         }
-        if (config.getBaseCurrency() == null || config.getBaseCurrency().isEmpty()) {
-            return ApiResponse.error("基础货币不能为空");
+        if (request.getSymbol() == null || request.getSymbol().isEmpty()) {
+            throw BusinessException.badRequest("交易对符号不能为空");
         }
-        if (config.getQuoteCurrency() == null || config.getQuoteCurrency().isEmpty()) {
-            return ApiResponse.error("计价货币不能为空");
+        if (request.getBaseCurrency() == null || request.getBaseCurrency().isEmpty()) {
+            throw BusinessException.badRequest("基础货币不能为空");
+        }
+        if (request.getQuoteCurrency() == null || request.getQuoteCurrency().isEmpty()) {
+            throw BusinessException.badRequest("计价货币不能为空");
         }
 
-        boolean success = symbolConfigService.addSymbolConfig(config);
+        boolean success = symbolConfigService.addSymbolConfig(request);
         if (success) {
-            log.info("成功添加交易对配置：{}", config.getSymbol());
+            log.info("成功添加交易对配置：{}", request.getSymbol());
             return ApiResponse.success("添加成功");
-        } else {
-            return ApiResponse.error("添加失败，交易对可能已存在");
         }
+        throw BusinessException.conflict("添加失败，交易对可能已存在");
     }
 
     /**
@@ -157,16 +161,16 @@ public class SymbolConfigController {
     @PutMapping("/{id}")
     public ApiResponse<String> updateSymbolConfig(
             @PathVariable Long id,
-            @Valid @RequestBody SymbolConfig config) {
-
-        config.setId(id);
-        boolean success = symbolConfigService.updateSymbolConfig(config);
+            @Valid @RequestBody SymbolConfigWriteRequest request) {
+        if (request == null) {
+            throw BusinessException.badRequest("请求体不能为空");
+        }
+        boolean success = symbolConfigService.updateSymbolConfig(id, request);
         if (success) {
             log.info("成功更新交易对配置：ID={}", id);
             return ApiResponse.success("更新成功");
-        } else {
-            return ApiResponse.error("更新失败");
         }
+        throw BusinessException.notFound("交易对配置");
     }
 
     /**
@@ -178,9 +182,8 @@ public class SymbolConfigController {
         if (success) {
             log.info("成功删除交易对配置：ID={}", id);
             return ApiResponse.success("删除成功");
-        } else {
-            return ApiResponse.error("删除失败");
         }
+        throw BusinessException.notFound("交易对配置");
     }
 
     /**
@@ -195,9 +198,8 @@ public class SymbolConfigController {
         if (success) {
             log.info("成功切换交易对配置状态：ID={}，状态={}", id, isActive ? "启用" : "禁用");
             return ApiResponse.success(isActive ? "已启用" : "已禁用");
-        } else {
-            return ApiResponse.error("操作失败");
         }
+        throw BusinessException.notFound("交易对配置");
     }
 
     /**
@@ -206,25 +208,24 @@ public class SymbolConfigController {
     @DeleteMapping("/batch")
     public ApiResponse<String> batchDelete(@RequestBody List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
-            return ApiResponse.error("请选择要删除的交易对");
+            throw BusinessException.badRequest("请选择要删除的交易对");
         }
 
         boolean success = symbolConfigService.batchDelete(ids);
         if (success) {
             log.info("成功批量删除交易对配置：数量={}", ids.size());
             return ApiResponse.success("批量删除成功");
-        } else {
-            return ApiResponse.error("批量删除失败");
         }
+        throw BusinessException.notFound("交易对配置");
     }
 
     /**
      * 获取所有可采集的交易对
      */
     @GetMapping("/collectable")
-    public ApiResponse<List<SymbolConfig>> getCollectableSymbols() {
+    public ApiResponse<List<SymbolConfigView>> getCollectableSymbols() {
         List<SymbolConfig> symbols = symbolConfigService.getCollectableSymbols();
-        return ApiResponse.success(symbols);
+        return ApiResponse.success(toSymbolConfigViewList(symbols));
     }
 
     /**
@@ -261,13 +262,13 @@ public class SymbolConfigController {
     public ApiResponse<SymbolConfigService.SymbolValidationResult> validateSymbol(
             @Valid @RequestBody SymbolValidationRequest request) {
         if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()) {
-            return ApiResponse.badRequest("symbol 不能为空");
+            throw BusinessException.badRequest("symbol 不能为空");
         }
         SymbolConfigService.SymbolValidationResult result = symbolConfigService.validateCandidateSymbol(
                 request.getSymbol(),
                 request.getQuoteCurrency());
         if (!result.valid()) {
-            return ApiResponse.badRequest(result.message());
+            throw BusinessException.badRequest(result.message());
         }
         return ApiResponse.success(result);
     }
@@ -285,7 +286,7 @@ public class SymbolConfigController {
                     request == null ? null : request.getCollectEnabled());
             return ApiResponse.success(result);
         } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
+            throw BusinessException.badRequest(ex.getMessage());
         }
     }
 
@@ -303,7 +304,16 @@ public class SymbolConfigController {
                     "enabled", enabled,
                     "affectedRows", affected));
         } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
+            throw BusinessException.badRequest(ex.getMessage());
         }
+    }
+
+    private List<SymbolConfigView> toSymbolConfigViewList(List<SymbolConfig> symbols) {
+        if (symbols == null || symbols.isEmpty()) {
+            return List.of();
+        }
+        return symbols.stream()
+                .map(SymbolConfigView::from)
+                .toList();
     }
 }

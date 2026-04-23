@@ -3,6 +3,7 @@ package com.crypto.common.utils;
 import com.crypto.common.constants.SystemConstants;
 
 import java.time.*;
+import java.time.format.DateTimeParseException;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
 
@@ -107,6 +108,32 @@ public final class DateTimeUtil {
     }
 
     /**
+     * 按 UTC 语义解析日期时间字符串。
+     *
+     * <p>支持无时区字符串、显式 UTC instant 以及带偏移时间。
+     *
+     * @param dateTimeStr 日期时间字符串
+     * @return UTC LocalDateTime
+     */
+    public static LocalDateTime parseUtcDateTimeFlexible(String dateTimeStr) {
+        if (dateTimeStr == null || dateTimeStr.isBlank()) {
+            return null;
+        }
+        String normalized = dateTimeStr.trim().replace(' ', 'T');
+        try {
+            return LocalDateTime.ofInstant(Instant.parse(normalized), UTC_ZONE);
+        } catch (DateTimeParseException ignore) {
+            // fall through
+        }
+        try {
+            return OffsetDateTime.parse(normalized).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        } catch (DateTimeParseException ignore) {
+            // fall through
+        }
+        return LocalDateTime.parse(normalized);
+    }
+
+    /**
      * 解析日期字符串
      *
      * @param dateStr 日期字符串
@@ -135,6 +162,41 @@ public final class DateTimeUtil {
      */
     public static LocalDateTime nowUtc() {
         return LocalDateTime.now(UTC_ZONE);
+    }
+
+    /**
+     * 获取当前 UTC Instant。
+     *
+     * @return UTC Instant
+     */
+    public static Instant nowUtcInstant() {
+        return Instant.now();
+    }
+
+    /**
+     * 将 UTC LocalDateTime 格式化为 ISO-8601 Instant 字符串（带 Z）。
+     *
+     * @param localDateTime UTC LocalDateTime
+     * @return ISO-8601 Instant 字符串
+     */
+    public static String formatUtcInstant(LocalDateTime localDateTime) {
+        if (localDateTime == null) {
+            return null;
+        }
+        return utcDateTimeToInstant(localDateTime).toString();
+    }
+
+    /**
+     * 将 Instant 格式化为 ISO-8601 Instant 字符串（带 Z）。
+     *
+     * @param instant Instant
+     * @return ISO-8601 Instant 字符串
+     */
+    public static String formatUtcInstant(Instant instant) {
+        if (instant == null) {
+            return null;
+        }
+        return instant.toString();
     }
 
     /**

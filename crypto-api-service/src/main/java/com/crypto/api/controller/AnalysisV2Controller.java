@@ -3,6 +3,8 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.Trade;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
@@ -70,7 +72,7 @@ public class AnalysisV2Controller {
     public ApiResponse<Map<String, Object>> attribution(@PathVariable String runId) {
         BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found: " + runId);
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found: " + runId);
         }
 
         List<Trade> sellTrades = result.getTrades().stream()
@@ -341,13 +343,14 @@ public class AnalysisV2Controller {
             @RequestParam(required = false) String model,
             @RequestParam(required = false) Integer horizonMinutes,
             @RequestParam(defaultValue = "120") int limit) {
-        int effectiveRecentHours = horizonMinutes != null && horizonMinutes > 0
-                ? Math.max(24, Math.min(horizonMinutes * 2, 24 * 30))
-                : 72;
+        int effectiveRecentHours = resolveGateLookbackHours(horizonMinutes);
         Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, effectiveRecentHours);
         ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, effectiveRecentHours);
         String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
-        List<Map<String, Object>> items = analysisService.getModelSignalOutcomes(symbol, effectiveModel, horizonMinutes, limit);
+        boolean activePath = isBlank(model);
+        List<Map<String, Object>> items = safeRows(activePath
+                ? analysisService.getActiveModelSignalOutcomes(symbol, horizonMinutes, limit)
+                : analysisService.getModelSignalOutcomes(symbol, effectiveModel, horizonMinutes, limit));
         long hitCount = items.stream()
                 .filter(item -> "HIT".equalsIgnoreCase(String.valueOf(item.get("outcome"))))
                 .count();
@@ -375,6 +378,8 @@ public class AnalysisV2Controller {
         data.put("model", effectiveModel);
         data.put("requestedModel", model == null ? "" : model);
         data.put("effectiveModel", effectiveModel);
+        data.put("activePath", activePath);
+        data.put("pathType", activePath ? "ACTIVE" : "COMPARE");
         data.put("recommendation", recommendation);
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
@@ -396,8 +401,12 @@ public class AnalysisV2Controller {
             @RequestParam(required = false) Integer recentHours,
             @RequestParam(defaultValue = "12") int limit) {
         int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : recentHours;
-        List<Map<String, Object>> items = analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit);
+        List<Map<String, Object>> items = safeRows(
+                analysisService.getModelOutcomeScorecards(symbol, model, safeRecentHours, limit));
+        List<Map<String, Object>> activeItems = safeRows(
+                analysisService.getActiveModelOutcomeScorecards(symbol, safeRecentHours, limit));
         Map<String, Object> best = items.isEmpty() ? Map.of() : items.get(0);
+        Map<String, Object> activeBest = activeItems.isEmpty() ? Map.of() : activeItems.get(0);
         ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, safeRecentHours);
 
         Map<String, Object> data = new HashMap<>();
@@ -405,10 +414,14 @@ public class AnalysisV2Controller {
         data.put("model", model == null ? "" : model);
         data.put("recentHours", safeRecentHours);
         data.put("best", best);
+        data.put("activeBest", activeBest);
+        data.put("pathType", "COMPARE");
+        data.put("activePathType", "ACTIVE");
         data.put("recommendation", modelOutcomeRecommendationService.recommend(symbol, safeRecentHours, items));
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
         data.put("items", items);
+        data.put("activeItems", activeItems);
         return ApiResponse.success(data);
     }
 
@@ -468,11 +481,21 @@ public class AnalysisV2Controller {
         }
     }
 
+    int resolveGateLookbackHours(Integer horizonMinutes) {
+        if (horizonMinutes == null || horizonMinutes <= 0) {
+            return 72;
+        }
+        int horizonHours = (int) Math.ceil(horizonMinutes / 60.0d);
+        int lookbackHours = Math.max(24, horizonHours * 2);
+        return Math.min(lookbackHours, 24 * 30);
+    }
+
     private Map<String, Object> resolveModelRecommendation(String symbol, String requestedModel, int recentHours) {
-        if (requestedModel != null && !requestedModel.isBlank()) {
+        if (!isBlank(requestedModel)) {
             return Map.of();
         }
-        List<Map<String, Object>> scorecards = analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12);
+        List<Map<String, Object>> scorecards = safeRows(
+                analysisService.getModelOutcomeScorecards(symbol, "", recentHours, 12));
         return modelOutcomeRecommendationService.recommend(symbol, recentHours, scorecards);
     }
 
@@ -488,5 +511,13 @@ public class AnalysisV2Controller {
         }
         Object recommended = recommendation == null ? null : recommendation.get("recommendedModel");
         return recommended == null ? "" : String.valueOf(recommended).trim();
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private List<Map<String, Object>> safeRows(List<Map<String, Object>> rows) {
+        return rows == null ? List.of() : rows;
     }
 }

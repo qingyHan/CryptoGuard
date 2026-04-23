@@ -1,13 +1,14 @@
 package com.crypto.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 统一API响应对象
@@ -47,7 +48,7 @@ public class ApiResponse<T> implements Serializable {
     /**
      * 响应时间戳
      */
-    private LocalDateTime timestamp;
+    private Instant timestamp;
 
     /**
      * 请求追踪ID
@@ -64,7 +65,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(200)
                 .message("Success")
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -80,7 +81,7 @@ public class ApiResponse<T> implements Serializable {
                 .code(200)
                 .message("Success")
                 .data(data)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -97,7 +98,7 @@ public class ApiResponse<T> implements Serializable {
                 .code(200)
                 .message(message)
                 .data(data)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -112,7 +113,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(500)
                 .message(message)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -128,7 +129,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(code)
                 .message(message)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -143,7 +144,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(400)
                 .message(message)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -158,7 +159,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(401)
                 .message(message)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -173,7 +174,7 @@ public class ApiResponse<T> implements Serializable {
         return ApiResponse.<T>builder()
                 .code(404)
                 .message(message)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 

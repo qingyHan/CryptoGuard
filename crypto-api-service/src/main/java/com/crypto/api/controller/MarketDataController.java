@@ -2,11 +2,15 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.MarketDataService;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -65,7 +69,8 @@ public class MarketDataController {
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol);
 
         if (priceData == null) {
-            return ApiResponse.notFound("Price data not found for symbol: " + normalizedSymbol);
+            throw new BusinessException(BizCode.SYMBOL_NOT_FOUND,
+                    "Price data not found for symbol: " + normalizedSymbol);
         }
 
         return ApiResponse.success(priceData);
@@ -79,8 +84,8 @@ public class MarketDataController {
      * 
      * @param symbol    交易对，兼容 {@code BTCUSDT}/{@code BTC-USDT}
      * @param interval  周期 (1m, 5m, 1h, 1d 等)
-     * @param startTime 开始时间 (格式: yyyy-MM-dd HH:mm:ss)
-     * @param endTime   结束时间 (格式: yyyy-MM-dd HH:mm:ss)
+     * @param startTime 开始时间 (UTC，支持 yyyy-MM-dd HH:mm:ss / ISO-8601 instant)
+     * @param endTime   结束时间 (UTC，支持 yyyy-MM-dd HH:mm:ss / ISO-8601 instant)
      * @param limit     条数限制 (默认 100)
      * @return K 线数据列表
      */
@@ -104,20 +109,12 @@ public class MarketDataController {
 
         // 解析开始时间参数（如果提供）
         if (startTime != null && !startTime.isEmpty()) {
-            try {
-                request.setStartTime(java.time.LocalDateTime.parse(startTime.replace(" ", "T")));
-            } catch (Exception e) {
-                return ApiResponse.badRequest("Invalid startTime format, expected: yyyy-MM-dd HH:mm:ss");
-            }
+            request.setStartTime(parseUtcRequestTime(startTime, "startTime"));
         }
 
         // 解析结束时间参数（如果提供）
         if (endTime != null && !endTime.isEmpty()) {
-            try {
-                request.setEndTime(java.time.LocalDateTime.parse(endTime.replace(" ", "T")));
-            } catch (Exception e) {
-                return ApiResponse.badRequest("Invalid endTime format, expected: yyyy-MM-dd HH:mm:ss");
-            }
+            request.setEndTime(parseUtcRequestTime(endTime, "endTime"));
         }
 
         MarketDataDTO.KlineResponse response = marketDataService.getKlineData(request);
@@ -194,7 +191,8 @@ public class MarketDataController {
         MarketDataDTO marketData = marketDataService.get24hMarketData(symbol);
 
         if (marketData == null) {
-            return ApiResponse.notFound("Market data not found for symbol: " + normalizedSymbol);
+            throw new BusinessException(BizCode.SYMBOL_NOT_FOUND,
+                    "Market data not found for symbol: " + normalizedSymbol);
         }
 
         return ApiResponse.success(marketData);
@@ -216,16 +214,10 @@ public class MarketDataController {
         log.info("刷新价格缓存：交易对={}", normalizedSymbol);
 
         if (symbol == null || symbol.isBlank()) {
-            return ApiResponse.badRequest("Symbol is required");
+            throw BusinessException.badRequest("Symbol is required");
         }
-
-        try {
-            marketDataService.refreshPriceCache(symbol);
-            return ApiResponse.success("Price cache refreshed successfully", null);
-        } catch (Exception e) {
-            log.error("刷新价格缓存失败：symbol={}, err={}", normalizedSymbol, e.getMessage(), e);
-            return ApiResponse.error("刷新价格缓存失败，请稍后重试");
-        }
+        marketDataService.refreshPriceCache(symbol);
+        return ApiResponse.success("Price cache refreshed successfully", null);
     }
 
     /**
@@ -240,14 +232,8 @@ public class MarketDataController {
     @GetMapping("/data")
     public ApiResponse<List<MarketDataDTO>> getMarketData() {
         log.debug("获取市场行情数据列表");
-
-        try {
-            List<MarketDataDTO> marketDataList = marketDataService.getMarketDataList();
-            return ApiResponse.success(marketDataList);
-        } catch (Exception e) {
-            log.error("获取市场行情数据列表失败：{}", e.getMessage(), e);
-            return ApiResponse.error("获取市场行情失败，请稍后重试");
-        }
+        List<MarketDataDTO> marketDataList = marketDataService.getMarketDataList();
+        return ApiResponse.success(marketDataList);
     }
 
     /**
@@ -262,17 +248,24 @@ public class MarketDataController {
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> getMarketOverview() {
         log.debug("获取市场概览统计");
-
-        try {
-            Map<String, Object> overview = marketDataService.getMarketOverview();
-            return ApiResponse.success(overview);
-        } catch (Exception e) {
-            log.error("获取市场概览统计失败：{}", e.getMessage(), e);
-            return ApiResponse.error("获取市场概览失败，请稍后重试");
-        }
+        Map<String, Object> overview = marketDataService.getMarketOverview();
+        return ApiResponse.success(overview);
     }
 
     private String normalizePathSymbol(String symbol) {
         return SymbolUtils.normalizeSymbol(symbol);
+    }
+
+    private LocalDateTime parseUtcRequestTime(String rawValue, String fieldName) {
+        try {
+            LocalDateTime parsed = DateTimeUtil.parseUtcDateTimeFlexible(rawValue);
+            if (parsed != null) {
+                return parsed;
+            }
+        } catch (RuntimeException ignored) {
+            // Normalize all datetime parse failures into a stable 400 contract.
+        }
+        throw BusinessException.badRequest(
+                "Invalid " + fieldName + " format, expected UTC yyyy-MM-dd HH:mm:ss or ISO-8601 instant");
     }
 }

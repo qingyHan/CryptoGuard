@@ -15,7 +15,7 @@ import java.time.ZoneId;
  */
 public final class MonitoringUtils {
 
-    private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ZoneId UTC_ZONE = DateTimeUtil.UTC_ZONE;
 
     private MonitoringUtils() {
         // utility class
@@ -48,17 +48,17 @@ public final class MonitoringUtils {
     }
 
     /**
-     * 将未知类型转换为 LocalDateTime（SHANGHAI 时区）。
+     * 将未知类型转换为 UTC LocalDateTime。
      */
     public static LocalDateTime toLocalDateTime(Object value) {
         if (value == null) return null;
         if (value instanceof LocalDateTime time) return time;
         if (value instanceof java.sql.Timestamp ts) return ts.toLocalDateTime();
         if (value instanceof java.util.Date date) {
-            return Instant.ofEpochMilli(date.getTime()).atZone(SHANGHAI_ZONE).toLocalDateTime();
+            return Instant.ofEpochMilli(date.getTime()).atZone(UTC_ZONE).toLocalDateTime();
         }
         try {
-            return LocalDateTime.parse(value.toString());
+            return DateTimeUtil.parseUtcDateTimeFlexible(value.toString());
         } catch (Exception ignore) {
             return null;
         }
@@ -77,11 +77,11 @@ public final class MonitoringUtils {
     }
 
     /**
-     * LocalDateTime → epoch millis（SHANGHAI 时区）。
+     * UTC LocalDateTime → epoch millis。
      */
     public static long toEpochMillis(LocalDateTime time) {
         if (time == null) return 0L;
-        return time.atZone(SHANGHAI_ZONE).toInstant().toEpochMilli();
+        return time.atZone(UTC_ZONE).toInstant().toEpochMilli();
     }
 
     /**

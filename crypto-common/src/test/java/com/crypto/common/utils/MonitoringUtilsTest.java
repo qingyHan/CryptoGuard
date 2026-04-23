@@ -3,8 +3,8 @@ package com.crypto.common.utils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -96,14 +96,20 @@ class MonitoringUtilsTest {
     }
 
     @Test
-    @DisplayName("toLocalDateTime: java.util.Date 转换( Shanghai 时区)")
-    void toLocalDateTime_date_convertsWithShanghaiZone() {
+    @DisplayName("toLocalDateTime: java.util.Date 转换(UTC 时区)")
+    void toLocalDateTime_date_convertsWithUtcZone() {
         Date date = new Date(0L); // epoch
         LocalDateTime result = MonitoringUtils.toLocalDateTime(date);
         assertNotNull(result);
-        // Epoch 0 在 Asia/Shanghai (UTC+8) 应该是 1970-01-01T08:00
-        LocalDateTime expected = LocalDateTime.of(1970, 1, 1, 8, 0, 0);
+        LocalDateTime expected = LocalDateTime.of(1970, 1, 1, 0, 0, 0);
         assertEquals(expected, result);
+    }
+
+    @Test
+    @DisplayName("toLocalDateTime: 带 Z 的字符串按 UTC 解析")
+    void toLocalDateTime_instantString_parsesAsUtc() {
+        LocalDateTime result = MonitoringUtils.toLocalDateTime("2026-04-22T12:30:45Z");
+        assertEquals(LocalDateTime.of(2026, 4, 22, 12, 30, 45), result);
     }
 
     @Test
@@ -151,11 +157,10 @@ class MonitoringUtilsTest {
     }
 
     @Test
-    @DisplayName("toEpochMillis: 正常转换（Shanghai 时区）")
-    void toEpochMillis_convertsWithShanghaiZone() {
-        // 2024-01-01 08:00:00 Shanghai = 2024-01-01 00:00:00 UTC = epoch 1704067200000
+    @DisplayName("toEpochMillis: 正常转换（UTC 时区）")
+    void toEpochMillis_convertsWithUtcZone() {
         LocalDateTime ldt = LocalDateTime.of(2024, 1, 1, 8, 0, 0);
-        long expected = ldt.atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+        long expected = Instant.parse("2024-01-01T08:00:00Z").toEpochMilli();
         assertEquals(expected, MonitoringUtils.toEpochMillis(ldt));
     }
 

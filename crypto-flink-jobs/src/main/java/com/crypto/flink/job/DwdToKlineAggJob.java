@@ -3,6 +3,7 @@ package com.crypto.flink.job;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -23,6 +24,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
@@ -68,6 +70,7 @@ public class DwdToKlineAggJob {
     private static final int DEFAULT_LOOKBACK_MINUTES = 5;
     /** 最大回填模式（30天），用于历史补算 */
     private static final int MAX_BACKFILL_MINUTES = 43_200; // 30 days
+    private static final DateTimeFormatter CLICKHOUSE_DT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -137,11 +140,14 @@ public class DwdToKlineAggJob {
      * <p>读取字段：std_symbol, event_time (floor to minute), price, qty</p>
      */
     private static List<Row> readDwdRows(String url, String password, int lookbackMinutes) throws Exception {
+        String cutoff = DateTimeUtil.nowUtc()
+                .minusMinutes(Math.max(0, lookbackMinutes))
+                .format(CLICKHOUSE_DT_FORMATTER);
         String sql = "SELECT std_symbol, " +
                      "  toStartOfMinute(event_time) AS minute_ts, " +
                      "  price, qty " +
                      "FROM dwd_trade_norm " +
-                     "WHERE event_time >= now() - INTERVAL " + lookbackMinutes + " MINUTE " +
+                     "WHERE event_time >= toDateTime('" + cutoff + "') " +
                      "ORDER BY std_symbol, minute_ts, event_time";
 
         List<Row> rows = new ArrayList<>();

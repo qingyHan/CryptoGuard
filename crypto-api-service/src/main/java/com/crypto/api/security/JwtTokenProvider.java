@@ -2,6 +2,7 @@ package com.crypto.api.security;
 
 import com.crypto.api.config.SecurityConfigProperties;
 import com.crypto.api.dto.auth.AuthUserProfile;
+import com.crypto.common.utils.DateTimeUtil;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 
@@ -112,7 +112,7 @@ public class JwtTokenProvider {
 
     public LocalDateTime getExpiration(String token) {
         Date expiration = parseClaims(token).getExpiration();
-        return LocalDateTime.ofInstant(expiration.toInstant(), ZoneId.systemDefault());
+        return LocalDateTime.ofInstant(expiration.toInstant(), DateTimeUtil.UTC_ZONE);
     }
 
     public long getAccessTokenTtlSeconds() {
@@ -124,4 +124,3 @@ public class JwtTokenProvider {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 }
-

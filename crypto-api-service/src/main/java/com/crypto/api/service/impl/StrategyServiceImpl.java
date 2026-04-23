@@ -11,6 +11,7 @@ import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.StrategyService;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.exception.DataValidationException;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -133,8 +134,8 @@ public class StrategyServiceImpl implements StrategyService {
                 .version(1)
                 .isDeleted(0)
                 .triggerCount(0L)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
+                .updatedAt(DateTimeUtil.nowUtc())
                 .build();
 
         int inserted = strategyConfigMapper.insert(strategy);
@@ -174,7 +175,7 @@ public class StrategyServiceImpl implements StrategyService {
         existing.setSymbols(normalizedSymbols);
         existing.setParameters(strategyDTO.getParameters());
         existing.setDescription(strategyDTO.getDescription());
-        existing.setUpdatedAt(LocalDateTime.now());
+        existing.setUpdatedAt(DateTimeUtil.nowUtc());
 
         // enabled 字段：DTO 已声明为 Boolean，直接使用
         if (strategyDTO.getEnabled() != null) {
@@ -218,7 +219,7 @@ public class StrategyServiceImpl implements StrategyService {
         StrategyConfig config = new StrategyConfig();
         config.setId(id);
         config.setEnabled(enabled);
-        config.setUpdatedAt(LocalDateTime.now());
+        config.setUpdatedAt(DateTimeUtil.nowUtc());
         int updated = strategyConfigMapper.updateById(config);
         log.info("Toggled strategy {} enabled status to {}: success={}",
                 id, enabled, updated > 0);
@@ -235,8 +236,8 @@ public class StrategyServiceImpl implements StrategyService {
         StrategyConfig config = new StrategyConfig();
         config.setId(id);
         config.setTriggerCount(existing.getTriggerCount() == null ? 1L : existing.getTriggerCount() + 1);
-        config.setLastTriggerTime(LocalDateTime.now());
-        config.setUpdatedAt(LocalDateTime.now());
+        config.setLastTriggerTime(DateTimeUtil.nowUtc());
+        config.setUpdatedAt(DateTimeUtil.nowUtc());
         int updated = strategyConfigMapper.updateById(config);
         log.debug("Updated trigger info for strategy {}: success={}", id, updated > 0);
         return updated > 0;

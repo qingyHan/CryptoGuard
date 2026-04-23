@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -66,8 +67,8 @@ public class MarketDataDTO implements Serializable {
     /**
      * 数据时间
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private LocalDateTime timestamp;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private Instant timestamp;
 
     /**
      * 实时价格数据
@@ -95,8 +96,8 @@ public class MarketDataDTO implements Serializable {
         /**
          * 更新时间
          */
-        @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-        private LocalDateTime updateTime;
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        private Instant updateTime;
     }
 
     /**
@@ -110,8 +111,8 @@ public class MarketDataDTO implements Serializable {
         /**
          * 开盘时间
          */
-        @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-        private LocalDateTime openTime;
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        private Instant openTime;
 
         /**
          * 开盘价
@@ -260,8 +261,8 @@ public class MarketDataDTO implements Serializable {
         /**
          * 统计时间
          */
-        @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-        private LocalDateTime statisticsTime;
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        private Instant statisticsTime;
     }
 
     /**

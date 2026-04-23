@@ -41,7 +41,7 @@ const schemas = {
   },
   marketPrice: {
     required: ['symbol', 'price', 'timestamp'],
-    types: { symbol: 'string', price: 'number', timestamp: 'number' }
+    types: { symbol: 'string', price: 'number', timestamp: 'string' }
   },
   alertRecord: {
     required: ['id', 'symbol', 'alertType', 'severity', 'triggerTime'],
@@ -117,7 +117,7 @@ describe('API Contract Tests', () => {
         source: 'binance',
         price: 100500.12,
         changePercent: 2.35,
-        timestamp: Date.now()
+        timestamp: '2025-01-01T00:00:00Z'
       }
       validateContract(mockResponse, schemas.marketPrice)
     })
@@ -126,8 +126,8 @@ describe('API Contract Tests', () => {
       const mockKline = {
         symbol: 'BTC-USDT',
         interval: '1m',
-        openTime: '2025-01-01T00:00:00',
-        closeTime: '2025-01-01T00:01:00',
+        openTime: '2025-01-01T00:00:00Z',
+        closeTime: '2025-01-01T00:01:00Z',
         open: 100000,
         high: 101000,
         low: 99500,
@@ -142,7 +142,7 @@ describe('API Contract Tests', () => {
     it('alert page response matches contract', () => {
       const mockPage = {
         records: [
-          { id: 1, symbol: 'BTC-USDT', alertType: 'PRICE_SPIKE', severity: 'HIGH', triggerTime: '2025-01-01T00:00:00', message: 'Price spike detected' }
+          { id: 1, symbol: 'BTC-USDT', alertType: 'PRICE_SPIKE', severity: 'HIGH', triggerTime: '2025-01-01T00:00:00Z', message: 'Price spike detected' }
         ],
         total: 1,
         current: 1,
@@ -154,7 +154,7 @@ describe('API Contract Tests', () => {
 
     it('alert record has required severity enum values', () => {
       const validSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
-      const alert = { id: 1, symbol: 'ETH-USDT', alertType: 'VOLUME_ANOMALY', severity: 'MEDIUM', triggerTime: '2025-01-01T00:00:00' }
+      const alert = { id: 1, symbol: 'ETH-USDT', alertType: 'VOLUME_ANOMALY', severity: 'MEDIUM', triggerTime: '2025-01-01T00:00:00Z' }
       expect(validSeverities).toContain(alert.severity)
     })
   })
@@ -250,8 +250,8 @@ describe('API Contract Tests', () => {
     })
 
     it('all modules use consistent timestamp format', () => {
-      const isoPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/
-      const timestamps = ['2025-01-01T00:00:00', '2025-01-15T12:30:45']
+      const isoPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+      const timestamps = ['2025-01-01T00:00:00Z', '2025-01-15T12:30:45Z']
       timestamps.forEach(ts => {
         expect(ts).toMatch(isoPattern)
       })

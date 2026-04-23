@@ -1,7 +1,9 @@
 package com.crypto.api.config;
 
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.common.exception.DataValidationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -133,6 +135,16 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 数据校验异常
+     */
+    @ExceptionHandler(DataValidationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataValidation(DataValidationException e) {
+        log.warn("数据校验异常: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(BizCode.INVALID_PARAMETER.getCode(), e.getMessage()));
+    }
+
+    /**
      * 参数非法
      */
     @ExceptionHandler(IllegalArgumentException.class)
@@ -162,4 +174,3 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(500, "服务器内部错误，请稍后重试"));
     }
 }
-

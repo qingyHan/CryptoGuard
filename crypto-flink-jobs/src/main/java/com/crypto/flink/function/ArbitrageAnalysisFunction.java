@@ -98,7 +98,7 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
                 if (!Boolean.TRUE.equals(arbitrageActiveState.value())) {
                     arbitrageActiveState.update(true);
                     AlertRecord alert = buildArbitrageAlert(
-                            symbol, spread, minEx, minPrice, maxEx, maxPrice, trade.getPrice());
+                            symbol, spread, minEx, minPrice, maxEx, maxPrice, trade.getPrice(), activeCount);
                     ctx.output(ARBITRAGE_ALERTS, alert);
                     log.info("套利机会: symbol={}, spreadPct={}, low={}({}), high={}({})",
                             symbol,
@@ -121,7 +121,8 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
     private AlertRecord buildArbitrageAlert(String symbol, double spread,
                                              String minEx, double minPrice,
                                              String maxEx, double maxPrice,
-                                             BigDecimal currentPrice) {
+                                             BigDecimal currentPrice,
+                                             int exchangeCount) {
         AlertSeverity severity = spread > 0.005 ? AlertSeverity.HIGH : AlertSeverity.MEDIUM;
         String message = String.format(
                 "套利机会！%s 价差 %.2f%% [低:%s(%.2f), 高:%s(%.2f)]",
@@ -134,6 +135,7 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
         metadata.put("minPrice",    minPrice);
         metadata.put("maxExchange", maxEx);
         metadata.put("maxPrice",    maxPrice);
+        metadata.put("exchangeCount", exchangeCount);
         metadata.put("confidence",  0.9);
         metadata.put("score",       (int) (spread * 10000));
 

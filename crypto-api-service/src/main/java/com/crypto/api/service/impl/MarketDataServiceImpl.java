@@ -12,6 +12,7 @@ import com.crypto.api.service.support.KlineAggregationService;
 import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 
 import io.micrometer.common.lang.Nullable;
@@ -20,6 +21,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -178,11 +180,11 @@ public class MarketDataServiceImpl implements MarketDataService {
                 BigDecimal price = toBigDecimal(map.get("fusedPrice"));
                 if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
                     return MarketDataDTO.PriceData.builder()
-                            .symbol(symbol)
-                            .price(price)
-                            .changePercent(resolveChangePercent(price, preferredBasePrice, null))
-                            .updateTime(LocalDateTime.now())
-                            .build();
+                        .symbol(symbol)
+                        .price(price)
+                        .changePercent(resolveChangePercent(price, preferredBasePrice, null))
+                        .updateTime(DateTimeUtil.nowUtcInstant())
+                        .build();
                 }
             }
             Object fusedPriceObj = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
@@ -192,7 +194,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .symbol(symbol)
                         .price(fusedPrice)
                         .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
-                        .updateTime(LocalDateTime.now())
+                        .updateTime(DateTimeUtil.nowUtcInstant())
                         .build();
             }
             return null;
@@ -207,7 +209,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .symbol(symbol)
                         .price(price)
                         .changePercent(resolveChangePercent(price, preferredBasePrice, null))
-                        .updateTime(LocalDateTime.now())
+                        .updateTime(DateTimeUtil.nowUtcInstant())
                         .build();
             }
         }
@@ -218,7 +220,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                     .symbol(symbol)
                     .price(sourcePrice)
                     .changePercent(resolveChangePercent(sourcePrice, preferredBasePrice, null))
-                    .updateTime(LocalDateTime.now())
+                    .updateTime(DateTimeUtil.nowUtcInstant())
                     .build();
         }
         return null;
@@ -400,7 +402,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .avgChangePercent(avgChangePercent)
                 .topGainer(topGainer)
                 .topLoser(topLoser)
-                .statisticsTime(LocalDateTime.now())
+                .statisticsTime(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -457,7 +459,7 @@ public class MarketDataServiceImpl implements MarketDataService {
      */
     private MarketDataDTO.KlineData convertToKlineDTO(KlineData klineData) {
         return MarketDataDTO.KlineData.builder()
-                .openTime(klineData.getOpenTime())
+                .openTime(toUtcInstant(klineData.getOpenTime()))
                 .open(klineData.getOpen() != null ? klineData.getOpen().toPlainString() : "0.00")
                 .high(klineData.getHigh() != null ? klineData.getHigh().toPlainString() : "0.00")
                 .low(klineData.getLow() != null ? klineData.getLow().toPlainString() : "0.00")
@@ -610,7 +612,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("sourceWeights", normalizeDecimalMap(map.get("sourceWeights")));
             payload.put("confidence", toBigDecimal(map.get("confidence")));
             Object ts = map.get("timestamp");
-            payload.put("timestamp", ts == null ? LocalDateTime.now().toString() : ts);
+            payload.put("timestamp", ts == null ? DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtc()) : ts);
             return payload;
         }
         MarketDataDTO.PriceData priceData = getRealtimePrice(normalizedSymbol, "fused");
@@ -623,7 +625,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         fallback.put("sourcePrices", Map.of());
         fallback.put("sourceWeights", Map.of());
         fallback.put("confidence", BigDecimal.ZERO);
-        fallback.put("timestamp", LocalDateTime.now().toString());
+        fallback.put("timestamp", DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtc()));
         return fallback;
     }
 
@@ -811,7 +813,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .symbol(symbol)
                         .price(fusedPrice)
                         .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
-                        .updateTime(LocalDateTime.now())
+                        .updateTime(DateTimeUtil.nowUtcInstant())
                         .build();
             }
         }
@@ -822,7 +824,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                     .symbol(symbol)
                     .price(fusedPrice)
                     .changePercent(resolveChangePercent(fusedPrice, preferredBasePrice, null))
-                    .updateTime(LocalDateTime.now())
+                    .updateTime(DateTimeUtil.nowUtcInstant())
                     .build();
         }
 
@@ -859,7 +861,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         latestKline.getClose(),
                         preferredBasePrice,
                         latestKline.calculateChangePercent()))
-                .updateTime(latestKline.getCloseTime())
+                .updateTime(toUtcInstant(latestKline.getCloseTime()))
                 .build();
     }
 
@@ -900,7 +902,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 .low24h(BigDecimal.ZERO)
                 .volume24h(BigDecimal.ZERO)
                 .quoteVolume24h(BigDecimal.ZERO)
-                .timestamp(LocalDateTime.now())
+                .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
     }
 
@@ -966,8 +968,12 @@ public class MarketDataServiceImpl implements MarketDataService {
                         latestKline.getClose(),
                         preferredBasePrice,
                         latestKline.calculateChangePercent()))
-                .updateTime(latestKline.getCloseTime())
+                .updateTime(toUtcInstant(latestKline.getCloseTime()))
                 .build();
+    }
+
+    private Instant toUtcInstant(LocalDateTime value) {
+        return value == null ? null : DateTimeUtil.utcDateTimeToInstant(value);
     }
 
     private void refreshPriceCacheInternal(String symbol, KlineData latestKline) {

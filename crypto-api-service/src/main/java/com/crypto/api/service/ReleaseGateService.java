@@ -3,7 +3,9 @@ package com.crypto.api.service;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
@@ -66,6 +68,9 @@ public class ReleaseGateService {
 
     @Value("${release-gate.collector-status-url:http://crypto-collector:8081/collector/status}")
     private String collectorStatusUrl;
+
+    @Value("${release-gate.collector-require-leader:false}")
+    private boolean collectorRequireLeader = false;
 
     @Value("${release-gate.dq-quarantine-window-seconds:300}")
     private int dqQuarantineWindowSeconds = 300;
@@ -270,6 +275,10 @@ public class ReleaseGateService {
                 return new CollectorIngressCheck(
                         false,
                         "FAIL",
+                        "UNKNOWN",
+                        "UNKNOWN",
+                        false,
+                        collectorRequireLeader,
                         false,
                         false,
                         false,
@@ -282,16 +291,51 @@ public class ReleaseGateService {
             }
 
             Map<String, Object> body = response.getBody();
+            String leadershipStatus = stringValue(body.get("leadershipStatus"), "UNKNOWN");
+            String collectorRole = stringValue(body.get("collectorRole"), leadershipStatus);
+            String healthStatus = stringValue(body.get("status"), "");
+            boolean leadershipEnabled = toBoolean(body.get("leadershipEnabled"));
+            boolean collectorRuntimeActive = toBoolean(body.get("collectorRuntimeActive"));
+            boolean isLeader = toBoolean(body.get("isLeader"))
+                    || "LEADER".equalsIgnoreCase(collectorRole)
+                    || (!leadershipEnabled && "STANDALONE".equalsIgnoreCase(collectorRole));
+            boolean standby = !collectorRuntimeActive && (
+                    "STANDBY".equalsIgnoreCase(collectorRole)
+                            || "STANDBY".equalsIgnoreCase(leadershipStatus)
+                            || "UP_STANDBY".equalsIgnoreCase(healthStatus));
             boolean loadSheddingEnabled = toBoolean(body.get("loadSheddingEnabled"));
             boolean loadSheddingActive = toBoolean(body.get("loadSheddingActive"));
             boolean ingressPressureMode = toBoolean(body.get("ingressPressureMode"));
-            int totalConnections = toInt(body.get("totalConnections"));
+            int totalConnections = body.containsKey("totalConnections")
+                    ? toInt(body.get("totalConnections"))
+                    : toInt(body.get("connections"));
             double ingressPressureRatio = MonitoringUtils.toDouble(body.get("ingressPressureRatio"));
             long throttledEvents = MonitoringUtils.toLong(body.get("throttledEvents"));
             long coalescedEvents = MonitoringUtils.toLong(body.get("coalescedEvents"));
             long droppedEvents = MonitoringUtils.toLong(body.get("droppedEvents"));
 
             List<String> reasons = new ArrayList<>();
+            if (collectorRequireLeader && !isLeader) {
+                reasons.add("collectorRole=" + collectorRole + ":leader_required");
+            }
+            if (!collectorRequireLeader && standby) {
+                return new CollectorIngressCheck(
+                        true,
+                        "PASS_STANDBY",
+                        collectorRole,
+                        leadershipStatus,
+                        collectorRuntimeActive,
+                        collectorRequireLeader,
+                        loadSheddingEnabled,
+                        loadSheddingActive,
+                        ingressPressureMode,
+                        totalConnections,
+                        ingressPressureRatio,
+                        throttledEvents,
+                        coalescedEvents,
+                        droppedEvents,
+                        reasons);
+            }
             if (totalConnections <= 0) {
                 reasons.add("totalConnections=0");
             }
@@ -307,7 +351,11 @@ public class ReleaseGateService {
             boolean ready = reasons.isEmpty();
             return new CollectorIngressCheck(
                     ready,
-                    ready ? "PASS" : "FAIL",
+                    ready ? "PASS_LEADER" : "FAIL",
+                    collectorRole,
+                    leadershipStatus,
+                    collectorRuntimeActive,
+                    collectorRequireLeader,
                     loadSheddingEnabled,
                     loadSheddingActive,
                     ingressPressureMode,
@@ -321,6 +369,10 @@ public class ReleaseGateService {
             return new CollectorIngressCheck(
                     false,
                     "FAIL",
+                    "UNKNOWN",
+                    "UNKNOWN",
+                    false,
+                    collectorRequireLeader,
                     false,
                     false,
                     false,
@@ -390,7 +442,7 @@ public class ReleaseGateService {
                 safeWindowSeconds,
                 safeMaxEvents,
                 recentQuarantinedEvents,
-                latestQuarantinedAt,
+                latestQuarantinedAt == null ? null : DateTimeUtil.utcDateTimeToInstant(latestQuarantinedAt),
                 reasons);
     }
 
@@ -442,6 +494,14 @@ public class ReleaseGateService {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private String stringValue(Object value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
     }
 
     private Map<String, Long> toLongMap(Object value) {
@@ -513,6 +573,10 @@ public class ReleaseGateService {
     public record CollectorIngressCheck(
             boolean ready,
             String status,
+            String collectorRole,
+            String leadershipStatus,
+            boolean collectorRuntimeActive,
+            boolean collectorLeaderRequired,
             boolean loadSheddingEnabled,
             boolean loadSheddingActive,
             boolean ingressPressureMode,
@@ -538,7 +602,8 @@ public class ReleaseGateService {
             int windowSeconds,
             long maxAllowedEvents,
             long recentQuarantinedEvents,
-            java.time.LocalDateTime latestQuarantinedAt,
+            @JsonFormat(shape = JsonFormat.Shape.STRING)
+            java.time.Instant latestQuarantinedAt,
             List<String> reasons
     ) {}
 

@@ -49,6 +49,14 @@ describe('ArbitrageWorkbench', () => {
           active_symbols: 3,
           latest_detected_at: 1713600000000
         },
+        sourceBreakdown: {
+          independentJobCount: 1,
+          mainlineAlertCount: 1,
+          rawEventCount: 2,
+          uniqueOpportunityCount: 1,
+          independentJobEnabled: true,
+          mainlineAlertEnabled: true
+        },
         topSymbols: [{ symbol: 'BTC-USDT', alert_count: 8, max_spread_pct: 0.82 }],
         topRoutes: [{ route: 'OKX -> Binance', low_exchange: 'OKX', high_exchange: 'Binance', avg_spread_pct: 0.36, max_spread_pct: 0.82 }],
         items: [{ symbol: 'BTC-USDT', route: 'OKX -> Binance', spread_pct: 0.82, detected_at: 1713600000000 }]
@@ -80,7 +88,8 @@ describe('ArbitrageWorkbench', () => {
 
     await flushPromises()
 
-    expect(wrapper.text()).toContain('24h 套利机会')
+    expect(wrapper.text()).toContain('24h 唯一机会')
+    expect(wrapper.text()).toContain('Raw 2 / Unique 1')
     expect(wrapper.text()).toContain('平均价差')
     expect(wrapper.text()).toContain('OKX -> Binance')
 
@@ -95,6 +104,35 @@ describe('ArbitrageWorkbench', () => {
     })
 
     await flushPromises()
+    expect(wrapper.vm.items[0].source_type).toBe('independent_job')
+    expect(wrapper.vm.items[0].spread_pct).toBeCloseTo(0.42)
+
+    websocketState.handlers.get('arbitrage')?.({
+      symbol: 'SOL-USDT',
+      detectedAt: 1713602000000,
+      lowExchange: 'OKX',
+      highExchange: 'Binance',
+      spreadPct: 0.0082,
+      sourceType: 'mainline_alert',
+      sourceLabel: '主链实时套利预警'
+    })
+
+    await flushPromises()
+    expect(wrapper.vm.items[0].source_type).toBe('mainline_alert')
+    expect(wrapper.vm.items[0].spread_pct).toBeCloseTo(0.82)
+
+    websocketState.handlers.get('arbitrage')?.({
+      symbol: 'BNB-USDT',
+      detected_at: 1713603000000,
+      low_exchange: 'OKX',
+      high_exchange: 'Bybit',
+      spread_pct: 1.23,
+      source_type: 'rest_shape'
+    })
+
+    await flushPromises()
+    expect(wrapper.vm.items[0].source_type).toBe('rest_shape')
+    expect(wrapper.vm.items[0].spread_pct).toBeCloseTo(1.23)
     expect(wrapper.text()).toContain('最近实时事件')
   })
 })

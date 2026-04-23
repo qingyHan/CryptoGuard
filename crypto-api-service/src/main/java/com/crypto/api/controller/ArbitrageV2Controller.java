@@ -2,12 +2,15 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.service.AnalysisService;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +34,15 @@ public class ArbitrageV2Controller {
 
     private final AnalysisService analysisService;
 
+    @Value("${crypto.monitor.flink.include-arbitrage-job:false}")
+    private boolean independentJobEnabled;
+
+    @Value("${crypto.arbitrage.mainline-alert-enabled:true}")
+    private boolean mainlineAlertEnabled = true;
+
+    @Value("${crypto.arbitrage.merge-time-tolerance-seconds:60}")
+    private long mergeTimeToleranceSeconds = 60L;
+
     @GetMapping("/opportunities")
     public ApiResponse<Map<String, Object>> opportunities(
             @RequestParam(required = false) String symbol,
@@ -51,16 +63,17 @@ public class ArbitrageV2Controller {
                 "mainline_alert",
                 "主链实时套利预警");
         List<Map<String, Object>> mergedItems = mergeItems(independentItems, mainlineItems);
+        int rawEventCount = independentItems.size() + mainlineItems.size();
 
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol == null ? "" : symbol);
         data.put("exchange", exchange == null ? "" : exchange);
         data.put("minSpreadPct", minSpreadPct == null ? 0.0d : Math.max(minSpreadPct, 0.0d));
         data.put("recentHours", safeHours);
-        data.put("summary", buildSummary(mergedItems, safeHours));
+        data.put("summary", buildSummary(mergedItems, safeHours, rawEventCount));
         data.put("topSymbols", buildTopSymbols(mergedItems, 8));
         data.put("topRoutes", buildTopRoutes(mergedItems, 8));
-        data.put("sourceBreakdown", buildSourceBreakdown(independentItems, mainlineItems));
+        data.put("sourceBreakdown", buildSourceBreakdown(independentItems, mainlineItems, mergedItems, rawEventCount));
         data.put("items", mergedItems.size() > safeLimit ? List.copyOf(mergedItems.subList(0, safeLimit)) : mergedItems);
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
@@ -76,14 +89,16 @@ public class ArbitrageV2Controller {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<>(item);
-            row.putIfAbsent("source_type", sourceType);
-            row.putIfAbsent("source_label", sourceLabel);
+            row.put("source_type", sourceType);
+            row.put("source_label", sourceLabel);
             row.put("symbol", stringValue(row.get("symbol")));
             row.put("route", normalizeRoute(row));
             row.put("spread_pct", toDouble(row.get("spread_pct")));
-            row.put("exchange_count", toInt(row.get("exchange_count"), 2));
-            row.put("duration_ms", toLong(row.get("duration_ms")));
+            row.put("exchange_count", toNullableInt(row.get("exchange_count")));
+            row.put("duration_ms", toNullableLong(row.get("duration_ms")));
             row.put("detected_at", normalizeDetectedAt(row.get("detected_at")));
+            row.put("raw_event_count", 1);
+            row.put("sources", List.of(sourceDescriptor(sourceType, sourceLabel)));
             normalized.add(row);
         }
         return normalized;
@@ -92,10 +107,10 @@ public class ArbitrageV2Controller {
     private List<Map<String, Object>> mergeItems(List<Map<String, Object>> independentItems, List<Map<String, Object>> mainlineItems) {
         Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
         for (Map<String, Object> item : independentItems) {
-            merged.put(itemKey(item), item);
+            mergeItem(merged, item);
         }
         for (Map<String, Object> item : mainlineItems) {
-            merged.putIfAbsent(itemKey(item), item);
+            mergeItem(merged, item);
         }
         return merged.values().stream()
                 .sorted(Comparator.comparing(
@@ -104,14 +119,130 @@ public class ArbitrageV2Controller {
                 .toList();
     }
 
-    private Map<String, Object> buildSummary(List<Map<String, Object>> items, int recentHours) {
+    private void mergeItem(Map<String, Map<String, Object>> merged, Map<String, Object> item) {
+        Map<String, Object> existing = findMergeTarget(merged, item);
+        if (existing == null) {
+            merged.put(itemKey(item), new LinkedHashMap<>(item));
+            return;
+        }
+        existing.put("raw_event_count", toLong(existing.get("raw_event_count")) + 1L);
+        mergeSources(existing, item);
+        if (toDouble(item.get("spread_pct")) > toDouble(existing.get("spread_pct"))) {
+            existing.put("spread_pct", item.get("spread_pct"));
+            existing.put("spread", item.get("spread"));
+            existing.put("high_exchange", item.get("high_exchange"));
+            existing.put("high_price", item.get("high_price"));
+            existing.put("low_exchange", item.get("low_exchange"));
+            existing.put("low_price", item.get("low_price"));
+        }
+        if (existing.get("duration_ms") == null && item.get("duration_ms") != null) {
+            existing.put("duration_ms", item.get("duration_ms"));
+        }
+        if (existing.get("exchange_count") == null && item.get("exchange_count") != null) {
+            existing.put("exchange_count", item.get("exchange_count"));
+        }
+        LocalDateTime existingAt = normalizeDetectedAt(existing.get("detected_at"));
+        LocalDateTime itemAt = normalizeDetectedAt(item.get("detected_at"));
+        if (itemAt.isAfter(existingAt)) {
+            existing.put("detected_at", itemAt);
+        }
+    }
+
+    private Map<String, Object> findMergeTarget(Map<String, Map<String, Object>> merged, Map<String, Object> item) {
+        for (Map<String, Object> existing : merged.values()) {
+            if (isSameOpportunity(existing, item)) {
+                return existing;
+            }
+        }
+        return null;
+    }
+
+    private boolean isSameOpportunity(Map<String, Object> existing, Map<String, Object> item) {
+        if (!Objects.equals(stringValue(existing.get("symbol")), stringValue(item.get("symbol")))
+                || !Objects.equals(stringValue(existing.get("route")), stringValue(item.get("route")))) {
+            return false;
+        }
+
+        String itemSourceType = stringValue(item.get("source_type"));
+        LocalDateTime existingAt = normalizeDetectedAt(existing.get("detected_at"));
+        LocalDateTime itemAt = normalizeDetectedAt(item.get("detected_at"));
+        if (hasSource(existing, itemSourceType)) {
+            return existingAt.equals(itemAt);
+        }
+        if (existingAt.equals(LocalDateTime.MIN) || itemAt.equals(LocalDateTime.MIN)) {
+            return false;
+        }
+        long toleranceSeconds = Math.max(0L, mergeTimeToleranceSeconds);
+        long deltaSeconds = Math.abs(Duration.between(existingAt, itemAt).getSeconds());
+        return deltaSeconds <= toleranceSeconds;
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean hasSource(Map<String, Object> existing, String sourceType) {
+        if (sourceType == null || sourceType.isBlank()) {
+            return false;
+        }
+        Object rawSources = existing.get("sources");
+        if (rawSources instanceof Iterable<?> iterable) {
+            for (Object source : iterable) {
+                if (source instanceof Map<?, ?> sourceMap
+                        && Objects.equals(stringValue(((Map<String, Object>) sourceMap).get("source_type")), sourceType)) {
+                    return true;
+                }
+            }
+        }
+        return Objects.equals(stringValue(existing.get("source_type")), sourceType);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void mergeSources(Map<String, Object> existing, Map<String, Object> item) {
+        List<Map<String, Object>> sources = new ArrayList<>();
+        Object rawSources = existing.get("sources");
+        if (rawSources instanceof Iterable<?> iterable) {
+            for (Object source : iterable) {
+                if (source instanceof Map<?, ?> sourceMap) {
+                    sources.add((Map<String, Object>) sourceMap);
+                }
+            }
+        }
+        Map<String, Object> newSource = sourceDescriptor(
+                stringValue(item.get("source_type")),
+                stringValue(item.get("source_label")));
+        boolean present = sources.stream()
+                .anyMatch(source -> Objects.equals(source.get("source_type"), newSource.get("source_type")));
+        if (!present) {
+            sources.add(newSource);
+        }
+        existing.put("sources", sources);
+        existing.put("source_type", sources.size() > 1 ? "merged" : sources.getFirst().get("source_type"));
+        existing.put("source_label", sources.stream()
+                .map(source -> stringValue(source.get("source_label")))
+                .filter(label -> !label.isBlank())
+                .collect(Collectors.joining(" + ")));
+    }
+
+    private Map<String, Object> sourceDescriptor(String sourceType, String sourceLabel) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("source_type", sourceType);
+        source.put("source_label", sourceLabel);
+        return source;
+    }
+
+    private Map<String, Object> buildSummary(List<Map<String, Object>> items, int recentHours, int rawEventCount) {
         List<Double> spreads = items.stream()
                 .map(item -> toDouble(item.get("spread_pct")))
                 .filter(value -> value > 0.0d)
                 .toList();
+        LocalDateTime last24hCutoff = DateTimeUtil.nowUtc().minusHours(24);
+        long alertsLast24h = items.stream()
+                .map(item -> normalizeDetectedAt(item.get("detected_at")))
+                .filter(detectedAt -> !detectedAt.isBefore(last24hCutoff))
+                .count();
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("total_alerts", items.size());
-        summary.put("alerts_last_24h", items.size());
+        summary.put("unique_opportunity_count", items.size());
+        summary.put("raw_event_count", rawEventCount);
+        summary.put("alerts_last_24h", alertsLast24h);
         summary.put("active_symbols", items.stream()
                 .map(item -> stringValue(item.get("symbol")))
                 .filter(symbol -> !symbol.isBlank())
@@ -180,20 +311,27 @@ public class ArbitrageV2Controller {
                 .toList();
     }
 
-    private Map<String, Object> buildSourceBreakdown(List<Map<String, Object>> independentItems, List<Map<String, Object>> mainlineItems) {
+    private Map<String, Object> buildSourceBreakdown(List<Map<String, Object>> independentItems,
+            List<Map<String, Object>> mainlineItems,
+            List<Map<String, Object>> mergedItems,
+            int rawEventCount) {
         Map<String, Object> breakdown = new LinkedHashMap<>();
         breakdown.put("independentJobCount", independentItems.size());
         breakdown.put("mainlineAlertCount", mainlineItems.size());
-        breakdown.put("independentJobEnabled", !independentItems.isEmpty());
-        breakdown.put("mainlineAlertEnabled", !mainlineItems.isEmpty());
+        breakdown.put("rawEventCount", rawEventCount);
+        breakdown.put("uniqueOpportunityCount", mergedItems.size());
+        breakdown.put("independentJobEnabled", independentJobEnabled);
+        breakdown.put("mainlineAlertEnabled", mainlineAlertEnabled);
+        breakdown.put("independentJobHasRecentData", !independentItems.isEmpty());
+        breakdown.put("mainlineAlertHasRecentData", !mainlineItems.isEmpty());
         return breakdown;
     }
 
     private String itemKey(Map<String, Object> item) {
         return String.join("|",
-                stringValue(item.get("source_type")),
                 stringValue(item.get("symbol")),
                 stringValue(item.get("route")),
+                stringValue(item.get("source_type")),
                 String.valueOf(Objects.requireNonNullElse(item.get("detected_at"), "")));
     }
 
@@ -253,6 +391,34 @@ public class ArbitrageV2Controller {
             return Long.parseLong(String.valueOf(value));
         } catch (Exception ex) {
             return 0L;
+        }
+    }
+
+    private Long toNullableLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Integer toNullableInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
         }
     }
 

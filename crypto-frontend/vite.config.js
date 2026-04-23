@@ -7,6 +7,22 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
 const elementPlusImportStyle = process.env.VITEST ? false : 'css'
 
+const manualChunks = (id) => {
+  if (!id.includes('node_modules')) {
+    return undefined
+  }
+  if (/[\\/]node_modules[\\/](vue|vue-router|pinia)[\\/]/.test(id)) {
+    return 'vue-vendor'
+  }
+  if (/[\\/]node_modules[\\/]element-plus[\\/]/.test(id)) {
+    return 'element-plus-vendor'
+  }
+  if (/[\\/]node_modules[\\/](axios|@stomp[\\/]stompjs|sockjs-client)[\\/]/.test(id)) {
+    return 'network-vendor'
+  }
+  return undefined
+}
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -69,11 +85,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vue-vendor': ['vue', 'vue-router', 'pinia'],
-          'element-plus-vendor': ['element-plus'],
-          'network-vendor': ['axios', '@stomp/stompjs', 'sockjs-client']
-        }
+        manualChunks
       }
     }
   },

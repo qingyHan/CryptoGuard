@@ -25,20 +25,34 @@ import java.util.List;
 @Component
 public class BollingerStrategy extends AbstractTradingStrategy {
 
-    private static final int    PERIOD     = 20;
-    private static final double MULTIPLIER = 2.0;
+    private static final int DEFAULT_PERIOD = 20;
+    private static final double DEFAULT_MULTIPLIER = 2.0;
 
     /** 滑动窗口保存最近 PERIOD 根收盘价 */
-    private final Deque<Double> window = new ArrayDeque<>(PERIOD);
+    private final Deque<Double> window = new ArrayDeque<>(DEFAULT_PERIOD);
+    private int period = DEFAULT_PERIOD;
+    private double multiplier = DEFAULT_MULTIPLIER;
 
     @Override public String getStrategyType()  { return "BOLLINGER"; }
     @Override public String getStrategyName()  { return "Bollinger Bands Breakout Strategy"; }
-    @Override public int    getMinDataPoints() { return PERIOD + 1; }
+    @Override public int    getMinDataPoints() { return DEFAULT_PERIOD + 1; }
+
+    @Override
+    protected int getMinDataPoints(BacktestParams params) {
+        return intParam(params, "bollingerPeriod", "period", DEFAULT_PERIOD, 2, 200) + 1;
+    }
+
+    @Override
+    protected int getStartIndex(BacktestParams params) {
+        return getMinDataPoints(params) - 1;
+    }
 
     @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
+        period = intParam(params, "bollingerPeriod", "period", DEFAULT_PERIOD, 2, 200);
+        multiplier = doubleParam(params, "stdDevMultiplier", "multiplier", DEFAULT_MULTIPLIER, 0.1, 10.0);
         window.clear();
-        for (int i = 0; i < PERIOD; i++) {
+        for (int i = 0; i < period; i++) {
             window.addLast(klines.get(i).getClose().doubleValue());
         }
     }
@@ -48,7 +62,7 @@ public class BollingerStrategy extends AbstractTradingStrategy {
         double close = klines.get(index).getClose().doubleValue();
 
         // 推进滑动窗口
-        if (window.size() == PERIOD) window.pollFirst();
+        if (window.size() == period) window.pollFirst();
         window.addLast(close);
 
         // SMA
@@ -64,8 +78,8 @@ public class BollingerStrategy extends AbstractTradingStrategy {
         }
         double stdDev = Math.sqrt(variance / window.size());
 
-        double upper = sma + MULTIPLIER * stdDev;
-        double lower = sma - MULTIPLIER * stdDev;
+        double upper = sma + multiplier * stdDev;
+        double lower = sma - multiplier * stdDev;
 
         if (close <= lower) {
             return SignalResult.buy(String.format("BB lower=%.4f close=%.4f", lower, close));

@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -76,6 +77,14 @@ public class ClickHouseRepository {
 
     private String buildInClausePlaceholders(int size) {
         return String.join(",", Collections.nCopies(size, "?"));
+    }
+
+    private LocalDateTime utcHoursAgo(int hours) {
+        return DateTimeUtil.nowUtc().minusHours(Math.max(0, hours));
+    }
+
+    private LocalDateTime utcMinutesAgo(int minutes) {
+        return DateTimeUtil.nowUtc().minusMinutes(Math.max(0, minutes));
     }
 
     public boolean supportsCanonicalKlineInterval(String interval) {
@@ -364,18 +373,17 @@ public class ClickHouseRepository {
      */
     public KlineData queryKlineByTimeOffset(String symbol, String interval, int minutesOffset) {
         String dbSymbol = normalizeSymbol(symbol);
-        // 查询数据库中最新时间往前偏移指定分钟的K线
-        // [E10 FIX] 使用 subtractMinutes(now(), ?) 替代嵌套子查询，避免两次全表扫描
+        LocalDateTime cutoff = utcMinutesAgo(minutesOffset);
         String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND interval = ? " +
-                "AND open_time <= subtractMinutes(now(), ?) " +
+                "AND open_time <= ? " +
                 "ORDER BY open_time DESC LIMIT 1";
 
         try {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
-                    dbSymbol, interval, minutesOffset);
+                    dbSymbol, interval, cutoff);
             return result.isEmpty() ? null : result.get(0);
 
         } catch (Exception e) {
@@ -392,13 +400,14 @@ public class ClickHouseRepository {
      */
     public java.math.BigDecimal getOpenPriceBefore(String symbol, int minutes) {
         String dbSymbol = normalizeSymbol(symbol);
+        LocalDateTime cutoff = utcMinutesAgo(minutes);
         String sql = "SELECT argMin(open, open_time) as open_price " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND interval = '1m' " +
-                "AND open_time >= subtractMinutes(now(), ?)";
+                "AND open_time >= ?";
 
         try {
-            return clickHouseJdbcTemplate.queryForObject(sql, java.math.BigDecimal.class, dbSymbol, minutes);
+            return clickHouseJdbcTemplate.queryForObject(sql, java.math.BigDecimal.class, dbSymbol, cutoff);
         } catch (Exception e) {
             log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, symbol, e.getMessage());
             return null;
@@ -419,8 +428,7 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> query24hStatistics(String symbol) {
         String dbSymbol = normalizeSymbol(symbol);
-        // 使用 argMin 获取最近24小时窗口内（或系统启动以来）最早的开盘价
-        // 使用 now() - 24h 替代 max()，确保冷启动时也能查到数据
+        LocalDateTime cutoff = utcHoursAgo(24);
         String sql = "SELECT " +
                 "max(high) as high_24h, " +
                 "min(low) as low_24h, " +
@@ -430,10 +438,10 @@ public class ClickHouseRepository {
                 "count(*) as kline_count " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND interval = '1m' " +
-                "AND open_time >= subtractHours(now(), 24)";
+                "AND open_time >= ?";
 
         try {
-            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol);
+            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, cutoff);
         } catch (Exception e) {
             log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();
@@ -451,6 +459,7 @@ public class ClickHouseRepository {
         if (normalizedSymbols.isEmpty()) {
             return Map.of();
         }
+        LocalDateTime cutoff = utcHoursAgo(24);
 
         String sql = "SELECT " +
                 "symbol, " +
@@ -463,10 +472,12 @@ public class ClickHouseRepository {
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND interval = '1m' " +
-                "AND open_time >= subtractHours(now(), 24) " +
+                "AND open_time >= ? " +
                 "GROUP BY symbol";
 
         try {
+            List<Object> params = new ArrayList<>(normalizedSymbols);
+            params.add(cutoff);
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, Map<String, Object>> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -480,7 +491,7 @@ public class ClickHouseRepository {
                     result.put(rs.getString("symbol"), row);
                 }
                 return result;
-            }, normalizedSymbols.toArray());
+            }, params.toArray());
         } catch (Exception e) {
             log.error("从ClickHouse批量查询24小时统计数据失败：{}", e.getMessage(), e);
             return Map.of();
@@ -492,6 +503,7 @@ public class ClickHouseRepository {
         if (normalizedSymbols.isEmpty()) {
             return Map.of();
         }
+        LocalDateTime cutoff = utcHoursAgo(24);
 
         String sql = "SELECT " +
                 "std_symbol AS symbol, " +
@@ -503,10 +515,12 @@ public class ClickHouseRepository {
                 "count(*) as kline_count " +
                 "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
                 "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= subtractHours(now(), 24) " +
+                "AND open_time >= ? " +
                 "GROUP BY std_symbol";
 
         try {
+            List<Object> params = new ArrayList<>(normalizedSymbols);
+            params.add(cutoff);
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, Map<String, Object>> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -520,7 +534,7 @@ public class ClickHouseRepository {
                     result.put(rs.getString("symbol"), row);
                 }
                 return result;
-            }, normalizedSymbols.toArray());
+            }, params.toArray());
         } catch (Exception e) {
             log.warn("查询canonical 24h统计失败，回退legacy表：err={}", e.getMessage());
             return query24hStatisticsBatch(normalizedSymbols);
@@ -539,6 +553,7 @@ public class ClickHouseRepository {
         if (normalizedSymbols.isEmpty()) {
             return Map.of();
         }
+        LocalDateTime cutoff = utcMinutesAgo(minutes);
 
         String sql = "SELECT " +
                 "symbol, " +
@@ -546,12 +561,12 @@ public class ClickHouseRepository {
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND interval = '1m' " +
-                "AND open_time >= subtractMinutes(now(), ?) " +
+                "AND open_time >= ? " +
                 "GROUP BY symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(minutes);
+            params.add(cutoff);
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -570,18 +585,19 @@ public class ClickHouseRepository {
         if (normalizedSymbols.isEmpty()) {
             return Map.of();
         }
+        LocalDateTime cutoff = utcMinutesAgo(minutes);
 
         String sql = "SELECT " +
                 "std_symbol AS symbol, " +
                 "argMin(open, open_time) as open_price " +
                 "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
                 "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= subtractMinutes(now(), ?) " +
+                "AND open_time >= ? " +
                 "GROUP BY std_symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(minutes);
+            params.add(cutoff);
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -688,8 +704,10 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> queryArbitrageSummary(int recentHours) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
+        LocalDateTime last24HoursCutoff = utcHoursAgo(24);
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
         String sql = "SELECT count() AS total_alerts, " +
-                "countIf(detected_at >= subtractHours(now(), 24)) AS alerts_last_24h, " +
+                "countIf(detected_at >= ?) AS alerts_last_24h, " +
                 "uniqExact(symbol) AS active_symbols, " +
                 "max(detected_at) AS latest_detected_at, " +
                 "avg(spread_pct) * 100 AS avg_spread_pct, " +
@@ -697,9 +715,9 @@ public class ClickHouseRepository {
                 "avg(duration_ms) AS avg_duration_ms, " +
                 "max(duration_ms) AS max_duration_ms " +
                 "FROM ads_arbitrage_alerts " +
-                "WHERE detected_at >= subtractHours(now(), ?)";
+                "WHERE detected_at >= ?";
         try {
-            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeHours);
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, last24HoursCutoff, recentCutoff);
             return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
         } catch (Exception e) {
             log.warn("查询套利摘要失败: {}", e.getMessage());
@@ -713,17 +731,18 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> queryArbitrageSymbolSummary(int recentHours, int limit) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
         String sql = "SELECT symbol, count() AS alert_count, " +
                 "avg(spread_pct) * 100 AS avg_spread_pct, " +
                 "max(spread_pct) * 100 AS max_spread_pct, " +
                 "max(detected_at) AS latest_detected_at " +
                 "FROM ads_arbitrage_alerts " +
-                "WHERE detected_at >= subtractHours(now(), ?) " +
+                "WHERE detected_at >= ? " +
                 "GROUP BY symbol " +
                 "ORDER BY alert_count DESC, max_spread_pct DESC, symbol ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, safeLimit);
         } catch (Exception e) {
             log.warn("查询套利活跃交易对摘要失败: {}", e.getMessage());
             return java.util.List.of();
@@ -736,18 +755,19 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> queryArbitrageRouteSummary(int recentHours, int limit) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
         String sql = "SELECT concat(low_exchange, ' -> ', high_exchange) AS route, " +
                 "low_exchange, high_exchange, count() AS alert_count, " +
                 "avg(spread_pct) * 100 AS avg_spread_pct, " +
                 "max(spread_pct) * 100 AS max_spread_pct, " +
                 "max(detected_at) AS latest_detected_at " +
                 "FROM ads_arbitrage_alerts " +
-                "WHERE detected_at >= subtractHours(now(), ?) " +
+                "WHERE detected_at >= ? " +
                 "GROUP BY low_exchange, high_exchange " +
                 "ORDER BY alert_count DESC, max_spread_pct DESC, route ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, safeLimit);
         } catch (Exception e) {
             log.warn("查询套利路线摘要失败: {}", e.getMessage());
             return java.util.List.of();
@@ -761,14 +781,15 @@ public class ClickHouseRepository {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
         int safeLimit = Math.max(1, Math.min(limit, 500));
         double safeMinSpreadPct = minSpreadPct == null ? 0.0d : Math.max(minSpreadPct, 0.0d);
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
 
         StringBuilder sql = new StringBuilder("SELECT symbol, detected_at, " +
                 "concat(low_exchange, ' -> ', high_exchange) AS route, " +
                 "high_exchange, high_price, low_exchange, low_price, spread, " +
                 "spread_pct * 100 AS spread_pct, duration_ms, exchange_count " +
-                "FROM ads_arbitrage_alerts WHERE detected_at >= subtractHours(now(), ?) ");
+                "FROM ads_arbitrage_alerts WHERE detected_at >= ? ");
         List<Object> params = new ArrayList<>();
-        params.add(safeHours);
+        params.add(recentCutoff);
 
         String normalizedSymbol = normalizeNullableSymbol(symbol);
         if (normalizedSymbol != null) {
@@ -800,17 +821,19 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> queryDqQuarantineSummary(int recentHours) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
+        LocalDateTime last24HoursCutoff = utcHoursAgo(24);
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
         String sql = "SELECT count() AS total_quarantined, " +
-                "countIf(quarantined_at >= subtractHours(now(), 24)) AS quarantined_last_24h, " +
+                "countIf(quarantined_at >= ?) AS quarantined_last_24h, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "uniqExact(exchange) AS affected_sources, " +
                 "max(quarantined_at) AS latest_quarantined_at, " +
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "min(dq_score) AS min_rejected_dq_score " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractHours(now(), ?)";
+                "WHERE quarantined_at >= ?";
         try {
-            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeHours);
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, last24HoursCutoff, recentCutoff);
             return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
         } catch (Exception e) {
             log.warn("查询DQ隔离摘要失败: {}", e.getMessage());
@@ -824,16 +847,17 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> queryDqQuarantineReasonSummary(int recentHours, int limit) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcHoursAgo(safeHours);
         String sql = "SELECT reason_code, count() AS rejected_count, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractHours(now(), ?) " +
+                "WHERE quarantined_at >= ? " +
                 "GROUP BY reason_code " +
                 "ORDER BY rejected_count DESC, reason_code ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeHours, safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, safeLimit);
         } catch (Exception e) {
             log.warn("查询DQ隔离原因摘要失败: {}", e.getMessage());
             return java.util.List.of();
@@ -845,6 +869,7 @@ public class ClickHouseRepository {
      */
     public java.util.Map<String, Object> queryDqQuarantineSummaryByRecentMinutes(int recentMinutes) {
         int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
+        LocalDateTime recentCutoff = utcMinutesAgo(safeMinutes);
         String sql = "SELECT count() AS recent_quarantined, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "uniqExact(exchange) AS affected_sources, " +
@@ -852,9 +877,9 @@ public class ClickHouseRepository {
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "min(dq_score) AS min_rejected_dq_score " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractMinutes(now(), ?)";
+                "WHERE quarantined_at >= ?";
         try {
-            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeMinutes);
+            List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, recentCutoff);
             return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
         } catch (Exception e) {
             log.warn("查询最近{}分钟DQ隔离摘要失败: {}", safeMinutes, e.getMessage());
@@ -868,17 +893,18 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> queryDqQuarantineReasonSummaryByRecentMinutes(int recentMinutes, int limit) {
         int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcMinutesAgo(safeMinutes);
         String sql = "SELECT reason_code, count() AS rejected_count, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "uniqExact(exchange) AS affected_sources, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "WHERE quarantined_at >= ? " +
                 "GROUP BY reason_code " +
                 "ORDER BY rejected_count DESC, reason_code ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, safeLimit);
         } catch (Exception e) {
             log.warn("查询最近{}分钟DQ隔离原因摘要失败: {}", safeMinutes, e.getMessage());
             return java.util.List.of();
@@ -891,17 +917,18 @@ public class ClickHouseRepository {
     public List<java.util.Map<String, Object>> queryDqQuarantineExchangeSummary(int recentMinutes, int limit) {
         int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcMinutesAgo(safeMinutes);
         String sql = "SELECT exchange, count() AS rejected_count, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "WHERE quarantined_at >= ? " +
                 "GROUP BY exchange " +
                 "ORDER BY rejected_count DESC, exchange ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, safeLimit);
         } catch (Exception e) {
             log.warn("查询最近{}分钟DQ隔离来源摘要失败: {}", safeMinutes, e.getMessage());
             return java.util.List.of();
@@ -917,6 +944,7 @@ public class ClickHouseRepository {
             int limit) {
         int safeMinutes = Math.max(1, Math.min(recentMinutes, 24 * 60));
         int safeLimit = Math.max(1, Math.min(limit, 20));
+        LocalDateTime recentCutoff = utcMinutesAgo(safeMinutes);
         if (exchange == null || exchange.isBlank()) {
             return java.util.List.of();
         }
@@ -925,13 +953,13 @@ public class ClickHouseRepository {
                 "min(dq_score) AS min_rejected_dq_score, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
                 "FROM ads_dq_event_quarantine " +
-                "WHERE quarantined_at >= subtractMinutes(now(), ?) " +
+                "WHERE quarantined_at >= ? " +
                 "AND upper(exchange) = upper(?) " +
                 "GROUP BY std_symbol " +
                 "ORDER BY rejected_count DESC, avg_rejected_dq_score ASC, std_symbol ASC " +
                 "LIMIT ?";
         try {
-            return clickHouseJdbcTemplate.queryForList(sql, safeMinutes, exchange.trim(), safeLimit);
+            return clickHouseJdbcTemplate.queryForList(sql, recentCutoff, exchange.trim(), safeLimit);
         } catch (Exception e) {
             log.warn("查询最近{}分钟DQ隔离交易对摘要失败: exchange={}, err={}",
                     safeMinutes, exchange, e.getMessage());

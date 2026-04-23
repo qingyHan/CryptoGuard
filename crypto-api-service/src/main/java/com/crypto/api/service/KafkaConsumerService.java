@@ -8,6 +8,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
@@ -268,18 +269,46 @@ public class KafkaConsumerService {
         return ArbitrageAlertEvent.builder()
                 .symbol(symbol)
                 .detectedAt(alertRecord.getTriggerTime() == null ? System.currentTimeMillis()
-                        : alertRecord.getTriggerTime().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+                        : DateTimeUtil.utcDateTimeToTimestamp(alertRecord.getTriggerTime()))
                 .highExchange(String.valueOf(highExchange))
                 .highPrice(toBigDecimal(alertRecord.getMetadata().get("maxPrice")))
                 .lowExchange(String.valueOf(lowExchange))
                 .lowPrice(toBigDecimal(alertRecord.getMetadata().get("minPrice")))
                 .spread(toBigDecimal(alertRecord.getMetadata().get("spread")))
-                .spreadPct(toBigDecimal(alertRecord.getMetadata().get("spreadPct")))
-                .durationMs(0L)
-                .exchangeCount(2)
+                .spreadPct(toPercentValueAsRatio(alertRecord.getMetadata().get("spreadPct")))
+                .durationMs(toNullableLong(alertRecord.getMetadata().get("durationMs")))
+                .exchangeCount(toNullableInt(alertRecord.getMetadata().get("exchangeCount")))
                 .sourceType("mainline_alert")
                 .sourceLabel("主链实时套利预警")
                 .build();
+    }
+
+    private Long toNullableLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Integer toNullableInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private java.math.BigDecimal toBigDecimal(Object value) {
@@ -297,5 +326,16 @@ public class KafkaConsumerService {
         } catch (Exception ex) {
             return java.math.BigDecimal.ZERO;
         }
+    }
+
+    private java.math.BigDecimal toPercentValueAsRatio(Object value) {
+        java.math.BigDecimal percentValue = toBigDecimal(value);
+        if (percentValue.compareTo(java.math.BigDecimal.ZERO) == 0) {
+            return java.math.BigDecimal.ZERO;
+        }
+        return percentValue.divide(
+                java.math.BigDecimal.valueOf(100L),
+                8,
+                java.math.RoundingMode.HALF_UP);
     }
 }

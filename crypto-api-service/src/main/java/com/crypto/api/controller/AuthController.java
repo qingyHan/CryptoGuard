@@ -6,10 +6,11 @@ import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.dto.auth.LoginRequest;
 import com.crypto.api.dto.auth.LogoutRequest;
 import com.crypto.api.dto.auth.RefreshRequest;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AuthService;
 import com.crypto.api.dto.auth.RegisterRequest;
 import jakarta.validation.Valid;
-import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,38 +32,22 @@ public class AuthController {
 
     @PostMapping("/login")
     public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request) {
-        try {
-            AuthTokenResponse response = authService.login(request);
-            return ApiResponse.success("登录成功", response);
-        } catch (BadCredentialsException ex) {
-            return ApiResponse.unauthorized("用户名或密码错误");
-        } catch (Exception ex) {
-            return ApiResponse.error("登录异常: " + ex.getMessage());
-        }
+        AuthTokenResponse response = authService.login(request);
+        return ApiResponse.success("登录成功", response);
     }
 
     @PostMapping("/register")
     public ApiResponse<AuthUserProfile> register(@Valid @RequestBody RegisterRequest request) {
-        try {
-            AuthUserProfile profile = authService.register(request);
-            return ApiResponse.success("注册成功", profile);
-        } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
-        } catch (Exception ex) {
-            return ApiResponse.error("注册失败: " + ex.getMessage());
-        }
+        AuthUserProfile profile = authService.register(request);
+        return ApiResponse.success("注册成功", profile);
     }
 
     @PostMapping("/refresh")
     public ApiResponse<AuthTokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
-        try {
-            if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
-                return ApiResponse.badRequest("refreshToken is required");
-            }
-            return ApiResponse.success(authService.refresh(request.getRefreshToken()));
-        } catch (BadCredentialsException ex) {
-            return ApiResponse.unauthorized(ex.getMessage());
+        if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+            throw BusinessException.badRequest("refreshToken is required");
         }
+        return ApiResponse.success(authService.refresh(request.getRefreshToken()));
     }
 
     @PostMapping("/logout")
@@ -76,7 +61,7 @@ public class AuthController {
     public ApiResponse<AuthUserProfile> me() {
         AuthUserProfile profile = authService.currentUser();
         if (profile == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw new InsufficientAuthenticationException("Unauthorized");
         }
         return ApiResponse.success(profile);
     }

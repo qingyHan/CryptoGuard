@@ -3,7 +3,9 @@ package com.crypto.api.service;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.ListOperations;
@@ -11,6 +13,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -319,7 +322,7 @@ public class DqIncidentMonitorService {
                 recentQuarantinedEvents,
                 affectedSymbols,
                 affectedSources,
-                latestQuarantinedAt,
+                latestQuarantinedAt == null ? null : DateTimeUtil.utcDateTimeToInstant(latestQuarantinedAt),
                 avgRejectedDqScore,
                 minRejectedDqScore,
                 sourceHealthStatus,
@@ -883,7 +886,8 @@ public class DqIncidentMonitorService {
             long recentQuarantinedEvents,
             long affectedSymbols,
             long affectedSources,
-            LocalDateTime latestQuarantinedAt,
+            @JsonFormat(shape = JsonFormat.Shape.STRING)
+            Instant latestQuarantinedAt,
             double avgRejectedDqScore,
             double minRejectedDqScore,
             String sourceHealthStatus,

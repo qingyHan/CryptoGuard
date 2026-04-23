@@ -22,7 +22,7 @@ spring:
   jackson:
     default-property-inclusion: non_null
     date-format: yyyy-MM-dd HH:mm:ss
-    time-zone: Asia/Shanghai
+    time-zone: UTC
     generator:
       "[write_bigdecimal_as_plain]": true # 强制BigDecimal序列化为普通数字字符串(避免科学计数法)
     serialization:
@@ -37,7 +37,7 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource # 数据源类型
     driver-class-name: com.mysql.cj.jdbc.Driver # 驱动类名
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=${MYSQL_USE_SSL:false}&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY:true}&connectionCollation=utf8mb4_unicode_ci
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=${MYSQL_USE_SSL:false}&serverTimezone=UTC&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY:true}&connectionCollation=utf8mb4_unicode_ci
     username: ${MYSQL_USER:root}
     password: ${MYSQL_PASSWORD:}
 
@@ -196,6 +196,9 @@ crypto:
     flink:
       required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Trade Ingest Job,DWD ETL Job}
       include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}
+  arbitrage:
+    mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}
+    merge-time-tolerance-seconds: ${ARBITRAGE_MERGE_TIME_TOLERANCE_SECONDS:60}
   storage:
     autoCron: "${STORAGE_AUTO_CRON:0 0 2 * * *}"
     maxRetries: ${STORAGE_AUTO_MAX_RETRIES:2}
@@ -250,6 +253,9 @@ crypto:
     instance-id: ${SCHEDULED_JOB_COORDINATOR_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-api-service}}}
     observed-jobs: ${SCHEDULED_JOB_COORDINATOR_OBSERVED_JOBS:feature-snapshot-build,rule-based-signal-inference,rule-based-drift-monitor,signal-outcome-evaluation,dq-metrics-persist,source-health-metrics-persist,dq-incident-monitor,storage-governance-auto-lifecycle,storage-governance-snapshot,strategy-monitor}
     fallback-alert-window-ms: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_ALERT_WINDOW_MS:300000}
+
+release-gate:
+  collector-require-leader: ${RELEASE_GATE_COLLECTOR_REQUIRE_LEADER:false}
 
 # Actuator监控端点配置
 management:

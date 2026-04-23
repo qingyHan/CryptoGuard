@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -139,7 +140,7 @@ class RuntimeLineageServiceTest {
     }
 
     private Map<String, LatencyMonitorService.LatencySnapshot> latencySnapshots() {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         return Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot("trade_details", "insert_time", now.minusSeconds(10), 10L, "HEALTHY"),
                 "ods_trade_raw", new LatencyMonitorService.LatencySnapshot("ods_trade_raw", "event_time", now.minusSeconds(8), 8L, "HEALTHY"),

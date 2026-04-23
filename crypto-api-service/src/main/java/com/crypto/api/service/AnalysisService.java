@@ -4,18 +4,17 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.analytics.TechnicalIndicators.BollingerBandsResult;
 import com.crypto.common.analytics.TechnicalIndicators.KDJResult;
 import com.crypto.common.analytics.TechnicalIndicators.MACDResult;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.BeanPropertyRowMapper;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -35,21 +34,15 @@ public class AnalysisService {
     private static final String TREND_SIDEWAYS = "震荡";
     private static final String TREND_UNKNOWN = "未知";
 
-    // [E1 FIX] 统一 SQL 列选择片段，消除 6 处 copy-paste
-    private static final String KLINE_SELECT_COLUMNS =
-            "SELECT symbol, `interval`, open_time AS openTime, close_time AS closeTime, " +
-            "open, high, low, close, volume, quote_volume AS quoteVolume, trades, insert_time AS insertTime ";
+    private static final String ANALYSIS_KLINE_INTERVAL = "1m";
 
-    private final JdbcTemplate jdbcTemplate;
     private final ClickHouseRepository clickHouseRepository;
     private final FeatureModelRepository featureModelRepository;
     private final AlertService alertService;
 
-    public AnalysisService(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate jdbcTemplate,
-            ClickHouseRepository clickHouseRepository,
+    public AnalysisService(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
             AlertService alertService) {
-        this.jdbcTemplate = jdbcTemplate;
         this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
         this.alertService = alertService;
@@ -60,21 +53,15 @@ public class AnalysisService {
      */
     public Map<String, Object> getTrendAnalysis(String symbol, int period) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = KLINE_SELECT_COLUMNS +
-                "FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractMinutes(now(), ?) " +
-                "ORDER BY close_time DESC LIMIT 100";
+        List<KlineData> latestFirst = queryRecentKlinesLatestFirst(dbSymbol, period, 100);
 
-        List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, period);
-
-        if (klines.isEmpty()) {
+        if (latestFirst.isEmpty()) {
             return createEmptyTrend(symbol);
         }
 
         // [P2-7 FIX] 反转为时间正序，使 SMA 取末尾 = 最新数据
-        BigDecimal currentPrice = klines.get(0).getClose(); // DESC 排序，index 0 = 最新
-        Collections.reverse(klines);
+        BigDecimal currentPrice = latestFirst.get(0).getClose(); // DESC 排序，index 0 = 最新
+        List<KlineData> klines = toTimeAscending(latestFirst);
 
         // 计算移动平均线 — 委托给 TechnicalIndicators
         BigDecimal ma5 = TechnicalIndicators.calculateSMA(klines, 5);
@@ -114,19 +101,14 @@ public class AnalysisService {
      */
     public Map<String, Object> getTechnicalIndicators(String symbol) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = KLINE_SELECT_COLUMNS +
-                "FROM kline_data WHERE symbol = ? " +
-                "ORDER BY close_time DESC LIMIT 100";
+        List<KlineData> latestFirst = queryLatestKlines(dbSymbol, 100);
 
-        List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol);
-
-        if (klines.isEmpty()) {
+        if (latestFirst.isEmpty()) {
             return createEmptyIndicators(symbol);
         }
 
         // 反转列表，使数据按时间正序排列（用于技术指标计算）
-        Collections.reverse(klines);
+        List<KlineData> klines = toTimeAscending(latestFirst);
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
@@ -203,13 +185,7 @@ public class AnalysisService {
      */
     public Map<String, Object> detectAnomalies(String symbol, int window) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = KLINE_SELECT_COLUMNS +
-                "FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractMinutes(now(), ?) " +
-                "ORDER BY close_time ASC";
-
-        List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, window);
+        List<KlineData> klines = toTimeAscending(queryRecentKlinesLatestFirst(dbSymbol, window, null));
 
         List<Map<String, Object>> priceAnomalies = new ArrayList<>();
         List<Map<String, Object>> volumeAnomalies = new ArrayList<>();
@@ -301,13 +277,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getSupportResistanceLevels(String symbol, int hours) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = KLINE_SELECT_COLUMNS +
-                "FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractHours(now(), ?) " +
-                "ORDER BY close_time DESC";
-
-        List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, hours);
+        List<KlineData> klines = queryRecentKlinesLatestFirst(dbSymbol, hours * 60, null);
 
         if (klines.isEmpty()) {
             return createEmptyLevels(symbol);
@@ -464,13 +434,7 @@ public class AnalysisService {
      */
     public Map<String, Object> getVolatilityAnalysis(String symbol, int hours) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        String sql = KLINE_SELECT_COLUMNS +
-                "FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractHours(now(), ?) " +
-                "ORDER BY close_time DESC";
-
-        List<KlineData> klines = jdbcTemplate.query(sql,
-                new BeanPropertyRowMapper<>(KlineData.class), dbSymbol, hours);
+        List<KlineData> klines = toTimeAscending(queryRecentKlinesLatestFirst(dbSymbol, hours * 60, null));
 
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
@@ -496,13 +460,8 @@ public class AnalysisService {
     public Map<String, Object> getCorrelationAnalysis(String symbol1, String symbol2, int hours) {
         String dbSymbol1 = SymbolUtils.normalizeSymbol(symbol1);
         String dbSymbol2 = SymbolUtils.normalizeSymbol(symbol2);
-        // 简化版：基于价格变化相关性
-        String sql = "SELECT close FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractHours(now(), ?) " +
-                "ORDER BY close_time ASC LIMIT 10000";
-
-        List<BigDecimal> prices1 = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol1, hours);
-        List<BigDecimal> prices2 = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol2, hours);
+        List<BigDecimal> prices1 = queryClosePrices(dbSymbol1, hours, 10000);
+        List<BigDecimal> prices2 = queryClosePrices(dbSymbol2, hours, 10000);
 
         double correlation = calculateCorrelation(prices1, prices2);
 
@@ -525,13 +484,10 @@ public class AnalysisService {
 
         // 获取所有币种的价格数据
         Map<String, List<BigDecimal>> priceDataMap = new HashMap<>();
-        String sql = "SELECT close FROM kline_data WHERE symbol = ? " +
-                "AND close_time >= subtractHours(now(), ?) " +
-                "ORDER BY close_time ASC LIMIT 10000";
 
         for (String symbol : symbols) {
             String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-            List<BigDecimal> prices = jdbcTemplate.queryForList(sql, BigDecimal.class, dbSymbol, hours);
+            List<BigDecimal> prices = queryClosePrices(dbSymbol, hours, 10000);
             priceDataMap.put(symbol, prices);
             symbolNames.add(symbol.replace("USDT", ""));
         }
@@ -590,11 +546,27 @@ public class AnalysisService {
     }
 
     /**
+     * 获取线上生效路径的模型信号后验评估。
+     */
+    public List<Map<String, Object>> getActiveModelSignalOutcomes(String symbol, Integer horizonMinutes, int limit) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        return featureModelRepository.queryActiveSignalOutcomeEvaluations(dbSymbol, horizonMinutes, limit);
+    }
+
+    /**
      * 获取模型信号后验聚合评分卡
      */
     public List<Map<String, Object>> getModelOutcomeScorecards(String symbol, String model, Integer recentHours, int limit) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         return featureModelRepository.querySignalOutcomeScorecards(dbSymbol, model, recentHours, limit);
+    }
+
+    /**
+     * 获取线上生效路径的模型后验聚合评分卡。
+     */
+    public List<Map<String, Object>> getActiveModelOutcomeScorecards(String symbol, Integer recentHours, int limit) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        return featureModelRepository.queryActiveSignalOutcomeScorecards(dbSymbol, recentHours, limit);
     }
 
     /**
@@ -800,14 +772,13 @@ public class AnalysisService {
      */
     private double calculateHistoricalAverageVolatility(String dbSymbol, int currentHours) {
         try {
-            // 查询过去 7 天的 K 线数据
-            String historySql = KLINE_SELECT_COLUMNS +
-                    "FROM kline_data WHERE symbol = ? " +
-                    "AND close_time >= subtractDays(now(), 7) " +
-                    "ORDER BY close_time ASC";
-
-            List<KlineData> historyKlines = jdbcTemplate.query(historySql,
-                    new BeanPropertyRowMapper<>(KlineData.class), dbSymbol);
+            List<KlineData> historyKlines = toTimeAscending(
+                    clickHouseRepository.queryCanonicalKlineData(
+                            dbSymbol,
+                            ANALYSIS_KLINE_INTERVAL,
+                            DateTimeUtil.nowUtc().minusDays(7),
+                            null,
+                            null));
 
             if (historyKlines.size() < 2) {
                 return 0.0;
@@ -836,6 +807,47 @@ public class AnalysisService {
             log.warn("计算历史平均波动率失败: symbol={}, error={}", dbSymbol, e.getMessage());
             return 0.0;
         }
+    }
+
+    private List<KlineData> queryLatestKlines(String dbSymbol, Integer limit) {
+        return safeKlines(clickHouseRepository.queryCanonicalKlineData(
+                dbSymbol,
+                ANALYSIS_KLINE_INTERVAL,
+                null,
+                null,
+                limit));
+    }
+
+    private List<KlineData> queryRecentKlinesLatestFirst(String dbSymbol, int minutes, Integer limit) {
+        int safeMinutes = Math.max(1, minutes);
+        return safeKlines(clickHouseRepository.queryCanonicalKlineData(
+                dbSymbol,
+                ANALYSIS_KLINE_INTERVAL,
+                DateTimeUtil.nowUtc().minusMinutes(safeMinutes),
+                null,
+                limit));
+    }
+
+    private List<BigDecimal> queryClosePrices(String dbSymbol, int hours, int limit) {
+        return toTimeAscending(clickHouseRepository.queryCanonicalKlineData(
+                dbSymbol,
+                ANALYSIS_KLINE_INTERVAL,
+                DateTimeUtil.nowUtc().minusHours(Math.max(1, hours)),
+                null,
+                limit)).stream()
+                .map(KlineData::getClose)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private List<KlineData> toTimeAscending(List<KlineData> latestFirst) {
+        List<KlineData> klines = safeKlines(latestFirst);
+        Collections.reverse(klines);
+        return klines;
+    }
+
+    private List<KlineData> safeKlines(List<KlineData> klines) {
+        return klines == null ? new ArrayList<>() : new ArrayList<>(klines);
     }
 
     private Map<String, Object> createEmptyTrend(String symbol) {

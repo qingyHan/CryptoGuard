@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.analytics.TechnicalFeatureSnapshotCalculator;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
@@ -19,6 +20,7 @@ import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 /**
@@ -64,6 +66,7 @@ public class HistoryBackfillJob {
                     "open, high, low, close, volume, quote_volume, trades) VALUES (?,?,?,?,?,?,?,?,?,?)";
     static final String INSERT_ADS_SQL =
             "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) VALUES (?,?,?,?,?,?)";
+    private static final DateTimeFormatter CLICKHOUSE_DT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -105,10 +108,13 @@ public class HistoryBackfillJob {
     }
 
     private static String buildOdsQuery(String symbol, int days) {
+        String cutoff = DateTimeUtil.nowUtc()
+                .minusDays(Math.max(0, days))
+                .format(CLICKHOUSE_DT_FORMATTER);
         StringBuilder sb = new StringBuilder();
         sb.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, volume, quote_volume ");
         sb.append("FROM kline_data ");
-        sb.append("WHERE close_time >= now() - INTERVAL ").append(days).append(" DAY ");
+        sb.append("WHERE close_time >= toDateTime('").append(cutoff).append("') ");
         if (symbol != null && !symbol.isEmpty()) {
             sb.append("AND symbol = '").append(symbol.replace("'", "")).append("' ");
         }

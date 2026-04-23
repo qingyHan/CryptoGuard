@@ -41,6 +41,10 @@ public class BusinessException extends RuntimeException {
         return new BusinessException(BizCode.ACCESS_DENIED, "无权执行操作：" + action);
     }
 
+    public static BusinessException unauthenticated(String reason) {
+        return new BusinessException(BizCode.UNAUTHENTICATED, reason);
+    }
+
     public static BusinessException conflict(String reason) {
         return new BusinessException(BizCode.RESOURCE_CONFLICT, reason);
     }

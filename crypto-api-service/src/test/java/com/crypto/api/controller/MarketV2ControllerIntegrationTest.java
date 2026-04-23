@@ -19,7 +19,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -70,7 +70,7 @@ class MarketV2ControllerIntegrationTest {
                 .symbol("BTC-USDT")
                 .price(new BigDecimal("63000"))
                 .changePercent(new BigDecimal("5.000000"))
-                .updateTime(LocalDateTime.of(2026, 4, 16, 19, 30))
+                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
                 .build());
         when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
                 "stdSymbol", "BTC-USDT",
@@ -85,11 +85,23 @@ class MarketV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
                 .andExpect(jsonPath("$.data.source").value("fused"))
+                .andExpect(jsonPath("$.data.timestamp").value("2026-04-16T19:30:00Z"))
                 .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990))
                 .andExpect(jsonPath("$.data.confidence").value(0.98));
 
         verify(marketDataService).getRealtimePrice("btcusdt", "mystery");
         verify(marketDataService).getFusedTicker("btcusdt");
+    }
+
+    @Test
+    void getPriceShouldReturnHttp404WhenSymbolMissing() throws Exception {
+        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(null);
+
+        mockMvc.perform(get("/api/v2/market/price")
+                        .param("symbol", "btcusdt"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001))
+                .andExpect(jsonPath("$.message").value("price not found for symbol: btcusdt"));
     }
 
     @Test
@@ -99,7 +111,7 @@ class MarketV2ControllerIntegrationTest {
                 .interval("1m")
                 .count(1)
                 .data(java.util.List.of(MarketDataDTO.KlineData.builder()
-                        .openTime(LocalDateTime.of(2026, 4, 16, 19, 0))
+                        .openTime(Instant.parse("2026-04-16T19:00:00Z"))
                         .open("60000")
                         .high("61000")
                         .low("59900")
@@ -118,7 +130,8 @@ class MarketV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
                 .andExpect(jsonPath("$.data.source").value("fused"))
-                .andExpect(jsonPath("$.data.count").value(1));
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.data[0].openTime").value("2026-04-16T19:00:00Z"));
     }
 
     @Test
@@ -140,5 +153,16 @@ class MarketV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.spread").value(10));
 
         verify(marketDataService).getFusedTicker("ethusdt");
+    }
+
+    @Test
+    void getSpreadShouldReturnHttp404WhenNoFusedTickerExists() throws Exception {
+        when(marketDataService.getFusedTicker("ethusdt")).thenReturn(Map.of());
+
+        mockMvc.perform(get("/api/v2/market/spread")
+                        .param("symbol", "ethusdt"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(30001))
+                .andExpect(jsonPath("$.message").value("market data not found for symbol: ethusdt"));
     }
 }

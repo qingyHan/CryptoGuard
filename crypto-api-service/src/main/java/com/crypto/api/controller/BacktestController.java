@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.BacktestService;
 import com.crypto.common.entity.KlineData;
@@ -44,22 +45,13 @@ public class BacktestController {
      */
     @PostMapping("/macd")
     public ApiResponse<BacktestResult> runMACDBacktest(@Valid @RequestBody BacktestParams params) {
-        try {
-            // 从ClickHouse查询历史K线数据
-            List<KlineData> klines = loadHistoricalKlines(params);
-
-            if (klines.isEmpty()) {
-                return ApiResponse.error("No historical data found for the specified period");
-            }
-
-            // 执行回测
-            BacktestResult result = backtestService.runMACDBacktest(klines, params);
-            return ApiResponse.success(result);
-
-        } catch (Exception e) {
-            log.error("Error running MACD backtest: {}", e.getMessage(), e);
-            return ApiResponse.error(e.getMessage());
+        List<KlineData> klines = loadHistoricalKlines(params);
+        if (klines == null || klines.isEmpty()) {
+            throw BusinessException.badRequest("指定时间范围内没有历史数据");
         }
+
+        BacktestResult result = backtestService.runMACDBacktest(klines, params);
+        return ApiResponse.success(result);
     }
 
     /**
@@ -67,20 +59,13 @@ public class BacktestController {
      */
     @PostMapping("/rsi")
     public ApiResponse<BacktestResult> runRSIBacktest(@Valid @RequestBody BacktestParams params) {
-        try {
-            List<KlineData> klines = loadHistoricalKlines(params);
-
-            if (klines.isEmpty()) {
-                return ApiResponse.error("No historical data found for the specified period");
-            }
-
-            BacktestResult result = backtestService.runRSIBacktest(klines, params);
-            return ApiResponse.success(result);
-
-        } catch (Exception e) {
-            log.error("Error running RSI backtest: {}", e.getMessage(), e);
-            return ApiResponse.error(e.getMessage());
+        List<KlineData> klines = loadHistoricalKlines(params);
+        if (klines == null || klines.isEmpty()) {
+            throw BusinessException.badRequest("指定时间范围内没有历史数据");
         }
+
+        BacktestResult result = backtestService.runRSIBacktest(klines, params);
+        return ApiResponse.success(result);
     }
 
     /**
@@ -94,9 +79,9 @@ public class BacktestController {
                 Map.of("id", "rsi", "name", "RSI Oversold/Overbought Strategy",
                         "description", "基于RSI超买超卖的交易策略"),
                 Map.of("id", "bollinger", "name", "Bollinger Bands Strategy",
-                        "description", "基于布林带突破的交易策略(开发中)"),
+                        "description", "基于布林带突破的交易策略"),
                 Map.of("id", "kdj", "name", "KDJ Strategy",
-                        "description", "基于KDJ指标的交易策略(开发中)"));
+                        "description", "基于KDJ指标的交易策略"));
 
         return ApiResponse.success(strategies);
     }

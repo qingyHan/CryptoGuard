@@ -11,9 +11,11 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 class BybitWebSocketClientNetworkTest {
 
@@ -24,7 +26,7 @@ class BybitWebSocketClientNetworkTest {
         waitForCondition(() -> server.getPort() > 0, Duration.ofSeconds(5), "WebSocket test server did not start");
 
         List<TradeEvent> received = new CopyOnWriteArrayList<>();
-        BybitWebSocketClient client = new BybitWebSocketClient(
+        CloseAwareBybitWebSocketClient client = new CloseAwareBybitWebSocketClient(
                 new URI("ws://127.0.0.1:" + server.getPort()),
                 List.of("BTC-USDT", "ETH-USDT"),
                 received::add);
@@ -64,8 +66,8 @@ class BybitWebSocketClientNetworkTest {
             Assertions.assertEquals("trade", event.getEventType());
 
             server.closeCurrentConnection(1000, "server-close");
-            waitForCondition(client::isClosed, Duration.ofSeconds(5),
-                    "Bybit client did not transition to CLOSED after remote close");
+            Assertions.assertTrue(client.awaitClose(Duration.ofSeconds(5)),
+                    "Bybit client did not observe remote close");
         } finally {
             try { client.close(); } catch (Exception ignore) { /* ignore */ }
             server.stop(1000);
@@ -78,14 +80,14 @@ class BybitWebSocketClientNetworkTest {
         server.start();
         waitForCondition(() -> server.getPort() > 0, Duration.ofSeconds(5), "WebSocket test server did not start");
 
-        BybitWebSocketClient client = new BybitWebSocketClient(
+        CloseAwareBybitWebSocketClient client = new CloseAwareBybitWebSocketClient(
                 new URI("ws://127.0.0.1:" + server.getPort()),
                 List.of("BTC-USDT"),
                 event -> { });
 
         try {
             Assertions.assertTrue(client.connectBlocking(5, TimeUnit.SECONDS));
-            waitForCondition(client::isClosed, Duration.ofSeconds(5),
+            Assertions.assertTrue(client.awaitClose(Duration.ofSeconds(5)),
                     "Bybit client did not observe immediate remote close");
         } finally {
             try { client.close(); } catch (Exception ignore) { /* ignore */ }
@@ -103,6 +105,24 @@ class BybitWebSocketClientNetworkTest {
             Thread.sleep(25L);
         }
         Assertions.fail(failureMessage);
+    }
+
+    private static final class CloseAwareBybitWebSocketClient extends BybitWebSocketClient {
+        private final CountDownLatch closed = new CountDownLatch(1);
+
+        private CloseAwareBybitWebSocketClient(URI serverUri, List<String> symbols, Consumer<TradeEvent> messageHandler) {
+            super(serverUri, symbols, messageHandler);
+        }
+
+        @Override
+        public void onClose(int code, String reason, boolean remote) {
+            super.onClose(code, reason, remote);
+            closed.countDown();
+        }
+
+        private boolean awaitClose(Duration timeout) throws InterruptedException {
+            return closed.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        }
     }
 
     private static final class RecordingBybitServer extends WebSocketServer {

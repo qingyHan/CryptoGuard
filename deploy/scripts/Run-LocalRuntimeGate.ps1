@@ -5,11 +5,22 @@ param(
     [int]$ApiRetryCount = 2,
     [int]$ApiRetryDelaySec = 2,
     [int]$GateRetryCount = 3,
-    [int]$GateRetryDelaySec = 5
+    [int]$GateRetryDelaySec = 5,
+    [string]$AuthToken = "",
+    [string]$AuthUsername = "",
+    [string]$AuthPassword = "",
+    [string]$DotEnvPath = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+if ([string]::IsNullOrWhiteSpace($DotEnvPath)) {
+    $DotEnvPath = Join-Path $repoRoot ".env"
+}
+
+$script:RuntimeGateHeaders = @{}
 
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
@@ -25,7 +36,12 @@ function Invoke-ApiData {
     $lastError = $null
     for ($attempt = 1; $attempt -le $ApiRetryCount; $attempt++) {
         try {
-            $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec
+            Ensure-RuntimeGateAuth
+            if ($script:RuntimeGateHeaders.Count -gt 0) {
+                $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec -Headers $script:RuntimeGateHeaders
+            } else {
+                $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec
+            }
             if ($null -ne $resp -and $null -ne $resp.PSObject.Properties["data"]) {
                 return $resp.data
             }
@@ -38,6 +54,124 @@ function Invoke-ApiData {
         }
     }
     throw "request failed after $ApiRetryCount attempts: $url :: $lastError"
+}
+
+function Get-DotEnvValue {
+    param(
+        [string]$Path,
+        [string]$Key
+    )
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path $Path)) {
+        return $null
+    }
+    foreach ($line in Get-Content -Path $Path) {
+        $trimmed = "$line".Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) {
+            continue
+        }
+        $separator = $trimmed.IndexOf("=")
+        if ($separator -lt 1) {
+            continue
+        }
+        $name = $trimmed.Substring(0, $separator).Trim()
+        if ($name -ne $Key) {
+            continue
+        }
+        $value = $trimmed.Substring($separator + 1).Trim()
+        if ($value.Length -ge 2) {
+            if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+        return $value
+    }
+    return $null
+}
+
+function Resolve-RuntimeGateAuthValue {
+    param(
+        [AllowNull()]$Primary,
+        [string]$EnvName,
+        [string]$DotEnvKey,
+        [string]$Fallback = ""
+    )
+    if (-not [string]::IsNullOrWhiteSpace("$Primary")) {
+        return "$Primary"
+    }
+    $envValue = [Environment]::GetEnvironmentVariable($EnvName)
+    if (-not [string]::IsNullOrWhiteSpace($envValue)) {
+        return $envValue
+    }
+    $dotEnvValue = Get-DotEnvValue -Path $DotEnvPath -Key $DotEnvKey
+    if (-not [string]::IsNullOrWhiteSpace($dotEnvValue)) {
+        return $dotEnvValue
+    }
+    return $Fallback
+}
+
+function Ensure-RuntimeGateAuth {
+    if ($script:RuntimeGateHeaders.Count -gt 0) {
+        return
+    }
+
+    $resolvedToken = Resolve-RuntimeGateAuthValue -Primary $AuthToken -EnvName "RUNTIME_GATE_AUTH_TOKEN" -DotEnvKey "RUNTIME_GATE_AUTH_TOKEN"
+    if (-not [string]::IsNullOrWhiteSpace($resolvedToken)) {
+        $script:RuntimeGateHeaders = @{ Authorization = "Bearer $resolvedToken" }
+        return
+    }
+
+    $resolvedUsername = Resolve-RuntimeGateAuthValue `
+        -Primary $AuthUsername `
+        -EnvName "APP_CONFIG_BOOTSTRAP_ADMIN_USERNAME" `
+        -DotEnvKey "APP_CONFIG_BOOTSTRAP_ADMIN_USERNAME" `
+        -Fallback "admin"
+    $resolvedPassword = Resolve-RuntimeGateAuthValue `
+        -Primary $AuthPassword `
+        -EnvName "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD" `
+        -DotEnvKey "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD"
+    if ([string]::IsNullOrWhiteSpace($resolvedPassword)) {
+        return
+    }
+
+    $loginBody = @{
+        username = $resolvedUsername
+        password = $resolvedPassword
+    } | ConvertTo-Json
+    $loginUri = "$ApiBaseUrl/api/v2/auth/login"
+    $lastError = $null
+
+    for ($attempt = 1; $attempt -le $ApiRetryCount; $attempt++) {
+        try {
+            $response = Invoke-RestMethod `
+                -Method Post `
+                -Uri $loginUri `
+                -TimeoutSec $HttpTimeoutSec `
+                -ContentType "application/json" `
+                -Body $loginBody
+            $payload = if ($null -ne $response -and $null -ne $response.PSObject.Properties["data"]) {
+                $response.data
+            } else {
+                $response
+            }
+            $accessToken = if ($null -ne $payload -and $null -ne $payload.PSObject.Properties["accessToken"]) {
+                "$($payload.accessToken)"
+            } else {
+                ""
+            }
+            if (-not [string]::IsNullOrWhiteSpace($accessToken)) {
+                $script:RuntimeGateHeaders = @{ Authorization = "Bearer $accessToken" }
+                return
+            }
+            $lastError = "login response missing accessToken"
+        } catch {
+            $lastError = $_.Exception.Message
+            if ($attempt -lt $ApiRetryCount) {
+                Start-Sleep -Seconds $ApiRetryDelaySec
+            }
+        }
+    }
+
+    throw "runtime gate auth failed after $ApiRetryCount attempts: $loginUri :: $lastError"
 }
 
 function To-Bool {

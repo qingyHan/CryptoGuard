@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.UserCustomSymbolRequest;
 import com.crypto.api.dto.UserSymbolPreferenceUpdateRequest;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.SymbolConfigService;
 import com.crypto.api.service.UserSymbolPreferenceService;
@@ -37,7 +38,7 @@ public class UserPreferenceController {
     public ApiResponse<Map<String, Object>> getSymbolsPreference() {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw BusinessException.unauthenticated("Unauthorized");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         return ApiResponse.success(userSymbolPreferenceService.getUserSymbolPreferenceView(tenantId, userId));
@@ -47,7 +48,7 @@ public class UserPreferenceController {
     public ApiResponse<Map<String, Object>> updateSymbolsPreference(@Valid @RequestBody UserSymbolPreferenceUpdateRequest req) {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw BusinessException.unauthenticated("Unauthorized");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         try {
@@ -57,7 +58,7 @@ public class UserPreferenceController {
                     req == null ? List.of() : req.getSymbols());
             return ApiResponse.success(Map.of("selectedSymbols", selected));
         } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
+            throw BusinessException.badRequest(ex.getMessage());
         }
     }
 
@@ -65,10 +66,10 @@ public class UserPreferenceController {
     public ApiResponse<Map<String, Object>> addCustomSymbol(@Valid @RequestBody UserCustomSymbolRequest req) {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw BusinessException.unauthenticated("Unauthorized");
         }
         if (req == null || req.getSymbol() == null || req.getSymbol().isBlank()) {
-            return ApiResponse.badRequest("symbol 不能为空");
+            throw BusinessException.badRequest("symbol 不能为空");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         try {
@@ -78,7 +79,7 @@ public class UserPreferenceController {
                     req.getSymbol(),
                     req.getQuoteCurrency()));
         } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
+            throw BusinessException.badRequest(ex.getMessage());
         }
     }
 

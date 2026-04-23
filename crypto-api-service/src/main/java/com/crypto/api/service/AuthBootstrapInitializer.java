@@ -9,6 +9,7 @@ import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.TenantMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserRoleMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
@@ -80,7 +81,7 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
             return existed;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         Tenant tenant = Tenant.builder()
                 .tenantCode("default")
                 .tenantName("Default Tenant")
@@ -100,7 +101,7 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
         if (existed != null) {
             return existed;
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         Role role = Role.builder()
                 .roleCode(roleCode)
                 .roleName(roleName)
@@ -121,7 +122,7 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
             return existed;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         User admin = User.builder()
                 .tenantId(tenantId)
                 .username(adminUsername)
@@ -146,7 +147,7 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
         UserRole userRole = UserRole.builder()
                 .userId(userId)
                 .roleId(roleId)
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         userRoleMapper.insert(userRole);
         log.info("Bound role {} to user {}", roleId, userId);

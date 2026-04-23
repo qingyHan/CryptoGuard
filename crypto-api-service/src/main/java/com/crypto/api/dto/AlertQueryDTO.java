@@ -2,11 +2,11 @@ package com.crypto.api.dto;
 
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
-import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import com.crypto.common.utils.DateTimeUtil;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
@@ -47,16 +47,14 @@ public class AlertQueryDTO implements Serializable {
     private Boolean isRead;
 
     /**
-     * 开始时间
+     * 开始时间。支持 ISO-8601 UTC instant 或受控 UTC 文本格式。
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private LocalDateTime startTime;
+    private String startTime;
 
     /**
-     * 结束时间
+     * 结束时间。支持 ISO-8601 UTC instant 或受控 UTC 文本格式。
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private LocalDateTime endTime;
+    private String endTime;
 
     /**
      * 当前页码(从1开始)
@@ -105,9 +103,19 @@ public class AlertQueryDTO implements Serializable {
      * @return true-有效, false-无效
      */
     public boolean isValidTimeRange() {
-        if (startTime != null && endTime != null) {
-            return !startTime.isAfter(endTime);
+        LocalDateTime parsedStartTime = getParsedStartTime();
+        LocalDateTime parsedEndTime = getParsedEndTime();
+        if (parsedStartTime != null && parsedEndTime != null) {
+            return !parsedStartTime.isAfter(parsedEndTime);
         }
         return true;
+    }
+
+    public LocalDateTime getParsedStartTime() {
+        return DateTimeUtil.parseUtcDateTimeFlexible(startTime);
+    }
+
+    public LocalDateTime getParsedEndTime() {
+        return DateTimeUtil.parseUtcDateTimeFlexible(endTime);
     }
 }

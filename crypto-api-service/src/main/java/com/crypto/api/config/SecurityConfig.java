@@ -63,16 +63,18 @@ public class SecurityConfig {
                                 "/swagger-ui.html").permitAll();
                         }
 
-                        authz.requestMatchers(HttpMethod.GET, "/api/market/**", "/api/monitor/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v2/market/**", "/api/v2/monitor/**").permitAll()
+                        authz.requestMatchers(HttpMethod.GET, "/api/v2/market/mappings").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/market/**", "/api/v2/market/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/backtest/strategies").permitAll()
 
                         // Protected endpoints
+                        .requestMatchers(HttpMethod.GET, "/api/monitor/**", "/api/v2/monitor/**").authenticated()
                         .requestMatchers("/api/symbol-config/**").hasRole("ADMIN")
                         .requestMatchers("/api/v2/admin/storage/**", "/api/v2/admin/lifecycle/**")
                         .hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/v2/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v2/monitor/dq/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/v2/user/symbols/**").authenticated()
                         .requestMatchers("/api/v2/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()

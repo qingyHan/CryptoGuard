@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.UserSymbolPreferenceUpdateRequest;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.UserSymbolPreferenceService;
 import jakarta.validation.Valid;
@@ -31,7 +32,7 @@ public class UserSymbolController {
     public ApiResponse<Map<String, Object>> list() {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw BusinessException.unauthenticated("Unauthorized");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         return ApiResponse.success(userSymbolPreferenceService.getUserSymbolPreferenceView(tenantId, userId));
@@ -41,7 +42,7 @@ public class UserSymbolController {
     public ApiResponse<Map<String, Object>> update(@Valid @RequestBody UserSymbolPreferenceUpdateRequest request) {
         Long userId = CurrentUserContext.userIdOrNull();
         if (userId == null) {
-            return ApiResponse.unauthorized("Unauthorized");
+            throw BusinessException.unauthenticated("Unauthorized");
         }
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         try {
@@ -51,8 +52,7 @@ public class UserSymbolController {
                     request == null ? List.of() : request.getSymbols());
             return ApiResponse.success(Map.of("selectedSymbols", selected));
         } catch (IllegalArgumentException ex) {
-            return ApiResponse.badRequest(ex.getMessage());
+            throw BusinessException.badRequest(ex.getMessage());
         }
     }
 }
-

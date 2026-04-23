@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,6 +99,93 @@ class ReleaseGateServiceTest {
     }
 
     @Test
+    void evaluateShouldPassCollectorStandbyWhenLeaderIsNotRequired() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 0);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+        collectorStatus.put("leadershipEnabled", true);
+        collectorStatus.put("leadershipStatus", "STANDBY");
+        collectorStatus.put("collectorRole", "STANDBY");
+        collectorStatus.put("collectorRuntimeActive", false);
+        collectorStatus.put("isLeader", false);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("PASS", snapshot.status());
+        assertTrue(snapshot.ready());
+        assertTrue(snapshot.collectorIngress().ready());
+        assertEquals("PASS_STANDBY", snapshot.collectorIngress().status());
+        assertEquals("STANDBY", snapshot.collectorIngress().collectorRole());
+        assertFalse(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @Test
+    void evaluateShouldFailLeaderCollectorWhenConnectionsAreMissing() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 0);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+        collectorStatus.put("leadershipEnabled", true);
+        collectorStatus.put("leadershipStatus", "LEADER");
+        collectorStatus.put("collectorRole", "LEADER");
+        collectorStatus.put("collectorRuntimeActive", true);
+        collectorStatus.put("isLeader", true);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.collectorIngress().ready());
+        assertEquals("FAIL", snapshot.collectorIngress().status());
+        assertTrue(snapshot.collectorIngress().reasons().contains("totalConnections=0"));
+        assertTrue(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @Test
+    void evaluateShouldFailCollectorStandbyWhenLeaderIsRequired() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 0);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+        collectorStatus.put("leadershipEnabled", true);
+        collectorStatus.put("leadershipStatus", "STANDBY");
+        collectorStatus.put("collectorRole", "STANDBY");
+        collectorStatus.put("collectorRuntimeActive", false);
+        collectorStatus.put("isLeader", false);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus);
+        ReflectionTestUtils.setField(fixture.service(), "collectorRequireLeader", true);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.collectorIngress().ready());
+        assertEquals("FAIL", snapshot.collectorIngress().status());
+        assertTrue(snapshot.collectorIngress().reasons().contains("collectorRole=STANDBY:leader_required"));
+        assertTrue(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @Test
     void evaluateShouldFailWhenLegacySchemaAndCheckpointStateDriftExist() {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
@@ -140,7 +228,7 @@ class ReleaseGateServiceTest {
         when(flinkMonitorService.getJobStats()).thenReturn(flinkStats);
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
-                        "trade_details", "event_time", LocalDateTime.now().minusMinutes(20), 1_200L, "STALE")
+                        "trade_details", "event_time", Instant.now().minusSeconds(1_200L), 1_200L, "STALE")
         ));
         when(kafkaTopicMonitorService.evaluate()).thenReturn(unhealthyKafkaTopics());
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(unhealthySchedulerCoordinator());
@@ -311,7 +399,7 @@ class ReleaseGateServiceTest {
     }
 
     private Map<String, LatencyMonitorService.LatencySnapshot> healthyFreshnessSnapshots() {
-        LocalDateTime now = LocalDateTime.now().minusSeconds(30);
+        Instant now = Instant.now().minusSeconds(30);
         return Map.of(
                 "trade_details", new LatencyMonitorService.LatencySnapshot(
                         "trade_details", "event_time", now, 30L, "HEALTHY"),
@@ -327,6 +415,56 @@ class ReleaseGateServiceTest {
                         "ads_feature_snapshot_1m", "ts", now, 30L, "HEALTHY")
         );
     }
+
+    private ReleaseGateFixture healthyReleaseGate(Map<String, Object> collectorStatus) {
+        StorageStatsRepository repository = mock(StorageStatsRepository.class);
+        BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
+        FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
+        LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        ReleaseGateService service = new ReleaseGateService(
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, restTemplate);
+        ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
+        ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
+
+        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
+                "std_symbol", "open_time", "close_time", "open", "high",
+                "low", "close", "volume", "quote_volume", "trades"));
+        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
+                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
+        when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
+        long now = System.currentTimeMillis();
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
+                "status", "RUNNING",
+                "checkpointCount", 2L,
+                "lastCheckpointTime", now - 20_000L,
+                "requiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "runningRequiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "requiredJobCheckpointCounts", Map.of(
+                        "Kline Aggregation Job", 2L,
+                        "Trade Ingest Job", 2L,
+                        "DWD ETL Job", 2L),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "Kline Aggregation Job", now - 20_000L,
+                        "Trade Ingest Job", now - 18_000L,
+                        "DWD ETL Job", now - 19_000L)
+        ));
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(healthyFreshnessSnapshots());
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(healthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
+        when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
+                .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
+        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
+                .thenReturn(new ResponseEntity<>(collectorStatus, HttpStatus.OK));
+        return new ReleaseGateFixture(service);
+    }
+
+    private record ReleaseGateFixture(ReleaseGateService service) {}
 
     private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
         long now = System.currentTimeMillis();

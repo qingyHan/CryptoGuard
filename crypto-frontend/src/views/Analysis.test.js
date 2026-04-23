@@ -79,8 +79,8 @@ const stubs = {
     template: '<section>model {{ signals.length }} {{ drifts.length }}</section>'
   },
   ModelOutcomePanel: {
-    props: ['summary', 'items', 'scorecards', 'recommendation', 'gate', 'gateHistory'],
-    template: '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }}</section>'
+    props: ['summary', 'items', 'scorecards', 'activeScorecards', 'recommendation', 'gate', 'gateHistory'],
+    template: '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }}</section>'
   },
   BacktestAttributionPanel: makeStaticComponent('BacktestAttributionPanel'),
   DataQualityPanel: {
@@ -224,6 +224,7 @@ function mockHappyPath() {
       avgReturnBps: 8.5,
       avgAlignedReturnBps: 12.3,
       horizonMinutes: 15,
+      pathType: 'ACTIVE',
       items: [{ outcome: 'HIT' }]
     }
   })
@@ -247,7 +248,8 @@ function mockHappyPath() {
           selectedModel: 'stat-v1'
         }
       ],
-      items: [{ model_name: 'stat-v1', horizon_minutes: 15, hit_rate: 66.67 }]
+      items: [{ model_name: 'stat-v1', horizon_minutes: 15, hit_rate: 66.67 }],
+      activeItems: [{ model_name: 'stat-v1', horizon_minutes: 15, hit_rate: 70.0 }]
     }
   })
   analysisApi.getBacktestAttributionV2.mockResolvedValue({ data: null })
@@ -304,7 +306,7 @@ describe('Analysis view', () => {
     expect(marketApi.getKlineData).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('report 上涨 乐观 0.02')
     expect(wrapper.text()).toContain('dq 0.97 0.93 WATCH SUPPRESS_SYMBOLS 1')
-    expect(wrapper.text()).toContain('outcome 66.67 1 1 stat-v1 stat-v1 1')
+    expect(wrapper.text()).toContain('outcome 66.67 1 1 1 stat-v1 stat-v1 1')
     expect(wrapper.text()).toContain('数据管道体征')
   })
 

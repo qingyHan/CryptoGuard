@@ -30,8 +30,8 @@ public class ArbitrageAlertEvent implements Serializable {
     private BigDecimal lowPrice;
     private BigDecimal spread;
     private BigDecimal spreadPct;
-    private long durationMs;
-    private int exchangeCount;
+    private Long durationMs;
+    private Integer exchangeCount;
     private String sourceType;
     private String sourceLabel;
 }

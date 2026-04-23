@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -83,20 +84,21 @@ class FeatureModelRepositoryTest {
     @Test
     void queryActiveSignalOutcomeScorecardsShouldAggregateOnlyActivePath() {
         FeatureModelRepository repository = new FeatureModelRepository(clickHouseJdbcTemplate);
-        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), eq(72), eq(12)))
+        when(clickHouseJdbcTemplate.queryForList(anyString(), eq("BTC-USDT"), eq("BTC-USDT"), any(LocalDateTime.class), eq(12)))
                 .thenReturn(List.of());
 
         repository.queryActiveSignalOutcomeScorecards("BTC-USDT", 72, 12);
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(clickHouseJdbcTemplate).queryForList(
-                sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), eq(72), eq(12));
+                sqlCaptor.capture(), eq("BTC-USDT"), eq("BTC-USDT"), any(LocalDateTime.class), eq(12));
         String sql = sqlCaptor.getValue();
         assertTrue(sql.contains("FROM ads_signal_outcome_eval_1m o"));
         assertTrue(sql.contains("INNER JOIN (SELECT std_symbol, ts"));
         assertTrue(sql.contains("FROM ads_model_signal_active_1m WHERE std_symbol = ?"));
         assertTrue(sql.contains("countIf(o.outcome = 'HIT') AS hit_count"));
         assertTrue(sql.contains("argMax(a.gate_status, a.updated_at) AS gate_status"));
+        assertTrue(sql.contains("o.signal_ts >= ?"));
         assertTrue(sql.contains("GROUP BY o.std_symbol, o.model_name, o.horizon_minutes"));
         assertTrue(sql.contains("1 AS active_path"));
     }

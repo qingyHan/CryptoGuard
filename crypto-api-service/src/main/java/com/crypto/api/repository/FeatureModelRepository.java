@@ -5,6 +5,7 @@ import com.crypto.api.dto.FeatureSnapshotRecord;
 import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -240,27 +241,38 @@ public class FeatureModelRepository {
     }
 
     /**
-     * 判断当前生效模型信号是否已存在（用于避免同一时间桶重复写入 active write-path）。
+     * 查询当前时间桶对外生效的最新 active 模型信号版本。
+     *
+     * <p>{@code ads_model_signal_active_1m} 使用 ReplacingMergeTree(updated_at)，
+     * 因此读取时必须按 updated_at 聚合出最新版本，不能裸查表内历史版本。</p>
      */
-    public boolean existsActiveModelSignal(String stdSymbol, LocalDateTime ts) {
+    public Map<String, Object> queryLatestActiveModelSignal(String stdSymbol, LocalDateTime ts) {
         if (stdSymbol == null || stdSymbol.isBlank() || ts == null) {
-            return false;
+            return Map.of();
         }
         List<String> safeSymbols = sanitizeSymbols(List.of(stdSymbol));
         if (safeSymbols.isEmpty()) {
-            return false;
+            return Map.of();
         }
-        String safeSymbol = safeSymbols.get(0).replace("'", "''");
+        String safeSymbol = safeSymbols.get(0);
         String time = ts.format(CLICKHOUSE_DT_FORMATTER);
-        String sql = "SELECT count() FROM ads_model_signal_active_1m " +
-                "WHERE std_symbol = '" + safeSymbol + "' " +
-                "AND ts = toDateTime('" + time + "')";
+        String sql = "SELECT std_symbol, ts, " +
+                "argMax(model_name, updated_at) AS model_name, " +
+                "argMax(signal, updated_at) AS signal, " +
+                "argMax(score, updated_at) AS score, " +
+                "argMax(gate_status, updated_at) AS gate_status, " +
+                "argMax(gate_action, updated_at) AS gate_action, " +
+                "argMax(recommendation_status, updated_at) AS recommendation_status, " +
+                "max(updated_at) AS updated_at " +
+                "FROM ads_model_signal_active_1m " +
+                "WHERE std_symbol = ? AND ts = toDateTime(?) " +
+                "GROUP BY std_symbol, ts LIMIT 1";
         try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
-            return count != null && count > 0;
+            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, safeSymbol, time);
+            return rows.isEmpty() ? Map.of() : rows.get(0);
         } catch (Exception e) {
-            log.debug("查询 active 模型信号是否存在失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
-            return false;
+            log.debug("查询 latest active 模型信号失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
+            return Map.of();
         }
     }
 
@@ -457,8 +469,16 @@ public class FeatureModelRepository {
             return List.of();
         }
         int safeLimit = Math.max(1, Math.min(limit, 500));
-        String sql = "SELECT std_symbol, ts, model_name, signal, score, gate_status, gate_action, recommendation_status, updated_at " +
+        String sql = "SELECT std_symbol, ts, " +
+                "argMax(model_name, updated_at) AS model_name, " +
+                "argMax(signal, updated_at) AS signal, " +
+                "argMax(score, updated_at) AS score, " +
+                "argMax(gate_status, updated_at) AS gate_status, " +
+                "argMax(gate_action, updated_at) AS gate_action, " +
+                "argMax(recommendation_status, updated_at) AS recommendation_status, " +
+                "max(updated_at) AS updated_at " +
                 "FROM ads_model_signal_active_1m WHERE std_symbol = ? " +
+                "GROUP BY std_symbol, ts " +
                 "ORDER BY ts DESC LIMIT ?";
         try {
             @SuppressWarnings("null")
@@ -534,6 +554,46 @@ public class FeatureModelRepository {
     }
 
     /**
+     * 查询线上生效路径的信号后验评估结果。
+     *
+     * <p>这里不新增物理事实表，而是把 outcome 竞争层结果与 active signal 最新版本做投影关联：
+     * compare-path 继续回答“哪个模型更好”，active-path 回答“线上真正生效的模型表现如何”。</p>
+     */
+    public List<Map<String, Object>> queryActiveSignalOutcomeEvaluations(String symbol,
+            Integer horizonMinutes, int limit) {
+        if (symbol == null || symbol.isBlank()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.signal_ts, o.model_name, o.signal, o.score, " +
+                "o.horizon_minutes, o.evaluated_at, o.entry_price, o.exit_price, " +
+                "o.return_bps, o.aligned_return_bps, o.outcome, " +
+                "a.gate_status, a.gate_action, a.recommendation_status, a.updated_at AS active_updated_at, " +
+                "1 AS active_path " +
+                "FROM ads_signal_outcome_eval_1m o " +
+                "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
+                "ON o.std_symbol = a.std_symbol AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
+                "WHERE o.std_symbol = ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        params.add(symbol);
+        if (horizonMinutes != null && horizonMinutes > 0) {
+            sql.append("AND o.horizon_minutes = ? ");
+            params.add(horizonMinutes);
+        }
+        sql.append("ORDER BY o.signal_ts DESC, o.horizon_minutes ASC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            @SuppressWarnings("null")
+            var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            return outcomeResult;
+        } catch (Exception e) {
+            log.warn("查询 active-path 信号后验评估失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
      * 查询信号后验聚合评分卡
      */
     public List<Map<String, Object>> querySignalOutcomeScorecards(String symbol, String modelName,
@@ -545,6 +605,7 @@ public class FeatureModelRepository {
         int safeRecentHours = recentHours == null || recentHours <= 0
                 ? 72
                 : Math.min(recentHours, 24 * 30);
+        LocalDateTime recentCutoff = DateTimeUtil.nowUtc().minusHours(safeRecentHours);
         StringBuilder sql = new StringBuilder("SELECT std_symbol, model_name, horizon_minutes, " +
                 "count() AS sample_count, " +
                 "countIf(outcome = 'HIT') AS hit_count, " +
@@ -556,10 +617,10 @@ public class FeatureModelRepository {
                 "max(signal_ts) AS latest_signal_ts, " +
                 "max(evaluated_at) AS latest_evaluated_at " +
                 "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? " +
-                "AND signal_ts >= subtractHours(now(), ?) ");
+                "AND signal_ts >= ? ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
-        params.add(safeRecentHours);
+        params.add(recentCutoff);
         if (modelName != null && !modelName.isBlank()) {
             sql.append("AND model_name = ? ");
             params.add(modelName);
@@ -575,6 +636,65 @@ public class FeatureModelRepository {
             log.warn("查询信号后验评分卡失败: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * 查询线上生效路径的后验聚合评分卡。
+     */
+    public List<Map<String, Object>> queryActiveSignalOutcomeScorecards(String symbol,
+            Integer recentHours, int limit) {
+        if (symbol == null || symbol.isBlank()) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        int safeRecentHours = recentHours == null || recentHours <= 0
+                ? 72
+                : Math.min(recentHours, 24 * 30);
+        LocalDateTime recentCutoff = DateTimeUtil.nowUtc().minusHours(safeRecentHours);
+        StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.model_name, o.horizon_minutes, " +
+                "count() AS sample_count, " +
+                "countIf(o.outcome = 'HIT') AS hit_count, " +
+                "countIf(o.outcome = 'MISS') AS miss_count, " +
+                "countIf(o.outcome = 'NEUTRAL') AS neutral_count, " +
+                "round(if(count() = 0, 0, countIf(o.outcome = 'HIT') / count() * 100), 2) AS hit_rate, " +
+                "round(avg(o.return_bps), 2) AS avg_return_bps, " +
+                "round(avg(o.aligned_return_bps), 2) AS avg_aligned_return_bps, " +
+                "max(o.signal_ts) AS latest_signal_ts, " +
+                "max(o.evaluated_at) AS latest_evaluated_at, " +
+                "argMax(a.gate_status, a.updated_at) AS gate_status, " +
+                "argMax(a.gate_action, a.updated_at) AS gate_action, " +
+                "argMax(a.recommendation_status, a.updated_at) AS recommendation_status, " +
+                "1 AS active_path " +
+                "FROM ads_signal_outcome_eval_1m o " +
+                "INNER JOIN (" + latestActiveSignalSubquery() + ") a " +
+                "ON o.std_symbol = a.std_symbol AND o.signal_ts = a.ts AND o.model_name = a.model_name " +
+                "WHERE o.std_symbol = ? AND o.signal_ts >= ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(symbol);
+        params.add(symbol);
+        params.add(recentCutoff);
+        sql.append("GROUP BY o.std_symbol, o.model_name, o.horizon_minutes " +
+                "ORDER BY hit_rate DESC, avg_aligned_return_bps DESC, sample_count DESC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            @SuppressWarnings("null")
+            var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            return scorecards;
+        } catch (Exception e) {
+            log.warn("查询 active-path 信号后验评分卡失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private String latestActiveSignalSubquery() {
+        return "SELECT std_symbol, ts, " +
+                "argMax(model_name, updated_at) AS model_name, " +
+                "argMax(gate_status, updated_at) AS gate_status, " +
+                "argMax(gate_action, updated_at) AS gate_action, " +
+                "argMax(recommendation_status, updated_at) AS recommendation_status, " +
+                "max(updated_at) AS updated_at " +
+                "FROM ads_model_signal_active_1m WHERE std_symbol = ? " +
+                "GROUP BY std_symbol, ts";
     }
 
     private List<String> sanitizeSymbols(List<String> symbols) {

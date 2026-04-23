@@ -19,6 +19,10 @@
 
     <div class="summary-grid">
       <div class="summary-item">
+        <div class="summary-label">事实口径</div>
+        <div class="summary-value">{{ pathTypeText }}</div>
+      </div>
+      <div class="summary-item">
         <div class="summary-label">评估窗口</div>
         <div class="summary-value">{{ summary.horizonMinutes || 0 }}m</div>
       </div>
@@ -65,8 +69,36 @@
       </el-table>
     </div>
 
+    <div v-if="activeScorecardRows.length > 0" class="scorecard-section">
+      <div class="section-title">线上生效评分卡</div>
+      <el-table :data="activeScorecardRows" height="220" stripe>
+        <el-table-column prop="model_name" label="模型" min-width="120">
+          <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="horizon_minutes" label="窗口" width="90">
+          <template #default="{ row }">{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template>
+        </el-table-column>
+        <el-table-column prop="sample_count" label="样本数" width="90">
+          <template #default="{ row }">{{ row.sample_count || row.sampleCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column prop="hit_rate" label="命中率" width="110">
+          <template #default="{ row }">{{ formatPercent(row.hit_rate ?? row.hitRate) }}</template>
+        </el-table-column>
+        <el-table-column prop="avg_aligned_return_bps" label="方向收益(bps)" width="140">
+          <template #default="{ row }">
+            <span :class="getReturnClass(row.avg_aligned_return_bps ?? row.avgAlignedReturnBps)">
+              {{ formatBps(row.avg_aligned_return_bps ?? row.avgAlignedReturnBps) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="gate_status" label="最近门控" min-width="140">
+          <template #default="{ row }">{{ row.gate_status || row.gateStatus || '-' }}</template>
+        </el-table-column>
+      </el-table>
+    </div>
+
     <div v-if="scorecardRows.length > 0" class="scorecard-section">
-      <div class="section-title">模型评分卡</div>
+      <div class="section-title">模型对比评分卡</div>
       <el-table :data="scorecardRows" height="220" stripe>
         <el-table-column prop="model_name" label="模型" min-width="120">
           <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
@@ -125,6 +157,9 @@
       <el-table-column prop="horizon_minutes" label="窗口" width="90">
         <template #default="{ row }">{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template>
       </el-table-column>
+      <el-table-column prop="gate_status" label="门控" width="130">
+        <template #default="{ row }">{{ row.gate_status || row.gateStatus || '-' }}</template>
+      </el-table-column>
     </el-table>
 
     <el-empty v-if="!items || items.length === 0" description="暂无后验评估数据" />
@@ -148,6 +183,10 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  activeScorecards: {
+    type: Array,
+    default: () => []
+  },
   recommendation: {
     type: Object,
     default: () => ({})
@@ -164,7 +203,9 @@ const props = defineProps({
 
 const outcomeRows = computed(() => (props.items || []).slice(0, 12))
 const scorecardRows = computed(() => (props.scorecards || []).slice(0, 8))
+const activeScorecardRows = computed(() => (props.activeScorecards || []).slice(0, 8))
 const gateHistoryRows = computed(() => (props.gateHistory || []).slice(0, 5))
+const pathTypeText = computed(() => props.summary?.pathType === 'COMPARE' ? '模型对比路径' : '线上生效路径')
 const recommendationTagType = computed(() => {
   switch (props.recommendation?.status) {
     case 'PROMOTE_CANARY':

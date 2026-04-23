@@ -2,6 +2,7 @@ package com.crypto.api.websocket;
 
 import com.crypto.api.service.AlertService;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -126,7 +127,7 @@ public class AlertWebSocketController {
     public Map<String, Object> getAlertStatistics() {
         log.debug("客户端请求预警统计信息");
 
-        java.time.LocalDateTime endTime = java.time.LocalDateTime.now();
+        java.time.LocalDateTime endTime = DateTimeUtil.nowUtc();
         java.time.LocalDateTime startTime = endTime.minusHours(24);
 
         Map<String, Object> statistics = new HashMap<>();

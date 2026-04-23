@@ -260,4 +260,23 @@ describe('Market view', () => {
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledTimes(2)
     expect(websocketApi.unsubscribeFromPriceUpdate).not.toHaveBeenCalled()
   })
+
+  it('should save symbol preferences and resync live subscriptions', async () => {
+    const { wrapper } = await mountMarket({
+      websocketOnline: true,
+      subscribeReturn: true
+    })
+
+    websocketApi.subscribeToPriceUpdate.mockClear()
+    websocketApi.unsubscribeFromPriceUpdate.mockClear()
+    wrapper.vm.editingSelectedSymbols = ['ETH-USDT']
+
+    await wrapper.vm.savePreferenceSymbols()
+    await flushPromises()
+
+    expect(preferenceApi.updateUserSymbolPreferences).toHaveBeenCalledWith(['ETH-USDT'])
+    expect(websocketApi.unsubscribeFromPriceUpdate).toHaveBeenCalledWith('BTC-USDT')
+    expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
+    expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalled()
+  })
 })

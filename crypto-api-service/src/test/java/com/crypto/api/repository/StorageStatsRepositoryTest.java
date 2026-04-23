@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -95,6 +96,25 @@ class StorageStatsRepositoryTest {
 
         assertEquals(expected, actual);
         verify(jdbcTemplate).queryForObject("SELECT max(quarantined_at) FROM ads_dq_event_quarantine", LocalDateTime.class);
+    }
+
+    @Test
+    void countRowsLastSecondsShouldBindUtcCutoffInsteadOfDatabaseNow() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+
+        when(jdbcTemplate.queryForObject(
+                eq("SELECT count() FROM ads_dq_event_quarantine WHERE quarantined_at >= ?"),
+                eq(Long.class),
+                org.mockito.ArgumentMatchers.<LocalDateTime>any())).thenReturn(7L);
+
+        long count = repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300);
+
+        assertEquals(7L, count);
+        verify(jdbcTemplate).queryForObject(
+                eq("SELECT count() FROM ads_dq_event_quarantine WHERE quarantined_at >= ?"),
+                eq(Long.class),
+                any(LocalDateTime.class));
     }
 
     @Test

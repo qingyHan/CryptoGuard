@@ -46,14 +46,8 @@ public class AnalysisController {
             @RequestParam(defaultValue = "60") int period) {
 
         log.info("获取趋势分析: symbol={}, period={}", symbol, period);
-
-        try {
-            Map<String, Object> trend = analysisService.getTrendAnalysis(symbol, period);
-            return ApiResponse.success(trend);
-        } catch (Exception e) {
-            log.error("获取趋势分析失败", e);
-            return ApiResponse.error("获取趋势分析失败: " + e.getMessage());
-        }
+        Map<String, Object> trend = analysisService.getTrendAnalysis(symbol, period);
+        return ApiResponse.success(trend);
     }
 
     /**
@@ -71,14 +65,8 @@ public class AnalysisController {
             @PathVariable String symbol) {
 
         log.info("获取技术指标: symbol={}", symbol);
-
-        try {
-            Map<String, Object> indicators = analysisService.getTechnicalIndicators(symbol);
-            return ApiResponse.success(indicators);
-        } catch (Exception e) {
-            log.error("获取技术指标失败", e);
-            return ApiResponse.error("获取技术指标失败: " + e.getMessage());
-        }
+        Map<String, Object> indicators = analysisService.getTechnicalIndicators(symbol);
+        return ApiResponse.success(indicators);
     }
 
     /**
@@ -98,14 +86,8 @@ public class AnalysisController {
             @RequestParam(defaultValue = "30") int window) {
 
         log.info("检测价格异常: symbol={}, window={}", symbol, window);
-
-        try {
-            Map<String, Object> anomalies = analysisService.detectAnomalies(symbol, window);
-            return ApiResponse.success(anomalies);
-        } catch (Exception e) {
-            log.error("检测价格异常失败", e);
-            return ApiResponse.error("检测价格异常失败: " + e.getMessage());
-        }
+        Map<String, Object> anomalies = analysisService.detectAnomalies(symbol, window);
+        return ApiResponse.success(anomalies);
     }
 
     /**
@@ -125,14 +107,8 @@ public class AnalysisController {
             @RequestParam(defaultValue = "24") int hours) {
 
         log.info("获取支撑/压力位: symbol={}, hours={}", symbol, hours);
-
-        try {
-            Map<String, Object> levels = analysisService.getSupportResistanceLevels(symbol, hours);
-            return ApiResponse.success(levels);
-        } catch (Exception e) {
-            log.error("获取支撑/压力位失败", e);
-            return ApiResponse.error("获取支撑/压力位失败: " + e.getMessage());
-        }
+        Map<String, Object> levels = analysisService.getSupportResistanceLevels(symbol, hours);
+        return ApiResponse.success(levels);
     }
 
     /**
@@ -150,14 +126,8 @@ public class AnalysisController {
             @PathVariable String symbol) {
 
         log.info("获取市场情绪: symbol={}", symbol);
-
-        try {
-            Map<String, Object> sentiment = analysisService.getMarketSentiment(symbol);
-            return ApiResponse.success(sentiment);
-        } catch (Exception e) {
-            log.error("获取市场情绪失败", e);
-            return ApiResponse.error("获取市场情绪失败: " + e.getMessage());
-        }
+        Map<String, Object> sentiment = analysisService.getMarketSentiment(symbol);
+        return ApiResponse.success(sentiment);
     }
 
     /**
@@ -175,14 +145,8 @@ public class AnalysisController {
             @PathVariable String symbol) {
 
         log.info("获取综合分析报告: symbol={}", symbol);
-
-        try {
-            Map<String, Object> report = analysisService.getComprehensiveReport(symbol);
-            return ApiResponse.success(report);
-        } catch (Exception e) {
-            log.error("获取综合分析报告失败", e);
-            return ApiResponse.error("获取综合分析报告失败: " + e.getMessage());
-        }
+        Map<String, Object> report = analysisService.getComprehensiveReport(symbol);
+        return ApiResponse.success(report);
     }
 
     /**
@@ -200,14 +164,8 @@ public class AnalysisController {
             @RequestParam(required = false) String symbols) {
 
         log.info("获取市场概览分析: symbols={}", symbols);
-
-        try {
-            List<Map<String, Object>> overview = analysisService.getMarketOverview(symbols);
-            return ApiResponse.success(overview);
-        } catch (Exception e) {
-            log.error("获取市场概览分析失败", e);
-            return ApiResponse.error("获取市场概览分析失败: " + e.getMessage());
-        }
+        List<Map<String, Object>> overview = analysisService.getMarketOverview(symbols);
+        return ApiResponse.success(overview);
     }
 
     /**
@@ -227,14 +185,8 @@ public class AnalysisController {
             @RequestParam(defaultValue = "24") int hours) {
 
         log.info("获取波动率分析: symbol={}, hours={}", symbol, hours);
-
-        try {
-            Map<String, Object> volatility = analysisService.getVolatilityAnalysis(symbol, hours);
-            return ApiResponse.success(volatility);
-        } catch (Exception e) {
-            log.error("获取波动率分析失败", e);
-            return ApiResponse.error("获取波动率分析失败: " + e.getMessage());
-        }
+        Map<String, Object> volatility = analysisService.getVolatilityAnalysis(symbol, hours);
+        return ApiResponse.success(volatility);
     }
 
     /**
@@ -256,26 +208,21 @@ public class AnalysisController {
             @RequestParam(required = false) String symbols,
             @RequestParam(defaultValue = "24") int hours) {
 
-        try {
-            // 如果提供了symbols参数（批量分析）
-            if (symbols != null && !symbols.isEmpty()) {
-                List<String> symbolList = Arrays.asList(symbols.split(","));
-                log.info("获取批量相关性分析: symbols={}, hours={}", symbols, hours);
-                Map<String, Object> matrix = analysisService.getCorrelationMatrix(symbolList, hours);
-                return ApiResponse.success(matrix);
-            }
-            
-            // 单个相关性分析
-            if (symbol1 == null || symbol2 == null) {
-                return ApiResponse.error("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
-            }
-            
-            log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);
-            Map<String, Object> correlation = analysisService.getCorrelationAnalysis(symbol1, symbol2, hours);
-            return ApiResponse.success(correlation);
-        } catch (Exception e) {
-            log.error("获取相关性分析失败", e);
-            return ApiResponse.error("获取相关性分析失败: " + e.getMessage());
+        // 如果提供了symbols参数（批量分析）
+        if (symbols != null && !symbols.isEmpty()) {
+            List<String> symbolList = Arrays.asList(symbols.split(","));
+            log.info("获取批量相关性分析: symbols={}, hours={}", symbols, hours);
+            Map<String, Object> matrix = analysisService.getCorrelationMatrix(symbolList, hours);
+            return ApiResponse.success(matrix);
         }
+
+        // 单个相关性分析
+        if (symbol1 == null || symbol2 == null) {
+            throw new IllegalArgumentException("请提供symbol1和symbol2参数，或提供symbols参数进行批量分析");
+        }
+
+        log.info("获取相关性分析: symbol1={}, symbol2={}, hours={}", symbol1, symbol2, hours);
+        Map<String, Object> correlation = analysisService.getCorrelationAnalysis(symbol1, symbol2, hours);
+        return ApiResponse.success(correlation);
     }
 }

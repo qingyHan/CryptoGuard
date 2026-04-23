@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
+import com.crypto.common.utils.DateTimeUtil;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +11,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,7 +71,7 @@ public class LatencyMonitorService {
                 return;
             }
 
-            long lagSeconds = Duration.between(maxTime, LocalDateTime.now()).getSeconds();
+            long lagSeconds = Duration.between(maxTime, DateTimeUtil.nowUtc()).getSeconds();
             lagSeconds = Math.max(lagSeconds, 0);
 
             // Record to Micrometer
@@ -80,7 +83,7 @@ public class LatencyMonitorService {
 
             // Update snapshot cache
             latencySnapshots.put(table, new LatencySnapshot(
-                    table, timeColumn, maxTime, lagSeconds,
+                    table, timeColumn, DateTimeUtil.utcDateTimeToInstant(maxTime), lagSeconds,
                     lagSeconds <= 120 ? "HEALTHY" : lagSeconds <= 300 ? "DEGRADED" : "STALE"
             ));
 
@@ -105,7 +108,8 @@ public class LatencyMonitorService {
     public record LatencySnapshot(
             String table,
             String timeColumn,
-            LocalDateTime lastDataTime,
+            @JsonFormat(shape = JsonFormat.Shape.STRING)
+            Instant lastDataTime,
             long lagSeconds,
             String status
     ) {}

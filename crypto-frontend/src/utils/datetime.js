@@ -2,6 +2,15 @@ const pad2 = (num) => String(num).padStart(2, '0')
 
 const isFiniteNumber = (value) => Number.isFinite(Number(value))
 
+const parseNaiveUtcString = (value) => {
+  const normalized = value.includes(' ') ? value.replace(' ', 'T') : value
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?$/.test(normalized)) {
+    return null
+  }
+  const date = new Date(`${normalized}Z`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
 export const parseDateTime = (value) => {
   if (value === null || value === undefined || value === '') {
     return null
@@ -22,7 +31,15 @@ export const parseDateTime = (value) => {
       return null
     }
     const milliseconds = Math.floor(nanos / 1_000_000)
-    const date = new Date(year, Math.max(0, month - 1), Math.max(1, day), hour, minute, second, milliseconds)
+    const date = new Date(Date.UTC(
+      year,
+      Math.max(0, month - 1),
+      Math.max(1, day),
+      hour,
+      minute,
+      second,
+      milliseconds
+    ))
     return Number.isNaN(date.getTime()) ? null : date
   }
 
@@ -40,6 +57,10 @@ export const parseDateTime = (value) => {
     if (/^\d{10,17}$/.test(trimmed) && isFiniteNumber(trimmed)) {
       const numeric = Number(trimmed)
       return parseDateTime(numeric)
+    }
+    const naiveUtc = parseNaiveUtcString(trimmed)
+    if (naiveUtc) {
+      return naiveUtc
     }
     const date = new Date(trimmed)
     return Number.isNaN(date.getTime()) ? null : date

@@ -25,6 +25,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +89,13 @@ class MonitorV2ControllerIntegrationTest {
     }
 
     @Test
+    void releaseGateShouldRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/v2/monitor/release-gate"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser
     void releaseGateShouldReturnAggregatedReadinessPayload() throws Exception {
         Map<String, ReleaseGateService.SchemaTableCheck> schemaTables = new LinkedHashMap<>();
         schemaTables.put("ads_feature_snapshot_1m", new ReleaseGateService.SchemaTableCheck(
@@ -123,7 +131,11 @@ class MonitorV2ControllerIntegrationTest {
                         List.of()),
                 new ReleaseGateService.CollectorIngressCheck(
                         true,
-                        "PASS",
+                        "PASS_LEADER",
+                        "LEADER",
+                        "LEADER",
+                        true,
+                        false,
                         true,
                         false,
                         false,
@@ -150,7 +162,7 @@ class MonitorV2ControllerIntegrationTest {
                         300,
                         50L,
                         0L,
-                        null,
+                        Instant.parse("2026-04-16T20:00:00Z"),
                         List.of()),
                 new KafkaTopicMonitorService.TopicHealthSnapshot(
                         "PASS",
@@ -206,13 +218,34 @@ class MonitorV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.backtestPersistence.status").value("PASS"))
                 .andExpect(jsonPath("$.data.flinkCheckpoint.status").value("PASS"))
                 .andExpect(jsonPath("$.data.websocketTransport.status").value("PASS"))
-                .andExpect(jsonPath("$.data.collectorIngress.status").value("PASS"))
+                .andExpect(jsonPath("$.data.collectorIngress.status").value("PASS_LEADER"))
                 .andExpect(jsonPath("$.data.freshness.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.status").value("PASS"))
+                .andExpect(jsonPath("$.data.dqQuarantine.latestQuarantinedAt").value("2026-04-16T20:00:00Z"))
                 .andExpect(jsonPath("$.data.schedulerCoordinator.status").value("RUNNING"));
     }
 
     @Test
+    @WithMockUser
+    void freshnessShouldSerializeLastDataTimeAsUtcInstant() throws Exception {
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(Map.of(
+                "trade_details",
+                new LatencyMonitorService.LatencySnapshot(
+                        "trade_details",
+                        "event_time",
+                        Instant.parse("2026-04-16T20:00:00Z"),
+                        12L,
+                        "HEALTHY")));
+
+        mockMvc.perform(get("/api/v2/monitor/freshness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.trade_details.lastDataTime").value("2026-04-16T20:00:00Z"))
+                .andExpect(jsonPath("$.data.trade_details.lagSeconds").value(12));
+    }
+
+    @Test
+    @WithMockUser
     void dqRemediationShouldExposeCurrentCollectorPlan() throws Exception {
         when(dqIncidentMonitorService.getCurrentRemediationPlan()).thenReturn(new DqIncidentMonitorService.DqRemediationPlan(
                 true,
@@ -242,6 +275,7 @@ class MonitorV2ControllerIntegrationTest {
     }
 
     @Test
+    @WithMockUser
     void dqRemediationHistoryShouldExposeRecentChanges() throws Exception {
         when(dqIncidentMonitorService.getRecentRemediationAudits(10)).thenReturn(List.of(
                 Map.of(

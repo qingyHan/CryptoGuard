@@ -2,6 +2,7 @@ package com.crypto.api.security;
 
 import com.crypto.api.config.SecurityConfigProperties;
 import com.crypto.api.dto.auth.AuthUserProfile;
+import com.crypto.common.utils.DateTimeUtil;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -108,9 +109,13 @@ class JwtTokenProviderExtendedTest {
     void getExpiration_returnsValidFutureDateTime() {
         String token = provider.createAccessToken(testUser);
         LocalDateTime expiration = provider.getExpiration(token);
+        LocalDateTime expected = LocalDateTime.ofInstant(
+                provider.parseClaims(token).getExpiration().toInstant(),
+                DateTimeUtil.UTC_ZONE);
 
         assertNotNull(expiration);
-        assertTrue(expiration.isAfter(LocalDateTime.now()));
+        assertEquals(expected, expiration);
+        assertTrue(expiration.isAfter(DateTimeUtil.nowUtc()));
     }
 
     @Test

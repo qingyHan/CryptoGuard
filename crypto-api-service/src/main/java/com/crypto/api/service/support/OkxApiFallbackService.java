@@ -3,6 +3,7 @@ package com.crypto.api.service.support;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -10,7 +11,6 @@ import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -107,7 +107,7 @@ public class OkxApiFallbackService {
                     .low24h(low24h)
                     .volume24h(vol24h)
                     .quoteVolume24h(volCcy24h)
-                    .timestamp(LocalDateTime.now())
+                    .timestamp(DateTimeUtil.nowUtcInstant())
                     .build();
 
             try {

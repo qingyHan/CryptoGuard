@@ -432,7 +432,7 @@ public class RuntimeLineageService {
                     status,
                     isHealthyStatus(status),
                     "lagSeconds=" + freshness.lagSeconds(),
-                    MonitoringUtils.toEpochMillis(freshness.lastDataTime()),
+                    freshness.lastDataTime() == null ? 0L : freshness.lastDataTime().toEpochMilli(),
                     freshness.lagSeconds() >= 0 ? freshness.lagSeconds() * 1000L : -1L,
                     0.0d,
                     freshness.lagSeconds(),

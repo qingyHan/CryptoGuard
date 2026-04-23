@@ -1,0 +1,156 @@
+package com.crypto.api.controller;
+
+import com.crypto.api.config.AuditLogPersistService;
+import com.crypto.api.config.SecurityConfig;
+import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.security.AuthContext;
+import com.crypto.api.security.CustomUserDetailsService;
+import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.BacktestRunStore;
+import com.crypto.api.service.BacktestService;
+import com.crypto.api.service.support.BacktestDataService;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.crypto.api.service.strategy.TradingStrategyRegistry;
+import com.crypto.common.entity.KlineData;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = BacktestV2Controller.class)
+@Import({ SecurityConfig.class, BacktestV2ControllerIntegrationTest.TestConfig.class })
+@SuppressWarnings("null")
+class BacktestV2ControllerIntegrationTest {
+
+    @TestConfiguration
+    static class TestConfig {
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
+    }
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private BacktestService backtestService;
+
+    @MockitoBean
+    private BacktestDataService backtestDataService;
+
+    @MockitoBean
+    private BacktestRunStore backtestRunStore;
+
+    @MockitoBean
+    private BacktestRunPersistenceService persistenceService;
+
+    @MockitoBean
+    private TradingStrategyRegistry strategyRegistry;
+
+    @MockitoBean
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @MockitoBean
+    private CustomUserDetailsService customUserDetailsService;
+
+    @MockitoBean
+    private AuditLogPersistService auditLogPersistService;
+
+    @MockitoBean
+    private StringRedisTemplate stringRedisTemplate;
+
+    @BeforeEach
+    void passThroughJwtFilter() throws Exception {
+        doAnswer(invocation -> {
+            ServletRequest request = invocation.getArgument(0);
+            ServletResponse response = invocation.getArgument(1);
+            FilterChain chain = invocation.getArgument(2);
+            chain.doFilter(request, response);
+            return null;
+        }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    void createRunShouldReturnHttp400WhenHistoricalDataIsMissing() throws Exception {
+        when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
+
+        mockMvc.perform(post("/api/v2/backtests/runs")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "symbol":"BTC-USDT",
+                                  "startTime":1713830400000,
+                                  "endTime":1713834000000,
+                                  "initialCash":10000
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message").value("No historical data found for the specified period"));
+    }
+
+    @Test
+    void getRunShouldReturnHttp400ForInvalidRunIdFormat() throws Exception {
+        mockMvc.perform(get("/api/v2/backtests/runs/not-valid")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message").value("invalid runId format"));
+    }
+
+    @Test
+    void getRunShouldReturnHttp404WhenRunIsMissing() throws Exception {
+        when(persistenceService.canAccessRun("1234567890abcdef1234567890abcdef")).thenReturn(false);
+
+        mockMvc.perform(get("/api/v2/backtests/runs/1234567890abcdef1234567890abcdef")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(40002))
+                .andExpect(jsonPath("$.message").value("run not found"));
+    }
+
+    private RequestPostProcessor authenticatedContext(Long userId, Long tenantId, String... roles) {
+        List<String> roleList = List.of(roles);
+        AuthContext authContext = AuthContext.builder()
+                .userId(userId)
+                .tenantId(tenantId)
+                .username("tester")
+                .roles(roleList)
+                .build();
+
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                "tester",
+                "N/A",
+                roleList.stream().map(SimpleGrantedAuthority::new).toList());
+        authentication.setDetails(authContext);
+        return SecurityMockMvcRequestPostProcessors.authentication(authentication);
+    }
+}

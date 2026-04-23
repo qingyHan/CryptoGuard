@@ -2,6 +2,7 @@ package com.crypto.api.service.support;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -128,7 +129,7 @@ public class KlineAggregationService {
                 .volume(volume)
                 .quoteVolume(quoteVolume)
                 .trades(trades)
-                .insertTime(LocalDateTime.now())
+                .insertTime(DateTimeUtil.nowUtc())
                 .build();
     }
 

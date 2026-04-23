@@ -5,6 +5,7 @@ import com.crypto.api.dto.LifecycleJobRunRequest;
 import com.crypto.api.dto.LifecyclePolicyUpdateRequest;
 import com.crypto.api.entity.DataRetentionPolicy;
 import com.crypto.api.entity.LifecycleJobRun;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.StorageGovernanceService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -60,7 +61,7 @@ public class AdminStorageController {
                 request == null ? null : request.getEnabled(),
                 CurrentUserContext.userIdOrNull());
         if (updated == null) {
-            return ApiResponse.notFound("policy not found: " + policyId);
+            throw BusinessException.notFound("生命周期策略");
         }
         return ApiResponse.success(updated);
     }
@@ -80,9 +81,8 @@ public class AdminStorageController {
     public ApiResponse<LifecycleJobRun> lifecycleJobDetail(@PathVariable String jobId) {
         LifecycleJobRun run = storageGovernanceService.getJob(jobId);
         if (run == null) {
-            return ApiResponse.notFound("job not found: " + jobId);
+            throw BusinessException.notFound("生命周期作业");
         }
         return ApiResponse.success(run);
     }
 }
-

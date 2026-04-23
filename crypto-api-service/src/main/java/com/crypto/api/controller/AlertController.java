@@ -1,12 +1,14 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.dto.AlertQueryDTO;
+import com.crypto.api.dto.AlertRecordView;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.PageResult;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AlertService;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -44,18 +46,10 @@ public class AlertController {
      * @return 分页结果
      */
     @GetMapping
-    public ApiResponse<PageResult<AlertRecord>> queryAlerts(AlertQueryDTO queryDTO) {
+    public ApiResponse<PageResult<AlertRecordView>> queryAlerts(AlertQueryDTO queryDTO) {
         log.debug("查询预警列表，条件：{}", queryDTO);
-
-        try {
-            PageResult<AlertRecord> result = alertService.queryAlerts(queryDTO);
-            return ApiResponse.success(result);
-        } catch (IllegalArgumentException e) {
-            return ApiResponse.badRequest(e.getMessage());
-        } catch (Exception e) {
-            log.error("查询预警列表失败：{}", e.getMessage(), e);
-            return ApiResponse.error("Failed to query alerts: " + e.getMessage());
-        }
+        PageResult<AlertRecord> result = alertService.queryAlerts(queryDTO);
+        return ApiResponse.success(toAlertRecordViewPage(result));
     }
 
     /**
@@ -69,16 +63,16 @@ public class AlertController {
      * @return 预警详情对象，如果不存在返回404
      */
     @GetMapping("/{id}")
-    public ApiResponse<AlertRecord> getAlertById(@PathVariable Long id) {
+    public ApiResponse<AlertRecordView> getAlertById(@PathVariable Long id) {
         log.debug("根据ID获取预警详情：id={}", id);
 
         AlertRecord alert = alertService.getAlertById(id);
 
         if (alert == null) {
-            return ApiResponse.notFound("Alert not found: id=" + id);
+            throw BusinessException.notFound("预警记录");
         }
 
-        return ApiResponse.success(alert);
+        return ApiResponse.success(AlertRecordView.from(alert));
     }
 
     /**
@@ -96,16 +90,15 @@ public class AlertController {
         log.info("标记预警为已读：id={}", id);
 
         if (id == null || id <= 0) {
-            return ApiResponse.badRequest("Invalid alert id");
+            throw BusinessException.badRequest("Invalid alert id");
         }
 
         boolean success = alertService.markAsRead(id);
 
         if (success) {
             return ApiResponse.success("Alert marked as read successfully", null);
-        } else {
-            return ApiResponse.error("Failed to mark alert as read");
         }
+        throw BusinessException.notFound("预警记录");
     }
 
     /**
@@ -121,7 +114,10 @@ public class AlertController {
      * @return 操作结果，包含总数和成功数量
      */
     @PutMapping("/batch-read")
-    public ApiResponse<Map<String, Object>> batchMarkAsRead(@RequestBody List<Long> ids) {
+    public ApiResponse<Map<String, Object>> batchMarkAsRead(@RequestBody(required = false) List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw BusinessException.badRequest("预警ID列表不能为空");
+        }
         log.info("批量标记预警为已读：数量={}", ids.size());
 
         int count = alertService.batchMarkAsRead(ids);
@@ -148,16 +144,15 @@ public class AlertController {
         log.info("删除预警：id={}", id);
 
         if (id == null || id <= 0) {
-            return ApiResponse.badRequest("Invalid alert id");
+            throw BusinessException.badRequest("Invalid alert id");
         }
 
         boolean success = alertService.deleteAlert(id);
 
         if (success) {
             return ApiResponse.success("Alert deleted successfully", null);
-        } else {
-            return ApiResponse.error("Failed to delete alert");
         }
+        throw BusinessException.notFound("预警记录");
     }
 
     /**
@@ -173,7 +168,10 @@ public class AlertController {
      * @return 操作结果，包含总数和成功删除数量
      */
     @DeleteMapping("/batch")
-    public ApiResponse<Map<String, Object>> batchDeleteAlerts(@RequestBody List<Long> ids) {
+    public ApiResponse<Map<String, Object>> batchDeleteAlerts(@RequestBody(required = false) List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw BusinessException.badRequest("预警ID列表不能为空");
+        }
         log.info("批量删除预警：数量={}", ids.size());
 
         int count = alertService.batchDeleteAlerts(ids);
@@ -200,31 +198,34 @@ public class AlertController {
      */
     @GetMapping("/statistics")
     public ApiResponse<Map<String, Object>> getStatistics(
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime) {
+            @RequestParam(required = false) String startTime,
+            @RequestParam(required = false) String endTime) {
 
-        log.debug("获取预警统计：开始时间={}，结束时间={}", startTime, endTime);
+        LocalDateTime parsedStartTime = parseUtcDateTime(startTime, "startTime");
+        LocalDateTime parsedEndTime = parseUtcDateTime(endTime, "endTime");
+
+        log.debug("获取预警统计：开始时间={}，结束时间={}", parsedStartTime, parsedEndTime);
 
         // 默认查询最近24小时的数据
-        if (startTime == null) {
-            startTime = LocalDateTime.now().minusHours(24);
+        if (parsedStartTime == null) {
+            parsedStartTime = DateTimeUtil.nowUtc().minusHours(24);
         }
-        if (endTime == null) {
-            endTime = LocalDateTime.now();
+        if (parsedEndTime == null) {
+            parsedEndTime = DateTimeUtil.nowUtc();
         }
 
         Map<String, Object> statistics = new HashMap<>();
 
         // 基本统计信息
-        Map<String, Object> basicStats = alertService.getAlertStatistics(startTime, endTime);
+        Map<String, Object> basicStats = alertService.getAlertStatistics(parsedStartTime, parsedEndTime);
         statistics.putAll(basicStats);
 
         // 按预警类型统计（PRICE_SPIKE、PRICE_DROP等）
-        List<Map<String, Object>> typeStats = alertService.countByType(startTime, endTime);
+        List<Map<String, Object>> typeStats = alertService.countByType(parsedStartTime, parsedEndTime);
         statistics.put("byType", typeStats);
 
         // 按严重程度统计（LOW、MEDIUM、HIGH、CRITICAL）
-        List<Map<String, Object>> severityStats = alertService.countBySeverity(startTime, endTime);
+        List<Map<String, Object>> severityStats = alertService.countBySeverity(parsedStartTime, parsedEndTime);
         statistics.put("bySeverity", severityStats);
 
         // 未读预警数量
@@ -246,7 +247,7 @@ public class AlertController {
      * @return 最近预警列表，按触发时间倒序
      */
     @GetMapping("/recent/{symbol}")
-    public ApiResponse<List<AlertRecord>> getRecentAlerts(
+    public ApiResponse<List<AlertRecordView>> getRecentAlerts(
             @PathVariable String symbol,
             @RequestParam(defaultValue = "10") int limit) {
 
@@ -254,7 +255,7 @@ public class AlertController {
 
         List<AlertRecord> alerts = alertService.getRecentAlertsBySymbol(symbol, limit);
 
-        return ApiResponse.success(alerts);
+        return ApiResponse.success(toAlertRecordViewList(alerts));
     }
 
     /**
@@ -300,5 +301,33 @@ public class AlertController {
         result.put("keepDays", days);
 
         return ApiResponse.success(result);
+    }
+
+    private PageResult<AlertRecordView> toAlertRecordViewPage(PageResult<AlertRecord> page) {
+        return PageResult.of(
+                page.getCurrent(),
+                page.getSize(),
+                page.getTotal(),
+                toAlertRecordViewList(page.getRecords()));
+    }
+
+    private List<AlertRecordView> toAlertRecordViewList(List<AlertRecord> alerts) {
+        if (alerts == null || alerts.isEmpty()) {
+            return List.of();
+        }
+        return alerts.stream()
+                .map(AlertRecordView::from)
+                .toList();
+    }
+
+    private LocalDateTime parseUtcDateTime(String rawValue, String fieldName) {
+        if (rawValue == null || rawValue.isBlank()) {
+            return null;
+        }
+        try {
+            return DateTimeUtil.parseUtcDateTimeFlexible(rawValue);
+        } catch (Exception ex) {
+            throw BusinessException.badRequest(fieldName + " 格式错误，期望 UTC ISO-8601 或 yyyy-MM-dd HH:mm:ss");
+        }
     }
 }

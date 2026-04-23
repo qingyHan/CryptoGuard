@@ -3,7 +3,9 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.dto.StrategyDTO;
+import com.crypto.api.dto.StrategyConfigView;
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.StrategyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -62,7 +64,7 @@ public class StrategyController {
         // 如果没有分页参数，返回所有策略（兼容前端下拉列表等场景）
         if (current == null && size == null) {
             List<StrategyConfig> allStrategies = strategyService.queryStrategies(1L, 1000L).getRecords();
-            return ApiResponse.success(allStrategies);
+            return ApiResponse.success(toStrategyConfigViewList(allStrategies));
         }
 
         // 返回分页结果
@@ -70,7 +72,7 @@ public class StrategyController {
                 current != null ? current : 1L,
                 size != null ? size : 20L);
 
-        return ApiResponse.success(result);
+        return ApiResponse.success(toStrategyConfigViewPage(result));
     }
 
     /**
@@ -84,16 +86,16 @@ public class StrategyController {
      * @return 策略详情对象，如果不存在返回404
      */
     @GetMapping("/{id}")
-    public ApiResponse<StrategyConfig> getStrategyById(@PathVariable Long id) {
+    public ApiResponse<StrategyConfigView> getStrategyById(@PathVariable Long id) {
         log.debug("根据ID获取策略详情：id={}", id);
 
         StrategyConfig strategy = strategyService.getStrategyById(id);
 
         if (strategy == null) {
-            return ApiResponse.notFound("Strategy not found: id=" + id);
+            throw BusinessException.notFound("策略配置");
         }
 
-        return ApiResponse.success(strategy);
+        return ApiResponse.success(StrategyConfigView.from(strategy));
     }
 
     /**
@@ -107,12 +109,12 @@ public class StrategyController {
      * @return 策略列表，包含该类型的所有策略
      */
     @GetMapping("/type/{strategyType}")
-    public ApiResponse<List<StrategyConfig>> getStrategiesByType(@PathVariable String strategyType) {
+    public ApiResponse<List<StrategyConfigView>> getStrategiesByType(@PathVariable String strategyType) {
         log.debug("根据类型查询策略：类型={}", strategyType);
 
         List<StrategyConfig> strategies = strategyService.getStrategiesByType(strategyType);
 
-        return ApiResponse.success(strategies);
+        return ApiResponse.success(toStrategyConfigViewList(strategies));
     }
 
     /**
@@ -125,12 +127,12 @@ public class StrategyController {
      * @return 启用的策略列表，包含所有启用状态的策略配置
      */
     @GetMapping("/enabled")
-    public ApiResponse<List<StrategyConfig>> getAllEnabledStrategies() {
+    public ApiResponse<List<StrategyConfigView>> getAllEnabledStrategies() {
         log.debug("获取所有启用的策略");
 
         List<StrategyConfig> strategies = strategyService.getAllEnabledStrategies();
 
-        return ApiResponse.success(strategies);
+        return ApiResponse.success(toStrategyConfigViewList(strategies));
     }
 
     /**
@@ -146,16 +148,11 @@ public class StrategyController {
      * @return 创建的策略对象
      */
     @PostMapping
-    public ApiResponse<StrategyConfig> createStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
+    public ApiResponse<StrategyConfigView> createStrategy(@Valid @RequestBody StrategyDTO strategyDTO) {
         log.info("创建策略：名称={}，类型={}", strategyDTO.getStrategyName(), strategyDTO.getStrategyType());
 
-        try {
-            StrategyConfig strategy = strategyService.createStrategy(strategyDTO);
-            return ApiResponse.success("Strategy created successfully", strategy);
-        } catch (Exception e) {
-            log.error("创建策略失败：{}", e.getMessage(), e);
-            return ApiResponse.error("创建策略失败，请稍后重试");
-        }
+        StrategyConfig strategy = strategyService.createStrategy(strategyDTO);
+        return ApiResponse.success("Strategy created successfully", StrategyConfigView.from(strategy));
     }
 
     /**
@@ -172,19 +169,14 @@ public class StrategyController {
      * @return 更新后的策略对象
      */
     @PutMapping("/{id}")
-    public ApiResponse<StrategyConfig> updateStrategy(
+    public ApiResponse<StrategyConfigView> updateStrategy(
             @PathVariable Long id,
             @Valid @RequestBody StrategyDTO strategyDTO) {
 
         log.info("更新策略：id={}，名称={}", id, strategyDTO.getStrategyName());
 
-        try {
-            StrategyConfig strategy = strategyService.updateStrategy(id, strategyDTO);
-            return ApiResponse.success("Strategy updated successfully", strategy);
-        } catch (Exception e) {
-            log.error("更新策略失败：{}", e.getMessage(), e);
-            return ApiResponse.error("更新策略失败，请稍后重试");
-        }
+        StrategyConfig strategy = strategyService.updateStrategy(id, strategyDTO);
+        return ApiResponse.success("Strategy updated successfully", StrategyConfigView.from(strategy));
     }
 
     /**
@@ -202,16 +194,15 @@ public class StrategyController {
         log.info("删除策略：id={}", id);
 
         if (id == null || id <= 0) {
-            return ApiResponse.badRequest("Invalid strategy id");
+            throw BusinessException.badRequest("Invalid strategy id");
         }
 
         boolean success = strategyService.deleteStrategy(id);
 
         if (success) {
             return ApiResponse.success("Strategy deleted successfully", null);
-        } else {
-            return ApiResponse.error("Failed to delete strategy");
         }
+        throw BusinessException.notFound("策略配置");
     }
 
     /**
@@ -233,7 +224,7 @@ public class StrategyController {
         log.info("切换策略启用状态：id={}，启用={}", id, enabled);
 
         if (id == null || id <= 0 || enabled == null) {
-            return ApiResponse.badRequest("Invalid parameters");
+            throw BusinessException.badRequest("Invalid parameters");
         }
 
         boolean success = strategyService.toggleStrategyEnabled(id, enabled);
@@ -241,9 +232,8 @@ public class StrategyController {
         if (success) {
             String action = enabled ? "enabled" : "disabled";
             return ApiResponse.success("Strategy " + action + " successfully", null);
-        } else {
-            return ApiResponse.error("Failed to toggle strategy");
         }
+        throw BusinessException.notFound("策略配置");
     }
 
     /**
@@ -257,12 +247,12 @@ public class StrategyController {
      * @return 策略列表，包含该交易对相关的所有策略
      */
     @GetMapping("/symbol/{symbol}")
-    public ApiResponse<List<StrategyConfig>> getStrategiesBySymbol(@PathVariable String symbol) {
+    public ApiResponse<List<StrategyConfigView>> getStrategiesBySymbol(@PathVariable String symbol) {
         log.debug("根据交易对查询策略：交易对={}", symbol);
 
         List<StrategyConfig> strategies = strategyService.getStrategiesBySymbol(symbol);
 
-        return ApiResponse.success(strategies);
+        return ApiResponse.success(toStrategyConfigViewList(strategies));
     }
 
     /**
@@ -318,8 +308,24 @@ public class StrategyController {
 
         if (valid) {
             return ApiResponse.success("Strategy configuration is valid", result);
-        } else {
-            return ApiResponse.badRequest("Strategy configuration is invalid");
         }
+        throw BusinessException.badRequest("Strategy configuration is invalid");
+    }
+
+    private PageResult<StrategyConfigView> toStrategyConfigViewPage(PageResult<StrategyConfig> page) {
+        return PageResult.of(
+                page.getCurrent(),
+                page.getSize(),
+                page.getTotal(),
+                toStrategyConfigViewList(page.getRecords()));
+    }
+
+    private List<StrategyConfigView> toStrategyConfigViewList(List<StrategyConfig> strategies) {
+        if (strategies == null || strategies.isEmpty()) {
+            return List.of();
+        }
+        return strategies.stream()
+                .map(StrategyConfigView::from)
+                .toList();
     }
 }

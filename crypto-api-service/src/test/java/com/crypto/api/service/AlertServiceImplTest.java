@@ -5,23 +5,29 @@ import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class AlertServiceImplTest {
@@ -77,6 +83,30 @@ class AlertServiceImplTest {
         assertEquals("mainline_alert", items.getFirst().get("source_type"));
         assertEquals("OKX -> Binance", items.getFirst().get("route"));
         assertEquals(0.82d, (Double) items.getFirst().get("spread_pct"));
+        assertNull(items.getFirst().get("duration_ms"));
+        assertNull(items.getFirst().get("exchange_count"));
+    }
+
+    @Test
+    void getAlertStatisticsShouldDefaultToUtcWindow() {
+        TimeZone original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+        try {
+            when(alertRecordMapper.getAlertStatistics(any(), any(), any())).thenReturn(Map.of());
+
+            alertService.getAlertStatistics(null, null);
+
+            ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
+            ArgumentCaptor<LocalDateTime> endCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(alertRecordMapper).getAlertStatistics(startCaptor.capture(), endCaptor.capture(), any());
+
+            LocalDateTime end = endCaptor.getValue();
+            LocalDateTime start = startCaptor.getValue();
+            assertTrue(Math.abs(Duration.between(DateTimeUtil.nowUtc(), end).getSeconds()) <= 3);
+            assertEquals(24L, Duration.between(start, end).toHours());
+        } finally {
+            TimeZone.setDefault(original);
+        }
     }
 
     private AlertRecord buildAlert(String alertId) {

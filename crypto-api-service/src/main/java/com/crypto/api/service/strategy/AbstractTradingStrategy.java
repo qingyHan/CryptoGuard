@@ -9,7 +9,9 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 交易策略抽象基类
@@ -34,17 +36,18 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
 
     @Override
     public BacktestResult run(List<KlineData> klines, BacktestParams params) {
-        if (klines == null || klines.size() < getMinDataPoints()) {
+        int minDataPoints = getMinDataPoints(params);
+        if (klines == null || klines.size() < minDataPoints) {
             throw new IllegalArgumentException(
                     "Insufficient data for " + getStrategyName() +
-                    " backtest (need >= " + getMinDataPoints() + " bars, got " +
+                    " backtest (need >= " + minDataPoints + " bars, got " +
                     (klines == null ? 0 : klines.size()) + ")");
         }
 
         BacktestTradingEngine engine = new BacktestTradingEngine(getStrategyName(), params);
         onBeforeLoop(klines, params);
 
-        for (int i = getStartIndex(); i < klines.size(); i++) {
+        for (int i = getStartIndex(params); i < klines.size(); i++) {
             KlineData current = klines.get(i);
             if (current == null || current.getClose() == null) {
                 continue;
@@ -74,6 +77,14 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
         return getMinDataPoints();
     }
 
+    protected int getStartIndex(BacktestParams params) {
+        return getMinDataPoints(params);
+    }
+
+    protected int getMinDataPoints(BacktestParams params) {
+        return getMinDataPoints();
+    }
+
     /**
      * 计算第 {@code index} 根 K 线的交易信号。
      *
@@ -95,6 +106,75 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
      */
     protected void onAfterBar(int index, SignalResult result) {
         // no-op by default
+    }
+
+    protected Map<String, Object> strategyParams(BacktestParams params) {
+        if (params == null || params.getStrategyParams() == null) {
+            return Collections.emptyMap();
+        }
+        return params.getStrategyParams();
+    }
+
+    protected int intParam(BacktestParams params, String key, int defaultValue, int minValue, int maxValue) {
+        return intParam(params, key, null, defaultValue, minValue, maxValue);
+    }
+
+    protected int intParam(
+            BacktestParams params,
+            String primaryKey,
+            String aliasKey,
+            int defaultValue,
+            int minValue,
+            int maxValue) {
+        Object rawValue = strategyParams(params).get(primaryKey);
+        if (rawValue == null && aliasKey != null) {
+            rawValue = strategyParams(params).get(aliasKey);
+        }
+        if (rawValue == null) {
+            return defaultValue;
+        }
+        try {
+            int parsed = rawValue instanceof Number number
+                    ? number.intValue()
+                    : Integer.parseInt(String.valueOf(rawValue).trim());
+            if (parsed < minValue || parsed > maxValue) {
+                return defaultValue;
+            }
+            return parsed;
+        } catch (Exception ex) {
+            return defaultValue;
+        }
+    }
+
+    protected double doubleParam(BacktestParams params, String key, double defaultValue, double minValue, double maxValue) {
+        return doubleParam(params, key, null, defaultValue, minValue, maxValue);
+    }
+
+    protected double doubleParam(
+            BacktestParams params,
+            String primaryKey,
+            String aliasKey,
+            double defaultValue,
+            double minValue,
+            double maxValue) {
+        Object rawValue = strategyParams(params).get(primaryKey);
+        if (rawValue == null && aliasKey != null) {
+            rawValue = strategyParams(params).get(aliasKey);
+        }
+        if (rawValue == null) {
+            return defaultValue;
+        }
+        try {
+            double parsed = rawValue instanceof Number number
+                    ? number.doubleValue()
+                    : Double.parseDouble(String.valueOf(rawValue).trim());
+            if (!Double.isFinite(parsed) || parsed < minValue || parsed > maxValue) {
+                return defaultValue;
+            }
+            return parsed;
+        } catch (Exception ex) {
+            return defaultValue;
+        }
     }
 
     // ── Metrics ──────────────────────────────────────────────────────────────

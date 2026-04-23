@@ -9,8 +9,8 @@
         </div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">24h 套利机会</div>
-        <div class="stat-value">{{ formatCount(summary.total_alerts) }}</div>
+        <div class="stat-label">24h 唯一机会</div>
+        <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
       </div>
       <div class="stat-card highlight">
         <div class="stat-label">平均价差</div>
@@ -27,8 +27,10 @@
       <div class="stat-card subtle">
         <div class="stat-label">来源分布</div>
         <div class="stat-value compact">
-          主链 {{ formatCount(sourceBreakdown.mainlineAlertCount) }} / 独立 {{ formatCount(sourceBreakdown.independentJobCount) }}
+          主链{{ sourceStatus(sourceBreakdown.mainlineAlertEnabled) }} {{ formatCount(sourceBreakdown.mainlineAlertCount) }}
+          / 独立{{ sourceStatus(sourceBreakdown.independentJobEnabled) }} {{ formatCount(sourceBreakdown.independentJobCount) }}
         </div>
+        <div class="stat-subtle">Raw {{ formatCount(sourceBreakdown.rawEventCount) }} / Unique {{ formatCount(sourceBreakdown.uniqueOpportunityCount) }}</div>
       </div>
       <div class="stat-card subtle">
         <div class="stat-label">最近机会</div>
@@ -186,7 +188,11 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="exchange_count" label="参与交易所" width="110" />
+        <el-table-column prop="exchange_count" label="参与交易所" width="110">
+          <template #default="{ row }">
+            {{ formatExchangeCount(row.exchange_count) }}
+          </template>
+        </el-table-column>
         <el-table-column prop="detected_at" label="检测时间" width="180">
           <template #default="{ row }">
             {{ formatTime(row.detected_at) }}
@@ -211,7 +217,11 @@ const topRoutes = ref([])
 const summary = ref({})
 const sourceBreakdown = ref({
   independentJobCount: 0,
-  mainlineAlertCount: 0
+  mainlineAlertCount: 0,
+  rawEventCount: 0,
+  uniqueOpportunityCount: 0,
+  independentJobEnabled: false,
+  mainlineAlertEnabled: false
 })
 const liveEventAt = ref(0)
 const wsConnected = ref(getConnectionStatus())
@@ -255,7 +265,11 @@ const loadData = async () => {
     topRoutes.value = data.topRoutes || []
     sourceBreakdown.value = data.sourceBreakdown || {
       independentJobCount: 0,
-      mainlineAlertCount: 0
+      mainlineAlertCount: 0,
+      rawEventCount: 0,
+      uniqueOpportunityCount: 0,
+      independentJobEnabled: false,
+      mainlineAlertEnabled: false
     }
     items.value = Array.isArray(data.items) ? data.items : []
   } catch (error) {
@@ -294,12 +308,24 @@ const formatPrice = (value) => {
 const formatCount = (value) => Number(value || 0).toLocaleString('zh-CN')
 
 const formatDuration = (value) => {
+  if (value === null || value === undefined || value === '') {
+    return '未知'
+  }
   const ms = Number(value || 0)
   if (ms < 1000) {
     return `${ms}ms`
   }
   return `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)}s`
 }
+
+const formatExchangeCount = (value) => {
+  if (value === null || value === undefined || value === '') {
+    return '未知'
+  }
+  return `${Number(value || 0)} 所`
+}
+
+const sourceStatus = (enabled) => enabled ? '(启用)' : '(关闭)'
 
 const formatTime = (value) => {
   if (!value) {
@@ -320,6 +346,13 @@ const applyRoute = (route) => {
   loadData()
 }
 
+const normalizeSpreadPct = (item) => {
+  if (item?.spread_pct !== undefined && item?.spread_pct !== null && item?.spread_pct !== '') {
+    return Number(item.spread_pct || 0)
+  }
+  return Number(item?.spreadPct || 0) * 100
+}
+
 const mergeLiveItem = (item) => {
   const normalized = {
     ...item,
@@ -332,9 +365,9 @@ const mergeLiveItem = (item) => {
     high_price: item.highPrice || item.high_price,
     low_exchange: item.lowExchange || item.low_exchange,
     low_price: item.lowPrice || item.low_price,
-    spread_pct: Number(item.spreadPct || item.spread_pct || 0) * (Number(item.spreadPct || 0) <= 1 ? 100 : 1),
-    duration_ms: item.durationMs || item.duration_ms,
-    exchange_count: item.exchangeCount || item.exchange_count
+    spread_pct: normalizeSpreadPct(item),
+    duration_ms: item.durationMs ?? item.duration_ms ?? null,
+    exchange_count: item.exchangeCount ?? item.exchange_count ?? null
   }
   const eventKey = `${normalized.symbol}:${normalized.detected_at}:${normalized.route}`
   const deduped = items.value.filter(existing =>
@@ -353,7 +386,7 @@ const handleArbitrageEvent = (event) => {
     || event.highExchange === queryForm.exchange
     || event.lowExchange === queryForm.exchange
   const symbolMatch = !queryForm.symbol || event.symbol === queryForm.symbol
-  const spreadPct = Number(event.spreadPct || 0) * 100
+  const spreadPct = normalizeSpreadPct(event)
   const spreadMatch = spreadPct >= Number(queryForm.minSpreadPct || 0)
   if (exchangeMatch && symbolMatch && spreadMatch) {
     mergeLiveItem(event)
@@ -441,6 +474,12 @@ onUnmounted(() => {
 
 .stat-value.compact {
   font-size: 14px;
+}
+
+.stat-subtle {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #64748b;
 }
 
 .live-dot {

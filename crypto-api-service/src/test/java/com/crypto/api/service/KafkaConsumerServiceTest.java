@@ -6,9 +6,11 @@ import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -18,6 +20,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -69,9 +73,15 @@ class KafkaConsumerServiceTest {
 
         verify(webSocketPushService).pushAlert(any(AlertRecord.class));
         verify(webSocketPushService).pushAlertToSymbol(eq("BTC-USDT"), any(AlertRecord.class));
-        verify(webSocketPushService).pushArbitrage(any(ArbitrageAlertEvent.class));
+        ArgumentCaptor<ArbitrageAlertEvent> arbitrageCaptor = ArgumentCaptor.forClass(ArbitrageAlertEvent.class);
+        verify(webSocketPushService).pushArbitrage(arbitrageCaptor.capture());
         verify(webSocketPushService).pushArbitrageToSymbol(eq("BTC-USDT"), any(ArbitrageAlertEvent.class));
         verify(acknowledgment).acknowledge();
+        assertNull(arbitrageCaptor.getValue().getDurationMs());
+        assertNull(arbitrageCaptor.getValue().getExchangeCount());
+        assertEquals(DateTimeUtil.utcDateTimeToTimestamp(LocalDateTime.of(2026, 4, 20, 12, 0)),
+                arbitrageCaptor.getValue().getDetectedAt());
+        assertEquals(0, BigDecimal.valueOf(0.0082).compareTo(arbitrageCaptor.getValue().getSpreadPct()));
     }
 
     @Test

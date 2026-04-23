@@ -26,10 +26,9 @@ import java.util.List;
 @Component
 public class MacdStrategy extends AbstractTradingStrategy {
 
-    private static final int    EMA_FAST   = 12;
-    private static final int    EMA_SLOW   = 26;
-    private static final int    EMA_SIGNAL = 9;
-    private static final int    WARMUP     = EMA_SLOW + EMA_SIGNAL - 1; // 34
+    private static final int DEFAULT_FAST = 12;
+    private static final int DEFAULT_SLOW = 26;
+    private static final int DEFAULT_SIGNAL = 9;
 
     /** 滚动 EMA 状态（onBeforeLoop 初始化）*/
     private BigDecimal ema12;
@@ -39,33 +38,57 @@ public class MacdStrategy extends AbstractTradingStrategy {
     /** 预备阶段收集的 MACD 值，供信号线 EMA 初始化用 */
     private final List<BigDecimal> macdHistory = new ArrayList<>();
 
-    private static final double MULT_12     = 2.0 / (EMA_FAST   + 1);
-    private static final double MULT_26     = 2.0 / (EMA_SLOW   + 1);
-    private static final double MULT_SIGNAL = 2.0 / (EMA_SIGNAL + 1);
+    private int fastPeriod = DEFAULT_FAST;
+    private int slowPeriod = DEFAULT_SLOW;
+    private int signalPeriod = DEFAULT_SIGNAL;
+    private int warmup = slowPeriod + signalPeriod - 1;
+    private double fastMultiplier = 2.0 / (fastPeriod + 1);
+    private double slowMultiplier = 2.0 / (slowPeriod + 1);
+    private double signalMultiplier = 2.0 / (signalPeriod + 1);
 
     @Override public String getStrategyType()  { return "MACD"; }
     @Override public String getStrategyName()  { return "MACD Cross Strategy"; }
-    @Override public int    getMinDataPoints() { return WARMUP; }
+    @Override public int    getMinDataPoints() { return DEFAULT_SLOW + DEFAULT_SIGNAL - 1; }
+
+    @Override
+    protected int getMinDataPoints(BacktestParams params) {
+        int resolvedFast = intParam(params, "fastPeriod", "fast", DEFAULT_FAST, 2, 100);
+        int resolvedSlow = intParam(params, "slowPeriod", "slow", DEFAULT_SLOW, resolvedFast + 1, 200);
+        int resolvedSignal = intParam(params, "signalPeriod", "signal", DEFAULT_SIGNAL, 1, 100);
+        return resolvedSlow + resolvedSignal - 1;
+    }
+
+    @Override
+    protected int getStartIndex(BacktestParams params) {
+        return getMinDataPoints(params);
+    }
 
     @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
+        fastPeriod = intParam(params, "fastPeriod", "fast", DEFAULT_FAST, 2, 100);
+        slowPeriod = intParam(params, "slowPeriod", "slow", DEFAULT_SLOW, fastPeriod + 1, 200);
+        signalPeriod = intParam(params, "signalPeriod", "signal", DEFAULT_SIGNAL, 1, 100);
+        warmup = slowPeriod + signalPeriod - 1;
+        fastMultiplier = 2.0 / (fastPeriod + 1);
+        slowMultiplier = 2.0 / (slowPeriod + 1);
+        signalMultiplier = 2.0 / (signalPeriod + 1);
         macdHistory.clear();
 
         // 用简单均值初始化 EMA12 / EMA26
         double sum12 = 0, sum26 = 0;
-        for (int i = 0; i < EMA_SLOW; i++) {
+        for (int i = 0; i < slowPeriod; i++) {
             double c = klines.get(i).getClose().doubleValue();
             sum26 += c;
-            if (i >= EMA_SLOW - EMA_FAST) sum12 += c;
+            if (i >= slowPeriod - fastPeriod) sum12 += c;
         }
-        ema12 = BigDecimal.valueOf(sum12 / EMA_FAST);
-        ema26 = BigDecimal.valueOf(sum26 / EMA_SLOW);
+        ema12 = BigDecimal.valueOf(sum12 / fastPeriod);
+        ema26 = BigDecimal.valueOf(sum26 / slowPeriod);
 
         // 从第 26 根开始推进 EMA12/EMA26，收集 MACD 序列供信号线初始化
-        for (int i = EMA_SLOW; i < WARMUP; i++) {
+        for (int i = slowPeriod; i < warmup; i++) {
             double close = klines.get(i).getClose().doubleValue();
-            ema12 = ema(ema12, close, MULT_12);
-            ema26 = ema(ema26, close, MULT_26);
+            ema12 = ema(ema12, close, fastMultiplier);
+            ema26 = ema(ema26, close, slowMultiplier);
             macdHistory.add(ema12.subtract(ema26));
         }
 
@@ -78,10 +101,10 @@ public class MacdStrategy extends AbstractTradingStrategy {
     protected SignalResult computeSignal(List<KlineData> klines, int index) {
         double close = klines.get(index).getClose().doubleValue();
 
-        ema12     = ema(ema12, close, MULT_12);
-        ema26     = ema(ema26, close, MULT_26);
+        ema12     = ema(ema12, close, fastMultiplier);
+        ema26     = ema(ema26, close, slowMultiplier);
         BigDecimal macdLine = ema12.subtract(ema26);
-        emaSignal = ema(emaSignal, macdLine.doubleValue(), MULT_SIGNAL);
+        emaSignal = ema(emaSignal, macdLine.doubleValue(), signalMultiplier);
 
         double macd = macdLine.doubleValue();
         double sig  = emaSignal.doubleValue();

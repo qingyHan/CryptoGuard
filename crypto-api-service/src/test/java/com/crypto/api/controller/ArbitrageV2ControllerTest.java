@@ -2,7 +2,9 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.service.AnalysisService;
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -11,6 +13,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -20,6 +23,9 @@ class ArbitrageV2ControllerTest {
     void opportunitiesShouldExposeMergedSummaryLeadersAndItems() {
         AnalysisService analysisService = mock(AnalysisService.class);
         ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ReflectionTestUtils.setField(controller, "independentJobEnabled", true);
+        ReflectionTestUtils.setField(controller, "mainlineAlertEnabled", true);
+        ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
 
         when(analysisService.getArbitrageAlerts("BTC-USDT", "OKX", 0.30d, 24, 1000)).thenReturn(List.of(
                 Map.of(
@@ -37,7 +43,7 @@ class ArbitrageV2ControllerTest {
                         "low_exchange", "OKX",
                         "high_exchange", "Binance",
                         "spread_pct", 0.51d,
-                        "detected_at", LocalDateTime.of(2026, 4, 20, 11, 58),
+                        "detected_at", LocalDateTime.of(2026, 4, 20, 12, 0, 30),
                         "source_type", "mainline_alert")));
 
         ApiResponse<Map<String, Object>> response = controller.opportunities("BTC-USDT", "OKX", 0.30d, 24, 120);
@@ -56,10 +62,147 @@ class ArbitrageV2ControllerTest {
         assertInstanceOf(List.class, data.get("items"));
 
         Map<?, ?> summary = (Map<?, ?>) data.get("summary");
-        assertEquals(2, ((Number) summary.get("total_alerts")).intValue());
+        assertEquals(1, ((Number) summary.get("total_alerts")).intValue());
+        assertEquals(1, ((Number) summary.get("unique_opportunity_count")).intValue());
+        assertEquals(2, ((Number) summary.get("raw_event_count")).intValue());
 
         Map<?, ?> sourceBreakdown = (Map<?, ?>) data.get("sourceBreakdown");
         assertEquals(1, ((Number) sourceBreakdown.get("independentJobCount")).intValue());
         assertEquals(1, ((Number) sourceBreakdown.get("mainlineAlertCount")).intValue());
+        assertEquals(1, ((Number) sourceBreakdown.get("uniqueOpportunityCount")).intValue());
+        assertEquals(2, ((Number) sourceBreakdown.get("rawEventCount")).intValue());
+        assertEquals(true, sourceBreakdown.get("independentJobEnabled"));
+        assertEquals(true, sourceBreakdown.get("mainlineAlertEnabled"));
+
+        List<?> items = (List<?>) data.get("items");
+        Map<?, ?> merged = (Map<?, ?>) items.getFirst();
+        assertEquals("merged", merged.get("source_type"));
+        assertInstanceOf(List.class, merged.get("sources"));
+    }
+
+    @Test
+    void opportunitiesShouldNotMergeSameSourceEventsWithinTolerance() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
+
+        when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of(
+                        "symbol", "ETH-USDT",
+                        "route", "OKX -> Binance",
+                        "low_exchange", "OKX",
+                        "high_exchange", "Binance",
+                        "spread_pct", 0.42d,
+                        "detected_at", LocalDateTime.of(2026, 4, 20, 12, 0),
+                        "source_type", "independent_job"),
+                Map.of(
+                        "symbol", "ETH-USDT",
+                        "route", "OKX -> Binance",
+                        "low_exchange", "OKX",
+                        "high_exchange", "Binance",
+                        "spread_pct", 0.46d,
+                        "detected_at", LocalDateTime.of(2026, 4, 20, 12, 0, 30),
+                        "source_type", "independent_job")));
+        when(analysisService.getMainlineArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
+
+        ApiResponse<Map<String, Object>> response = controller.opportunities(null, null, null, 24, 120);
+
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        Map<?, ?> summary = (Map<?, ?>) data.get("summary");
+        assertEquals(2, ((Number) summary.get("unique_opportunity_count")).intValue());
+        assertEquals(2, ((Number) summary.get("raw_event_count")).intValue());
+        List<?> items = (List<?>) data.get("items");
+        assertEquals(2, items.size());
+    }
+
+    @Test
+    void opportunitiesShouldKeepCrossSourceEventsOutsideMergeTolerance() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
+
+        when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of(
+                        "symbol", "SOL-USDT",
+                        "route", "Bybit -> OKX",
+                        "low_exchange", "Bybit",
+                        "high_exchange", "OKX",
+                        "spread_pct", 0.38d,
+                        "detected_at", LocalDateTime.of(2026, 4, 20, 12, 0),
+                        "source_type", "independent_job")));
+        when(analysisService.getMainlineArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of(
+                        "symbol", "SOL-USDT",
+                        "route", "Bybit -> OKX",
+                        "low_exchange", "Bybit",
+                        "high_exchange", "OKX",
+                        "spread_pct", 0.41d,
+                        "detected_at", LocalDateTime.of(2026, 4, 20, 12, 1, 1),
+                        "source_type", "mainline_alert")));
+
+        ApiResponse<Map<String, Object>> response = controller.opportunities(null, null, null, 24, 120);
+
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        Map<?, ?> summary = (Map<?, ?>) data.get("summary");
+        assertEquals(2, ((Number) summary.get("unique_opportunity_count")).intValue());
+        assertEquals(2, ((Number) summary.get("raw_event_count")).intValue());
+    }
+
+    @Test
+    void opportunitiesShouldExposeEnablementIndependentlyFromRecentData() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ReflectionTestUtils.setField(controller, "independentJobEnabled", true);
+        ReflectionTestUtils.setField(controller, "mainlineAlertEnabled", false);
+        when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
+        when(analysisService.getMainlineArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
+
+        ApiResponse<Map<String, Object>> response = controller.opportunities(null, null, null, 24, 120);
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        Map<?, ?> sourceBreakdown = (Map<?, ?>) data.get("sourceBreakdown");
+        assertEquals(true, sourceBreakdown.get("independentJobEnabled"));
+        assertEquals(false, sourceBreakdown.get("mainlineAlertEnabled"));
+        assertEquals(false, sourceBreakdown.get("independentJobHasRecentData"));
+        assertEquals(false, sourceBreakdown.get("mainlineAlertHasRecentData"));
+    }
+
+    @Test
+    void opportunitiesShouldUseUtcWindowForLast24hSummary() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        LocalDateTime within24h = DateTimeUtil.nowUtc().minusHours(23);
+        LocalDateTime outside24h = DateTimeUtil.nowUtc().minusHours(25);
+
+        when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
+                Map.of(
+                        "symbol", "BTC-USDT",
+                        "route", "OKX -> Binance",
+                        "low_exchange", "OKX",
+                        "high_exchange", "Binance",
+                        "spread_pct", 0.82d,
+                        "detected_at", within24h,
+                        "source_type", "independent_job"),
+                Map.of(
+                        "symbol", "ETH-USDT",
+                        "route", "Bybit -> OKX",
+                        "low_exchange", "Bybit",
+                        "high_exchange", "OKX",
+                        "spread_pct", 0.41d,
+                        "detected_at", outside24h,
+                        "source_type", "independent_job")));
+        when(analysisService.getMainlineArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
+
+        ApiResponse<Map<String, Object>> response = controller.opportunities(null, null, null, 24, 120);
+
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        Map<?, ?> summary = (Map<?, ?>) data.get("summary");
+        assertEquals(1L, summary.get("alerts_last_24h"));
+        assertTrue(summary.get("latest_detected_at") instanceof LocalDateTime);
     }
 }

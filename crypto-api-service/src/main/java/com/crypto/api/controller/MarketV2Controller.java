@@ -2,7 +2,10 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.MarketDataService;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -10,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -35,14 +39,14 @@ public class MarketV2Controller {
         String normalizedSource = normalizeSource(source);
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, source);
         if (priceData == null) {
-            return ApiResponse.notFound("price not found for symbol: " + symbol);
+            throw new BusinessException(BizCode.SYMBOL_NOT_FOUND, "price not found for symbol: " + symbol);
         }
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", normalizeResponseSymbol(priceData.getSymbol(), symbol));
         data.put("source", normalizedSource);
         data.put("price", priceData.getPrice());
         data.put("changePercent", priceData.getChangePercent());
-        data.put("timestamp", priceData.getUpdateTime());
+        data.put("timestamp", toUtcTimestampString(priceData.getUpdateTime()));
         if ("fused".equals(normalizedSource)) {
             Map<String, Object> fusedDetail = marketDataService.getFusedTicker(symbol);
             if (!fusedDetail.isEmpty()) {
@@ -93,7 +97,8 @@ public class MarketV2Controller {
     public ApiResponse<Map<String, Object>> getSpread(@RequestParam String symbol) {
         Map<String, Object> fused = marketDataService.getFusedTicker(symbol);
         if (fused.isEmpty()) {
-            return ApiResponse.notFound("market data not found for symbol: " + symbol);
+            throw new BusinessException(BizCode.SYMBOL_NOT_FOUND,
+                    "market data not found for symbol: " + symbol);
         }
         BigDecimal high = BigDecimal.ZERO;
         BigDecimal low = BigDecimal.ZERO;
@@ -125,7 +130,7 @@ public class MarketV2Controller {
         data.put("spread", spread);
         data.put("spreadPercent", spreadPct);
         data.put("sourcePrices", sourcePricesObj);
-        data.put("timestamp", fused.getOrDefault("timestamp", LocalDateTime.now().toString()));
+        data.put("timestamp", toUtcTimestampString(fused.get("timestamp")));
         return ApiResponse.success(data);
     }
 
@@ -159,5 +164,22 @@ public class MarketV2Controller {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private String toUtcTimestampString(Object value) {
+        if (value == null) {
+            return DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtcInstant());
+        }
+        if (value instanceof Instant instant) {
+            return DateTimeUtil.formatUtcInstant(instant);
+        }
+        if (value instanceof LocalDateTime localDateTime) {
+            return DateTimeUtil.formatUtcInstant(localDateTime);
+        }
+        if (value instanceof CharSequence text) {
+            LocalDateTime parsed = DateTimeUtil.parseUtcDateTimeFlexible(text.toString());
+            return parsed == null ? text.toString() : DateTimeUtil.formatUtcInstant(parsed);
+        }
+        return String.valueOf(value);
     }
 }

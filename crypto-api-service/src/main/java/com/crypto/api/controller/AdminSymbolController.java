@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.AdminSymbolSyncRequest;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.SymbolValidationRequest;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.ExchangeSymbolSyncService;
 import com.crypto.api.service.SymbolConfigService;
 import jakarta.validation.Valid;
@@ -50,13 +51,13 @@ public class AdminSymbolController {
     @PostMapping("/validate")
     public ApiResponse<SymbolConfigService.SymbolValidationResult> validate(@Valid @RequestBody SymbolValidationRequest request) {
         if (request == null || request.getSymbol() == null || request.getSymbol().isBlank()) {
-            return ApiResponse.badRequest("symbol 不能为空");
+            throw BusinessException.badRequest("symbol 不能为空");
         }
         SymbolConfigService.SymbolValidationResult result = symbolConfigService.validateCandidateSymbol(
                 request.getSymbol(),
                 request.getQuoteCurrency());
         if (!result.valid()) {
-            return ApiResponse.badRequest(result.message());
+            throw BusinessException.badRequest(result.message());
         }
         return ApiResponse.success(result);
     }
@@ -70,4 +71,3 @@ public class AdminSymbolController {
         return ApiResponse.success(exchangeSymbolSyncService.sync(options));
     }
 }
-

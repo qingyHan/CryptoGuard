@@ -169,6 +169,7 @@ import {
   Fold,
   Histogram,
   PieChart,
+  Share,
   Setting,
   SwitchButton,
   TrendCharts,
@@ -230,6 +231,10 @@ const allMenuRoutes = [
   {
     path: '/storage-governance',
     meta: { title: '存储治理', icon: DataLine }
+  },
+  {
+    path: '/data-lineage',
+    meta: { title: '数据血缘', icon: Share }
   }
 ]
 

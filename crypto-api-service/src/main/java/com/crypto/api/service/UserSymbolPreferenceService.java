@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.entity.UserSymbolPreference;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -97,7 +98,7 @@ public class UserSymbolPreferenceService {
                 .eq(UserSymbolPreference::getUserId, userId);
         userSymbolPreferenceMapper.delete(deleteWrapper);
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         for (int i = 0; i < normalized.size(); i++) {
             UserSymbolPreference entity = UserSymbolPreference.builder()
                     .tenantId(tenantId)
@@ -153,8 +154,8 @@ public class UserSymbolPreferenceService {
                 .userId(userId)
                 .symbol(normalizedSymbol)
                 .sortOrder(selected.size())
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
+                .updatedAt(DateTimeUtil.nowUtc())
                 .build();
         userSymbolPreferenceMapper.insert(entity);
 

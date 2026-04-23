@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -98,10 +99,11 @@ public class StorageStatsRepository {
         if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || seconds <= 0) {
             return 0L;
         }
+        LocalDateTime cutoff = DateTimeUtil.nowUtc().minusSeconds(seconds);
         String sql = "SELECT count() FROM " + table +
-                " WHERE " + timeColumn + " >= subtractSeconds(now(), ?)";
+                " WHERE " + timeColumn + " >= ?";
         try {
-            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, seconds);
+            Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, cutoff);
             return count == null ? 0L : count;
         } catch (Exception e) {
             log.debug("统计{}最近{}秒写入失败: {}", table, seconds, e.getMessage());

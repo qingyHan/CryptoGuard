@@ -29,28 +29,51 @@ import java.util.List;
 @Component
 public class KdjStrategy extends AbstractTradingStrategy {
 
-    private static final int    PERIOD   = 9;
-    private static final double OVERSOLD   = 20.0;
-    private static final double OVERBOUGHT = 80.0;
+    private static final int DEFAULT_PERIOD = 9;
+    private static final double DEFAULT_OVERSOLD = 20.0;
+    private static final double DEFAULT_OVERBOUGHT = 80.0;
 
     private double prevK  = 50.0;
     private double prevD  = 50.0;
+    private int period = DEFAULT_PERIOD;
+    private double oversoldThreshold = DEFAULT_OVERSOLD;
+    private double overboughtThreshold = DEFAULT_OVERBOUGHT;
 
     @Override public String getStrategyType()  { return "KDJ"; }
     @Override public String getStrategyName()  { return "KDJ Stochastic Strategy"; }
-    @Override public int    getMinDataPoints() { return PERIOD + 1; }
+    @Override public int    getMinDataPoints() { return DEFAULT_PERIOD + 1; }
+
+    @Override
+    protected int getMinDataPoints(BacktestParams params) {
+        return intParam(params, "kdjPeriod", "period", DEFAULT_PERIOD, 2, 200) + 1;
+    }
+
+    @Override
+    protected int getStartIndex(BacktestParams params) {
+        return getMinDataPoints(params) - 1;
+    }
 
     @Override
     protected void onBeforeLoop(List<KlineData> klines, BacktestParams params) {
         // 重置状态（单例 Bean 在多次回测间需要复位）
         prevK = 50.0;
         prevD = 50.0;
+        period = intParam(params, "kdjPeriod", "period", DEFAULT_PERIOD, 2, 200);
+        double resolvedOversold = doubleParam(params, "oversoldThreshold", "oversold", DEFAULT_OVERSOLD, 0.0, 100.0);
+        double resolvedOverbought = doubleParam(params, "overboughtThreshold", "overbought", DEFAULT_OVERBOUGHT, 0.0, 100.0);
+        if (resolvedOversold >= resolvedOverbought) {
+            oversoldThreshold = DEFAULT_OVERSOLD;
+            overboughtThreshold = DEFAULT_OVERBOUGHT;
+        } else {
+            oversoldThreshold = resolvedOversold;
+            overboughtThreshold = resolvedOverbought;
+        }
     }
 
     @Override
     protected SignalResult computeSignal(List<KlineData> klines, int index) {
         // 查找 PERIOD 根内的最低价/最高价
-        int start = Math.max(0, index - PERIOD + 1);
+        int start = Math.max(0, index - period + 1);
         double lowest  = Double.MAX_VALUE;
         double highest = Double.MIN_VALUE;
         for (int i = start; i <= index; i++) {
@@ -71,10 +94,10 @@ public class KdjStrategy extends AbstractTradingStrategy {
         prevK = k;
         prevD = d;
 
-        if (j < OVERSOLD) {
+        if (j < oversoldThreshold) {
             return SignalResult.buy(String.format("J=%.2f K=%.2f D=%.2f", j, k, d));
         }
-        if (j > OVERBOUGHT) {
+        if (j > overboughtThreshold) {
             return SignalResult.sell(String.format("J=%.2f K=%.2f D=%.2f", j, k, d));
         }
         return SignalResult.hold();

@@ -2,6 +2,7 @@ package com.crypto.api.config;
 
 import com.crypto.api.entity.ApiAuditLog;
 import com.crypto.api.security.CurrentUserContext;
+import com.crypto.common.utils.DateTimeUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -10,7 +11,6 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
@@ -59,7 +59,7 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
                     .clientIp(resolveClientIp(request))
                     .statusCode(response.getStatus())
                     .durationMs(duration)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build();
             auditLogPersistService.persistAsync(logRecord);
         } catch (Exception e) {
@@ -88,4 +88,3 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
         return request.getRemoteAddr();
     }
 }
-

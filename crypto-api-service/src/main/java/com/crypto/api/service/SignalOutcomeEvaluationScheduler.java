@@ -6,6 +6,7 @@ import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -13,7 +14,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -69,7 +69,7 @@ public class SignalOutcomeEvaluationScheduler {
             return;
         }
 
-        LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
+        LocalDateTime now = DateTimeUtil.nowUtc();
         LocalDateTime signalStart = now.minusHours(Math.max(1, properties.getOutcome().getLookbackHours()));
         LocalDateTime signalEnd = now.minusMinutes(horizons.getFirst());
         if (!signalStart.isBefore(signalEnd)) {

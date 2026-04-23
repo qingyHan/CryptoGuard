@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.crypto.api.dto.SymbolConfigWriteRequest;
 import com.crypto.api.entity.InstrumentDim;
 import com.crypto.api.entity.SymbolConfig;
 import com.crypto.api.repository.InstrumentDimMapper;
 import com.crypto.api.repository.SymbolConfigMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -91,10 +93,12 @@ public class SymbolConfigService {
      * 新增交易对配置
      */
     @Transactional
-    public boolean addSymbolConfig(SymbolConfig config) {
-        if (config == null) {
+    public boolean addSymbolConfig(SymbolConfigWriteRequest request) {
+        if (request == null) {
             return false;
         }
+        SymbolConfig config = new SymbolConfig();
+        applyWriteRequest(config, request);
         sanitizeAndFillSymbolConfig(config);
         if (config.getSymbol() == null || config.getBaseCurrency() == null || config.getQuoteCurrency() == null) {
             log.warn("Invalid symbol config payload: {}", config);
@@ -108,8 +112,8 @@ public class SymbolConfigService {
             return false;
         }
 
-        config.setCreatedAt(LocalDateTime.now());
-        config.setUpdatedAt(LocalDateTime.now());
+        config.setCreatedAt(DateTimeUtil.nowUtc());
+        config.setUpdatedAt(DateTimeUtil.nowUtc());
 
         // 默认值设置
         if (config.getIsActive() == null) {
@@ -131,16 +135,26 @@ public class SymbolConfigService {
      * 更新交易对配置
      */
     @Transactional
-    public boolean updateSymbolConfig(SymbolConfig config) {
-        if (config.getId() == null) {
+    public boolean updateSymbolConfig(Long id, SymbolConfigWriteRequest request) {
+        if (id == null) {
             log.warn("Symbol config ID is null");
             return false;
         }
+        if (request == null) {
+            return false;
+        }
 
-        sanitizeAndFillSymbolConfig(config);
-        config.setUpdatedAt(LocalDateTime.now());
-        int result = symbolConfigMapper.updateById(config);
-        log.info("Updated symbol config: {}, result: {}", config.getSymbol(), result);
+        SymbolConfig existing = symbolConfigMapper.selectById(id);
+        if (existing == null) {
+            log.warn("Symbol config not found: {}", id);
+            return false;
+        }
+
+        applyWriteRequest(existing, request);
+        sanitizeAndFillSymbolConfig(existing);
+        existing.setUpdatedAt(DateTimeUtil.nowUtc());
+        int result = symbolConfigMapper.updateById(existing);
+        log.info("Updated symbol config: {}, result: {}", existing.getSymbol(), result);
         return result > 0;
     }
 
@@ -166,7 +180,7 @@ public class SymbolConfigService {
         }
 
         config.setIsActive(isActive);
-        config.setUpdatedAt(LocalDateTime.now());
+        config.setUpdatedAt(DateTimeUtil.nowUtc());
         int result = symbolConfigMapper.updateById(config);
         log.info("Toggled symbol {} status to {}", config.getSymbol(), isActive);
         return result > 0;
@@ -418,14 +432,14 @@ public class SymbolConfigService {
                     .isActive(true)
                     .collectEnabled(true)
                     .pricePrecision(4)
-                    .createdAt(LocalDateTime.now())
-                    .updatedAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
+                    .updatedAt(DateTimeUtil.nowUtc())
                     .build();
             symbolConfigMapper.insert(config);
         } else if (!Boolean.TRUE.equals(existing.getIsActive()) || !Boolean.TRUE.equals(existing.getCollectEnabled())) {
             existing.setIsActive(true);
             existing.setCollectEnabled(true);
-            existing.setUpdatedAt(LocalDateTime.now());
+            existing.setUpdatedAt(DateTimeUtil.nowUtc());
             symbolConfigMapper.updateById(existing);
         }
         return validation.symbol();
@@ -470,7 +484,7 @@ public class SymbolConfigService {
                         update = true;
                     }
                     if (update) {
-                        existing.setUpdatedAt(LocalDateTime.now());
+                        existing.setUpdatedAt(DateTimeUtil.nowUtc());
                         symbolConfigMapper.updateById(existing);
                     }
                 }
@@ -485,8 +499,8 @@ public class SymbolConfigService {
                     .isActive(isActive == null ? true : isActive)
                     .collectEnabled(collectEnabled == null ? true : collectEnabled)
                     .pricePrecision(4)
-                    .createdAt(LocalDateTime.now())
-                    .updatedAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
+                    .updatedAt(DateTimeUtil.nowUtc())
                     .build();
             symbolConfigMapper.insert(config);
             imported.add(validation.symbol());
@@ -515,7 +529,7 @@ public class SymbolConfigService {
         LambdaUpdateWrapper<InstrumentDim> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(InstrumentDim::getStdSymbol, normalizedSymbol)
                 .set(InstrumentDim::getStatus, enabled ? 1 : 0)
-                .set(InstrumentDim::getUpdatedAt, LocalDateTime.now());
+                .set(InstrumentDim::getUpdatedAt, DateTimeUtil.nowUtc());
         int updatedRows = instrumentDimMapper.update(null, wrapper);
         if (updatedRows == 0) {
             throw new IllegalArgumentException("映射中心不存在该交易对: " + normalizedSymbol);
@@ -525,7 +539,7 @@ public class SymbolConfigService {
         symbolWrapper.eq(SymbolConfig::getSymbol, normalizedSymbol)
                 .set(SymbolConfig::getIsActive, enabled)
                 .set(SymbolConfig::getCollectEnabled, enabled)
-                .set(SymbolConfig::getUpdatedAt, LocalDateTime.now());
+                .set(SymbolConfig::getUpdatedAt, DateTimeUtil.nowUtc());
         symbolConfigMapper.update(null, symbolWrapper);
         return updatedRows;
     }
@@ -552,6 +566,36 @@ public class SymbolConfigService {
         }
         if (config.getDisplayName() == null || config.getDisplayName().isBlank()) {
             config.setDisplayName(config.getSymbol());
+        }
+    }
+
+    private void applyWriteRequest(SymbolConfig target, SymbolConfigWriteRequest request) {
+        if (request.getSymbol() != null) {
+            target.setSymbol(request.getSymbol());
+        }
+        if (request.getBaseCurrency() != null) {
+            target.setBaseCurrency(request.getBaseCurrency());
+        }
+        if (request.getQuoteCurrency() != null) {
+            target.setQuoteCurrency(request.getQuoteCurrency());
+        }
+        if (request.getDisplayName() != null) {
+            target.setDisplayName(request.getDisplayName());
+        }
+        if (request.getIsActive() != null) {
+            target.setIsActive(request.getIsActive());
+        }
+        if (request.getCollectEnabled() != null) {
+            target.setCollectEnabled(request.getCollectEnabled());
+        }
+        if (request.getMinPrice() != null) {
+            target.setMinPrice(request.getMinPrice());
+        }
+        if (request.getMaxPrice() != null) {
+            target.setMaxPrice(request.getMaxPrice());
+        }
+        if (request.getPricePrecision() != null) {
+            target.setPricePrecision(request.getPricePrecision());
         }
     }
 

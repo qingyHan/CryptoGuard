@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
@@ -16,10 +17,34 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AnalysisV2ControllerTest {
+
+    @Test
+    void attributionShouldThrowNotFoundWhenRunIsMissing() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        when(persistenceService.canAccessRun("missing-run")).thenReturn(false);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> controller.attribution("missing-run"));
+
+        assertEquals(40002, exception.getBizCode());
+        assertEquals("run not found: missing-run", exception.getMessage());
+    }
 
     @Test
     void qualityReportShouldExposeAveragesAndLatestSnapshots() {
@@ -113,9 +138,9 @@ class AnalysisV2ControllerTest {
                 Map.of("outcome", "HIT", "return_bps", 24.5d, "aligned_return_bps", 24.5d),
                 Map.of("outcome", "MISS", "return_bps", -10.0d, "aligned_return_bps", -10.0d),
                 Map.of("outcome", "HIT", "return_bps", 12.0d, "aligned_return_bps", 12.0d)));
-        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 30)).thenReturn(
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
                 new ModelGateMonitorService.ModelGateSnapshot(
-                        "BTC-USDT", 30, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
+                        "BTC-USDT", 24, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
         when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
@@ -131,6 +156,49 @@ class AnalysisV2ControllerTest {
         assertEquals(66.66666666666666d, (Double) data.get("hitRate"));
         assertEquals(8.833333333333334d, (Double) data.get("avgReturnBps"));
         assertEquals(8.833333333333334d, (Double) data.get("avgAlignedReturnBps"));
+        assertEquals(false, data.get("activePath"));
+        assertEquals("COMPARE", data.get("pathType"));
+    }
+
+    @Test
+    void modelOutcomesShouldUseActivePathWhenRequestedModelIsBlank() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+
+        List<Map<String, Object>> scorecards = List.of(
+                Map.of("model_name", "dl-v1", "horizon_minutes", 15, "hit_rate", 70.0d));
+        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 24, 12)).thenReturn(scorecards);
+        when(modelOutcomeRecommendationService.recommend("BTC-USDT", 24, scorecards)).thenReturn(Map.of(
+                "status", "PROMOTE_CANARY",
+                "recommendedModel", "dl-v1"));
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
+                new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 24, "stat-v1", "dl-v1", "PROMOTE_CANARY", "dl-v1", "dl-v1",
+                        "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 32L, 70.0d, 15.2d,
+                        List.of("canary-outperforms-baseline"), Map.of(), 1_713_600_000_000L));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
+        when(analysisService.getActiveModelSignalOutcomes("BTC-USDT", 15, 120)).thenReturn(List.of(
+                Map.of("outcome", "HIT", "return_bps", 18.0d, "aligned_return_bps", 18.0d,
+                        "gate_status", "CANARY_PROMOTED")));
+
+        ApiResponse<Map<String, Object>> response = controller.modelOutcomes("BTC-USDT", "", 15, 120);
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        assertEquals(true, data.get("activePath"));
+        assertEquals("ACTIVE", data.get("pathType"));
+        assertEquals("dl-v1", data.get("effectiveModel"));
+        verify(analysisService).getActiveModelSignalOutcomes("BTC-USDT", 15, 120);
+        verify(analysisService, never()).getModelSignalOutcomes("BTC-USDT", "dl-v1", 15, 120);
     }
 
     @Test
@@ -217,6 +285,14 @@ class AnalysisV2ControllerTest {
                         "hit_rate", 58.0d,
                         "avg_aligned_return_bps", 9.6d)
         ));
+        when(analysisService.getActiveModelOutcomeScorecards("BTC-USDT", 72, 12)).thenReturn(List.of(
+                Map.of(
+                        "model_name", "stat-v1",
+                        "horizon_minutes", 15,
+                        "sample_count", 18L,
+                        "hit_rate", 66.0d,
+                        "avg_aligned_return_bps", 13.2d)
+        ));
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 72)).thenReturn(
                 new ModelGateMonitorService.ModelGateSnapshot(
                         "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
@@ -233,13 +309,38 @@ class AnalysisV2ControllerTest {
         assertEquals("BTC-USDT", data.get("symbol"));
         assertEquals(72, data.get("recentHours"));
         assertInstanceOf(Map.class, data.get("best"));
+        assertInstanceOf(Map.class, data.get("activeBest"));
         assertInstanceOf(Map.class, data.get("recommendation"));
         assertInstanceOf(ModelGateMonitorService.ModelGateSnapshot.class, data.get("gate"));
         assertInstanceOf(List.class, data.get("gateHistory"));
         assertInstanceOf(List.class, data.get("items"));
+        assertInstanceOf(List.class, data.get("activeItems"));
         Map<?, ?> best = (Map<?, ?>) data.get("best");
         assertEquals("stat-v1", best.get("model_name"));
         assertEquals(15, best.get("horizon_minutes"));
+        Map<?, ?> activeBest = (Map<?, ?>) data.get("activeBest");
+        assertEquals(66.0d, activeBest.get("hit_rate"));
+    }
+
+    @Test
+    void resolveGateLookbackHoursShouldConvertMinutesToHours() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+
+        assertEquals(72, controller.resolveGateLookbackHours(null));
+        assertEquals(24, controller.resolveGateLookbackHours(15));
+        assertEquals(24, controller.resolveGateLookbackHours(60));
+        assertEquals(24, controller.resolveGateLookbackHours(240));
+        assertEquals(48, controller.resolveGateLookbackHours(1440));
+        assertEquals(720, controller.resolveGateLookbackHours(30 * 24 * 60));
     }
 
     @Test

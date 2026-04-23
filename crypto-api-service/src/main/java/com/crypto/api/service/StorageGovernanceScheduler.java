@@ -3,13 +3,13 @@ package com.crypto.api.service;
 import com.crypto.api.config.StorageGovernanceProperties;
 import com.crypto.api.entity.LifecycleJobRun;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.Map;
 
 /**
@@ -71,7 +71,7 @@ public class StorageGovernanceScheduler {
     }
 
     private void captureSnapshotInternal() {
-        LocalDateTime bucketTs = floorToInterval(LocalDateTime.now(), properties.getSnapshotIntervalMs());
+        LocalDateTime bucketTs = floorToInterval(DateTimeUtil.nowUtc(), properties.getSnapshotIntervalMs());
         storageGovernanceService.captureSnapshotIfAbsent("auto", "periodic", bucketTs);
         Map<String, Object> overview = storageGovernanceService.getStorageOverview();
         Object riskObj = overview.get("storageRisk");
@@ -95,9 +95,9 @@ public class StorageGovernanceScheduler {
 
     private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
         long safeIntervalMs = Math.max(1_000L, intervalMs);
-        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long epochMillis = time.atZone(DateTimeUtil.UTC_ZONE).toInstant().toEpochMilli();
         long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE)
                 .withNano(0);
     }
 }

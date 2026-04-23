@@ -5,6 +5,8 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.EquityPoint;
 import com.crypto.api.dto.Trade;
+import com.crypto.api.exception.BizCode;
+import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.BacktestService;
 import com.crypto.api.service.support.BacktestDataService;
@@ -84,14 +86,14 @@ public class BacktestV2Controller {
         Timer.Sample timerSample = Timer.start();
         try {
             if (params == null) {
-                return ApiResponse.badRequest("params is required");
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "params is required");
             }
             if (params.getSymbol() == null || params.getSymbol().isBlank()) {
-                return ApiResponse.badRequest("symbol is required");
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "symbol is required");
             }
             if (params.getStartTime() <= 0 || params.getEndTime() <= 0
                     || params.getStartTime() >= params.getEndTime()) {
-                return ApiResponse.badRequest("invalid time range");
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range");
             }
             if (params.getInitialCash() == null) {
                 params.setInitialCash(BigDecimal.valueOf(10000));
@@ -99,7 +101,8 @@ public class BacktestV2Controller {
             BacktestDataMeta dataMeta = new BacktestDataMeta();
             List<KlineData> klines = backtestDataService.loadHistoricalKlines(params, dataMeta);
             if (klines.isEmpty()) {
-                return ApiResponse.badRequest("No historical data found for the specified period");
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                        "No historical data found for the specified period");
             }
 
             String strategyType = params.getStrategyType() == null ? "MACD" : params.getStrategyType().toUpperCase();
@@ -143,19 +146,20 @@ public class BacktestV2Controller {
             backtestRunFailureCounter.increment();
             timerSample.stop(backtestRunTimer);
             log.error("create v2 backtest run failed", e);
-            // Do NOT expose e.getMessage() to clients — internal detail may leak stack/SQL info.
-            return ApiResponse.error("回测执行失败，请检查参数后重试");
+            throw e instanceof RuntimeException runtimeException
+                    ? runtimeException
+                    : new RuntimeException("回测执行失败，请检查参数后重试", e);
         }
     }
 
     @GetMapping("/runs/{runId}")
     public ApiResponse<BacktestResult> getRun(@PathVariable String runId) {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
-            return ApiResponse.badRequest("invalid runId format");
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");
         }
         BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found");
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found");
         }
         return ApiResponse.success(result);
     }
@@ -163,11 +167,11 @@ public class BacktestV2Controller {
     @GetMapping("/runs/{runId}/trades")
     public ApiResponse<List<Trade>> getRunTrades(@PathVariable String runId) {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
-            return ApiResponse.badRequest("invalid runId format");
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");
         }
         BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found");
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found");
         }
         return ApiResponse.success(result.getTrades());
     }
@@ -175,11 +179,11 @@ public class BacktestV2Controller {
     @GetMapping("/runs/{runId}/equity")
     public ApiResponse<List<EquityPoint>> getRunEquity(@PathVariable String runId) {
         if (!RUN_ID_PATTERN.matcher(runId).matches()) {
-            return ApiResponse.badRequest("invalid runId format");
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");
         }
         BacktestResult result = resolveAccessibleRun(runId);
         if (result == null) {
-            return ApiResponse.notFound("run not found");
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found");
         }
         return ApiResponse.success(result.getEquityCurve());
     }

@@ -10,6 +10,7 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.repository.DataRetentionPolicyMapper;
 import com.crypto.api.repository.LifecycleJobRunMapper;
 import com.crypto.api.repository.StorageUsageSnapshotMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -24,9 +25,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,6 +41,8 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class StorageGovernanceService {
+
+    private static final DateTimeFormatter JOB_ID_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     private static final String JOB_STATUS_RUNNING = "RUNNING";
     private static final String JOB_STATUS_SUCCESS = "SUCCESS";
@@ -124,7 +126,7 @@ public class StorageGovernanceService {
             policy.setEnabled(Boolean.TRUE.equals(enabled) ? 1 : 0);
         }
         policy.setUpdatedBy(updatedBy == null ? 0L : updatedBy);
-        policy.setUpdatedAt(LocalDateTime.now());
+        policy.setUpdatedAt(DateTimeUtil.nowUtc());
         dataRetentionPolicyMapper.updateById(policy);
 
         if (policy.getLayer() != null && policy.getLayer().startsWith("CLICKHOUSE_")) {
@@ -154,7 +156,7 @@ public class StorageGovernanceService {
             boolean dryRun) {
         String normalizedJobType = normalizeJobType(jobType);
         String normalizedTrigger = normalizeTriggerMode(triggerMode);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
 
         if (!force) {
             LifecycleJobRun existing = findTodayJob(normalizedJobType);
@@ -177,7 +179,7 @@ public class StorageGovernanceService {
 
         UsageSnapshot before = collectUsageSnapshot();
         run.setBytesBefore(before.totalBytes());
-        run.setUpdatedAt(LocalDateTime.now());
+        run.setUpdatedAt(DateTimeUtil.nowUtc());
         lifecycleJobRunMapper.updateById(run);
 
         List<String> errors = new ArrayList<>();
@@ -202,10 +204,10 @@ public class StorageGovernanceService {
                 reclaimed = reclaimedBytesByDeletion;
             }
             run.setReclaimedBytes(reclaimed);
-            run.setEndAt(LocalDateTime.now());
+            run.setEndAt(DateTimeUtil.nowUtc());
             run.setStatus(errors.isEmpty() ? JOB_STATUS_SUCCESS : JOB_STATUS_FAILED);
             run.setErrorSummary(errors.isEmpty() ? null : String.join("; ", errors));
-            run.setUpdatedAt(LocalDateTime.now());
+            run.setUpdatedAt(DateTimeUtil.nowUtc());
             lifecycleJobRunMapper.updateById(run);
 
             if (properties.isSnapshotEnabled()) {
@@ -213,9 +215,9 @@ public class StorageGovernanceService {
             }
         } catch (Exception ex) {
             run.setStatus(JOB_STATUS_FAILED);
-            run.setEndAt(LocalDateTime.now());
+            run.setEndAt(DateTimeUtil.nowUtc());
             run.setErrorSummary(ex.getMessage());
-            run.setUpdatedAt(LocalDateTime.now());
+            run.setUpdatedAt(DateTimeUtil.nowUtc());
             lifecycleJobRunMapper.updateById(run);
             log.error("Lifecycle job failed: {}", ex.getMessage(), ex);
         }
@@ -264,7 +266,7 @@ public class StorageGovernanceService {
 
     public List<Map<String, Object>> getStorageUsageTrend(Integer days) {
         int safeDays = normalizeTrendDays(days);
-        LocalDateTime start = LocalDateTime.now().minusDays(safeDays);
+        LocalDateTime start = DateTimeUtil.nowUtc().minusDays(safeDays);
 
         LambdaQueryWrapper<StorageUsageSnapshot> wrapper = new LambdaQueryWrapper<>();
         wrapper.ge(StorageUsageSnapshot::getTs, start)
@@ -295,11 +297,11 @@ public class StorageGovernanceService {
 
     public StorageUsageSnapshot captureSnapshot(String triggerMode, String note) {
         UsageSnapshot usage = collectUsageSnapshot();
-        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note), LocalDateTime.now());
+        return saveSnapshot(usage, buildSnapshotMetadata(triggerMode, note), DateTimeUtil.nowUtc());
     }
 
     public StorageUsageSnapshot captureSnapshotIfAbsent(String triggerMode, String note, LocalDateTime bucketTs) {
-        LocalDateTime normalizedBucketTs = bucketTs == null ? LocalDateTime.now().withNano(0) : bucketTs.withNano(0);
+        LocalDateTime normalizedBucketTs = bucketTs == null ? DateTimeUtil.nowUtc().withNano(0) : bucketTs.withNano(0);
         StorageUsageSnapshot existing = findSnapshotAt(normalizedBucketTs);
         if (existing != null) {
             return existing;
@@ -327,7 +329,7 @@ public class StorageGovernanceService {
     }
 
     private LifecycleJobRun findTodayJob(String jobType) {
-        LocalDateTime begin = LocalDate.now().atStartOfDay();
+        LocalDateTime begin = DateTimeUtil.nowUtc().toLocalDate().atStartOfDay();
         LambdaQueryWrapper<LifecycleJobRun> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(LifecycleJobRun::getJobType, jobType)
                 .ge(LifecycleJobRun::getStartAt, begin)
@@ -368,15 +370,16 @@ public class StorageGovernanceService {
         }
         validateIdentifier(mapping.table());
         validateIdentifier(mapping.timeColumn());
+        LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
         if (dryRun) {
             String countSql = "SELECT COUNT(*) FROM " + mapping.table() +
-                    " WHERE " + mapping.timeColumn() + " < DATE_SUB(NOW(), INTERVAL ? DAY)";
-            Long count = mysqlJdbcTemplate.queryForObject(countSql, Long.class, ttlDays);
+                    " WHERE " + mapping.timeColumn() + " < ?";
+            Long count = mysqlJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
             return count == null ? 0L : count;
         }
         String deleteSql = "DELETE FROM " + mapping.table() +
-                " WHERE " + mapping.timeColumn() + " < DATE_SUB(NOW(), INTERVAL ? DAY)";
-        return mysqlJdbcTemplate.update(deleteSql, ttlDays);
+                " WHERE " + mapping.timeColumn() + " < ?";
+        return mysqlJdbcTemplate.update(deleteSql, expireBefore);
     }
 
     private long cleanupClickHouseLayer(String layer, int ttlDays, boolean dryRun) {
@@ -386,15 +389,16 @@ public class StorageGovernanceService {
         }
         validateIdentifier(mapping.table());
         validateIdentifier(mapping.timeColumn());
+        LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
         if (dryRun) {
             String countSql = "SELECT count() FROM " + mapping.table() +
-                    " WHERE " + mapping.timeColumn() + " < subtractDays(now(), ?)";
-            Long count = clickHouseJdbcTemplate.queryForObject(countSql, Long.class, ttlDays);
+                    " WHERE " + mapping.timeColumn() + " < ?";
+            Long count = clickHouseJdbcTemplate.queryForObject(countSql, Long.class, expireBefore);
             return count == null ? 0L : count;
         }
         String deleteSql = "ALTER TABLE " + mapping.table() +
-                " DELETE WHERE " + mapping.timeColumn() + " < subtractDays(now(), ?)";
-        clickHouseJdbcTemplate.update(deleteSql, ttlDays);
+                " DELETE WHERE " + mapping.timeColumn() + " < ?";
+        clickHouseJdbcTemplate.update(deleteSql, expireBefore);
         return 0L;
     }
 
@@ -426,11 +430,11 @@ public class StorageGovernanceService {
         }
 
         long reclaimed = 0L;
-        LocalDateTime expireBefore = LocalDateTime.now().minusDays(ttlDays);
+        LocalDateTime expireBefore = DateTimeUtil.nowUtc().minusDays(ttlDays);
         try (var stream = Files.walk(path)) {
             for (Path file : stream.filter(Files::isRegularFile).toList()) {
                 FileTime modifiedAt = Files.getLastModifiedTime(file);
-                LocalDateTime modifiedTime = LocalDateTime.ofInstant(modifiedAt.toInstant(), ZoneId.systemDefault());
+                LocalDateTime modifiedTime = LocalDateTime.ofInstant(modifiedAt.toInstant(), DateTimeUtil.UTC_ZONE);
                 if (modifiedTime.isAfter(expireBefore)) {
                     continue;
                 }
@@ -600,7 +604,7 @@ public class StorageGovernanceService {
     }
 
     private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata) {
-        return saveSnapshot(usage, metadata, LocalDateTime.now());
+        return saveSnapshot(usage, metadata, DateTimeUtil.nowUtc());
     }
 
     private StorageUsageSnapshot saveSnapshot(UsageSnapshot usage, String metadata, LocalDateTime ts) {
@@ -610,7 +614,7 @@ public class StorageGovernanceService {
         StorageUsageSnapshot latest = latestSnapshot();
         long previousTotal = latest == null ? 0L : sumBytes(latest);
         BigDecimal growthRate = calculateGrowthRate(previousTotal, usage.totalBytes());
-        LocalDateTime snapshotTs = ts == null ? LocalDateTime.now() : ts.withNano(0);
+        LocalDateTime snapshotTs = ts == null ? DateTimeUtil.nowUtc() : ts.withNano(0);
 
         StorageUsageSnapshot snapshot = StorageUsageSnapshot.builder()
                 .ts(snapshotTs)
@@ -621,7 +625,7 @@ public class StorageGovernanceService {
                 .dockerWslBytes(usage.dockerWslBytes())
                 .growthRate(growthRate)
                 .metadata(metadata)
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         storageUsageSnapshotMapper.insert(snapshot);
         return snapshot;
@@ -663,7 +667,7 @@ public class StorageGovernanceService {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("triggerMode", triggerMode == null ? "manual" : triggerMode);
         metadata.put("note", note == null ? "" : note);
-        metadata.put("createdAt", LocalDateTime.now().toString());
+        metadata.put("createdAt", DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtc()));
         try {
             return MAPPER.writeValueAsString(metadata);
         } catch (Exception ex) {
@@ -693,7 +697,7 @@ public class StorageGovernanceService {
     }
 
     private String generateJobId() {
-        return "LCJ-" + LocalDateTime.now().toString().replace(":", "").replace("-", "") + "-"
+        return "LCJ-" + DateTimeUtil.nowUtc().format(JOB_ID_TIME_FORMATTER) + "-"
                 + UUID.randomUUID().toString().substring(0, 8);
     }
 

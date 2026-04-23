@@ -6,6 +6,7 @@ import com.crypto.api.dto.ModelDriftRecord;
 import com.crypto.api.dto.ModelSignalRecord;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,7 +18,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -133,15 +133,11 @@ public class RuleBasedSignalScheduler {
                 }
             }
 
-            if (featureModelRepository.existsActiveModelSignal(snapshot.symbol(), snapshot.ts())) {
-                continue;
-            }
-
             ModelSignalRecord activeRecord = resolveActiveRecord(selectedModel, baselineRecord, canaryRecord);
             if (activeRecord == null) {
                 continue;
             }
-            activeSignals.add(new ActiveModelSignalRecord(
+            ActiveModelSignalRecord nextActiveSignal = new ActiveModelSignalRecord(
                     activeRecord.stdSymbol(),
                     activeRecord.ts(),
                     activeRecord.modelName(),
@@ -150,7 +146,13 @@ public class RuleBasedSignalScheduler {
                     gateSnapshot == null ? "NO_GATE" : gateSnapshot.gateStatus(),
                     gateSnapshot == null ? "HOLD_BASELINE" : gateSnapshot.gateAction(),
                     gateSnapshot == null ? "" : gateSnapshot.recommendationStatus(),
-                    LocalDateTime.now()));
+                    DateTimeUtil.nowUtc());
+            Map<String, Object> currentActiveSignal =
+                    featureModelRepository.queryLatestActiveModelSignal(snapshot.symbol(), snapshot.ts());
+            if (sameActiveSignal(currentActiveSignal, nextActiveSignal)) {
+                continue;
+            }
+            activeSignals.add(nextActiveSignal);
         }
 
         if (!signals.isEmpty()) {
@@ -180,6 +182,30 @@ public class RuleBasedSignalScheduler {
         return baselineRecord;
     }
 
+    private boolean sameActiveSignal(Map<String, Object> current, ActiveModelSignalRecord next) {
+        if (current == null || current.isEmpty() || next == null) {
+            return false;
+        }
+        return sameText(current.get("model_name"), next.modelName())
+                && sameText(current.get("signal"), next.signal())
+                && sameText(current.get("gate_status"), next.gateStatus())
+                && sameText(current.get("gate_action"), next.gateAction())
+                && sameText(current.get("recommendation_status"), next.recommendationStatus())
+                && sameScore(current.get("score"), next.score());
+    }
+
+    private boolean sameText(Object left, String right) {
+        String leftText = asString(left);
+        String rightText = right == null ? "" : right;
+        return leftText != null && leftText.trim().equalsIgnoreCase(rightText.trim());
+    }
+
+    private boolean sameScore(Object left, BigDecimal right) {
+        BigDecimal leftScore = asBigDecimal(left);
+        BigDecimal rightScore = right == null ? BigDecimal.ZERO : right;
+        return leftScore.compareTo(rightScore) == 0;
+    }
+
     @Scheduled(fixedRateString = "${crypto.model.driftIntervalMs:3600000}")
     public void runDriftMonitor() {
         scheduledJobCoordinator.run(DRIFT_JOB_NAME, this::runDriftMonitorInternal);
@@ -195,7 +221,7 @@ public class RuleBasedSignalScheduler {
         }
 
         int windowMinutes = Math.max(10, properties.getDrift().getWindowMinutes());
-        LocalDateTime now = LocalDateTime.now(ZoneId.systemDefault());
+        LocalDateTime now = DateTimeUtil.nowUtc();
         LocalDateTime driftBucketTs = floorToInterval(now, properties.getDriftIntervalMs());
         LocalDateTime start = driftBucketTs.minusMinutes(windowMinutes * 2L);
         LocalDateTime split = driftBucketTs.minusMinutes(windowMinutes);
@@ -257,9 +283,9 @@ public class RuleBasedSignalScheduler {
 
     private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
         long safeIntervalMs = Math.max(60_000L, intervalMs);
-        long epochMillis = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long epochMillis = time.atZone(DateTimeUtil.UTC_ZONE).toInstant().toEpochMilli();
         long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneId.systemDefault())
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE)
                 .withNano(0);
     }
 
@@ -518,6 +544,23 @@ public class RuleBasedSignalScheduler {
             return Double.parseDouble(value.toString());
         } catch (Exception e) {
             return 0.0;
+        }
+    }
+
+    private static BigDecimal asBigDecimal(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return BigDecimal.valueOf(number.doubleValue()).setScale(6, RoundingMode.HALF_UP);
+        }
+        if (value == null) {
+            return BigDecimal.ZERO;
+        }
+        try {
+            return new BigDecimal(String.valueOf(value)).setScale(6, RoundingMode.HALF_UP);
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
         }
     }
 

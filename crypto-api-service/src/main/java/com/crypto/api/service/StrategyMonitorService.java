@@ -5,6 +5,7 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -273,7 +274,7 @@ public class StrategyMonitorService {
                 .alertType(AlertType.PRICE_SPIKE)
                 .symbol(symbol)
                 .severity(AlertSeverity.fromChangePercent(change.doubleValue()))
-                .triggerTime(LocalDateTime.now())
+                .triggerTime(DateTimeUtil.nowUtc())
                 .currentPrice(currentPrice)
                 .changePercent(change)
                 .message(String.format("[%s] %s价格%d分钟内暴涨%.2f%% (阈值: %.2f%%)", 
@@ -283,7 +284,7 @@ public class StrategyMonitorService {
                 .userId(strategy.getUserId())
                 .sourceExchange("okx")
                 .isRead(false)
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         }
         
@@ -324,7 +325,7 @@ public class StrategyMonitorService {
                 .alertType(AlertType.PRICE_DROP)
                 .symbol(symbol)
                 .severity(AlertSeverity.fromChangePercent(Math.abs(change.doubleValue())))
-                .triggerTime(LocalDateTime.now())
+                .triggerTime(DateTimeUtil.nowUtc())
                 .currentPrice(currentPrice)
                 .changePercent(change)
                 .message(String.format("[%s] %s价格%d分钟内暴跌%.2f%% (阈值: -%.2f%%)", 
@@ -334,7 +335,7 @@ public class StrategyMonitorService {
                 .userId(strategy.getUserId())
                 .sourceExchange("okx")
                 .isRead(false)
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         }
         
@@ -565,4 +566,3 @@ public class StrategyMonitorService {
         }
     }
 }
-

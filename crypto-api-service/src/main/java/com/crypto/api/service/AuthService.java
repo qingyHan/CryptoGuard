@@ -12,6 +12,7 @@ import com.crypto.api.repository.RefreshTokenMapper;
 import com.crypto.api.repository.RoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -84,7 +85,7 @@ public class AuthService {
         Long tenantId = tenant != null ? tenant.getId() : 1L;
 
         // 3. 构造并持久化用户
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         User user = User.builder()
                 .tenantId(tenantId)
                 .username(request.getUsername())
@@ -173,7 +174,7 @@ public class AuthService {
         LambdaQueryWrapper<RefreshToken> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(RefreshToken::getToken, refreshToken)
                 .eq(RefreshToken::getRevoked, 0)
-                .gt(RefreshToken::getExpiresAt, LocalDateTime.now())
+                .gt(RefreshToken::getExpiresAt, DateTimeUtil.nowUtc())
                 .last("LIMIT 1");
         RefreshToken dbToken = refreshTokenMapper.selectOne(wrapper);
         if (dbToken == null) {
@@ -193,7 +194,7 @@ public class AuthService {
 
         // rotate refresh token
         dbToken.setRevoked(1);
-        dbToken.setUpdatedAt(LocalDateTime.now());
+        dbToken.setUpdatedAt(DateTimeUtil.nowUtc());
         refreshTokenMapper.updateById(dbToken);
         persistRefreshToken(user.getId(), newRefreshToken, jwtTokenProvider.getExpiration(newRefreshToken));
 
@@ -212,7 +213,7 @@ public class AuthService {
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
             wrapper.eq(RefreshToken::getToken, refreshToken)
                     .set(RefreshToken::getRevoked, 1)
-                    .set(RefreshToken::getUpdatedAt, LocalDateTime.now());
+                    .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);
             return;
         }
@@ -229,7 +230,7 @@ public class AuthService {
         wrapper.eq(RefreshToken::getUserId, user.getId())
                 .eq(RefreshToken::getRevoked, 0)
                 .set(RefreshToken::getRevoked, 1)
-                .set(RefreshToken::getUpdatedAt, LocalDateTime.now());
+                .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
         refreshTokenMapper.update(null, wrapper);
     }
 
@@ -241,7 +242,7 @@ public class AuthService {
     @Scheduled(cron = "0 0 2 * * ?")
     @Transactional
     public void cleanupExpiredRefreshTokens() {
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(7);
+        LocalDateTime cutoff = DateTimeUtil.nowUtc().minusDays(7);
         LambdaQueryWrapper<RefreshToken> wrapper = new LambdaQueryWrapper<>();
         wrapper.lt(RefreshToken::getExpiresAt, cutoff)
                 .or()
@@ -305,8 +306,8 @@ public class AuthService {
                 .token(token)
                 .expiresAt(expiresAt)
                 .revoked(0)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
+                .updatedAt(DateTimeUtil.nowUtc())
                 .build();
         refreshTokenMapper.insert(entity);
     }
@@ -325,10 +326,9 @@ public class AuthService {
         }
         // 自动迁移为 bcrypt 哈希
         user.setPasswordHash(passwordEncoder.encode(password));
-        user.setUpdatedAt(LocalDateTime.now());
+        user.setUpdatedAt(DateTimeUtil.nowUtc());
         userMapper.updateById(user);
         log.info("已自动迁移用户 {} 的明文密码为 bcrypt 哈希", username);
         return true;
     }
 }
-
