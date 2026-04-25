@@ -227,7 +227,96 @@
         <el-descriptions-item label="触发时间">{{ formatTime(currentAlert.triggerTime) }}</el-descriptions-item>
         <el-descriptions-item label="预警信息" :span="2">{{ currentAlert.message }}</el-descriptions-item>
         <el-descriptions-item label="元数据" :span="2" v-if="currentAlert.metadata">
-          <pre>{{ JSON.stringify(currentAlert.metadata, null, 2) }}</pre>
+          <!-- 价格异动：涨跌幅 + 触发阈值 -->
+          <div v-if="currentAlert.alertType === 'PRICE_SPIKE' || currentAlert.alertType === 'PRICE_DROP'" class="meta-card">
+            <div class="meta-row">
+              <span class="meta-label">变动幅度</span>
+              <span class="meta-value" :class="currentAlert.alertType === 'PRICE_SPIKE' ? 'price-up' : 'price-down'">
+                {{ currentAlert.alertType === 'PRICE_SPIKE' ? '+' : '' }}{{ currentAlert.changePercent || currentAlert.metadata?.changePercent || '-' }}%
+              </span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.threshold">
+              <span class="meta-label">触发阈值</span>
+              <span class="meta-value">{{ currentAlert.metadata.threshold }}%</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.windowMinutes">
+              <span class="meta-label">检测窗口</span>
+              <span class="meta-value">{{ currentAlert.metadata.windowMinutes }} 分钟</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.previousPrice">
+              <span class="meta-label">变动前价格</span>
+              <span class="meta-value">${{ formatPrice(currentAlert.metadata.previousPrice) }}</span>
+            </div>
+          </div>
+
+          <!-- 套利机会：交易所价差卡片 -->
+          <div v-else-if="currentAlert.alertType === 'ARBITRAGE_OPPORTUNITY'" class="meta-card arbitrage-card">
+            <div class="arb-route">
+              <div class="arb-exchange">
+                <span class="arb-label">低价所</span>
+                <span class="arb-name">{{ currentAlert.metadata?.minExchange || '-' }}</span>
+                <span class="arb-price">${{ formatPrice(currentAlert.metadata?.minPrice) }}</span>
+              </div>
+              <div class="arb-arrow">
+                <span class="arb-spread" :class="(currentAlert.metadata?.spreadPct || 0) >= 0.5 ? 'high-spread' : ''">
+                  {{ currentAlert.metadata?.spreadPct || currentAlert.changePercent || '-' }}%
+                </span>
+                →
+              </div>
+              <div class="arb-exchange">
+                <span class="arb-label">高价所</span>
+                <span class="arb-name">{{ currentAlert.metadata?.maxExchange || '-' }}</span>
+                <span class="arb-price">${{ formatPrice(currentAlert.metadata?.maxPrice) }}</span>
+              </div>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.durationMs">
+              <span class="meta-label">持续时间</span>
+              <span class="meta-value">{{ (currentAlert.metadata.durationMs / 1000).toFixed(1) }}s</span>
+            </div>
+          </div>
+
+          <!-- 成交量异常：成交量 + 均值倍数 -->
+          <div v-else-if="currentAlert.alertType === 'VOLUME_ANOMALY'" class="meta-card">
+            <div class="meta-row" v-if="currentAlert.metadata?.currentVolume">
+              <span class="meta-label">当前成交量</span>
+              <span class="meta-value highlight">{{ formatLargeNumber(currentAlert.metadata.currentVolume) }}</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.avgVolume">
+              <span class="meta-label">均值成交量</span>
+              <span class="meta-value">{{ formatLargeNumber(currentAlert.metadata.avgVolume) }}</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.volumeMultiplier">
+              <span class="meta-label">放大倍数</span>
+              <span class="meta-value highlight">{{ Number(currentAlert.metadata.volumeMultiplier).toFixed(1) }}x</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.statisticsWindowMinutes">
+              <span class="meta-label">统计窗口</span>
+              <span class="meta-value">{{ currentAlert.metadata.statisticsWindowMinutes }} 分钟</span>
+            </div>
+          </div>
+
+          <!-- 巨鲸交易：金额 + 方向 -->
+          <div v-else-if="currentAlert.alertType === 'WHALE_TRADE'" class="meta-card">
+            <div class="meta-row" v-if="currentAlert.metadata?.tradeAmount">
+              <span class="meta-label">交易金额</span>
+              <span class="meta-value highlight">${{ formatLargeNumber(currentAlert.metadata.tradeAmount) }}</span>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.tradeDirection">
+              <span class="meta-label">交易方向</span>
+              <el-tag :type="currentAlert.metadata.tradeDirection === 'BUY' ? 'success' : 'danger'" size="small">
+                {{ currentAlert.metadata.tradeDirection === 'BUY' ? '买入' : '卖出' }}
+              </el-tag>
+            </div>
+            <div class="meta-row" v-if="currentAlert.metadata?.tradeCount">
+              <span class="meta-label">交易笔数</span>
+              <span class="meta-value">{{ currentAlert.metadata.tradeCount }}</span>
+            </div>
+          </div>
+
+          <!-- 兜底：未知类型仍显示 JSON -->
+          <div v-else class="meta-card">
+            <pre class="meta-json">{{ JSON.stringify(currentAlert.metadata, null, 2) }}</pre>
+          </div>
         </el-descriptions-item>
       </el-descriptions>
     </el-dialog>
@@ -524,6 +613,15 @@ const formatPrice = (price) => {
   return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+const formatLargeNumber = (num) => {
+  if (!num && num !== 0) return '-'
+  const n = Number(num)
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
+  return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
 const formatTime = (time) => {
   if (!time) return '-'
   return new Date(time).toLocaleString('zh-CN', {
@@ -703,6 +801,108 @@ onMounted(() => {
     font-size: 12px;
     max-height: 300px;
     overflow: auto;
+  }
+
+  /* Metadata 结构化卡片 */
+  .meta-card {
+    padding: 12px;
+    background: #fafbfc;
+    border-radius: 8px;
+    border: 1px solid #e8ecf1;
+  }
+
+  .meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px dashed #eef0f4;
+
+    &:last-child { border-bottom: none; }
+  }
+
+  .meta-label {
+    font-size: 13px;
+    color: #8a94a6;
+    font-weight: 500;
+  }
+
+  .meta-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: #2d3a4a;
+    font-family: 'Menlo', 'Consolas', monospace;
+
+    &.highlight {
+      color: #3182ce;
+    }
+  }
+
+  .meta-json {
+    margin: 0;
+    background: #f5f5f5;
+    padding: 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    max-height: 200px;
+    overflow: auto;
+  }
+
+  /* 套利路由卡片 */
+  .arbitrage-card .arb-route {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0 12px;
+    margin-bottom: 8px;
+    border-bottom: 1px dashed #eef0f4;
+  }
+
+  .arb-exchange {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 90px;
+  }
+
+  .arb-label {
+    font-size: 11px;
+    color: #8a94a6;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .arb-name {
+    font-size: 15px;
+    font-weight: 700;
+    color: #2d3a4a;
+  }
+
+  .arb-price {
+    font-size: 13px;
+    font-family: 'Menlo', 'Consolas', monospace;
+    color: #4a5568;
+  }
+
+  .arb-arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 20px;
+    color: #cbd5e1;
+  }
+
+  .arb-spread {
+    font-size: 14px;
+    font-weight: 700;
+    color: #10b981;
+
+    &.high-spread {
+      color: #f59e0b;
+    }
   }
   
   /* 操作按钮样式 */

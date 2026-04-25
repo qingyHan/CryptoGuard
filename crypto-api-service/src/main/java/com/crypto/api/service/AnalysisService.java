@@ -1,4 +1,4 @@
-package com.crypto.api.service;
+﻿package com.crypto.api.service;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
@@ -333,43 +333,81 @@ public class AnalysisService {
     }
 
     /**
-     * [P2-6 / P2-4 FIX] 内部方法：基于已有的 trend/indicators 构建情绪结果，避免重复查询
+     * 多因子情绪评分引擎
+     *
+     * <p>基于 5 个已有数据源的加权评分，输出 0-100 分数 + 驱动因子列表。</p>
      */
     private Map<String, Object> buildSentiment(String symbol,
             Map<String, Object> trend, Map<String, Object> indicators) {
+
         double rsi = indicators.get("rsi") instanceof Number
                 ? ((Number) indicators.get("rsi")).doubleValue() : 50.0;
         String trendDirection = (String) trend.get("direction");
 
+        @SuppressWarnings("unchecked")
+        Map<String, Object> macdMap = indicators.get("macd") instanceof Map
+                ? (Map<String, Object>) indicators.get("macd") : Map.of();
+        double macdHistogram = macdMap.get("macd") instanceof Number
+                ? ((Number) macdMap.get("macd")).doubleValue() : 0.0;
+        String macdSignal = String.valueOf(macdMap.getOrDefault("signal", "HOLD"));
+
+        double volatility = indicators.get("volatility") instanceof Number
+                ? ((Number) indicators.get("volatility")).doubleValue() : 0.0;
+        double momentum = indicators.get("momentum") instanceof Number
+                ? ((Number) indicators.get("momentum")).doubleValue() : 0.0;
+
+        // 因子 1：RSI（权重 25%）
+        double rsiContribution = 0.25 * rsi;
+        // 因子 2：MACD 方向（权重 25%）
+        double macdScore = "BUY".equals(macdSignal) ? 80.0 : "SELL".equals(macdSignal) ? 20.0 : 50.0;
+        double macdContribution = 0.25 * macdScore;
+        // 因子 3：趋势方向（权重 20%）
+        double trendScore = TREND_UP.equals(trendDirection) ? 80.0 : TREND_DOWN.equals(trendDirection) ? 20.0 : 50.0;
+        double trendContribution = 0.20 * trendScore;
+        // 因子 4：波动率（权重 15%，高波动降低信心）
+        double volNormalized = Math.max(0, Math.min(100, 50.0 - volatility * 10));
+        double volContribution = 0.15 * volNormalized;
+        // 因子 5：动量（权重 15%）
+        double momentumScore = Math.max(0, Math.min(100, 50.0 + momentum * 5));
+        double momentumContribution = 0.15 * momentumScore;
+
+        int score = (int) Math.round(Math.max(0, Math.min(100,
+                rsiContribution + macdContribution + trendContribution + volContribution + momentumContribution)));
+
         String sentiment;
         String signal;
+        if (score >= 75) { sentiment = "极度贪婪"; signal = "警惕回调"; }
+        else if (score >= 60) { sentiment = "乐观"; signal = "持续观察"; }
+        else if (score <= 25) { sentiment = "极度恐慌"; signal = "可能反弹"; }
+        else if (score <= 40) { sentiment = "悲观"; signal = "谨慎操作"; }
+        else { sentiment = "中性"; signal = "等待突破"; }
 
-        // [P2-4 FIX] 使用常量代替中文字面量
-        if (rsi > 70 && TREND_UP.equals(trendDirection)) {
-            sentiment = "极度贪婪";
-            signal = "警惕回调";
-        } else if (rsi < 30 && TREND_DOWN.equals(trendDirection)) {
-            sentiment = "极度恐慌";
-            signal = "可能反弹";
-        } else if (TREND_UP.equals(trendDirection)) {
-            sentiment = "乐观";
-            signal = "持续观察";
-        } else if (TREND_DOWN.equals(trendDirection)) {
-            sentiment = "悲观";
-            signal = "谨慎操作";
-        } else {
-            sentiment = "中性";
-            signal = "等待突破";
-        }
+        List<Map<String, Object>> drivers = List.of(
+            createDriver("RSI", rsi, rsiContribution, rsi > 50 ? "BULLISH" : "BEARISH"),
+            createDriver("MACD", macdHistogram, macdContribution, "BUY".equals(macdSignal) ? "BULLISH" : "SELL".equals(macdSignal) ? "BEARISH" : "NEUTRAL"),
+            createDriver("趋势", trendScore, trendContribution, TREND_UP.equals(trendDirection) ? "BULLISH" : TREND_DOWN.equals(trendDirection) ? "BEARISH" : "NEUTRAL"),
+            createDriver("波动率", volatility, volContribution, volatility < 3.0 ? "BULLISH" : "BEARISH"),
+            createDriver("动量", momentum, momentumContribution, momentum > 0 ? "BULLISH" : "BEARISH")
+        );
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol", symbol);
+        result.put("score", score);
         result.put("sentiment", sentiment);
         result.put("signal", signal);
         result.put("rsi", rsi);
         result.put("trend", trendDirection);
-
+        result.put("drivers", drivers);
         return result;
+    }
+
+    private Map<String, Object> createDriver(String name, double rawValue, double contribution, String direction) {
+        Map<String, Object> driver = new HashMap<>();
+        driver.put("name", name);
+        driver.put("value", BigDecimal.valueOf(rawValue).setScale(2, RoundingMode.HALF_UP));
+        driver.put("contribution", BigDecimal.valueOf(contribution).setScale(2, RoundingMode.HALF_UP));
+        driver.put("direction", direction);
+        return driver;
     }
 
     /**

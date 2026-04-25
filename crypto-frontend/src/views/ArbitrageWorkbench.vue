@@ -24,13 +24,15 @@
         <div class="stat-label">活跃交易对</div>
         <div class="stat-value">{{ formatCount(summary.active_symbols) }}</div>
       </div>
+      <div class="stat-card" :class="netProfitClass">
+        <div class="stat-label">估算净利润</div>
+        <div class="stat-value">{{ formatPercent(netProfitPct) }}</div>
+        <div class="stat-subtle">均价差 {{ formatPercent(summary.avg_spread_pct) }} - 费率 {{ formatPercent(FEE_RATE_PCT) }}</div>
+      </div>
       <div class="stat-card subtle">
-        <div class="stat-label">来源分布</div>
-        <div class="stat-value compact">
-          主链{{ sourceStatus(sourceBreakdown.mainlineAlertEnabled) }} {{ formatCount(sourceBreakdown.mainlineAlertCount) }}
-          / 独立{{ sourceStatus(sourceBreakdown.independentJobEnabled) }} {{ formatCount(sourceBreakdown.independentJobCount) }}
-        </div>
-        <div class="stat-subtle">Raw {{ formatCount(sourceBreakdown.rawEventCount) }} / Unique {{ formatCount(sourceBreakdown.uniqueOpportunityCount) }}</div>
+        <div class="stat-label">套利频率</div>
+        <div class="stat-value">{{ formatFrequency }}</div>
+        <div class="stat-subtle">{{ queryForm.recentHours }}h 窗口内</div>
       </div>
       <div class="stat-card subtle">
         <div class="stat-label">最近机会</div>
@@ -162,9 +164,16 @@
           </template>
         </el-table-column>
         <el-table-column prop="route" label="套利路线" width="180" />
-        <el-table-column prop="spread_pct" label="价差" width="120" sortable>
+        <el-table-column prop="spread_pct" label="名义价差" width="120" sortable>
           <template #default="{ row }">
             <span class="spread-value">{{ formatPercent(row.spread_pct) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="净利润" width="120" sortable :sort-method="sortByNetProfit">
+          <template #default="{ row }">
+            <span :class="getNetProfitClass(row.spread_pct)">
+              {{ formatPercent(calcNetProfit(row.spread_pct)) }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="duration_ms" label="持续时间" width="110">
@@ -226,12 +235,47 @@ const sourceBreakdown = ref({
 const liveEventAt = ref(0)
 const wsConnected = ref(getConnectionStatus())
 
+const FEE_RATE_PCT = 0.20 // 双边手续费估算 (Binance/OKX Maker+Taker ~0.1%*2)
+
 const queryForm = reactive({
   symbol: '',
   exchange: '',
   minSpreadPct: 0,
   recentHours: 24
 })
+
+// 净利润 = 名义价差 - 双边手续费
+const calcNetProfit = (spreadPct) => {
+  return Math.max(0, Number(spreadPct || 0) - FEE_RATE_PCT)
+}
+
+const netProfitPct = computed(() => calcNetProfit(summary.value.avg_spread_pct))
+
+const netProfitClass = computed(() => {
+  const net = netProfitPct.value
+  if (net > 0.3) return 'highlight'
+  if (net > 0) return 'subtle'
+  return 'warning'
+})
+
+const formatFrequency = computed(() => {
+  const count = Number(summary.value.alerts_last_24h ?? summary.value.total_alerts ?? 0)
+  const hours = queryForm.recentHours || 24
+  const freq = count / hours
+  if (freq >= 1) return `${freq.toFixed(1)} 次/h`
+  return `${(freq * 24).toFixed(1)} 次/天`
+})
+
+const getNetProfitClass = (spreadPct) => {
+  const net = calcNetProfit(spreadPct)
+  if (net > 0.3) return 'profit-high'
+  if (net > 0) return 'profit-low'
+  return 'profit-negative'
+}
+
+const sortByNetProfit = (a, b) => {
+  return calcNetProfit(a.spread_pct) - calcNetProfit(b.spread_pct)
+}
 
 const hasFilters = computed(() =>
   Boolean(queryForm.symbol || queryForm.exchange || queryForm.minSpreadPct > 0)
@@ -617,6 +661,21 @@ onUnmounted(() => {
   color: #94a3b8;
   font-size: 13px;
   padding: 6px 0;
+}
+
+.profit-high {
+  color: #16a34a;
+  font-weight: 700;
+}
+
+.profit-low {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.profit-negative {
+  color: #94a3b8;
+  font-weight: 400;
 }
 
 @media (max-width: 768px) {

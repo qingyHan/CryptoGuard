@@ -105,7 +105,7 @@
 
     <!-- 综合分析报告卡片 -->
     <el-row :gutter="16" class="report-section">
-      <el-col :span="24">
+      <el-col :xs="24" :lg="16">
         <AnalysisReportCard
           :symbol="selectedSymbol"
           :last-update-time="lastUpdateTime"
@@ -113,6 +113,9 @@
           :sentiment="sentimentData"
           :volatility="volatilityData"
         />
+      </el-col>
+      <el-col :xs="24" :lg="8">
+        <SentimentDriversPanel :sentiment="sentimentData" />
       </el-col>
     </el-row>
 
@@ -495,6 +498,7 @@ import AnalysisReportCard from '@/components/AnalysisReportCard.vue'
 import TechnicalIndicatorsPanel from '@/components/TechnicalIndicatorsPanel.vue'
 import ModelSignalDriftPanel from '@/components/ModelSignalDriftPanel.vue'
 import ModelOutcomePanel from '@/components/ModelOutcomePanel.vue'
+import SentimentDriversPanel from '@/components/SentimentDriversPanel.vue'
 import BacktestAttributionPanel from '@/components/BacktestAttributionPanel.vue'
 import DataQualityPanel from '@/components/DataQualityPanel.vue'
 import { 
@@ -536,7 +540,7 @@ const attributionData = ref(null)
 
 // 分析数据
 const trendData = reactive({ direction: '', strength: '', priceChange: 0 })
-const sentimentData = reactive({ sentiment: '', score: 0 })
+const sentimentData = reactive({ sentiment: '', score: 0, signal: '', drivers: [] })
 const volatilityData = reactive({ current: 0, average: 0 })
 const indicators = reactive({ rsi: 0, macd: {}, bollinger: {}, kdj: {} })
 const levels = reactive({ support: [], resistance: [] })
@@ -752,6 +756,8 @@ const applyComprehensiveReport = (payload) => {
 
   sentimentData.sentiment = sentiment.sentiment || 'NEUTRAL'
   sentimentData.score = sentiment.score || sentiment.sentimentScore || Math.round(sentiment.rsi || indicators.rsi || 50)
+  sentimentData.signal = sentiment.signal || ''
+  sentimentData.drivers = sentiment.drivers || []
 
   volatilityData.current = volatility.currentVolatility || volatility.volatility || 0
   volatilityData.average = volatility.averageVolatility || volatility.average || 0

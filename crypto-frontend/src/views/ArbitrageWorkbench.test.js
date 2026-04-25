@@ -89,7 +89,8 @@ describe('ArbitrageWorkbench', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('24h 唯一机会')
-    expect(wrapper.text()).toContain('Raw 2 / Unique 1')
+    expect(wrapper.text()).toContain('估算净利润')
+    expect(wrapper.text()).toContain('套利频率')
     expect(wrapper.text()).toContain('平均价差')
     expect(wrapper.text()).toContain('OKX -> Binance')
 
