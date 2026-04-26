@@ -7,6 +7,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
+import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -15,6 +16,7 @@ import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Kafka 消费者服务
@@ -48,15 +50,18 @@ public class KafkaConsumerService {
     private final StrategyService strategyService;
     private final WebSocketPushService webSocketPushService;
     private final ObjectMapper objectMapper;
+    private final AlertExplanationService alertExplanationService;
 
     public KafkaConsumerService(AlertService alertService, 
                                  StrategyService strategyService,
                                  WebSocketPushService webSocketPushService,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 AlertExplanationService alertExplanationService) {
         this.alertService = alertService;
         this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
         this.objectMapper = objectMapper;
+        this.alertExplanationService = alertExplanationService;
     }
 
     /**
@@ -109,6 +114,9 @@ public class KafkaConsumerService {
                     }
                 }
                 log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
+
+                // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
+                triggerExplanationIfHighSeverity(alertRecord);
             } else {
                 log.debug("预警未落库（可能重复或无效），跳过推送：alertId={}", alertRecord.getAlertId());
             }
@@ -337,5 +345,23 @@ public class KafkaConsumerService {
                 java.math.BigDecimal.valueOf(100L),
                 8,
                 java.math.RoundingMode.HALF_UP);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void triggerExplanationIfHighSeverity(AlertRecord alertRecord) {
+        AlertSeverity severity = alertRecord.getSeverity();
+        if (severity != AlertSeverity.HIGH && severity != AlertSeverity.CRITICAL) {
+            return;
+        }
+        try {
+            Map<String, Object> metadata = alertRecord.getMetadata();
+            String type = alertRecord.getAlertType() != null
+                    ? alertRecord.getAlertType().name() : "UNKNOWN";
+            alertExplanationService.generateExplanationAsync(
+                    alertRecord.getId(), type, metadata != null ? metadata : Map.of());
+        } catch (Exception e) {
+            log.debug("触发 LLM 归因失败(非阻塞): alertId={}, err={}",
+                    alertRecord.getId(), e.getMessage());
+        }
     }
 }

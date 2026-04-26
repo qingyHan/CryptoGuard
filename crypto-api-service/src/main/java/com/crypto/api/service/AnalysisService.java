@@ -1,4 +1,4 @@
-﻿package com.crypto.api.service;
+package com.crypto.api.service;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;

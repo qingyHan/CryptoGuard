@@ -47,6 +47,7 @@ public class RuleBasedSignalScheduler {
     private final ModelProperties properties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final ModelGateMonitorService modelGateMonitorService;
+    private final BaselineWeightProvider baselineWeightProvider;
 
     @Value("${crypto.model.gate.lookbackHours:72}")
     private int gateLookbackHours;
@@ -62,11 +63,13 @@ public class RuleBasedSignalScheduler {
     public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository,
             ModelProperties properties,
             ScheduledJobCoordinator scheduledJobCoordinator,
-            ModelGateMonitorService modelGateMonitorService) {
+            ModelGateMonitorService modelGateMonitorService,
+            BaselineWeightProvider baselineWeightProvider) {
         this.featureModelRepository = featureModelRepository;
         this.properties = properties;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.modelGateMonitorService = modelGateMonitorService;
+        this.baselineWeightProvider = baselineWeightProvider;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
@@ -312,7 +315,7 @@ public class RuleBasedSignalScheduler {
         double macd = normalizeMacd(snapshot.macd());
         double vol = normalizeVol(snapshot.vol());
         double trendBias = trendBias(snapshot.trend());
-        double logit = 0.9 * macd + 0.6 * rsi - 0.3 * vol + trendBias;
+        double logit = baselineWeightProvider.computeLogit(rsi, macd, vol, trendBias);
         return sigmoid(logit);
     }
 

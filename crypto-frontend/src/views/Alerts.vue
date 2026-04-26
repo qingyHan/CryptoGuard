@@ -318,6 +318,17 @@
             <pre class="meta-json">{{ JSON.stringify(currentAlert.metadata, null, 2) }}</pre>
           </div>
         </el-descriptions-item>
+
+        <!-- LLM 智能归因 -->
+        <el-descriptions-item label="智能归因" :span="2" v-if="currentAlert.metadata?.explanation">
+          <div class="explanation-card">
+            <div class="explanation-badge">
+              <span class="badge-icon">🤖</span>
+              <span class="badge-text">AI 归因分析</span>
+            </div>
+            <div class="explanation-content" v-html="formatExplanation(currentAlert.metadata.explanation)" />
+          </div>
+        </el-descriptions-item>
       </el-descriptions>
     </el-dialog>
   </div>
@@ -484,6 +495,14 @@ const markAllRead = async () => {
 const viewDetail = (alert) => {
   currentAlert.value = alert
   detailDialogVisible.value = true
+}
+
+// LLM 归因文本格式化
+const formatExplanation = (text) => {
+  if (!text) return ''
+  return text
+    .replace(/【(.+?)】/g, '<strong class="explanation-heading">【$1】</strong>')
+    .replace(/\n/g, '<br/>')
 }
 
 // 删除单个预警
@@ -952,5 +971,41 @@ onMounted(() => {
   .delete-btn:hover {
     background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
   }
+}
+
+/* LLM 归因展示 */
+.explanation-card {
+  padding: 12px;
+  background: linear-gradient(135deg, #eef2ff, #f0f9ff);
+  border-radius: 10px;
+  border: 1px solid #c7d2fe;
+}
+
+.explanation-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.badge-icon {
+  font-size: 16px;
+}
+
+.badge-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6366f1;
+}
+
+.explanation-content {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #334155;
+}
+
+:deep(.explanation-heading) {
+  color: #4338ca;
+  font-weight: 700;
 }
 </style>

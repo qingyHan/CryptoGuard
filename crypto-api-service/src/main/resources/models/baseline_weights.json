@@ -1,0 +1,35 @@
+{
+  "version": "v2-xgboost",
+  "featureNames": [
+    "normalizedRsi",
+    "normalizedMacd",
+    "normalizedVol",
+    "trendBias"
+  ],
+  "featureImportances": {
+    "normalizedRsi": 0.039822,
+    "normalizedMacd": 0.560451,
+    "normalizedVol": 0.029338,
+    "trendBias": 0.370389
+  },
+  "normalizedWeights": {
+    "normalizedRsi": 0.039822,
+    "normalizedMacd": 0.560451,
+    "normalizedVol": 0.029338,
+    "trendBias": 0.370389
+  },
+  "linearWeights": {
+    "normalizedRsi": 0.0796,
+    "normalizedMacd": 1.1209,
+    "normalizedVol": -0.0293,
+    "trendBias": 0.7408
+  },
+  "bias": 0.0,
+  "metadata": {
+    "trainSamples": 8000,
+    "testSamples": 2000,
+    "accuracy": 0.9065,
+    "nEstimators": 100,
+    "maxDepth": 4
+  }
+}

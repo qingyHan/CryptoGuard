@@ -41,6 +41,9 @@ class KafkaConsumerServiceTest {
     private WebSocketPushService webSocketPushService;
 
     @Mock
+    private AlertExplanationService alertExplanationService;
+
+    @Mock
     private Acknowledgment acknowledgment;
 
     @Test
@@ -50,7 +53,8 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                mapper
+                mapper,
+                alertExplanationService
         );
         AlertRecord alert = AlertRecord.builder()
                 .alertId("alert-arb-1")
@@ -91,7 +95,8 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                mapper
+                mapper,
+                alertExplanationService
         );
         ArbitrageAlertEvent event = ArbitrageAlertEvent.builder()
                 .symbol("BTC-USDT")
@@ -120,7 +125,8 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                alertExplanationService
         );
 
         service.consumeArbitrage("{\"detectedAt\":123}", acknowledgment);
@@ -135,7 +141,8 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                alertExplanationService
         );
         DqRejectedTradeEvent event = DqRejectedTradeEvent.builder()
                 .stdSymbol("BTC-USDT")
@@ -160,7 +167,8 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                alertExplanationService
         );
 
         service.consumeDqQuarantine("{\"reasonCode\":\"LOW_DQ_SCORE\"}", acknowledgment);

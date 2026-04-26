@@ -1,0 +1,93 @@
+package com.crypto.api.service;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 极简 LLM 客户端 — 支持 OpenAI / Gemini / Ollama 兼容 API。
+ *
+ * <p>通过配置 {@code crypto.llm.base-url} 和 {@code crypto.llm.api-key} 启用。
+ * 未配置时所有调用返回 null，上层服务安全降级。</p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@Slf4j
+@Service
+public class LlmClient {
+
+    @Value("${crypto.llm.base-url:}")
+    private String baseUrl;
+
+    @Value("${crypto.llm.api-key:}")
+    private String apiKey;
+
+    @Value("${crypto.llm.model:gpt-4o-mini}")
+    private String model;
+
+    @Value("${crypto.llm.max-tokens:512}")
+    private int maxTokens;
+
+    private final RestTemplate restTemplate = new RestTemplate();
+
+    /**
+     * 判断 LLM 是否已配置可用。
+     */
+    public boolean isEnabled() {
+        return baseUrl != null && !baseUrl.isBlank()
+                && apiKey != null && !apiKey.isBlank();
+    }
+
+    /**
+     * 发送 chat completion 请求，返回模型回复文本。
+     *
+     * @param systemPrompt 系统提示词
+     * @param userPrompt   用户消息
+     * @return 模型回复文本，失败或未启用时返回 null
+     */
+    @SuppressWarnings("unchecked")
+    public String chatCompletion(String systemPrompt, String userPrompt) {
+        if (!isEnabled()) {
+            log.debug("LLM 未配置，跳过推理");
+            return null;
+        }
+        try {
+            String url = baseUrl.endsWith("/") ? baseUrl + "chat/completions"
+                    : baseUrl + "/chat/completions";
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setBearerAuth(apiKey);
+
+            Map<String, Object> body = Map.of(
+                    "model", model,
+                    "max_tokens", maxTokens,
+                    "messages", List.of(
+                            Map.of("role", "system", "content", systemPrompt),
+                            Map.of("role", "user", "content", userPrompt)
+                    )
+            );
+
+            ResponseEntity<Map> response = restTemplate.exchange(
+                    url, HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                List<Map<String, Object>> choices = (List<Map<String, Object>>) response.getBody().get("choices");
+                if (choices != null && !choices.isEmpty()) {
+                    Map<String, Object> message = (Map<String, Object>) choices.get(0).get("message");
+                    return message != null ? String.valueOf(message.get("content")) : null;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn("LLM 调用失败: {}", e.getMessage());
+            return null;
+        }
+    }
+}

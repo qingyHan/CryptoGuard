@@ -128,4 +128,14 @@ public interface AlertService {
      * @return 删除数量
      */
     int deleteExpiredAlerts(int days);
+
+    /**
+     * 更新预警的 LLM 归因解释文本。
+     *
+     * @param alertId     预警 ID
+     * @param explanation 归因文本
+     */
+    default void updateAlertExplanation(Long alertId, String explanation) {
+        // 默认 no-op，实现类可选覆盖
+    }
 }

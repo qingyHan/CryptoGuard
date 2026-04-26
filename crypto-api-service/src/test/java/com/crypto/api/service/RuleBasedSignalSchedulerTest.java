@@ -56,7 +56,8 @@ class RuleBasedSignalSchedulerTest {
                 featureModelRepository,
                 properties,
                 immediateCoordinator,
-                modelGateMonitorService);
+                modelGateMonitorService,
+                new BaselineWeightProvider());
 
         scheduler.runDriftMonitor();
 
@@ -82,7 +83,8 @@ class RuleBasedSignalSchedulerTest {
                 featureModelRepository,
                 properties,
                 immediateCoordinator,
-                modelGateMonitorService);
+                modelGateMonitorService,
+                new BaselineWeightProvider());
 
         scheduler.runDriftMonitor();
 
@@ -117,7 +119,8 @@ class RuleBasedSignalSchedulerTest {
                 featureModelRepository,
                 properties,
                 immediateCoordinator,
-                modelGateMonitorService);
+                modelGateMonitorService,
+                new BaselineWeightProvider());
 
         scheduler.runInference();
 
@@ -166,7 +169,8 @@ class RuleBasedSignalSchedulerTest {
                 featureModelRepository,
                 properties,
                 immediateCoordinator,
-                modelGateMonitorService);
+                modelGateMonitorService,
+                new BaselineWeightProvider());
 
         scheduler.runInference();
 
@@ -205,7 +209,8 @@ class RuleBasedSignalSchedulerTest {
                 featureModelRepository,
                 properties,
                 immediateCoordinator,
-                modelGateMonitorService);
+                modelGateMonitorService,
+                new BaselineWeightProvider());
 
         scheduler.runInference();
 

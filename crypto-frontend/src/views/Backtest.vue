@@ -629,6 +629,11 @@
         </el-card>
       </el-col>
     </el-row>
+
+    <!-- 回测历史与对比 -->
+    <div style="margin-top: 16px">
+      <BacktestRunHistoryPanel />
+    </div>
   </div>
 </template>
 
@@ -653,6 +658,7 @@ import { formatDateTime } from '@/utils/datetime'
 import { formatPrice, formatNumber } from '@/utils/formatters'
 import { useECharts } from '@/composables/useECharts'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import BacktestRunHistoryPanel from '@/components/BacktestRunHistoryPanel.vue'
 
 // 策略选项
 const strategies = ref([

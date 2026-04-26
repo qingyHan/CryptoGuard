@@ -269,3 +269,15 @@ export const getPipelineStatus = () => {
     method: 'get'
   })
 }
+
+/**
+ * v2: 获取最近回测运行历史
+ * @param {number} limit - 返回条数
+ */
+export const getRecentBacktestRuns = (limit = 20) => {
+  return request({
+    url: '/v2/analysis/backtest/runs/recent',
+    method: 'get',
+    params: { limit }
+  })
+}

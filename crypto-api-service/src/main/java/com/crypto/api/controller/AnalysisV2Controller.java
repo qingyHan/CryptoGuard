@@ -68,6 +68,13 @@ public class AnalysisV2Controller {
         return ApiResponse.success(data);
     }
 
+    @GetMapping("/backtest/runs/recent")
+    public ApiResponse<List<Map<String, Object>>> recentBacktestRuns(
+            @RequestParam(defaultValue = "20") int limit) {
+        List<Map<String, Object>> runs = persistenceService.listRecentRuns(limit);
+        return ApiResponse.success(runs);
+    }
+
     @GetMapping("/attribution/{runId}")
     public ApiResponse<Map<String, Object>> attribution(@PathVariable String runId) {
         BacktestResult result = resolveAccessibleRun(runId);

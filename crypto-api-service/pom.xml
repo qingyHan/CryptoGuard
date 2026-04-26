@@ -206,7 +206,6 @@
             <groupId>com.microsoft.onnxruntime</groupId>
             <artifactId>onnxruntime</artifactId>
             <version>1.17.3</version>
-            <scope>runtime</scope>
         </dependency>
     </dependencies>
 

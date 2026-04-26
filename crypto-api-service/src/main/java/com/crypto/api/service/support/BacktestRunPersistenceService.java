@@ -144,6 +144,53 @@ public class BacktestRunPersistenceService {
         }
     }
 
+    /**
+     * 查询当前用户最近的回测运行摘要列表。
+     *
+     * <p>仅返回轻量字段（不含 resultJson/paramsJson），用于历史列表和多 Run 对比选择。</p>
+     */
+    public java.util.List<Map<String, Object>> listRecentRuns(int limit) {
+        try {
+            Long tenantId = CurrentUserContext.tenantIdOrDefault();
+            Long userId = CurrentUserContext.userIdOrNull();
+            int safeLimit = Math.max(1, Math.min(limit, 50));
+            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BacktestRun>();
+            wrapper.eq(BacktestRun::getTenantId, tenantId)
+                    .select(BacktestRun::getRunId, BacktestRun::getStrategyType, BacktestRun::getSymbol,
+                            BacktestRun::getIntervalVal, BacktestRun::getStartTime, BacktestRun::getEndTime,
+                            BacktestRun::getInitialCash, BacktestRun::getFinalCash, BacktestRun::getTotalReturn,
+                            BacktestRun::getMaxDrawdown, BacktestRun::getSharpeRatio, BacktestRun::getStatus,
+                            BacktestRun::getCreatedAt);
+            if (!CurrentUserContext.isAdmin()) {
+                wrapper.and(qw -> qw.isNull(BacktestRun::getUserId).or().eq(BacktestRun::getUserId, userId));
+            }
+            wrapper.orderByDesc(BacktestRun::getCreatedAt).last("LIMIT " + safeLimit);
+            java.util.List<BacktestRun> runs = backtestRunMapper.selectList(wrapper);
+            java.util.List<Map<String, Object>> result = new ArrayList<>();
+            for (BacktestRun run : runs) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("runId", run.getRunId());
+                row.put("strategyType", run.getStrategyType());
+                row.put("symbol", run.getSymbol());
+                row.put("interval", run.getIntervalVal());
+                row.put("startTime", run.getStartTime());
+                row.put("endTime", run.getEndTime());
+                row.put("initialCash", run.getInitialCash());
+                row.put("finalCash", run.getFinalCash());
+                row.put("totalReturn", run.getTotalReturn());
+                row.put("maxDrawdown", run.getMaxDrawdown());
+                row.put("sharpeRatio", run.getSharpeRatio());
+                row.put("status", run.getStatus());
+                row.put("createdAt", run.getCreatedAt());
+                result.add(row);
+            }
+            return result;
+        } catch (Exception ex) {
+            log.warn("List recent backtest runs failed: {}", ex.getMessage());
+            return java.util.List.of();
+        }
+    }
+
     // ---- private helpers ----
 
     private BacktestRun loadRunById(String runId) {
