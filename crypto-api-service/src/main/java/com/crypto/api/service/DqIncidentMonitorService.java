@@ -40,6 +40,7 @@ public class DqIncidentMonitorService {
     private static final String MANUAL_OVERRIDE_AUDIT_REDIS_KEY = "monitor:dq:remediation:manual:audit";
     private static final String INCIDENT_ACK_REDIS_KEY = "monitor:dq:incident:ack:current";
     private static final String INCIDENT_ACK_AUDIT_REDIS_KEY = "monitor:dq:incident:ack:audit";
+    private static final String INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY = "monitor:dq:incident:lifecycle:audit";
 
     private final ClickHouseRepository clickHouseRepository;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -86,6 +87,9 @@ public class DqIncidentMonitorService {
 
     @Value("${crypto.monitor.dqIncidentAckAuditLimit:50}")
     private int dqIncidentAckAuditLimit = 50;
+
+    @Value("${crypto.monitor.dqIncidentLifecycleAuditLimit:50}")
+    private int dqIncidentLifecycleAuditLimit = 50;
 
     @Value("${crypto.monitor.dqIncidentAckTtlMs:14400000}")
     private long dqIncidentAckTtlMs = 14_400_000L;
@@ -151,6 +155,10 @@ public class DqIncidentMonitorService {
 
     public List<Map<String, Object>> getRecentAcknowledgementAudits(int limit) {
         return readAuditHistory(INCIDENT_ACK_AUDIT_REDIS_KEY, limit, dqIncidentAckAuditLimit, "incident acknowledgement");
+    }
+
+    public List<Map<String, Object>> getRecentIncidentLifecycleAudits(int limit) {
+        return readAuditHistory(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, limit, dqIncidentLifecycleAuditLimit, "incident lifecycle");
     }
 
     public DqManualOverrideSnapshot applyManualOverride(DqManualOverrideCommand command) {
@@ -342,11 +350,12 @@ public class DqIncidentMonitorService {
     }
 
     void refreshInternal() {
-        DqIncidentSnapshot snapshot = evaluateCurrentIncident();
+        DqIncidentSnapshot rawSnapshot = evaluateCurrentIncident();
         DqRemediationPlan previousPlan = getCurrentRemediationPlan();
         DqManualOverrideSnapshot manualOverride = loadManualOverride();
         DqIncidentAcknowledgement acknowledgement = loadAcknowledgement();
-        DqRemediationPlan remediationPlan = resolveEffectivePlan(snapshot, buildRemediationPlan(snapshot), manualOverride);
+        DqRemediationPlan remediationPlan = resolveEffectivePlan(rawSnapshot, buildRemediationPlan(rawSnapshot), manualOverride);
+        DqIncidentSnapshot snapshot = withLifecycleState(rawSnapshot, remediationPlan, manualOverride, acknowledgement);
         latestSnapshot.set(snapshot);
         latestRemediationPlan.set(remediationPlan);
         latestManualOverride.set(manualOverride);
@@ -354,7 +363,7 @@ public class DqIncidentMonitorService {
         redisTemplate.opsForValue().set(REDIS_KEY, snapshot.toMap(), 10, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set(
                 REMEDIATION_REDIS_KEY,
-                remediationPlan.toMap(),
+                remediationPayload(snapshot, remediationPlan),
                 remediationPlan.ttlMs(),
                 TimeUnit.MILLISECONDS);
         persistRemediationAuditIfNeeded(previousPlan, remediationPlan);
@@ -380,11 +389,13 @@ public class DqIncidentMonitorService {
         DqIncidentAcknowledgement acknowledgement = getCurrentAcknowledgement();
         DqRemediationPlan previousPlan = getCurrentRemediationPlan();
         DqRemediationPlan effectivePlan = resolveEffectivePlan(snapshot, buildRemediationPlan(snapshot), manualOverride);
+        snapshot = withLifecycleState(snapshot, effectivePlan, manualOverride, acknowledgement);
+        latestSnapshot.set(snapshot);
         latestRemediationPlan.set(effectivePlan);
         redisTemplate.opsForValue().set(REDIS_KEY, snapshot.toMap(), 10, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set(
                 REMEDIATION_REDIS_KEY,
-                effectivePlan.toMap(),
+                remediationPayload(snapshot, effectivePlan),
                 effectivePlan.ttlMs(),
                 TimeUnit.MILLISECONDS);
         persistRemediationAuditIfNeeded(previousPlan, effectivePlan);
@@ -613,10 +624,136 @@ public class DqIncidentMonitorService {
             DqIncidentAcknowledgement acknowledgement) {
         Map<String, Object> payload = snapshot.toMap();
         payload.put("type", "DQ_INCIDENT");
-        payload.put("remediation", remediationPlan.toMap());
+        payload.put("remediation", remediationPayload(snapshot, remediationPlan));
         payload.put("manualOverride", manualOverride == null ? defaultManualOverride().toMap() : manualOverride.toMap());
         payload.put("acknowledgement", acknowledgement == null ? defaultAcknowledgement().toMap() : acknowledgement.toMap());
         return payload;
+    }
+
+    private DqIncidentSnapshot withLifecycleState(DqIncidentSnapshot snapshot,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot manualOverride,
+            DqIncidentAcknowledgement acknowledgement) {
+        DqIncidentSnapshot previous = latestSnapshot.get();
+        DqIncidentLifecycle lifecycle = transitionLifecycle(previous, snapshot, remediationPlan, manualOverride, acknowledgement);
+        DqIncidentSnapshot enriched = snapshot.withLifecycle(
+                lifecycle.status(),
+                lifecycle.reason(),
+                lifecycle.updatedAt(),
+                lifecycle.operatorActionRequired());
+        persistIncidentLifecycleAuditIfNeeded(previous, enriched);
+        return enriched;
+    }
+
+    private DqIncidentLifecycle transitionLifecycle(DqIncidentSnapshot previous,
+            DqIncidentSnapshot current,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot manualOverride,
+            DqIncidentAcknowledgement acknowledgement) {
+        long now = System.currentTimeMillis();
+        String previousStatus = previous == null ? "CLOSED" : defaultIfBlank(previous.lifecycleStatus(), "CLOSED");
+        boolean signalActive = current != null
+                && !"PASS".equalsIgnoreCase(current.status())
+                && !"STARTING".equalsIgnoreCase(current.status());
+        boolean remediationActive = remediationPlan != null && remediationPlan.active();
+        boolean manualActive = manualOverride != null && manualOverride.active();
+        boolean acknowledged = acknowledgement != null && acknowledgement.active();
+
+        String nextStatus;
+        if (signalActive && (remediationActive || manualActive)) {
+            nextStatus = "MITIGATING";
+        } else if (signalActive) {
+            nextStatus = "OPEN";
+        } else if ("OPEN".equalsIgnoreCase(previousStatus) || "MITIGATING".equalsIgnoreCase(previousStatus)) {
+            nextStatus = "RECOVERING";
+        } else if ("RECOVERING".equalsIgnoreCase(previousStatus)) {
+            nextStatus = "CLOSED";
+        } else {
+            nextStatus = "CLOSED";
+        }
+
+        long updatedAt = previous != null
+                && nextStatus.equalsIgnoreCase(previous.lifecycleStatus())
+                ? previous.lifecycleUpdatedAt()
+                : now;
+        String reason = buildLifecycleReason(nextStatus, current, remediationPlan, manualOverride, acknowledged);
+        boolean operatorActionRequired = ("OPEN".equalsIgnoreCase(nextStatus) || "MITIGATING".equalsIgnoreCase(nextStatus))
+                && !acknowledged;
+        return new DqIncidentLifecycle(nextStatus, reason, updatedAt, operatorActionRequired);
+    }
+
+    private String buildLifecycleReason(String lifecycleStatus,
+            DqIncidentSnapshot snapshot,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot manualOverride,
+            boolean acknowledged) {
+        List<String> reasons = new ArrayList<>();
+        reasons.add("phase=" + lifecycleStatus);
+        if (snapshot != null) {
+            reasons.add("status=" + snapshot.status());
+            if (!snapshot.statusReason().isBlank()) {
+                reasons.add(snapshot.statusReason());
+            }
+        }
+        if (remediationPlan != null && remediationPlan.active()) {
+            reasons.add("remediation=" + remediationPlan.action());
+        }
+        if (manualOverride != null && manualOverride.active()) {
+            reasons.add("manualOverride=" + manualOverride.operator());
+        }
+        reasons.add(acknowledged ? "acknowledged" : "ack-pending");
+        return String.join(",", reasons);
+    }
+
+    private void persistIncidentLifecycleAuditIfNeeded(DqIncidentSnapshot previousSnapshot,
+            DqIncidentSnapshot currentSnapshot) {
+        if (currentSnapshot == null) {
+            return;
+        }
+        String previousLifecycle = previousSnapshot == null ? "" : stringValue(previousSnapshot.lifecycleStatus());
+        String currentLifecycle = stringValue(currentSnapshot.lifecycleStatus());
+        String previousStatus = previousSnapshot == null ? "" : stringValue(previousSnapshot.status());
+        String currentStatus = stringValue(currentSnapshot.status());
+        if (previousLifecycle.equalsIgnoreCase(currentLifecycle) && previousStatus.equalsIgnoreCase(currentStatus)) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("previousLifecycleStatus", previousLifecycle);
+        payload.put("lifecycleStatus", currentLifecycle);
+        payload.put("previousStatus", previousStatus);
+        payload.put("status", currentStatus);
+        payload.put("severity", currentSnapshot.severity());
+        payload.put("reason", currentSnapshot.lifecycleReason());
+        payload.put("operatorActionRequired", currentSnapshot.operatorActionRequired());
+        payload.put("recentQuarantinedEvents", currentSnapshot.recentQuarantinedEvents());
+        payload.put("topExchange", currentSnapshot.topExchange());
+        payload.put("topReasonCode", currentSnapshot.topReasonCode());
+        payload.put("updatedAt", currentSnapshot.lifecycleUpdatedAt());
+        try {
+            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
+            listOperations.leftPush(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, payload);
+            listOperations.trim(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, 0, Math.max(0, dqIncidentLifecycleAuditLimit - 1));
+            redisTemplate.expire(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
+        } catch (Exception ex) {
+            log.warn("Persist incident lifecycle audit failed: {}", ex.getMessage());
+        }
+    }
+
+    private Map<String, Object> remediationPayload(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
+        Map<String, Object> payload = new LinkedHashMap<>(remediationPlan.toMap());
+        if (snapshot != null) {
+            payload.put("incidentLifecycleStatus", snapshot.lifecycleStatus());
+            payload.put("incidentLifecycleReason", snapshot.lifecycleReason());
+            payload.put("operatorActionRequired", snapshot.operatorActionRequired());
+        }
+        return payload;
+    }
+
+    private record DqIncidentLifecycle(
+            String status,
+            String reason,
+            long updatedAt,
+            boolean operatorActionRequired) {
     }
 
     private List<Map<String, Object>> readAuditHistory(String redisKey, int limit, int configuredLimit, String label) {
@@ -903,7 +1040,130 @@ public class DqIncidentMonitorService {
             List<Map<String, Object>> topReasons,
             List<Map<String, Object>> topExchanges,
             List<String> reasons,
-            long updatedAt) {
+            long updatedAt,
+            String lifecycleStatus,
+            String lifecycleReason,
+            long lifecycleUpdatedAt,
+            boolean operatorActionRequired) {
+
+        public DqIncidentSnapshot(
+                String status,
+                boolean escalated,
+                String severity,
+                String statusReason,
+                int windowMinutes,
+                long warningThreshold,
+                long alertThreshold,
+                long recentQuarantinedEvents,
+                long affectedSymbols,
+                long affectedSources,
+                Instant latestQuarantinedAt,
+                double avgRejectedDqScore,
+                double minRejectedDqScore,
+                String sourceHealthStatus,
+                double sourceGlobalCoverage,
+                double minHealthyCoverage,
+                int healthySymbols,
+                int degradedSymbols,
+                int activeSymbols,
+                String topReasonCode,
+                long topReasonRejectedCount,
+                String topExchange,
+                long topExchangeRejectedCount,
+                List<Map<String, Object>> topReasons,
+                List<Map<String, Object>> topExchanges,
+                List<String> reasons,
+                long updatedAt) {
+            this(
+                    status,
+                    escalated,
+                    severity,
+                    statusReason,
+                    windowMinutes,
+                    warningThreshold,
+                    alertThreshold,
+                    recentQuarantinedEvents,
+                    affectedSymbols,
+                    affectedSources,
+                    latestQuarantinedAt,
+                    avgRejectedDqScore,
+                    minRejectedDqScore,
+                    sourceHealthStatus,
+                    sourceGlobalCoverage,
+                    minHealthyCoverage,
+                    healthySymbols,
+                    degradedSymbols,
+                    activeSymbols,
+                    topReasonCode,
+                    topReasonRejectedCount,
+                    topExchange,
+                    topExchangeRejectedCount,
+                    topReasons,
+                    topExchanges,
+                    reasons,
+                    updatedAt,
+                    defaultLifecycleStatus(status),
+                    defaultLifecycleReason(status, statusReason),
+                    updatedAt,
+                    defaultOperatorActionRequired(status));
+        }
+
+        public DqIncidentSnapshot withLifecycle(String lifecycleStatus,
+                String lifecycleReason,
+                long lifecycleUpdatedAt,
+                boolean operatorActionRequired) {
+            return new DqIncidentSnapshot(
+                    status,
+                    escalated,
+                    severity,
+                    statusReason,
+                    windowMinutes,
+                    warningThreshold,
+                    alertThreshold,
+                    recentQuarantinedEvents,
+                    affectedSymbols,
+                    affectedSources,
+                    latestQuarantinedAt,
+                    avgRejectedDqScore,
+                    minRejectedDqScore,
+                    sourceHealthStatus,
+                    sourceGlobalCoverage,
+                    minHealthyCoverage,
+                    healthySymbols,
+                    degradedSymbols,
+                    activeSymbols,
+                    topReasonCode,
+                    topReasonRejectedCount,
+                    topExchange,
+                    topExchangeRejectedCount,
+                    topReasons,
+                    topExchanges,
+                    reasons,
+                    updatedAt,
+                    lifecycleStatus,
+                    lifecycleReason,
+                    lifecycleUpdatedAt,
+                    operatorActionRequired);
+        }
+
+        private static String defaultLifecycleStatus(String status) {
+            if ("PASS".equalsIgnoreCase(status) || "STARTING".equalsIgnoreCase(status)) {
+                return "CLOSED";
+            }
+            if ("WATCH".equalsIgnoreCase(status) || "ALERT".equalsIgnoreCase(status)) {
+                return "OPEN";
+            }
+            return "CLOSED";
+        }
+
+        private static String defaultLifecycleReason(String status, String statusReason) {
+            String reason = statusReason == null || statusReason.isBlank() ? "not-evaluated-yet" : statusReason;
+            return "phase=" + defaultLifecycleStatus(status) + ",status=" + (status == null ? "UNKNOWN" : status) + "," + reason;
+        }
+
+        private static boolean defaultOperatorActionRequired(String status) {
+            return "WATCH".equalsIgnoreCase(status) || "ALERT".equalsIgnoreCase(status);
+        }
 
         public Map<String, Object> toMap() {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -934,6 +1194,10 @@ public class DqIncidentMonitorService {
             payload.put("topExchanges", topExchanges);
             payload.put("reasons", reasons);
             payload.put("updatedAt", updatedAt);
+            payload.put("lifecycleStatus", lifecycleStatus);
+            payload.put("lifecycleReason", lifecycleReason);
+            payload.put("lifecycleUpdatedAt", lifecycleUpdatedAt);
+            payload.put("operatorActionRequired", operatorActionRequired);
             return payload;
         }
     }

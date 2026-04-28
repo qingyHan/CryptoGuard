@@ -85,6 +85,21 @@
       />
 
       <div
+        v-if="!loadError && nodes.length > 0"
+        class="node-index"
+        aria-label="数据血缘节点清单"
+      >
+        <span class="node-index-title">节点清单</span>
+        <span
+          v-for="node in nodes"
+          :key="node.id || node.name"
+          class="node-chip"
+        >
+          {{ node.name }}
+        </span>
+      </div>
+
+      <div
         v-if="!loadError && riskyNodes.length > 0"
         class="risk-strip"
       >
@@ -180,6 +195,13 @@ const STATUS_COLORS = {
 
 const RISK_STATUSES = new Set(['DEGRADED', 'STALE', 'FAILED', 'MISSING', 'STOPPED', 'ERROR', 'DISCONNECTED'])
 
+function unwrapList(response) {
+  if (Array.isArray(response)) {
+    return response
+  }
+  return Array.isArray(response?.data) ? response.data : []
+}
+
 async function fetchLineage() {
   loading.value = true
   loadError.value = ''
@@ -188,8 +210,8 @@ async function fetchLineage() {
       request.get('/v2/lineage/nodes'),
       request.get('/v2/lineage/links')
     ])
-    nodes.value = Array.isArray(nodesRes) ? nodesRes : []
-    links.value = Array.isArray(linksRes) ? linksRes : []
+    nodes.value = unwrapList(nodesRes)
+    links.value = unwrapList(linksRes)
   } catch (err) {
     loadError.value = err?.message ?? '加载血缘数据失败'
   } finally {
@@ -435,6 +457,30 @@ const chartOption = computed(() =>
 .lineage-chart {
   width: 100%;
   height: 500px;
+}
+
+.node-index {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.node-index-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.node-chip {
+  padding: 4px 8px;
+  border: 1px solid #dbeafe;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 .runtime-summary {

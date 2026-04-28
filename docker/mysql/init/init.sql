@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS alert_records (
     message TEXT NOT NULL COMMENT '预警消息',
     metadata JSON COMMENT '元数据',
     strategy_id BIGINT COMMENT '关联的策略ID',
+    lifecycle_status VARCHAR(16) DEFAULT 'OPEN' COMMENT '生命周期状态',
+    fingerprint CHAR(64) COMMENT '预警去重指纹',
+    dedup_count INT DEFAULT 1 COMMENT '同一指纹聚合次数',
+    first_seen_at DATETIME(3) COMMENT '首次出现时间',
+    last_seen_at DATETIME(3) COMMENT '最近出现时间',
+    resolved_at DATETIME(3) COMMENT '解除时间',
+    suppressed_until DATETIME(3) COMMENT '降噪窗口截止时间',
+    routing_channel VARCHAR(32) DEFAULT 'realtime' COMMENT '路由通道',
     is_read TINYINT(1) DEFAULT 0 COMMENT '是否已读',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -41,7 +49,9 @@ CREATE TABLE IF NOT EXISTS alert_records (
     INDEX idx_trigger_time (trigger_time),
     INDEX idx_is_read (is_read),
     INDEX idx_severity (severity),
-    INDEX idx_strategy_id (strategy_id)
+    INDEX idx_strategy_id (strategy_id),
+    INDEX idx_alert_lifecycle (lifecycle_status, last_seen_at),
+    INDEX idx_alert_fingerprint (fingerprint, lifecycle_status)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '预警记录表';
 
 -- ========================================
@@ -163,7 +173,17 @@ CALL sp_add_column_if_missing('alert_records', 'tenant_id', '`tenant_id` BIGINT 
 CALL sp_add_column_if_missing('alert_records', 'user_id', '`user_id` BIGINT COMMENT ''用户ID''');
 CALL sp_add_column_if_missing('alert_records', 'source_exchange', '`source_exchange` VARCHAR(20) DEFAULT ''okx'' COMMENT ''来源交易所''');
 CALL sp_add_column_if_missing('alert_records', 'dq_score', '`dq_score` DECIMAL(5,4) DEFAULT 1.0000 COMMENT ''数据质量分''');
+CALL sp_add_column_if_missing('alert_records', 'lifecycle_status', '`lifecycle_status` VARCHAR(16) DEFAULT ''OPEN'' COMMENT ''生命周期状态''');
+CALL sp_add_column_if_missing('alert_records', 'fingerprint', '`fingerprint` CHAR(64) COMMENT ''预警去重指纹''');
+CALL sp_add_column_if_missing('alert_records', 'dedup_count', '`dedup_count` INT DEFAULT 1 COMMENT ''同一指纹聚合次数''');
+CALL sp_add_column_if_missing('alert_records', 'first_seen_at', '`first_seen_at` DATETIME(3) COMMENT ''首次出现时间''');
+CALL sp_add_column_if_missing('alert_records', 'last_seen_at', '`last_seen_at` DATETIME(3) COMMENT ''最近出现时间''');
+CALL sp_add_column_if_missing('alert_records', 'resolved_at', '`resolved_at` DATETIME(3) COMMENT ''解除时间''');
+CALL sp_add_column_if_missing('alert_records', 'suppressed_until', '`suppressed_until` DATETIME(3) COMMENT ''降噪窗口截止时间''');
+CALL sp_add_column_if_missing('alert_records', 'routing_channel', '`routing_channel` VARCHAR(32) DEFAULT ''realtime'' COMMENT ''路由通道''');
 CALL sp_add_index_if_missing('alert_records', 'idx_tenant_user', 'INDEX `idx_tenant_user` (`tenant_id`, `user_id`)');
+CALL sp_add_index_if_missing('alert_records', 'idx_alert_lifecycle', 'INDEX `idx_alert_lifecycle` (`lifecycle_status`, `last_seen_at`)');
+CALL sp_add_index_if_missing('alert_records', 'idx_alert_fingerprint', 'INDEX `idx_alert_fingerprint` (`fingerprint`, `lifecycle_status`)');
 
 CALL sp_add_column_if_missing('symbol_config', 'exchange', '`exchange` VARCHAR(20) DEFAULT ''okx'' COMMENT ''交易所''');
 CALL sp_add_column_if_missing('symbol_config', 'source_symbol', '`source_symbol` VARCHAR(32) COMMENT ''交易所原始symbol''');
@@ -218,14 +238,14 @@ CREATE TABLE IF NOT EXISTS user_roles (
 CREATE TABLE IF NOT EXISTS refresh_tokens (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
     user_id BIGINT NOT NULL COMMENT '用户ID',
-    token VARCHAR(1024) NOT NULL COMMENT 'Refresh Token',
+    token VARCHAR(128) NOT NULL COMMENT 'Refresh Token SHA-256 hash',
     expires_at DATETIME NOT NULL COMMENT '过期时间',
     revoked TINYINT(1) DEFAULT 0 COMMENT '是否吊销',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_user_id (user_id),
     INDEX idx_expires_at (expires_at),
-    UNIQUE INDEX uk_token (token(255))
+    UNIQUE INDEX uk_token (token)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '刷新令牌';
 
 CREATE TABLE IF NOT EXISTS user_symbol_preferences (

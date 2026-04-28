@@ -58,7 +58,40 @@ class SchedulerCoordinatorMonitorServiceTest {
     }
 
     @Test
-    void evaluateShouldReportRecentLocalFallbackAsDegraded() {
+    void evaluateShouldReportUnrecoveredRecentLocalFallbackAsDegraded() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(900_000L))))
+                .thenThrow(new IllegalStateException("redis down"));
+        when(valueOperations.get("scheduler:lock:strategy-monitor"))
+                .thenThrow(new IllegalStateException("redis still down"));
+
+        LocalScheduledJobCoordinator localCoordinator = new LocalScheduledJobCoordinator();
+        RedisScheduledJobCoordinator redisCoordinator = new RedisScheduledJobCoordinator(redisTemplate, localCoordinator);
+        ReflectionTestUtils.setField(redisCoordinator, "coordinatorMode", "redis");
+        ReflectionTestUtils.setField(redisCoordinator, "lockKeyPrefix", "scheduler:lock:");
+        ReflectionTestUtils.setField(redisCoordinator, "redisLockTtlMs", 900_000L);
+        ReflectionTestUtils.setField(redisCoordinator, "instanceId", "api-1");
+        ReflectionTestUtils.setField(redisCoordinator, "fallbackLocalOnError", true);
+
+        Assertions.assertTrue(redisCoordinator.run("strategy-monitor", () -> { }));
+
+        SchedulerCoordinatorMonitorService service =
+                new SchedulerCoordinatorMonitorService(redisTemplate, redisCoordinator, localCoordinator);
+        ReflectionTestUtils.setField(service, "observedJobsConfig", "strategy-monitor");
+        ReflectionTestUtils.setField(service, "fallbackAlertWindowMs", 300_000L);
+
+        SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot snapshot = service.evaluate();
+
+        Assertions.assertFalse(snapshot.ready());
+        Assertions.assertEquals("LOCAL_FALLBACK", snapshot.effectiveMode());
+        Assertions.assertEquals("strategy-monitor", snapshot.lastFallbackJobName());
+        Assertions.assertTrue(snapshot.reasons().stream().anyMatch(reason -> reason.contains("recentLocalFallback")));
+    }
+
+    @Test
+    void evaluateShouldRecoverRecentFallbackAfterSuccessfulRedisRead() {
         StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
         ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -84,10 +117,10 @@ class SchedulerCoordinatorMonitorServiceTest {
 
         SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot snapshot = service.evaluate();
 
-        Assertions.assertFalse(snapshot.ready());
-        Assertions.assertEquals("LOCAL_FALLBACK", snapshot.effectiveMode());
+        Assertions.assertTrue(snapshot.ready());
+        Assertions.assertEquals("REDIS", snapshot.effectiveMode());
         Assertions.assertEquals("strategy-monitor", snapshot.lastFallbackJobName());
-        Assertions.assertTrue(snapshot.reasons().stream().anyMatch(reason -> reason.contains("recentLocalFallback")));
+        Assertions.assertFalse(snapshot.reasons().stream().anyMatch(reason -> reason.contains("recentLocalFallback")));
     }
 
     @Test

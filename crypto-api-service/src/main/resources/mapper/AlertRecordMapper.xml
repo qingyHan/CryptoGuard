@@ -22,7 +22,11 @@
             COUNT(CASE WHEN severity = 'CRITICAL' THEN 1 END) as critical_count,
             COUNT(CASE WHEN severity = 'HIGH' THEN 1 END) as high_count,
             COUNT(CASE WHEN severity = 'MEDIUM' THEN 1 END) as medium_count,
-            COUNT(CASE WHEN severity = 'LOW' THEN 1 END) as low_count
+            COUNT(CASE WHEN severity = 'LOW' THEN 1 END) as low_count,
+            COUNT(CASE WHEN lifecycle_status = 'OPEN' OR lifecycle_status IS NULL THEN 1 END) as open_count,
+            COUNT(CASE WHEN lifecycle_status = 'ACKED' THEN 1 END) as acked_count,
+            COUNT(CASE WHEN lifecycle_status = 'RESOLVED' THEN 1 END) as resolved_count,
+            COALESCE(SUM(GREATEST(COALESCE(dedup_count, 1) - 1, 0)), 0) as suppressed_count
         FROM alert_records
         WHERE trigger_time BETWEEN #{startTime} AND #{endTime}
         <if test="tenantId != null">

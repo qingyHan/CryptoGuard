@@ -8,6 +8,7 @@ import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.KlineDataDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -263,8 +264,10 @@ public class PriceCepAlertJob {
                 .union(volatilityAlerts)
                 .union(volumeAlerts);
 
-        KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<AlertRecord> kafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<AlertRecord>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "price-cep-alert-sink")
                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                         .setTopic(KafkaTopics.CRYPTO_ALERTS)
                         .setValueSerializationSchema(
@@ -275,7 +278,6 @@ public class PriceCepAlertJob {
                                 }
                             })
                         .build())
-                .setTransactionalIdPrefix("price-cep-alert-sink")
                 .build();
 
         allAlerts.sinkTo(kafkaSink);

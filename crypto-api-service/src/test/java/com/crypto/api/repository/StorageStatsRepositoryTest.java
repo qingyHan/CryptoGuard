@@ -67,6 +67,25 @@ class StorageStatsRepositoryTest {
     }
 
     @Test
+    void queryTableEngineShouldUseSystemTablesQuery() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+
+        when(jdbcTemplate.queryForObject(
+                "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?",
+                String.class,
+                "dws_kline_1m")).thenReturn("ReplacingMergeTree");
+
+        String actual = repository.queryTableEngine("dws_kline_1m");
+
+        assertEquals("ReplacingMergeTree", actual);
+        verify(jdbcTemplate).queryForObject(
+                "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?",
+                String.class,
+                "dws_kline_1m");
+    }
+
+    @Test
     void queryMaxTimeShouldAllowArbitrageDetectedAtColumn() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);

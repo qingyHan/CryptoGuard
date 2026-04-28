@@ -138,4 +138,16 @@ class DataCollectorServiceLeadershipTest {
         Assertions.assertEquals("STANDBY", status.get("collectorRole"));
         Assertions.assertEquals("peer-node", status.get("observedLeaderInstanceId"));
     }
+
+    @Test
+    void leadershipLeaseShouldParseStoredToken() {
+        CollectorLeadershipLease.LeadershipLockPayload payload =
+                CollectorLeadershipLease.parseToken("collector-a|run-7|1000|2000");
+
+        Assertions.assertNotNull(payload);
+        Assertions.assertEquals("collector-a", payload.instanceId());
+        Assertions.assertEquals("run-7", payload.runId());
+        Assertions.assertEquals(1000L, payload.acquiredAtMs());
+        Assertions.assertEquals(2000L, payload.updatedAtMs());
+    }
 }

@@ -60,9 +60,39 @@ public class ModelProperties {
     private String baselineModelName = "stat-v1";
 
     /**
+     * 基线模型版本，用于信号全链路追踪。
+     */
+    private String baselineModelVersion = "stat-v1.technical-v1";
+
+    /**
+     * 基线模型训练/校准窗口描述。
+     */
+    private String baselineTrainingWindow = "rule-calibrated-bootstrap";
+
+    /**
      * Canary模型名称
      */
     private String canaryModelName = "dl-v1";
+
+    /**
+     * Canary模型版本，用于 ONNX/离线训练权重追踪。
+     */
+    private String canaryModelVersion = "dl-v1.onnx-v1";
+
+    /**
+     * Canary模型训练窗口描述。
+     */
+    private String canaryTrainingWindow = "offline-xgboost-bootstrap";
+
+    /**
+     * 特征集版本。
+     */
+    private String featureVersion = "technical-1m-v1";
+
+    /**
+     * 特征快照周期。
+     */
+    private List<String> featureTimeframes = List.of("1m", "5m", "15m", "1h");
 
     /**
      * 监控币对

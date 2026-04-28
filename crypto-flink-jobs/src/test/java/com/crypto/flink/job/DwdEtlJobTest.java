@@ -39,15 +39,15 @@ class DwdEtlJobTest {
     }
 
     @Test
-    void classifyForQuarantineShouldRejectMissingDqScore() {
+    void classifyForQuarantineShouldBackfillMissingDqScoreForValidTrade() {
         TradeEvent event = validTradeEvent()
                 .dqScore(null)
                 .build();
 
         DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(event);
 
-        assertNotNull(rejected);
-        assertEquals("MISSING_DQ_SCORE", rejected.getReasonCode());
+        assertNull(rejected);
+        assertEquals(new BigDecimal("1.0000"), event.getDqScore());
     }
 
     @Test

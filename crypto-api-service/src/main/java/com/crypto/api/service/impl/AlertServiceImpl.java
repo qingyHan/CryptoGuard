@@ -7,20 +7,28 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.service.AlertIngestionResult;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.security.CurrentUserContext;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertLifecycleStatus;
+import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +47,13 @@ import java.util.Map;
 @Service
 public class AlertServiceImpl implements AlertService {
 
+    private static final String JSON_TYPE_HANDLER_MAPPING =
+            "typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler";
+
     private final AlertRecordMapper alertRecordMapper;
+
+    @Value("${crypto.alert.dedup-suppression-minutes:5}")
+    private int dedupSuppressionMinutes = 5;
 
     public AlertServiceImpl(AlertRecordMapper alertRecordMapper) {
         this.alertRecordMapper = alertRecordMapper;
@@ -95,6 +109,10 @@ public class AlertServiceImpl implements AlertService {
         // 是否已读
         if (queryDTO.getIsRead() != null) {
             queryWrapper.eq(AlertRecord::getIsRead, queryDTO.getIsRead());
+        }
+
+        if (queryDTO.getLifecycleStatus() != null) {
+            queryWrapper.eq(AlertRecord::getLifecycleStatus, queryDTO.getLifecycleStatus());
         }
 
         // 时间范围
@@ -167,9 +185,12 @@ public class AlertServiceImpl implements AlertService {
         if (existing == null || !isAuthorized(existing)) {
             return false;
         }
+        AlertLifecycleStatus nextLifecycle = existing.getLifecycleStatus() == AlertLifecycleStatus.RESOLVED
+                ? AlertLifecycleStatus.RESOLVED : AlertLifecycleStatus.ACKED;
         LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.eq(AlertRecord::getId, id)
                 .set(AlertRecord::getIsRead, true)
+                .set(AlertRecord::getLifecycleStatus, nextLifecycle)
                 .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
 
         int updated = alertRecordMapper.update(null, updateWrapper);
@@ -195,6 +216,7 @@ public class AlertServiceImpl implements AlertService {
         LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
         updateWrapper.in(AlertRecord::getId, ids)
                 .set(AlertRecord::getIsRead, true)
+                .setSql("lifecycle_status = CASE WHEN lifecycle_status = 'RESOLVED' THEN lifecycle_status ELSE 'ACKED' END")
                 .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
         applyTenantFilter(updateWrapper);
 
@@ -406,38 +428,265 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean saveAlert(AlertRecord alertRecord) {
+        AlertIngestionResult result = ingestAlert(alertRecord);
+        return result.status() == AlertIngestionResult.Status.CREATED
+                || result.status() == AlertIngestionResult.Status.ESCALATED;
+    }
+
+    @Override
+    @Transactional
+    public AlertIngestionResult ingestAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
-            return false;
+            return AlertIngestionResult.invalid();
         }
 
-        if (alertRecord.getTenantId() == null) {
-            alertRecord.setTenantId(1L);
-        }
-        if (alertRecord.getSourceExchange() == null || alertRecord.getSourceExchange().isBlank()) {
-            alertRecord.setSourceExchange("okx");
-        }
-
-        // 设置创建时间和更新时间（如果未设置）
-        if (alertRecord.getCreatedAt() == null) {
-            alertRecord.setCreatedAt(DateTimeUtil.nowUtc());
-        }
-        if (alertRecord.getUpdatedAt() == null) {
-            alertRecord.setUpdatedAt(DateTimeUtil.nowUtc());
-        }
-
-        // 默认未读状态
-        if (alertRecord.getIsRead() == null) {
-            alertRecord.setIsRead(false);
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        normalizeIncomingAlert(alertRecord, now);
+        AlertRecord active = findActiveAlert(alertRecord);
+        if (active != null) {
+            boolean escalated = isSeverityEscalated(alertRecord.getSeverity(), active.getSeverity());
+            mergeIntoActiveAlert(active, alertRecord, escalated, now);
+            copyPersistedFields(active, alertRecord);
+            log.debug("预警已收敛到活跃事件：fingerprint={}，dedupCount={}，escalated={}",
+                    active.getFingerprint(), alertRecord.getDedupCount(), escalated);
+            return escalated
+                    ? AlertIngestionResult.escalated(alertRecord)
+                    : AlertIngestionResult.deduped(alertRecord);
         }
 
         try {
             int inserted = alertRecordMapper.insert(alertRecord);
             log.debug("保存预警记录：id={}，交易对={}，类型={}",
                     alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
-            return inserted > 0;
+            return inserted > 0
+                    ? AlertIngestionResult.created(alertRecord)
+                    : AlertIngestionResult.invalid();
         } catch (DuplicateKeyException ex) {
             log.debug("重复预警已忽略：alertId={}", alertRecord.getAlertId());
+            return AlertIngestionResult.deduped(alertRecord);
+        }
+    }
+
+    @Override
+    @Transactional
+    public boolean resolveAlert(Long id) {
+        AlertRecord existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing)) {
             return false;
+        }
+        LocalDateTime now = DateTimeUtil.nowUtc();
+        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecord::getId, id)
+                .set(AlertRecord::getLifecycleStatus, AlertLifecycleStatus.RESOLVED)
+                .set(AlertRecord::getResolvedAt, now)
+                .set(AlertRecord::getIsRead, true)
+                .set(AlertRecord::getUpdatedAt, now);
+        int updated = alertRecordMapper.update(null, updateWrapper);
+        log.info("解除预警：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
+        return updated > 0;
+    }
+
+    @Override
+    @Transactional
+    public void updateAlertExplanation(Long alertId, String explanation) {
+        if (alertId == null || explanation == null || explanation.isBlank()) {
+            return;
+        }
+        AlertRecord existing = alertRecordMapper.selectById(alertId);
+        if (existing == null) {
+            return;
+        }
+        Map<String, Object> metadata = existing.getMetadata() == null
+                ? new HashMap<>()
+                : new HashMap<>(existing.getMetadata());
+        metadata.put("explanation", explanation);
+        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecord::getId, alertId)
+                .set(AlertRecord::getMetadata, metadata, JSON_TYPE_HANDLER_MAPPING)
+                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
+        alertRecordMapper.update(null, updateWrapper);
+    }
+
+    private void normalizeIncomingAlert(AlertRecord alertRecord, LocalDateTime now) {
+        if (alertRecord.getAlertId() == null || alertRecord.getAlertId().isBlank()) {
+            alertRecord.setAlertId(AlertRecord.generateAlertId());
+        }
+        if (alertRecord.getTenantId() == null) {
+            alertRecord.setTenantId(1L);
+        }
+        if (alertRecord.getSourceExchange() == null || alertRecord.getSourceExchange().isBlank()) {
+            alertRecord.setSourceExchange("okx");
+        }
+        if (alertRecord.getTriggerTime() == null) {
+            alertRecord.setTriggerTime(now);
+        }
+        if (alertRecord.getCreatedAt() == null) {
+            alertRecord.setCreatedAt(now);
+        }
+        if (alertRecord.getUpdatedAt() == null) {
+            alertRecord.setUpdatedAt(now);
+        }
+        if (alertRecord.getIsRead() == null) {
+            alertRecord.setIsRead(false);
+        }
+        if (alertRecord.getLifecycleStatus() == null) {
+            alertRecord.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        }
+        if (alertRecord.getDedupCount() == null || alertRecord.getDedupCount() < 1) {
+            alertRecord.setDedupCount(1);
+        }
+        if (alertRecord.getFirstSeenAt() == null) {
+            alertRecord.setFirstSeenAt(alertRecord.getTriggerTime());
+        }
+        if (alertRecord.getLastSeenAt() == null) {
+            alertRecord.setLastSeenAt(alertRecord.getTriggerTime());
+        }
+        if (alertRecord.getSuppressedUntil() == null) {
+            alertRecord.setSuppressedUntil(now.plusMinutes(Math.max(1, dedupSuppressionMinutes)));
+        }
+        if (alertRecord.getRoutingChannel() == null || alertRecord.getRoutingChannel().isBlank()) {
+            alertRecord.setRoutingChannel(resolveRoutingChannel(alertRecord.getSeverity()));
+        }
+        if (alertRecord.getFingerprint() == null || alertRecord.getFingerprint().isBlank()) {
+            alertRecord.setFingerprint(buildFingerprint(alertRecord));
+        }
+    }
+
+    private AlertRecord findActiveAlert(AlertRecord alertRecord) {
+        if (alertRecord.getFingerprint() == null || alertRecord.getFingerprint().isBlank()) {
+            return null;
+        }
+        LambdaQueryWrapper<AlertRecord> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(AlertRecord::getFingerprint, alertRecord.getFingerprint())
+                .eq(AlertRecord::getTenantId, alertRecord.getTenantId())
+                .in(AlertRecord::getLifecycleStatus, AlertLifecycleStatus.OPEN, AlertLifecycleStatus.ACKED)
+                .orderByDesc(AlertRecord::getLastSeenAt)
+                .last("LIMIT 1");
+        if (alertRecord.getUserId() == null) {
+            wrapper.isNull(AlertRecord::getUserId);
+        } else {
+            wrapper.eq(AlertRecord::getUserId, alertRecord.getUserId());
+        }
+        return alertRecordMapper.selectOne(wrapper);
+    }
+
+    private void mergeIntoActiveAlert(AlertRecord active, AlertRecord incoming, boolean escalated, LocalDateTime now) {
+        int dedupCount = Math.max(1, active.getDedupCount() == null ? 1 : active.getDedupCount()) + 1;
+        AlertSeverity nextSeverity = escalated ? incoming.getSeverity() : active.getSeverity();
+        AlertLifecycleStatus nextLifecycle = active.getLifecycleStatus() == AlertLifecycleStatus.RESOLVED
+                ? AlertLifecycleStatus.RESOLVED : AlertLifecycleStatus.OPEN;
+        LocalDateTime latestSeenAt = incoming.getTriggerTime() == null ? now : incoming.getTriggerTime();
+        Map<String, Object> mergedMetadata = mergeAlertMetadata(active, incoming, dedupCount);
+
+        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecord::getId, active.getId())
+                .set(AlertRecord::getAlertType, incoming.getAlertType())
+                .set(AlertRecord::getSeverity, nextSeverity)
+                .set(AlertRecord::getTriggerTime, latestSeenAt)
+                .set(AlertRecord::getCurrentPrice, incoming.getCurrentPrice())
+                .set(AlertRecord::getChangePercent, incoming.getChangePercent())
+                .set(AlertRecord::getMessage, incoming.getMessage())
+                .set(AlertRecord::getMetadata, mergedMetadata, JSON_TYPE_HANDLER_MAPPING)
+                .set(AlertRecord::getDqScore, incoming.getDqScore())
+                .set(AlertRecord::getLifecycleStatus, nextLifecycle)
+                .set(AlertRecord::getDedupCount, dedupCount)
+                .set(AlertRecord::getLastSeenAt, latestSeenAt)
+                .set(AlertRecord::getSuppressedUntil, now.plusMinutes(Math.max(1, dedupSuppressionMinutes)))
+                .set(AlertRecord::getRoutingChannel, escalated ? resolveRoutingChannel(nextSeverity) : "suppressed")
+                .set(AlertRecord::getUpdatedAt, now);
+        alertRecordMapper.update(null, updateWrapper);
+
+        active.setAlertType(incoming.getAlertType());
+        active.setSeverity(nextSeverity);
+        active.setTriggerTime(latestSeenAt);
+        active.setCurrentPrice(incoming.getCurrentPrice());
+        active.setChangePercent(incoming.getChangePercent());
+        active.setMessage(incoming.getMessage());
+        active.setMetadata(mergedMetadata);
+        active.setDqScore(incoming.getDqScore());
+        active.setLifecycleStatus(nextLifecycle);
+        active.setDedupCount(dedupCount);
+        active.setLastSeenAt(latestSeenAt);
+        active.setSuppressedUntil(now.plusMinutes(Math.max(1, dedupSuppressionMinutes)));
+        active.setRoutingChannel(escalated ? resolveRoutingChannel(nextSeverity) : "suppressed");
+        active.setUpdatedAt(now);
+    }
+
+    private Map<String, Object> mergeAlertMetadata(AlertRecord active, AlertRecord incoming, int dedupCount) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (incoming.getMetadata() != null) {
+            merged.putAll(incoming.getMetadata());
+        }
+        Map<String, Object> existing = active.getMetadata();
+        if (existing != null && existing.get("explanation") != null && !merged.containsKey("explanation")) {
+            merged.put("explanation", existing.get("explanation"));
+        }
+        merged.put("dedupCount", dedupCount);
+        merged.put("dedupFingerprint", active.getFingerprint());
+        merged.put("lastSuppressedAlertId", incoming.getAlertId());
+        return merged;
+    }
+
+    private void copyPersistedFields(AlertRecord persisted, AlertRecord incoming) {
+        incoming.setId(persisted.getId());
+        incoming.setAlertId(persisted.getAlertId());
+        incoming.setLifecycleStatus(persisted.getLifecycleStatus());
+        incoming.setFingerprint(persisted.getFingerprint());
+        incoming.setDedupCount(persisted.getDedupCount());
+        incoming.setFirstSeenAt(persisted.getFirstSeenAt());
+        incoming.setLastSeenAt(persisted.getLastSeenAt());
+        incoming.setResolvedAt(persisted.getResolvedAt());
+        incoming.setSuppressedUntil(persisted.getSuppressedUntil());
+        incoming.setRoutingChannel(persisted.getRoutingChannel());
+        incoming.setCreatedAt(persisted.getCreatedAt());
+        incoming.setUpdatedAt(persisted.getUpdatedAt());
+        incoming.setMetadata(persisted.getMetadata());
+    }
+
+    private boolean isSeverityEscalated(AlertSeverity incoming, AlertSeverity current) {
+        if (incoming == null || current == null) {
+            return incoming != null && current == null;
+        }
+        return incoming.getLevel() > current.getLevel();
+    }
+
+    private String resolveRoutingChannel(AlertSeverity severity) {
+        if (severity == AlertSeverity.CRITICAL || severity == AlertSeverity.HIGH) {
+            return "priority";
+        }
+        return "realtime";
+    }
+
+    private String buildFingerprint(AlertRecord alertRecord) {
+        String symbol = stringValue(alertRecord.getSymbol()).toUpperCase();
+        String route = "";
+        Map<String, Object> metadata = alertRecord.getMetadata();
+        if (metadata != null) {
+            route = stringValue(metadata.getOrDefault("fingerprintHint",
+                    stringValue(metadata.get("minExchange")) + ">" + stringValue(metadata.get("maxExchange"))));
+        }
+        String raw = String.join("|",
+                stringValue(alertRecord.getTenantId()),
+                stringValue(alertRecord.getUserId()),
+                stringValue(alertRecord.getSourceExchange()).toLowerCase(),
+                stringValue(alertRecord.getStrategyId()),
+                alertRecord.getAlertType() == null ? "UNKNOWN" : alertRecord.getAlertType().name(),
+                symbol,
+                route);
+        return sha256(raw);
+    }
+
+    private String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) {
+                builder.append(String.format("%02x", b));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
         }
     }
 

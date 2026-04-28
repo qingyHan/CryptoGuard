@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.crypto.common.enums.AlertSeverity;
+import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertType;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.AllArgsConstructor;
@@ -121,6 +122,50 @@ public class AlertRecord implements Serializable {
      * 数据质量分
      */
     private BigDecimal dqScore;
+
+    /**
+     * 生命周期状态: OPEN / ACKED / RESOLVED
+     */
+    private AlertLifecycleStatus lifecycleStatus;
+
+    /**
+     * 去重指纹，用于将同一交易对、同一规则族的重复预警收敛为一条活跃事件
+     */
+    private String fingerprint;
+
+    /**
+     * 同一指纹被聚合的次数
+     */
+    private Integer dedupCount;
+
+    /**
+     * 首次出现时间
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime firstSeenAt;
+
+    /**
+     * 最近出现时间
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime lastSeenAt;
+
+    /**
+     * 解除时间
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime resolvedAt;
+
+    /**
+     * 重复预警降噪窗口截止时间
+     */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime suppressedUntil;
+
+    /**
+     * 路由通道: realtime / priority / suppressed
+     */
+    private String routingChannel;
 
     /**
      * 是否已读: 0-未读, 1-已读

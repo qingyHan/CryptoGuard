@@ -11,11 +11,16 @@ replicas:
     count: 3
 images:
   - name: crypto-api
-    newName: registry.example.com/crypto-api
-    newTag: prod
+    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-api
+    newTag: ${CRYPTO_IMAGE_TAG}
   - name: crypto-collector
-    newName: registry.example.com/crypto-collector
-    newTag: prod
+    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-collector
+    newTag: ${CRYPTO_IMAGE_TAG}
   - name: crypto-frontend
-    newName: registry.example.com/crypto-frontend
-    newTag: prod
+    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend
+    newTag: ${CRYPTO_IMAGE_TAG}
+patches:
+  - path: secret-patch.yaml
+  - path: api-hpa-patch.yaml
+  - path: collector-hpa-patch.yaml
+  - path: frontend-hpa-patch.yaml

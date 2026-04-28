@@ -1,6 +1,7 @@
 package com.crypto.api.dto;
 
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
@@ -34,6 +35,18 @@ public class AlertRecordView {
     Long userId;
     String sourceExchange;
     BigDecimal dqScore;
+    AlertLifecycleStatus lifecycleStatus;
+    String fingerprint;
+    Integer dedupCount;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    Instant firstSeenAt;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    Instant lastSeenAt;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    Instant resolvedAt;
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    Instant suppressedUntil;
+    String routingChannel;
     Boolean isRead;
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     Instant createdAt;
@@ -62,6 +75,22 @@ public class AlertRecordView {
                 .userId(alertRecord.getUserId())
                 .sourceExchange(alertRecord.getSourceExchange())
                 .dqScore(alertRecord.getDqScore())
+                .lifecycleStatus(alertRecord.getLifecycleStatus())
+                .fingerprint(alertRecord.getFingerprint())
+                .dedupCount(alertRecord.getDedupCount())
+                .firstSeenAt(alertRecord.getFirstSeenAt() == null
+                        ? null
+                        : DateTimeUtil.utcDateTimeToInstant(alertRecord.getFirstSeenAt()))
+                .lastSeenAt(alertRecord.getLastSeenAt() == null
+                        ? null
+                        : DateTimeUtil.utcDateTimeToInstant(alertRecord.getLastSeenAt()))
+                .resolvedAt(alertRecord.getResolvedAt() == null
+                        ? null
+                        : DateTimeUtil.utcDateTimeToInstant(alertRecord.getResolvedAt()))
+                .suppressedUntil(alertRecord.getSuppressedUntil() == null
+                        ? null
+                        : DateTimeUtil.utcDateTimeToInstant(alertRecord.getSuppressedUntil()))
+                .routingChannel(alertRecord.getRoutingChannel())
                 .isRead(alertRecord.getIsRead())
                 .createdAt(alertRecord.getCreatedAt() == null
                         ? null

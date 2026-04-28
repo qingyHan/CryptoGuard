@@ -5,11 +5,22 @@ param(
     [int]$FaultDurationSec = 15,
     [int]$RecoveryTimeoutSec = 180,
     [int]$PollIntervalSec = 3,
-    [int]$HttpTimeoutSec = 5
+    [int]$HttpTimeoutSec = 5,
+    [string]$AuthToken = "",
+    [string]$AuthUsername = "",
+    [string]$AuthPassword = "",
+    [string]$DotEnvPath = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+if ([string]::IsNullOrWhiteSpace($DotEnvPath)) {
+    $DotEnvPath = Join-Path $repoRoot ".env"
+}
+
+$script:FaultDrillHeaders = @{}
 
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
@@ -23,7 +34,12 @@ function Invoke-Api {
     param([string]$Path)
     $url = "$ApiBaseUrl$Path"
     try {
-        $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec
+        Ensure-FaultDrillAuth
+        if ($script:FaultDrillHeaders.Count -gt 0) {
+            $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec -Headers $script:FaultDrillHeaders
+        } else {
+            $resp = Invoke-RestMethod -Uri $url -TimeoutSec $HttpTimeoutSec
+        }
         if ($null -ne $resp -and $null -ne $resp.PSObject.Properties["data"]) {
             return $resp.data
         }
@@ -33,6 +49,104 @@ function Invoke-Api {
             error = $_.Exception.Message
             url = $url
         }
+    }
+}
+
+function Get-DotEnvValue {
+    param(
+        [string]$Path,
+        [string]$Key
+    )
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path $Path)) {
+        return $null
+    }
+    foreach ($line in Get-Content -Path $Path) {
+        $trimmed = "$line".Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) {
+            continue
+        }
+        $separator = $trimmed.IndexOf("=")
+        if ($separator -lt 1) {
+            continue
+        }
+        $name = $trimmed.Substring(0, $separator).Trim()
+        if ($name -ne $Key) {
+            continue
+        }
+        $value = $trimmed.Substring($separator + 1).Trim()
+        if ($value.Length -ge 2) {
+            if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+        return $value
+    }
+    return $null
+}
+
+function Resolve-FaultDrillAuthValue {
+    param(
+        [AllowNull()]$Primary,
+        [string]$EnvName,
+        [string]$DotEnvKey,
+        [string]$Fallback = ""
+    )
+    if (-not [string]::IsNullOrWhiteSpace("$Primary")) {
+        return "$Primary"
+    }
+    $envValue = [Environment]::GetEnvironmentVariable($EnvName)
+    if (-not [string]::IsNullOrWhiteSpace($envValue)) {
+        return $envValue
+    }
+    $dotEnvValue = Get-DotEnvValue -Path $DotEnvPath -Key $DotEnvKey
+    if (-not [string]::IsNullOrWhiteSpace($dotEnvValue)) {
+        return $dotEnvValue
+    }
+    return $Fallback
+}
+
+function Ensure-FaultDrillAuth {
+    if ($script:FaultDrillHeaders.Count -gt 0) {
+        return
+    }
+
+    $resolvedToken = Resolve-FaultDrillAuthValue -Primary $AuthToken -EnvName "FAULT_DRILL_AUTH_TOKEN" -DotEnvKey "FAULT_DRILL_AUTH_TOKEN"
+    if (-not [string]::IsNullOrWhiteSpace($resolvedToken)) {
+        $script:FaultDrillHeaders = @{ Authorization = "Bearer $resolvedToken" }
+        return
+    }
+
+    $resolvedUsername = Resolve-FaultDrillAuthValue `
+        -Primary $AuthUsername `
+        -EnvName "APP_CONFIG_BOOTSTRAP_ADMIN_USERNAME" `
+        -DotEnvKey "APP_CONFIG_BOOTSTRAP_ADMIN_USERNAME" `
+        -Fallback "admin"
+    $resolvedPassword = Resolve-FaultDrillAuthValue `
+        -Primary $AuthPassword `
+        -EnvName "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD" `
+        -DotEnvKey "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD"
+    if ([string]::IsNullOrWhiteSpace($resolvedPassword)) {
+        return
+    }
+
+    $loginBody = @{
+        username = $resolvedUsername
+        password = $resolvedPassword
+    } | ConvertTo-Json
+    $loginUri = "$ApiBaseUrl/api/v2/auth/login"
+    $response = Invoke-RestMethod `
+        -Method Post `
+        -Uri $loginUri `
+        -TimeoutSec $HttpTimeoutSec `
+        -ContentType "application/json" `
+        -Body $loginBody
+    $payload = if ($null -ne $response -and $null -ne $response.PSObject.Properties["data"]) {
+        $response.data
+    } else {
+        $response
+    }
+    if ($null -ne $payload -and $null -ne $payload.PSObject.Properties["accessToken"]) {
+        $script:FaultDrillHeaders = @{ Authorization = "Bearer $($payload.accessToken)" }
     }
 }
 
@@ -239,6 +353,11 @@ function Test-KafkaRecovered {
     return (Get-StatusValue -Object $kafkaStats) -eq "RUNNING"
 }
 
+function Test-PipelineRecovered {
+    $pipeline = Invoke-Api -Path "/api/v2/monitor/pipeline"
+    return (Get-StatusValue -Object $pipeline) -eq "HEALTHY"
+}
+
 function Test-ClickHouseRecovered {
     $state = Get-DockerState -Container "crypto-clickhouse"
     if (-not $state.running -or $state.paused) {
@@ -286,7 +405,7 @@ if ($Scenarios -contains "KafkaBrokerRestart") {
             }
         } `
         -RecoveryProbe {
-            Test-KafkaRecovered
+            (Test-KafkaRecovered) -and (Test-PipelineRecovered)
         }
     Start-Sleep -Seconds 5
 }
@@ -308,7 +427,7 @@ if ($Scenarios -contains "ClickHouseWriteJitterPause") {
             }
         } `
         -RecoveryProbe {
-            Test-ClickHouseRecovered
+            (Test-ClickHouseRecovered) -and (Test-PipelineRecovered)
         }
     Start-Sleep -Seconds 5
 }
@@ -330,7 +449,7 @@ if ($Scenarios -contains "RedisDisconnectRestart") {
             }
         } `
         -RecoveryProbe {
-            Test-RedisRecovered
+            (Test-RedisRecovered) -and (Test-PipelineRecovered)
         }
 }
 

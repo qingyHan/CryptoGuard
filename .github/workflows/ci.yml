@@ -47,9 +47,36 @@ jobs:
         working-directory: crypto-frontend
         run: npm run build
 
+  deployment-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+      - name: Render and validate production manifests
+        shell: pwsh
+        run: |
+          ./deploy/scripts/Test-K8sProductionReadiness.ps1 `
+            -ImageRegistry "ghcr.io/crypto-platform" `
+            -ImageTag "${{ github.sha }}" `
+            -GitRepoUrl "https://github.com/${{ github.repository }}.git" `
+            -GitRevision "${{ github.sha }}" `
+            -JwtSecret "ci-jwt-secret-0123456789abcdef0123456789abcdef" `
+            -MysqlPassword "ci_mysql_password_2026" `
+            -ClickHousePassword "ci_clickhouse_password_2026" `
+            -RedisPassword "ci_redis_password_2026"
+      - name: Upload deployment gate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-gate-artifacts
+          path: |
+            document/other/k8s-production-readiness-*.md
+            document/other/k8s-production-readiness-*.json
+
   runtime-gate:
     runs-on: ubuntu-latest
-    needs: backend
+    needs: [backend, deployment-gate]
     steps:
       - uses: actions/checkout@v4
       - name: Setup Java
@@ -132,6 +159,15 @@ jobs:
             echo "runtime gate did not pass after retries"
             exit 1
           fi
+      - name: Run fault injection drill
+        shell: bash
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File deploy/scripts/Run-FaultInjectionDrill.ps1 \
+            -FaultDurationSec 5 \
+            -RecoveryTimeoutSec 180 \
+            -PollIntervalSec 5 \
+            -AuthUsername admin \
+            -AuthPassword ci_admin_password_2026
       - name: Upload runtime gate artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -142,6 +178,8 @@ jobs:
             document/other/runtime-gate-*.json
             document/other/local-acceptance-*.md
             document/other/local-acceptance-*.json
+            document/other/fault-drill-*.md
+            document/other/fault-drill-*.json
       - name: Dump docker logs on failure
         if: failure()
         shell: bash

@@ -226,15 +226,16 @@ class AnalysisV2ControllerTest {
                         "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
                         List.of("baseline-still-best"), Map.of(), 1_713_600_000_000L));
         when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 5)).thenReturn(List.of());
-        when(analysisService.getActiveModelSignals("BTC-USDT", 120)).thenReturn(List.of(
+        when(analysisService.getActiveModelSignals("BTC-USDT", "1m", 120)).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "signal", "BUY", "gate_status", "BASELINE_LOCKED")));
 
-        ApiResponse<Map<String, Object>> response = controller.modelSignals("BTC-USDT", "", 120);
+        ApiResponse<Map<String, Object>> response = controller.modelSignals("BTC-USDT", "", null, 120);
 
         assertEquals(200, response.getCode());
         Map<String, Object> data = response.getData();
         assertNotNull(data);
         assertEquals("stat-v1", data.get("model"));
+        assertEquals("1m", data.get("timeframe"));
         assertEquals("stat-v1", data.get("effectiveModel"));
         assertEquals(true, data.get("activeWritePath"));
         assertInstanceOf(Map.class, data.get("recommendation"));

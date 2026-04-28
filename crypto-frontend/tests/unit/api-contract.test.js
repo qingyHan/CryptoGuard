@@ -12,7 +12,7 @@
  * @author Qingyang Han
  * @since 1.0.0
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 // Mock axios before any module imports
 vi.mock('axios', () => {

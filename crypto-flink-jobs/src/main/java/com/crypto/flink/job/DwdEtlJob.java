@@ -6,6 +6,7 @@ import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.DqRejectedTradeClickHouseSink;
 import com.crypto.flink.sink.DwdTradeClickHouseSink;
@@ -31,6 +32,7 @@ import org.apache.flink.util.Collector;
 import org.apache.flink.util.OutputTag;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Objects;
@@ -56,6 +58,9 @@ public class DwdEtlJob {
     /** 数据质量评分最低阈值 — 低于此值的交易事件视为脏数据 */
     private static final BigDecimal DQ_SCORE_THRESHOLD = new BigDecimal("0.5000");
     private static final String DQ_STAGE_NAME = "DWD_ETL";
+    private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.30");
+    private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.20");
+    private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.10");
 
     public static void main(String[] args) throws Exception {
         // ========== 参数 ==========
@@ -116,12 +121,16 @@ public class DwdEtlJob {
                 .setValueOnlyDeserializer(new TradeEventDeserializationSchema())
                 .build();
 
-        KafkaSink<TradeEvent> dwdKafkaSink = KafkaSink.<TradeEvent>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<TradeEvent> dwdKafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<TradeEvent>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "dwd-etl-trade-output")
                 .setRecordSerializer(new TradeEventKafkaSerializationSchema(tradeOutputTopic))
                 .build();
-        KafkaSink<DqRejectedTradeEvent> quarantineKafkaSink = KafkaSink.<DqRejectedTradeEvent>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<DqRejectedTradeEvent> quarantineKafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<DqRejectedTradeEvent>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "dwd-etl-dq-quarantine")
                 .setRecordSerializer(new DqRejectedTradeKafkaSerializationSchema(quarantineTopic))
                 .build();
 
@@ -193,7 +202,7 @@ public class DwdEtlJob {
             return buildRejectedEvent(event, determineInvalidReasonCode(event), determineInvalidReasonDetail(event));
         }
         if (event.getDqScore() == null) {
-            return buildRejectedEvent(event, "MISSING_DQ_SCORE", "dqScore is missing");
+            event.setDqScore(computeFallbackDqScore(event));
         }
         if (event.getDqScore().compareTo(DQ_SCORE_THRESHOLD) < 0) {
             return buildRejectedEvent(
@@ -202,6 +211,19 @@ public class DwdEtlJob {
                     "dqScore=" + event.getDqScore() + " below threshold=" + DQ_SCORE_THRESHOLD);
         }
         return null;
+    }
+
+    private static BigDecimal computeFallbackDqScore(TradeEvent event) {
+        BigDecimal score = BigDecimal.ONE;
+        long latency = event.getLatencyMs() == null ? 0L : event.getLatencyMs();
+        if (latency > 2_000L) {
+            score = score.subtract(DQ_PENALTY_HIGH);
+        } else if (latency > 1_000L) {
+            score = score.subtract(DQ_PENALTY_MEDIUM);
+        } else if (latency > 500L) {
+            score = score.subtract(DQ_PENALTY_LOW);
+        }
+        return score.max(BigDecimal.ZERO).setScale(4, RoundingMode.HALF_UP);
     }
 
     private static DqRejectedTradeEvent buildRejectedEvent(TradeEvent event, String reasonCode, String reasonDetail) {

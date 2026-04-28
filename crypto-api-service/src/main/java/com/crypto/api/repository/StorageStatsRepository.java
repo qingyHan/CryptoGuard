@@ -162,6 +162,24 @@ public class StorageStatsRepository {
         }
     }
 
+    /**
+     * 查询指定表的 ClickHouse 引擎，用于发布门禁检查 replay 幂等能力。
+     */
+    public String queryTableEngine(String table) {
+        if (!isAllowedTable(table)) {
+            return "";
+        }
+        String sql = "SELECT engine FROM system.tables "
+                + "WHERE database = currentDatabase() AND name = ?";
+        try {
+            String engine = clickHouseJdbcTemplate.queryForObject(sql, String.class, table);
+            return engine == null ? "" : engine;
+        } catch (Exception e) {
+            log.warn("查询{}表引擎失败: {}", table, e.getMessage());
+            return "";
+        }
+    }
+
     private boolean isAllowedTable(String table) {
         return table != null && ALLOWED_TABLES.contains(table);
     }

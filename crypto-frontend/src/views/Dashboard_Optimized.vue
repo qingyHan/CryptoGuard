@@ -1013,7 +1013,7 @@ const getAlertTypeTag = (type) => {
     'VOLUME_ANOMALY': 'success',
     'WHALE_TRADE': 'info'
   }
-  return tags[type] || ''
+  return tags[type] || 'info'
 }
 
 const getSeverityName = (severity) => {
@@ -1033,7 +1033,7 @@ const getSeverityType = (severity) => {
     'MEDIUM': 'info',
     'LOW': 'success'
   }
-  return types[severity] || ''
+  return types[severity] || 'info'
 }
 
 // 重新加载（错误恢复）

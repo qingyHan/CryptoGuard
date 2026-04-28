@@ -1,11 +1,17 @@
 package com.crypto.api.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -38,6 +44,13 @@ class AlertServiceImplTest {
     @InjectMocks
     private AlertServiceImpl alertService;
 
+    @BeforeEach
+    void setUpTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), "AlertServiceImplTest"),
+                AlertRecord.class);
+    }
+
     @Test
     void saveAlertShouldReturnFalseWhenDuplicateKey() {
         AlertRecord alert = buildAlert("alert-dup-1");
@@ -57,6 +70,99 @@ class AlertServiceImplTest {
         boolean saved = alertService.saveAlert(alert);
 
         assertTrue(saved);
+        ArgumentCaptor<AlertRecord> captor = ArgumentCaptor.forClass(AlertRecord.class);
+        verify(alertRecordMapper).insert(captor.capture());
+        assertEquals(AlertLifecycleStatus.OPEN, captor.getValue().getLifecycleStatus());
+        assertEquals(1, captor.getValue().getDedupCount());
+        assertTrue(captor.getValue().getFingerprint() != null && captor.getValue().getFingerprint().length() == 64);
+    }
+
+    @Test
+    void ingestAlertShouldDeduplicateActiveFingerprintWithoutNotify() {
+        AlertRecord active = buildAlert("alert-active");
+        active.setId(7L);
+        active.setTenantId(1L);
+        active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        active.setFingerprint("fingerprint-1");
+        active.setDedupCount(2);
+        active.setFirstSeenAt(LocalDateTime.of(2026, 4, 20, 12, 0));
+        active.setLastSeenAt(LocalDateTime.of(2026, 4, 20, 12, 1));
+
+        AlertRecord incoming = buildAlert("alert-incoming");
+        incoming.setFingerprint("fingerprint-1");
+        incoming.setTriggerTime(LocalDateTime.of(2026, 4, 20, 12, 2));
+        when(alertRecordMapper.selectOne(any())).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.DEDUPED, result.status());
+        assertFalse(result.shouldNotify());
+        assertEquals(7L, incoming.getId());
+        assertEquals(3, incoming.getDedupCount());
+        assertEquals("suppressed", incoming.getRoutingChannel());
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecord>> updateCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(alertRecordMapper).update(any(), updateCaptor.capture());
+        assertTrue(updateCaptor.getValue().getSqlSet()
+                .contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
+    }
+
+    @Test
+    void ingestAlertShouldNotifyWhenSeverityEscalates() {
+        AlertRecord active = buildAlert("alert-active");
+        active.setId(8L);
+        active.setTenantId(1L);
+        active.setLifecycleStatus(AlertLifecycleStatus.ACKED);
+        active.setFingerprint("fingerprint-2");
+        active.setSeverity(AlertSeverity.MEDIUM);
+        active.setDedupCount(1);
+
+        AlertRecord incoming = buildAlert("alert-escalated");
+        incoming.setFingerprint("fingerprint-2");
+        incoming.setSeverity(AlertSeverity.CRITICAL);
+        when(alertRecordMapper.selectOne(any())).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.ESCALATED, result.status());
+        assertTrue(result.shouldNotify());
+        assertEquals(AlertLifecycleStatus.OPEN, incoming.getLifecycleStatus());
+        assertEquals("priority", incoming.getRoutingChannel());
+    }
+
+    @Test
+    void resolveAlertShouldCloseLifecycleAndMarkRead() {
+        AlertRecord active = buildAlert("alert-resolve");
+        active.setId(9L);
+        active.setTenantId(1L);
+        active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        when(alertRecordMapper.selectById(9L)).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        boolean resolved = alertService.resolveAlert(9L);
+
+        assertTrue(resolved);
+        verify(alertRecordMapper).update(any(), any());
+    }
+
+    @Test
+    void updateAlertExplanationShouldUseJsonTypeHandlerForMetadata() {
+        AlertRecord active = buildAlert("alert-explain");
+        active.setId(10L);
+        active.setMetadata(Map.of("score", 95));
+        when(alertRecordMapper.selectById(10L)).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        alertService.updateAlertExplanation(10L, "explanation text");
+
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecord>> updateCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(alertRecordMapper).update(any(), updateCaptor.capture());
+        String sqlSet = updateCaptor.getValue().getSqlSet();
+        assertTrue(sqlSet.contains("metadata"));
+        assertTrue(sqlSet.contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import lombok.AllArgsConstructor;
@@ -144,8 +145,10 @@ public class CrossExchangeArbitrageJob {
                 .name("Spread Monitor");
 
         // ── Sink: Kafka crypto-arbitrage ───────────────────────────────────────
-        KafkaSink<String> kafkaSink = KafkaSink.<String>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<String> kafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "cross-exchange-arbitrage")
                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                         .setTopic(KafkaTopics.CRYPTO_ARBITRAGE)
                         .setValueSerializationSchema(new SimpleStringSchema())

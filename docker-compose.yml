@@ -150,8 +150,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       TZ: Asia/Shanghai
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:8793:8123"
-      - "${HOST_BIND_IP:-127.0.0.1}:9001:9000"
+      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-8793}:8123"
+      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
@@ -188,6 +188,26 @@ services:
   # ========================================
   # Flink JobManager
   # ========================================
+  flink-volume-init:
+    build:
+      context: ./docker/flink
+      dockerfile: Dockerfile
+    image: crypto-flink-runtime:2.0.0-java21
+    container_name: crypto-flink-volume-init
+    command:
+      [
+        "sh",
+        "-c",
+        "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && touch /opt/flink/checkpoints/.write-test /opt/flink/savepoints/.write-test && rm -f /opt/flink/checkpoints/.write-test /opt/flink/savepoints/.write-test",
+      ]
+    volumes:
+      - ${FLINK_CHECKPOINTS_HOST_PATH:-./deploy/runtime/flink/checkpoints}:/opt/flink/checkpoints
+      - ${FLINK_SAVEPOINTS_HOST_PATH:-./deploy/runtime/flink/savepoints}:/opt/flink/savepoints
+    networks:
+      - crypto-network
+    restart: "no"
+    logging: *default-logging
+
   flink-jobmanager:
     build:
       context: ./docker/flink
@@ -202,8 +222,8 @@ services:
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
-      - flink-checkpoints:/opt/flink/checkpoints
-      - flink-savepoints:/opt/flink/savepoints
+      - ${FLINK_CHECKPOINTS_HOST_PATH:-./deploy/runtime/flink/checkpoints}:/opt/flink/checkpoints
+      - ${FLINK_SAVEPOINTS_HOST_PATH:-./deploy/runtime/flink/savepoints}:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -214,6 +234,8 @@ services:
     networks:
       - crypto-network
     depends_on:
+      flink-volume-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       kafka-topic-init:
@@ -237,8 +259,8 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
-      - flink-checkpoints:/opt/flink/checkpoints
-      - flink-savepoints:/opt/flink/savepoints
+      - ${FLINK_CHECKPOINTS_HOST_PATH:-./deploy/runtime/flink/checkpoints}:/opt/flink/checkpoints
+      - ${FLINK_SAVEPOINTS_HOST_PATH:-./deploy/runtime/flink/savepoints}:/opt/flink/savepoints
     deploy:
       resources:
         limits:
@@ -294,6 +316,8 @@ services:
         condition: service_started
       redis:
         condition: service_started
+    healthcheck:
+      disable: true
     restart: "no"
     logging: *default-logging
 
@@ -314,6 +338,9 @@ services:
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       # 容器内访问 API 服务（用于符号映射）
       SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/v2/market/mappings
+      SYMBOL_MAPPING_AUTH_URL: http://crypto-api:8080/api/v2/auth/login
+      SYMBOL_MAPPING_AUTH_USERNAME: admin
+      SYMBOL_MAPPING_AUTH_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD:-}
       # Binance 在部分区域存在访问限制，主备端点可自动回退
       BINANCE_WS_BASE_URL: wss://stream.binance.us:9443
       BINANCE_WS_FALLBACK_URL_1: wss://stream.binance.com:9443
@@ -374,6 +401,7 @@ services:
       CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://localhost:5173,http://localhost:3000,http://localhost:80"
       # 管理员账号自动初始化
       APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD:-}
+      APP_CONFIG_BOOTSTRAP_ADMIN_RESET_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_RESET_PASSWORD:-true}
       # 存储治理审计文件（由宿主机脚本生成并映射到容器内）
       DOCKER_AUDIT_REPORT_PATH: /app/reports/docker-storage-latest.json
     volumes:
@@ -487,10 +515,6 @@ volumes:
   clickhouse-data:
     driver: local
   redis-data:
-    driver: local
-  flink-checkpoints:
-    driver: local
-  flink-savepoints:
     driver: local
   prometheus-data:
     driver: local

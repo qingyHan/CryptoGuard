@@ -26,7 +26,7 @@ import java.util.Properties;
 public class TradeClickHouseSink implements Sink<TradeEvent> {
 
     private static final long serialVersionUID = 1L;
-    private static final int BATCH_SIZE = 1000;
+    private static final int BATCH_SIZE = 200;
     private static final long FLUSH_INTERVAL_MS = 5000;
     // ClickHouse JDBC Decimal64SerDe: scaled value must be in (-1e18, 1e18)
     // Decimal(18,8): max unscaled = 10^18 - 1 → max value ≈ 9999999999.99999999 (10 integer digits)
@@ -90,21 +90,44 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             }
             try {
                 establishConnection();
+                List<TradeEvent> persistableEvents = new ArrayList<>(buffer.size());
                 for (TradeEvent event : buffer) {
                     if (!isPersistable(event)) {
                         continue;
                     }
-                    appendTradeDetails(event);
+                    persistableEvents.add(event);
                     appendOds(event);
                 }
-                tradeDetailsStmt.executeBatch();
                 odsStmt.executeBatch();
+                appendTradeDetailsBestEffort(persistableEvents);
                 // ClickHouse 不支持事务，无需 commit/rollback
                 buffer.clear();
                 lastFlushTime = System.currentTimeMillis();
             } catch (Exception e) {
                 closeQuietly();
                 throw new IOException("批量写入 trade 数据到 ClickHouse 失败，已中止当前 sink 以触发恢复", e);
+            }
+        }
+
+        private void appendTradeDetailsBestEffort(List<TradeEvent> events) {
+            if (events == null || events.isEmpty()) {
+                return;
+            }
+            try {
+                for (TradeEvent event : events) {
+                    appendTradeDetails(event);
+                }
+                tradeDetailsStmt.executeBatch();
+            } catch (Exception ex) {
+                log.warn("trade_details best-effort batch skipped, ods_trade_raw already persisted: size={}, err={}",
+                        events.size(), ex.getMessage());
+                try {
+                    if (tradeDetailsStmt != null) {
+                        tradeDetailsStmt.clearBatch();
+                    }
+                } catch (Exception ignore) {
+                    // ignore cleanup failure
+                }
             }
         }
 

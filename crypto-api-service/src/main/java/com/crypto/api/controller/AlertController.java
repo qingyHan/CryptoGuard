@@ -101,6 +101,19 @@ public class AlertController {
         throw BusinessException.notFound("预警记录");
     }
 
+    @PutMapping("/{id}/resolve")
+    public ApiResponse<Void> resolveAlert(@PathVariable Long id) {
+        log.info("解除预警：id={}", id);
+        if (id == null || id <= 0) {
+            throw BusinessException.badRequest("Invalid alert id");
+        }
+        boolean success = alertService.resolveAlert(id);
+        if (success) {
+            return ApiResponse.success("Alert resolved successfully", null);
+        }
+        throw BusinessException.notFound("预警记录");
+    }
+
     /**
      * 批量标记预警为已读
      * <p>

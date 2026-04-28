@@ -646,13 +646,14 @@ import { graphic, use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
 import {
+  TitleComponent,
   GridComponent,
   TooltipComponent,
   LegendComponent,
   MarkLineComponent
 } from 'echarts/components'
 
-use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent])
+use([CanvasRenderer, LineChart, TitleComponent, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent])
 import { createBacktestRunV2, getBacktestRunV2, getAvailableStrategies } from '@/api/backtest'
 import { formatDateTime } from '@/utils/datetime'
 import { formatPrice, formatNumber } from '@/utils/formatters'
@@ -917,13 +918,26 @@ const loadStrategies = async () => {
     const strategyList = Array.isArray(res) ? res : (res?.data || [])
     
     if (Array.isArray(strategyList) && strategyList.length > 0) {
-      strategies.value = strategyList.map(s => ({
-        label: s.name,
-        // 后端返回小写id (macd)，前端使用大写 (MACD)
-        value: (s.id || s.code).toUpperCase(),
-        // 只有显式标记为开发中的才禁用，或者根据描述判断
-        disabled: s.description?.includes('开发中') || false
-      }))
+      strategies.value = strategyList
+        .map(s => {
+          if (typeof s === 'string') {
+            return {
+              label: s,
+              value: s.toUpperCase(),
+              disabled: false
+            }
+          }
+          const value = String(s?.id || s?.code || s?.name || '').toUpperCase()
+          if (!value) {
+            return null
+          }
+          return {
+            label: s?.name || value,
+            value,
+            disabled: s?.description?.includes('开发中') || false
+          }
+        })
+        .filter(Boolean)
     }
   } catch (error) {
     console.warn('加载策略列表失败，使用默认列表:', error)

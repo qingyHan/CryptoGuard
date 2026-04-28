@@ -1,5 +1,7 @@
 package com.crypto.common.constants;
 
+import java.util.List;
+
 /**
  * Kafka主题常量定义
  * <p>
@@ -80,4 +82,85 @@ public final class KafkaTopics {
      * </p>
      */
     public static final String CRYPTO_ARBITRAGE = "crypto-arbitrage";
+
+    public static List<TopicContract> contracts() {
+        return List.of(
+                new TopicContract(
+                        CRYPTO_TRADES,
+                        "v1.trade-event",
+                        "TradeEvent JSON",
+                        "collector",
+                        List.of("DataCollectorService"),
+                        List.of("TradeIngestJob", "DwdEtlJob"),
+                        TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_TRADES_DWD,
+                        "v1.trade-event.dwd",
+                        "TradeEvent JSON",
+                        "realtime",
+                        List.of("DwdEtlJob"),
+                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
+                        TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_TRADES_DQ_QUARANTINE,
+                        "v1.dq-rejected-trade",
+                        "DqRejectedTradeEvent JSON",
+                        "data-quality",
+                        List.of("DwdEtlJob"),
+                        List.of("KafkaConsumerService"),
+                        TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_KLINE,
+                        "v1.kline-data",
+                        "KlineData JSON",
+                        "realtime",
+                        List.of("KlineAggregationJob"),
+                        List.of("PriceCepAlertJob", "PriceAnomalyDetectionJob"),
+                        TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_ALERTS,
+                        "v1.alert-record",
+                        "AlertRecord JSON",
+                        "alerting",
+                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
+                        List.of("KafkaConsumerService"),
+                        TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_MARKET_STATS,
+                        "v1.market-stats",
+                        "Market statistics JSON",
+                        "market",
+                        List.of(),
+                        List.of("KafkaConsumerService"),
+                        TopicLifecycle.RESERVED),
+                new TopicContract(
+                        CRYPTO_ARBITRAGE,
+                        "v1.arbitrage-alert",
+                        "ArbitrageAlertEvent JSON",
+                        "arbitrage",
+                        List.of("CrossExchangeArbitrageJob"),
+                        List.of("KafkaConsumerService"),
+                        TopicLifecycle.OPTIONAL)
+        );
+    }
+
+    public enum TopicLifecycle {
+        ACTIVE,
+        OPTIONAL,
+        RESERVED
+    }
+
+    public record TopicContract(
+            String topic,
+            String schemaVersion,
+            String payload,
+            String owner,
+            List<String> producers,
+            List<String> consumers,
+            TopicLifecycle lifecycle
+    ) {
+        public boolean requiresRuntimeFlow() {
+            return lifecycle == TopicLifecycle.ACTIVE;
+        }
+    }
 }

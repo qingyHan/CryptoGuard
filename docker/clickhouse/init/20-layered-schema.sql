@@ -72,8 +72,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_1m (
     close Decimal(18, 8) CODEC(ZSTD(3)),
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
-    trades UInt32 CODEC(T64, ZSTD(3))
-) ENGINE = MergeTree()
+    trades UInt32 CODEC(T64, ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 90 DAY;
@@ -88,8 +89,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_5m (
     close Decimal(18, 8) CODEC(ZSTD(3)),
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
-    trades UInt32 CODEC(T64, ZSTD(3))
-) ENGINE = MergeTree()
+    trades UInt32 CODEC(T64, ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 180 DAY;
@@ -104,8 +106,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_15m (
     close Decimal(18, 8) CODEC(ZSTD(3)),
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
-    trades UInt32 CODEC(T64, ZSTD(3))
-) ENGINE = MergeTree()
+    trades UInt32 CODEC(T64, ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 365 DAY;
@@ -120,39 +123,56 @@ CREATE TABLE IF NOT EXISTS dws_kline_1h (
     close Decimal(18, 8) CODEC(ZSTD(3)),
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
-    trades UInt32 CODEC(T64, ZSTD(3))
-) ENGINE = MergeTree()
+    trades UInt32 CODEC(T64, ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 730 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_feature_snapshot_1m (
     std_symbol String CODEC(ZSTD(3)),
+    timeframe String DEFAULT '1m' CODEC(ZSTD(3)),
     ts DateTime CODEC(DoubleDelta, ZSTD(3)),
     rsi Decimal(10, 4) CODEC(ZSTD(3)),
     macd Decimal(10, 6) CODEC(ZSTD(3)),
     vol Decimal(18, 8) CODEC(ZSTD(3)),
     trend String CODEC(ZSTD(3)),
+    feature_version String DEFAULT 'technical-1m-v1' CODEC(ZSTD(3)),
+    source_window_start DateTime DEFAULT ts CODEC(DoubleDelta, ZSTD(3)),
+    source_window_end DateTime DEFAULT ts CODEC(DoubleDelta, ZSTD(3)),
+    lookback_bars UInt16 DEFAULT 0 CODEC(T64, ZSTD(3)),
+    feature_set_hash String DEFAULT '' CODEC(ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
     INDEX idx_rsi rsi TYPE minmax GRANULARITY 4,
-    INDEX idx_trend trend TYPE set(10) GRANULARITY 4
-) ENGINE = MergeTree()
+    INDEX idx_trend trend TYPE set(10) GRANULARITY 4,
+    INDEX idx_timeframe timeframe TYPE set(10) GRANULARITY 4,
+    INDEX idx_feature_version feature_version TYPE set(20) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, ts)
+ORDER BY (std_symbol, timeframe, ts, feature_version)
 TTL ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_model_signal_1m (
     std_symbol String,
+    timeframe String DEFAULT '1m',
     ts DateTime,
     model_name String,
     signal String,
-    score Decimal(8, 6)
-) ENGINE = MergeTree()
+    score Decimal(8, 6),
+    model_version String DEFAULT '',
+    feature_version String DEFAULT 'technical-1m-v1',
+    feature_ts DateTime DEFAULT ts,
+    training_window String DEFAULT '',
+    updated_at DateTime DEFAULT now()
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, ts)
+ORDER BY (std_symbol, timeframe, ts, model_name, model_version, feature_version)
 TTL ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_model_signal_active_1m (
     std_symbol String CODEC(ZSTD(3)),
+    timeframe String DEFAULT '1m' CODEC(ZSTD(3)),
     ts DateTime CODEC(DoubleDelta, ZSTD(3)),
     model_name String CODEC(ZSTD(3)),
     signal String CODEC(ZSTD(3)),
@@ -160,12 +180,18 @@ CREATE TABLE IF NOT EXISTS ads_model_signal_active_1m (
     gate_status String CODEC(ZSTD(3)),
     gate_action String CODEC(ZSTD(3)),
     recommendation_status String CODEC(ZSTD(3)),
+    model_version String DEFAULT '' CODEC(ZSTD(3)),
+    feature_version String DEFAULT 'technical-1m-v1' CODEC(ZSTD(3)),
+    feature_ts DateTime DEFAULT ts CODEC(DoubleDelta, ZSTD(3)),
+    training_window String DEFAULT '' CODEC(ZSTD(3)),
     updated_at DateTime CODEC(DoubleDelta, ZSTD(3)),
     INDEX idx_active_model model_name TYPE set(20) GRANULARITY 4,
-    INDEX idx_gate_status gate_status TYPE set(10) GRANULARITY 4
+    INDEX idx_active_timeframe timeframe TYPE set(10) GRANULARITY 4,
+    INDEX idx_gate_status gate_status TYPE set(10) GRANULARITY 4,
+    INDEX idx_active_model_version model_version TYPE set(20) GRANULARITY 4
 ) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, ts)
+ORDER BY (std_symbol, timeframe, ts)
 TTL ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_model_drift_1h (
@@ -176,14 +202,16 @@ CREATE TABLE IF NOT EXISTS ads_model_drift_1h (
     rsi_shift Decimal(8, 6),
     macd_shift Decimal(8, 6),
     vol_shift Decimal(8, 6),
-    status String
-) ENGINE = MergeTree()
+    status String,
+    updated_at DateTime DEFAULT now()
+) ENGINE = ReplacingMergeTree(updated_at)
 PARTITION BY toYYYYMMDD(ts)
-ORDER BY (std_symbol, ts)
+ORDER BY (std_symbol, ts, model_name)
 TTL ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (
     std_symbol String CODEC(ZSTD(3)),
+    timeframe String DEFAULT '1m' CODEC(ZSTD(3)),
     signal_ts DateTime CODEC(DoubleDelta, ZSTD(3)),
     model_name String CODEC(ZSTD(3)),
     signal String CODEC(ZSTD(3)),
@@ -199,7 +227,7 @@ CREATE TABLE IF NOT EXISTS ads_signal_outcome_eval_1m (
     INDEX idx_outcome outcome TYPE set(10) GRANULARITY 4
 ) ENGINE = ReplacingMergeTree(evaluated_at)
 PARTITION BY toYYYYMMDD(signal_ts)
-ORDER BY (std_symbol, model_name, signal_ts, horizon_minutes)
+ORDER BY (std_symbol, timeframe, model_name, signal_ts, horizon_minutes)
 TTL signal_ts + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (

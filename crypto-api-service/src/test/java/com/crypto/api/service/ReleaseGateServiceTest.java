@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.ModelProperties;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,15 +37,12 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
-        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
-                "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
-        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
-                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        stubCanonicalSchema(repository);
+        stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
@@ -94,6 +93,9 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.freshness().ready());
         assertTrue(snapshot.dqQuarantine().ready());
         assertTrue(snapshot.kafkaTopics().ready());
+        assertTrue(snapshot.kafkaTopicContract().ready());
+        assertTrue(snapshot.storageIdempotence().ready());
+        assertTrue(snapshot.modelRegistry().ready());
         assertTrue(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.failures().isEmpty());
     }
@@ -196,7 +198,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -205,6 +207,9 @@ class ReleaseGateServiceTest {
                 "low", "close", "volume", "quote_volume"));
         when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
                 "std_symbol", "snapshot_time", "rsi", "macd", "vol", "trend"));
+        when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
+        when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(77L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at"))
                 .thenReturn(LocalDateTime.now().minusSeconds(30));
@@ -286,15 +291,12 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
-        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
-                "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
-        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
-                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        stubCanonicalSchema(repository);
+        stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
@@ -347,15 +349,12 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
-        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
-                "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
-        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
-                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        stubCanonicalSchema(repository);
+        stubIdempotentEngines(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         long now = System.currentTimeMillis();
         when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
@@ -398,6 +397,30 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.failures().contains("kafka.topics"));
     }
 
+    @Test
+    void evaluateShouldFailWhenModelRegistryMetadataIsIncomplete() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 2);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus, incompleteModelVersionRegistry());
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.modelRegistry().ready());
+        assertTrue(snapshot.failures().contains("model.registry"));
+        assertTrue(snapshot.modelRegistry().reasons().stream()
+                .anyMatch(reason -> reason.contains("baseline.modelVersion")));
+    }
+
     private Map<String, LatencyMonitorService.LatencySnapshot> healthyFreshnessSnapshots() {
         Instant now = Instant.now().minusSeconds(30);
         return Map.of(
@@ -416,7 +439,50 @@ class ReleaseGateServiceTest {
         );
     }
 
+    private void stubCanonicalSchema(StorageStatsRepository repository) {
+        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
+                "std_symbol", "open_time", "close_time", "open", "high",
+                "low", "close", "volume", "quote_volume", "trades"));
+        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(featureSnapshotColumns());
+        when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
+        when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
+        when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
+    }
+
+    private List<String> featureSnapshotColumns() {
+        return List.of(
+                "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
+                "feature_version", "source_window_start", "source_window_end",
+                "lookback_bars", "feature_set_hash");
+    }
+
+    private List<String> modelSignalColumns() {
+        return List.of(
+                "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
+                "model_version", "feature_version", "feature_ts", "training_window");
+    }
+
+    private List<String> activeModelSignalColumns() {
+        return List.of(
+                "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
+                "gate_status", "gate_action", "recommendation_status",
+                "model_version", "feature_version", "feature_ts", "training_window");
+    }
+
+    private List<String> signalOutcomeColumns() {
+        return List.of(
+                "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
+                "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
+                "return_bps", "aligned_return_bps", "outcome");
+    }
+
     private ReleaseGateFixture healthyReleaseGate(Map<String, Object> collectorStatus) {
+        return healthyReleaseGate(collectorStatus, healthyModelVersionRegistry());
+    }
+
+    private ReleaseGateFixture healthyReleaseGate(
+            Map<String, Object> collectorStatus,
+            ModelVersionRegistry modelVersionRegistry) {
         StorageStatsRepository repository = mock(StorageStatsRepository.class);
         BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
         FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
@@ -426,15 +492,12 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, restTemplate);
+                schedulerCoordinatorMonitorService, modelVersionRegistry, restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
-        when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
-                "std_symbol", "open_time", "close_time", "open", "high",
-                "low", "close", "volume", "quote_volume", "trades"));
-        when(repository.queryTableColumns("ads_feature_snapshot_1m")).thenReturn(List.of(
-                "std_symbol", "ts", "rsi", "macd", "vol", "trend"));
+        stubCanonicalSchema(repository);
+        stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
@@ -462,6 +525,22 @@ class ReleaseGateServiceTest {
         when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
                 .thenReturn(new ResponseEntity<>(collectorStatus, HttpStatus.OK));
         return new ReleaseGateFixture(service);
+    }
+
+    private void stubIdempotentEngines(StorageStatsRepository repository) {
+        when(repository.queryTableEngine(anyString())).thenReturn("ReplacingMergeTree");
+    }
+
+    private ModelVersionRegistry healthyModelVersionRegistry() {
+        return new ModelVersionRegistry(new ModelProperties());
+    }
+
+    private ModelVersionRegistry incompleteModelVersionRegistry() {
+        ModelProperties properties = new ModelProperties();
+        properties.setBaselineModelVersion("");
+        properties.setCanaryTrainingWindow("");
+        properties.setFeatureTimeframes(List.of("1m", "unsafe/window"));
+        return new ModelVersionRegistry(properties);
     }
 
     private record ReleaseGateFixture(ReleaseGateService service) {}

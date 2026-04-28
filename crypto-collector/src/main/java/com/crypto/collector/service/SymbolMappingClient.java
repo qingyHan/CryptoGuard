@@ -4,13 +4,20 @@ import com.crypto.collector.config.SymbolMappingProperties;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import jakarta.annotation.PostConstruct;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,12 +29,15 @@ import java.util.Set;
 @Slf4j
 @Service
 public class SymbolMappingClient {
+    private static final long TOKEN_REFRESH_SKEW_MS = 60_000L;
 
     private final SymbolMappingProperties properties;
     private final RestTemplate restTemplate;
 
     private volatile Map<String, Map<String, String>> mappingByExchange = new HashMap<>();
     private volatile Map<String, List<String>> symbolsByExchange = new HashMap<>();
+    private volatile String accessToken;
+    private volatile long accessTokenExpiresAtMs;
 
     public SymbolMappingClient(SymbolMappingProperties properties) {
         this.properties = properties;
@@ -45,7 +55,7 @@ public class SymbolMappingClient {
             return;
         }
         try {
-            String json = restTemplate.getForObject(properties.getApiUrl(), String.class);
+            String json = fetchMappingsJson();
             if (json == null || json.isBlank()) {
                 return;
             }
@@ -134,6 +144,86 @@ public class SymbolMappingClient {
         return new RestTemplate(factory);
     }
 
+    private String fetchMappingsJson() {
+        if (!authEnabled()) {
+            return restTemplate.getForObject(properties.getApiUrl(), String.class);
+        }
+        try {
+            return fetchMappingsJsonWithToken(false);
+        } catch (HttpClientErrorException.Unauthorized ex) {
+            accessToken = null;
+            accessTokenExpiresAtMs = 0L;
+            return fetchMappingsJsonWithToken(true);
+        }
+    }
+
+    private String fetchMappingsJsonWithToken(boolean forceRefresh) {
+        HttpHeaders headers = new HttpHeaders();
+        String token = resolveAccessToken(forceRefresh);
+        if (!token.isBlank()) {
+            headers.setBearerAuth(token);
+        }
+        ResponseEntity<String> response = restTemplate.exchange(
+                properties.getApiUrl(),
+                HttpMethod.GET,
+                new HttpEntity<>(headers),
+                String.class);
+        return response.getBody();
+    }
+
+    private String resolveAccessToken(boolean forceRefresh) {
+        long now = System.currentTimeMillis();
+        String token = accessToken;
+        if (!forceRefresh
+                && token != null
+                && !token.isBlank()
+                && accessTokenExpiresAtMs - TOKEN_REFRESH_SKEW_MS > now) {
+            return token;
+        }
+        synchronized (this) {
+            now = System.currentTimeMillis();
+            token = accessToken;
+            if (!forceRefresh
+                    && token != null
+                    && !token.isBlank()
+                    && accessTokenExpiresAtMs - TOKEN_REFRESH_SKEW_MS > now) {
+                return token;
+            }
+            Map<String, Object> payload = login();
+            Object data = payload.get("data");
+            if (!(data instanceof Map<?, ?> dataMap)) {
+                return "";
+            }
+            String nextToken = safe(dataMap.get("accessToken"));
+            long expiresInSeconds = toLong(dataMap.get("expiresIn"), 300L);
+            accessToken = nextToken;
+            accessTokenExpiresAtMs = now + Math.max(60L, expiresInSeconds) * 1_000L;
+            return nextToken;
+        }
+    }
+
+    private Map<String, Object> login() {
+        Map<String, String> request = new LinkedHashMap<>();
+        request.put("username", properties.getAuthUsername());
+        request.put("password", properties.getAuthPassword());
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<String> response = restTemplate.exchange(
+                properties.getAuthUrl(),
+                HttpMethod.POST,
+                new HttpEntity<>(request, headers),
+                String.class);
+        String body = response.getBody();
+        return body == null || body.isBlank() ? Map.of() : JsonUtil.fromJsonToMap(body);
+    }
+
+    private boolean authEnabled() {
+        return !safe(properties.getAuthUsername()).isBlank()
+                && !safe(properties.getAuthPassword()).isBlank()
+                && !safe(properties.getAuthUrl()).isBlank();
+    }
+
     private String safe(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }
@@ -149,6 +239,20 @@ public class SymbolMappingClient {
             return Integer.parseInt(value.toString());
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private long toLong(Object value, long fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (Exception e) {
+            return fallback;
         }
     }
 }

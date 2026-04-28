@@ -19,6 +19,14 @@
         <span class="stat-label">今日新增</span>
         <span class="stat-value highlight">{{ todayAlerts }}</span>
       </div>
+      <div class="stat-item">
+        <span class="stat-label">待处理</span>
+        <span class="stat-value warning">{{ lifecycleCounts.OPEN }}</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">已降噪</span>
+        <span class="stat-value muted">{{ suppressedCount }}</span>
+      </div>
       <div class="stat-item severity-stat">
         <span class="severity-tag critical">严重 {{ severityCounts.CRITICAL }}</span>
         <span class="severity-tag high">高 {{ severityCounts.HIGH }}</span>
@@ -82,6 +90,14 @@
           </el-select>
         </el-form-item>
 
+        <el-form-item label="生命周期">
+          <el-select v-model="queryForm.lifecycleStatus" placeholder="全部" clearable style="width: 110px">
+            <el-option label="待处理" value="OPEN" />
+            <el-option label="已确认" value="ACKED" />
+            <el-option label="已解除" value="RESOLVED" />
+          </el-select>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" @click="handleQuery">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
@@ -122,6 +138,14 @@
         >
           状态: {{ queryForm.isRead ? '已读' : '未读' }}
         </el-tag>
+        <el-tag
+          v-if="queryForm.lifecycleStatus"
+          closable
+          @close="queryForm.lifecycleStatus = ''; handleQuery()"
+          type="warning"
+        >
+          生命周期: {{ getLifecycleName(queryForm.lifecycleStatus) }}
+        </el-tag>
         <el-button size="small" type="text" @click="resetQuery">清空所有筛选</el-button>
       </div>
 
@@ -155,6 +179,21 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column prop="lifecycleStatus" label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="getLifecycleTag(row.lifecycleStatus)" size="small">
+              {{ getLifecycleName(row.lifecycleStatus || 'OPEN') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="dedupCount" label="聚合" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="(row.dedupCount || 1) > 1" type="warning" size="small">
+              x{{ row.dedupCount }}
+            </el-tag>
+            <span v-else class="no-data">-</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="currentPrice" label="当前价格" width="120">
           <template #default="{ row }">
             ${{ formatPrice(row.currentPrice) }}
@@ -181,6 +220,15 @@
               </el-button>
               <el-button type="primary" size="small" @click="viewDetail(row)" class="action-btn detail-btn">
                 详情
+              </el-button>
+              <el-button
+                v-if="row.lifecycleStatus !== 'RESOLVED'"
+                type="warning"
+                size="small"
+                @click="handleResolve(row.id)"
+                class="action-btn resolve-btn"
+              >
+                解除
               </el-button>
               <el-button type="danger" size="small" @click="handleDelete(row.id)" class="action-btn delete-btn">
                 删除
@@ -225,6 +273,16 @@
           <span v-else class="no-data">-</span>
         </el-descriptions-item>
         <el-descriptions-item label="触发时间">{{ formatTime(currentAlert.triggerTime) }}</el-descriptions-item>
+        <el-descriptions-item label="生命周期">
+          <el-tag :type="getLifecycleTag(currentAlert.lifecycleStatus)">
+            {{ getLifecycleName(currentAlert.lifecycleStatus || 'OPEN') }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="聚合次数">{{ currentAlert.dedupCount || 1 }}</el-descriptions-item>
+        <el-descriptions-item label="首次出现">{{ formatTime(currentAlert.firstSeenAt) }}</el-descriptions-item>
+        <el-descriptions-item label="最近出现">{{ formatTime(currentAlert.lastSeenAt) }}</el-descriptions-item>
+        <el-descriptions-item label="降噪截止">{{ formatTime(currentAlert.suppressedUntil) }}</el-descriptions-item>
+        <el-descriptions-item label="路由通道">{{ currentAlert.routingChannel || 'realtime' }}</el-descriptions-item>
         <el-descriptions-item label="预警信息" :span="2">{{ currentAlert.message }}</el-descriptions-item>
         <el-descriptions-item label="元数据" :span="2" v-if="currentAlert.metadata">
           <!-- 价格异动：涨跌幅 + 触发阈值 -->
@@ -336,17 +394,19 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { getAlerts, markAlertAsRead, batchMarkAsRead, deleteAlert, batchDeleteAlerts, deleteExpiredAlerts } from '@/api/alert'
+import { getAlerts, markAlertAsRead, resolveAlert, batchMarkAsRead, deleteAlert, batchDeleteAlerts, deleteExpiredAlerts } from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Delete } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import { useAlertPresentation } from '@/composables/useAlertPresentation'
 
 // 查询表单
 const queryForm = reactive({
   symbol: '',
   alertType: '',
   severity: '',
-  isRead: ''
+  isRead: '',
+  lifecycleStatus: ''
 })
 
 // 列表数据
@@ -370,14 +430,33 @@ const severityCounts = reactive({
   MEDIUM: 0,
   LOW: 0
 })
+const lifecycleCounts = reactive({
+  OPEN: 0,
+  ACKED: 0,
+  RESOLVED: 0
+})
+const suppressedCount = ref(0)
 
 // 详情对话框
 const detailDialogVisible = ref(false)
 const currentAlert = ref(null)
+const {
+  getAlertTypeName,
+  getAlertTypeTag,
+  getSeverityName,
+  getSeverityType,
+  getSeverityTagType,
+  getLifecycleName,
+  getLifecycleTag,
+  formatPrice,
+  formatLargeNumber,
+  formatTime,
+  formatExplanation
+} = useAlertPresentation()
 
 // 是否有激活的筛选条件
 const hasActiveFilters = computed(() => {
-  return queryForm.symbol || queryForm.alertType || queryForm.severity || queryForm.isRead !== ''
+  return queryForm.symbol || queryForm.alertType || queryForm.severity || queryForm.isRead !== '' || queryForm.lifecycleStatus
 })
 
 // 加载预警列表
@@ -431,6 +510,11 @@ const updateStats = (alerts) => {
   severityCounts.HIGH = alerts.filter(a => a.severity === 'HIGH').length
   severityCounts.MEDIUM = alerts.filter(a => a.severity === 'MEDIUM').length
   severityCounts.LOW = alerts.filter(a => a.severity === 'LOW').length
+
+  lifecycleCounts.OPEN = alerts.filter(a => (a.lifecycleStatus || 'OPEN') === 'OPEN').length
+  lifecycleCounts.ACKED = alerts.filter(a => a.lifecycleStatus === 'ACKED').length
+  lifecycleCounts.RESOLVED = alerts.filter(a => a.lifecycleStatus === 'RESOLVED').length
+  suppressedCount.value = alerts.reduce((sum, item) => sum + Math.max((item.dedupCount || 1) - 1, 0), 0)
 }
 
 // 查询
@@ -445,6 +529,7 @@ const resetQuery = () => {
   queryForm.alertType = ''
   queryForm.severity = ''
   queryForm.isRead = ''
+  queryForm.lifecycleStatus = ''
   handleQuery()
 }
 
@@ -476,6 +561,18 @@ const markAsRead = async (id) => {
   }
 }
 
+// 解除预警
+const handleResolve = async (id) => {
+  try {
+    await resolveAlert(id)
+    ElMessage.success('预警已解除')
+    loadAlerts()
+  } catch (error) {
+    console.error('解除失败:', error)
+    ElMessage.error('解除预警失败')
+  }
+}
+
 // 批量标记已读
 const markAllRead = async () => {
   if (selectedAlerts.value.length === 0) return
@@ -495,14 +592,6 @@ const markAllRead = async () => {
 const viewDetail = (alert) => {
   currentAlert.value = alert
   detailDialogVisible.value = true
-}
-
-// LLM 归因文本格式化
-const formatExplanation = (text) => {
-  if (!text) return ''
-  return text
-    .replace(/【(.+?)】/g, '<strong class="explanation-heading">【$1】</strong>')
-    .replace(/\n/g, '<br/>')
 }
 
 // 删除单个预警
@@ -581,78 +670,6 @@ const getRowClassName = ({ row }) => {
   return !row.isRead ? 'unread-row' : ''
 }
 
-const getAlertTypeName = (type) => {
-  const types = {
-    'PRICE_SPIKE': '价格暴涨',
-    'PRICE_DROP': '价格暴跌',
-    'VOLUME_ANOMALY': '交易量异常',
-    'WHALE_TRADE': '巨鲸交易',
-    'ARBITRAGE_OPPORTUNITY': '价差套利'
-  }
-  return types[type] || type
-}
-
-const getAlertTypeTag = (type) => {
-  const tags = {
-    'PRICE_SPIKE': 'danger',
-    'PRICE_DROP': 'warning',
-    'VOLUME_ANOMALY': 'success',
-    'WHALE_TRADE': 'info',
-    'ARBITRAGE_OPPORTUNITY': ''
-  }
-  return tags[type] || ''
-}
-
-const getSeverityName = (severity) => {
-  const names = {
-    'CRITICAL': '严重',
-    'HIGH': '高',
-    'MEDIUM': '中',
-    'LOW': '低'
-  }
-  return names[severity] || severity
-}
-
-const getSeverityType = (severity) => {
-  const types = {
-    'CRITICAL': 'danger',
-    'HIGH': 'warning',
-    'MEDIUM': 'info',
-    'LOW': 'success'
-  }
-  return types[severity] || ''
-}
-
-const getSeverityTagType = (severity) => {
-  return getSeverityType(severity)
-}
-
-const formatPrice = (price) => {
-  if (!price) return '0.00'
-  return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-const formatLargeNumber = (num) => {
-  if (!num && num !== 0) return '-'
-  const n = Number(num)
-  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
-  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M'
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
-  return n.toLocaleString('en-US', { maximumFractionDigits: 2 })
-}
-
-const formatTime = (time) => {
-  if (!time) return '-'
-  return new Date(time).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
-}
-
 // 初始化
 onMounted(() => {
   loadAlerts()
@@ -711,6 +728,10 @@ onMounted(() => {
         
         &.highlight {
           color: #3182ce;
+        }
+
+        &.muted {
+          color: #64748b;
         }
       }
       
@@ -960,6 +981,16 @@ onMounted(() => {
 
   .detail-btn:hover {
     background: linear-gradient(135deg, #c5deff 0%, #8ab0f5 100%) !important;
+  }
+
+  .resolve-btn {
+    background: linear-gradient(135deg, #ffe7b8 0%, #f7c56b 100%) !important;
+    border: none !important;
+    color: #7a4f01 !important;
+  }
+
+  .resolve-btn:hover {
+    background: linear-gradient(135deg, #ffd991 0%, #efb144 100%) !important;
   }
 
   .delete-btn {

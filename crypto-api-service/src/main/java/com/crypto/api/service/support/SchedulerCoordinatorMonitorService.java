@@ -75,11 +75,16 @@ public class SchedulerCoordinatorMonitorService {
                 reasons.add(job.jobName() + "=" + job.status());
             }
         }
+        if (redisMode && jobs.stream().noneMatch(this::isRedisMonitorReadFailure)) {
+            redisScheduledJobCoordinator.recordRedisAccessSuccess();
+        }
 
         long lastFallbackAt = redisScheduledJobCoordinator.lastFallbackAtMs();
         long lastFallbackAgeMs = lastFallbackAt > 0L ? Math.max(now - lastFallbackAt, 0L) : -1L;
+        boolean activeLocalFallback = jobs.stream().anyMatch(job -> "local-fallback".equals(job.lockMode()));
         boolean recentFallback = lastFallbackAt > 0L && lastFallbackAgeMs <= fallbackAlertWindowMs;
-        if (recentFallback) {
+        boolean unrecoveredRecentFallback = recentFallback && !redisScheduledJobCoordinator.redisRecoveredSinceLastFallback();
+        if (unrecoveredRecentFallback) {
             reasons.add("recentLocalFallback=" + redisScheduledJobCoordinator.lastFallbackJobName());
         }
 
@@ -98,7 +103,7 @@ public class SchedulerCoordinatorMonitorService {
         String effectiveMode;
         if (!redisMode) {
             effectiveMode = "LOCAL";
-        } else if (recentFallback || jobs.stream().anyMatch(job -> "local-fallback".equals(job.lockMode()))) {
+        } else if (unrecoveredRecentFallback || activeLocalFallback) {
             effectiveMode = "LOCAL_FALLBACK";
         } else {
             effectiveMode = "REDIS";
@@ -314,6 +319,13 @@ public class SchedulerCoordinatorMonitorService {
             case "DEGRADED", "STALE", "ERROR", "UNKNOWN" -> true;
             default -> false;
         };
+    }
+
+    private boolean isRedisMonitorReadFailure(JobLockSnapshot job) {
+        return job != null
+                && "ERROR".equals(job.status())
+                && job.reason() != null
+                && job.reason().startsWith("monitor-error=");
     }
 
     private List<String> parseObservedJobs(String config) {

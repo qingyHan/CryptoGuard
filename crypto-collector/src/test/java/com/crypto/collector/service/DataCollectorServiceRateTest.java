@@ -4,7 +4,10 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+
+import static java.util.Map.entry;
 
 class DataCollectorServiceRateTest {
 
@@ -25,7 +28,7 @@ class DataCollectorServiceRateTest {
 
     @Test
     void partitionSymbolsShouldChunkAndDeduplicate() {
-        List<List<String>> groups = DataCollectorService.partitionSymbols(
+        List<List<String>> groups = CollectorSymbolPlanner.partitionSymbols(
                 List.of("BTC-USDT", "ETH-USDT", "BTC-USDT", "SOL-USDT", "BNB-USDT"),
                 2);
 
@@ -38,7 +41,7 @@ class DataCollectorServiceRateTest {
 
     @Test
     void selectLoadSheddingSymbolsShouldPreferConfiguredCoreSymbols() {
-        List<String> selected = DataCollectorService.selectLoadSheddingSymbols(
+        List<String> selected = CollectorLoadSheddingPolicy.selectSymbols(
                 List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
                 List.of("ETH-USDT", "BNB-USDT"));
 
@@ -47,7 +50,7 @@ class DataCollectorServiceRateTest {
 
     @Test
     void selectLoadSheddingSymbolsShouldFallbackToFirstSymbolWhenCoreMisses() {
-        List<String> selected = DataCollectorService.selectLoadSheddingSymbols(
+        List<String> selected = CollectorLoadSheddingPolicy.selectSymbols(
                 List.of("SOL-USDT", "BNB-USDT"),
                 List.of("BTC-USDT", "ETH-USDT"));
 
@@ -56,7 +59,7 @@ class DataCollectorServiceRateTest {
 
     @Test
     void evaluateLoadSheddingTransitionShouldActivateAfterPressureWindow() {
-        DataCollectorService.LoadSheddingDecision decision = DataCollectorService.evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 true,
                 false,
                 true,
@@ -68,9 +71,9 @@ class DataCollectorServiceRateTest {
 
         Assertions.assertEquals(30_000L, decision.nextPressureSinceMs());
         Assertions.assertEquals(0L, decision.nextRecoverySinceMs());
-        Assertions.assertEquals(DataCollectorService.LoadSheddingAction.NOOP, decision.action());
+        Assertions.assertEquals(CollectorLoadSheddingPolicy.LoadSheddingAction.NOOP, decision.action());
 
-        DataCollectorService.LoadSheddingDecision activated = DataCollectorService.evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision activated = CollectorLoadSheddingPolicy.evaluateTransition(
                 true,
                 false,
                 true,
@@ -80,13 +83,13 @@ class DataCollectorServiceRateTest {
                 10_000L,
                 120_000L);
 
-        Assertions.assertEquals(DataCollectorService.LoadSheddingAction.ACTIVATE_REDUCED, activated.action());
+        Assertions.assertEquals(CollectorLoadSheddingPolicy.LoadSheddingAction.ACTIVATE_REDUCED, activated.action());
         Assertions.assertEquals("ingress_pressure", activated.reason());
     }
 
     @Test
     void evaluateLoadSheddingTransitionShouldRestoreAfterRecoveryWindow() {
-        DataCollectorService.LoadSheddingDecision decision = DataCollectorService.evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 true,
                 true,
                 false,
@@ -98,9 +101,9 @@ class DataCollectorServiceRateTest {
 
         Assertions.assertEquals(0L, decision.nextPressureSinceMs());
         Assertions.assertEquals(60_000L, decision.nextRecoverySinceMs());
-        Assertions.assertEquals(DataCollectorService.LoadSheddingAction.NOOP, decision.action());
+        Assertions.assertEquals(CollectorLoadSheddingPolicy.LoadSheddingAction.NOOP, decision.action());
 
-        DataCollectorService.LoadSheddingDecision restored = DataCollectorService.evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision restored = CollectorLoadSheddingPolicy.evaluateTransition(
                 true,
                 true,
                 false,
@@ -110,13 +113,13 @@ class DataCollectorServiceRateTest {
                 10_000L,
                 15_000L);
 
-        Assertions.assertEquals(DataCollectorService.LoadSheddingAction.RESTORE_FULL, restored.action());
+        Assertions.assertEquals(CollectorLoadSheddingPolicy.LoadSheddingAction.RESTORE_FULL, restored.action());
         Assertions.assertEquals("pressure_recovered", restored.reason());
     }
 
     @Test
     void evaluateLoadSheddingTransitionShouldRestoreWhenFeatureDisabled() {
-        DataCollectorService.LoadSheddingDecision decision = DataCollectorService.evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 false,
                 true,
                 true,
@@ -128,13 +131,13 @@ class DataCollectorServiceRateTest {
 
         Assertions.assertEquals(0L, decision.nextPressureSinceMs());
         Assertions.assertEquals(12_345L, decision.nextRecoverySinceMs());
-        Assertions.assertEquals(DataCollectorService.LoadSheddingAction.RESTORE_FULL, decision.action());
+        Assertions.assertEquals(CollectorLoadSheddingPolicy.LoadSheddingAction.RESTORE_FULL, decision.action());
         Assertions.assertEquals("disabled", decision.reason());
     }
 
     @Test
     void buildTrackedSymbolsSnapshotShouldNormalizeAndDeduplicateAcrossSources() {
-        Set<String> tracked = DataCollectorService.buildTrackedSymbolsSnapshot(
+        Set<String> tracked = CollectorSymbolPlanner.buildTrackedSymbolsSnapshot(
                 List.of("BTC-USDT", "ETH-USDT"),
                 List.of("btc-usdt", "DOGEUSDT"),
                 List.of("btcusdt", "ethusdt", "solusdt"),
@@ -145,5 +148,27 @@ class DataCollectorServiceRateTest {
                 });
 
         Assertions.assertEquals(Set.of("BTC-USDT", "ETH-USDT", "DOGE-USDT", "SOL-USDT"), tracked);
+    }
+
+    @Test
+    void dqRemediationCommandShouldNormalizeSymbolsAndExposeLifecycleStatus() {
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+                entry("active", true),
+                entry("action", "SUPPRESS_SYMBOLS"),
+                entry("scope", "SYMBOL"),
+                entry("exchange", "okx"),
+                entry("suppressedSymbols", List.of("btcusdt", "ETH-USDT", "btcusdt")),
+                entry("forceLoadShedding", true),
+                entry("pauseExchange", false),
+                entry("reason", "dqIncident=ALERT"),
+                entry("incidentStatus", "ALERT"),
+                entry("incidentLifecycleStatus", "MITIGATING"),
+                entry("expireAt", 60_000L),
+                entry("updatedAt", 1_000L)), 10_000L);
+
+        Assertions.assertTrue(command.active());
+        Assertions.assertEquals("OKX", command.exchange());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), command.suppressedSymbols());
+        Assertions.assertEquals("MITIGATING", command.toMap().get("incidentLifecycleStatus"));
     }
 }

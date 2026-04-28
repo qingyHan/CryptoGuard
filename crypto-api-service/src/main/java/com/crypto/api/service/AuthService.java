@@ -5,15 +5,21 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.dto.auth.LoginRequest;
+import com.crypto.api.dto.auth.RegisterRequest;
 import com.crypto.api.entity.RefreshToken;
 import com.crypto.api.entity.Role;
+import com.crypto.api.entity.Tenant;
 import com.crypto.api.entity.User;
+import com.crypto.api.entity.UserRole;
 import com.crypto.api.repository.RefreshTokenMapper;
 import com.crypto.api.repository.RoleMapper;
+import com.crypto.api.repository.TenantMapper;
+import com.crypto.api.repository.UserRoleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.security.JwtTokenProvider;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -24,16 +30,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.crypto.api.dto.auth.RegisterRequest;
-import com.crypto.api.entity.Tenant;
-import com.crypto.api.entity.UserRole;
-import com.crypto.api.repository.UserRoleMapper;
-import com.crypto.api.repository.TenantMapper;
-
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.List;
-
-import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * 认证服务
@@ -171,12 +172,11 @@ public class AuthService {
             throw new BadCredentialsException("Invalid token type");
         }
 
-        LambdaQueryWrapper<RefreshToken> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(RefreshToken::getToken, refreshToken)
-                .eq(RefreshToken::getRevoked, 0)
-                .gt(RefreshToken::getExpiresAt, DateTimeUtil.nowUtc())
-                .last("LIMIT 1");
-        RefreshToken dbToken = refreshTokenMapper.selectOne(wrapper);
+        String refreshTokenHash = hashRefreshToken(refreshToken);
+        RefreshToken dbToken = selectActiveRefreshToken(refreshTokenHash);
+        if (dbToken == null) {
+            dbToken = selectActiveRefreshToken(refreshToken);
+        }
         if (dbToken == null) {
             throw new BadCredentialsException("Refresh token revoked or expired");
         }
@@ -193,6 +193,7 @@ public class AuthService {
         String newRefreshToken = jwtTokenProvider.createRefreshToken(profile);
 
         // rotate refresh token
+        dbToken.setToken(refreshTokenHash);
         dbToken.setRevoked(1);
         dbToken.setUpdatedAt(DateTimeUtil.nowUtc());
         refreshTokenMapper.updateById(dbToken);
@@ -210,8 +211,11 @@ public class AuthService {
     @Transactional
     public void logout(String refreshToken) {
         if (refreshToken != null && !refreshToken.isBlank()) {
+            String refreshTokenHash = hashRefreshToken(refreshToken);
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
-            wrapper.eq(RefreshToken::getToken, refreshToken)
+            wrapper.and(token -> token.eq(RefreshToken::getToken, refreshTokenHash)
+                            .or()
+                            .eq(RefreshToken::getToken, refreshToken))
                     .set(RefreshToken::getRevoked, 1)
                     .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);
@@ -301,15 +305,39 @@ public class AuthService {
     }
 
     private void persistRefreshToken(Long userId, String token, LocalDateTime expiresAt) {
+        String tokenHash = hashRefreshToken(token);
         RefreshToken entity = RefreshToken.builder()
                 .userId(userId)
-                .token(token)
+                .token(tokenHash)
                 .expiresAt(expiresAt)
                 .revoked(0)
                 .createdAt(DateTimeUtil.nowUtc())
                 .updatedAt(DateTimeUtil.nowUtc())
                 .build();
         refreshTokenMapper.insert(entity);
+    }
+
+    private RefreshToken selectActiveRefreshToken(String tokenOrHash) {
+        LambdaQueryWrapper<RefreshToken> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(RefreshToken::getToken, tokenOrHash)
+                .eq(RefreshToken::getRevoked, 0)
+                .gt(RefreshToken::getExpiresAt, DateTimeUtil.nowUtc())
+                .last("LIMIT 1");
+        return refreshTokenMapper.selectOne(wrapper);
+    }
+
+    private String hashRefreshToken(String token) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(token.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(String.format("%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 digest is unavailable", ex);
+        }
     }
 
     private boolean tryLegacyPlainPassword(String username, String password) {

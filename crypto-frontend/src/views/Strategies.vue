@@ -622,7 +622,7 @@ const getStrategyTypeTag = (type) => {
     'VOLUME_ANOMALY': 'success',
     'WHALE_TRADE': 'info'
   }
-  return tags[type] || ''
+  return tags[type] || 'info'
 }
 
 const formatTime = (time) => {

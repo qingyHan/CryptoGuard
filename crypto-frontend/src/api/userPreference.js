@@ -1,5 +1,7 @@
 import request from '@/utils/request'
 
+const unwrapData = (res) => res?.data ?? res
+
 /**
  * 获取用户交易对偏好
  */
@@ -7,7 +9,7 @@ export const getUserSymbolPreferences = () => {
   return request({
     url: '/v2/user/symbols',
     method: 'get'
-  })
+  }).then(unwrapData)
 }
 
 /**
@@ -19,7 +21,7 @@ export const updateUserSymbolPreferences = (symbols) => {
     url: '/v2/user/symbols',
     method: 'put',
     data: { symbols }
-  })
+  }).then(unwrapData)
 }
 
 /**
@@ -30,7 +32,7 @@ export const addCustomUserSymbolPreference = (symbol, quoteCurrency) => {
     url: '/v2/user/preferences/symbols/custom',
     method: 'post',
     data: { symbol, quoteCurrency }
-  })
+  }).then(unwrapData)
 }
 
 /**
@@ -40,5 +42,5 @@ export const getUserSupportedQuoteCurrencies = () => {
   return request({
     url: '/v2/user/preferences/symbols/quote-currencies',
     method: 'get'
-  })
+  }).then(unwrapData)
 }

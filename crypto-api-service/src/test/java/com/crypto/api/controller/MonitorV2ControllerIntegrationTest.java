@@ -8,6 +8,7 @@ import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import jakarta.servlet.FilterChain;
@@ -179,6 +180,48 @@ class MonitorV2ControllerIntegrationTest {
                         List.of(),
                         List.of(),
                         List.of()),
+                new ReleaseGateService.KafkaTopicContractCheck(
+                        true,
+                        "PASS",
+                        List.of(new ReleaseGateService.TopicContractItem(
+                                "crypto-trades-dwd",
+                                "v1.trade-event.dwd",
+                                "TradeEvent JSON",
+                                "realtime",
+                                List.of("DwdEtlJob"),
+                                List.of("KlineAggregationJob"),
+                                "ACTIVE",
+                                true,
+                                List.of())),
+                        List.of(),
+                        List.of(),
+                        List.of()),
+                new ReleaseGateService.StorageIdempotenceCheck(
+                        true,
+                        "PASS",
+                        Map.of("dws_kline_1m", new ReleaseGateService.StorageEngineCheck(
+                                "dws_kline_1m",
+                                "ReplacingMergeTree",
+                                true)),
+                        List.of(),
+                        List.of()),
+                new ModelVersionRegistry.RegistryReadiness(
+                        true,
+                        "PASS",
+                        "technical-1m-v1",
+                        List.of("1m", "5m", "15m", "1h"),
+                        List.of(
+                                new ModelVersionRegistry.ModelRegistryEntry(
+                                        "baseline",
+                                        "stat-v1",
+                                        "stat-v1.technical-v1",
+                                        "rule-calibrated-bootstrap"),
+                                new ModelVersionRegistry.ModelRegistryEntry(
+                                        "canary",
+                                        "dl-v1",
+                                        "dl-v1.onnx-v1",
+                                        "offline-xgboost-bootstrap")),
+                        List.of()),
                 new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
                         "RUNNING",
                         true,
@@ -222,6 +265,10 @@ class MonitorV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.freshness.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.latestQuarantinedAt").value("2026-04-16T20:00:00Z"))
+                .andExpect(jsonPath("$.data.kafkaTopicContract.status").value("PASS"))
+                .andExpect(jsonPath("$.data.storageIdempotence.status").value("PASS"))
+                .andExpect(jsonPath("$.data.modelRegistry.status").value("PASS"))
+                .andExpect(jsonPath("$.data.modelRegistry.featureTimeframes[1]").value("5m"))
                 .andExpect(jsonPath("$.data.schedulerCoordinator.status").value("RUNNING"));
     }
 

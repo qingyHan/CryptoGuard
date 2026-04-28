@@ -9,6 +9,7 @@ import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.PriceChangeCalculator;
 import com.crypto.flink.schema.KlineDataDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
@@ -173,8 +174,10 @@ public class PriceAnomalyDetectionJob {
                 }
 
                 // Sink到Kafka
-                KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
-                                .setBootstrapServers(kafkaServers)
+                KafkaSink<AlertRecord> kafkaSink = KafkaSinkUtils.withExactlyOnce(
+                                                KafkaSink.<AlertRecord>builder()
+                                                                .setBootstrapServers(kafkaServers),
+                                                "price-anomaly-alert-sink")
                                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                                                 .setTopic(KafkaTopics.CRYPTO_ALERTS)
                                                 .setValueSerializationSchema(new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
@@ -184,7 +187,6 @@ public class PriceAnomalyDetectionJob {
                                                     }
                                                 })
                                                 .build())
-                                .setTransactionalIdPrefix("price-anomaly-alert-sink")
                                 .build();
 
                 alertStream.sinkTo(kafkaSink);

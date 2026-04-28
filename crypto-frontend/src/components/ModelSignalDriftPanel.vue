@@ -39,6 +39,9 @@
             <el-table-column prop="model_name" label="模型" width="120">
               <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
             </el-table-column>
+            <el-table-column prop="timeframe" label="周期" width="80">
+              <template #default="{ row }">{{ row.timeframe || '1m' }}</template>
+            </el-table-column>
             <el-table-column prop="signal" label="信号" width="90">
               <template #default="{ row }">
                 <el-tag :type="getSignalTagType(row.signal)">{{ row.signal || '-' }}</el-tag>

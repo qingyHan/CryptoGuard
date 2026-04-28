@@ -88,35 +88,41 @@ public class KafkaConsumerService {
                 return;
             }
 
-            // 保存预警记录到MySQL数据库
-            boolean saved = alertService.saveAlert(alertRecord);
+            // 保存预警记录到MySQL数据库，并在服务层执行生命周期/去重/降噪
+            AlertIngestionResult ingestionResult = alertService.ingestAlert(alertRecord);
 
-            if (saved) {
-                log.info("保存预警到数据库：id={}，交易对={}，类型={}",
-                        alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
+            if (ingestionResult.persisted()) {
+                AlertRecord persistedAlert = ingestionResult.alertRecord() == null ? alertRecord : ingestionResult.alertRecord();
+                log.info("处理预警：status={}，id={}，交易对={}，类型={}",
+                        ingestionResult.status(), persistedAlert.getId(), persistedAlert.getSymbol(), persistedAlert.getAlertType());
 
                 // 匹配策略并更新触发信息（针对Flink生成的没有strategyId的预警）
-                if (alertRecord.getStrategyId() == null) {
-                    matchAndUpdateStrategy(alertRecord);
+                if (ingestionResult.status() == AlertIngestionResult.Status.CREATED
+                        && persistedAlert.getStrategyId() == null) {
+                    matchAndUpdateStrategy(persistedAlert);
                 }
 
-                // 通过WebSocket推送给前端
-                webSocketPushService.pushAlert(alertRecord);
-                // [E5 FIX] 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
-                if (alertRecord.getSymbol() != null) {
-                    webSocketPushService.pushAlertToSymbol(alertRecord.getSymbol(), alertRecord);
-                }
-                if (alertRecord.getAlertType() == AlertType.ARBITRAGE_OPPORTUNITY) {
-                    ArbitrageAlertEvent arbitragePayload = toArbitrageAlertEvent(alertRecord);
-                    if (arbitragePayload != null) {
-                        webSocketPushService.pushArbitrage(arbitragePayload);
-                        webSocketPushService.pushArbitrageToSymbol(alertRecord.getSymbol(), arbitragePayload);
+                if (ingestionResult.shouldNotify()) {
+                    // 通过WebSocket推送给前端
+                    webSocketPushService.pushAlert(persistedAlert);
+                    // [E5 FIX] 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
+                    if (persistedAlert.getSymbol() != null) {
+                        webSocketPushService.pushAlertToSymbol(persistedAlert.getSymbol(), persistedAlert);
                     }
+                    if (persistedAlert.getAlertType() == AlertType.ARBITRAGE_OPPORTUNITY) {
+                        ArbitrageAlertEvent arbitragePayload = toArbitrageAlertEvent(persistedAlert);
+                        if (arbitragePayload != null) {
+                            webSocketPushService.pushArbitrage(arbitragePayload);
+                            webSocketPushService.pushArbitrageToSymbol(persistedAlert.getSymbol(), arbitragePayload);
+                        }
+                    }
+                    log.debug("推送预警到WebSocket客户端：id={}", persistedAlert.getId());
+                    // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
+                    triggerExplanationIfHighSeverity(persistedAlert);
+                } else {
+                    log.debug("重复预警已在服务层聚合，跳过实时推送：alertId={}，fingerprint={}",
+                            persistedAlert.getAlertId(), persistedAlert.getFingerprint());
                 }
-                log.debug("推送预警到WebSocket客户端：id={}", alertRecord.getId());
-
-                // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
-                triggerExplanationIfHighSeverity(alertRecord);
             } else {
                 log.debug("预警未落库（可能重复或无效），跳过推送：alertId={}", alertRecord.getAlertId());
             }

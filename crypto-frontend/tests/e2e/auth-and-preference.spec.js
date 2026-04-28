@@ -220,6 +220,17 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
   return state
 }
 
+const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const symbolCheckbox = (dialog, symbol) =>
+  dialog
+    .locator('.el-checkbox')
+    .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(symbol)}\\s*$`) })
+    .first()
+
+const symbolCheckboxInput = (dialog, symbol) =>
+  symbolCheckbox(dialog, symbol).locator('.el-checkbox__input')
+
 test('non-admin user is redirected away from symbol management', async ({ page }) => {
   await bootstrapSession(page, ['ROLE_USER'])
   await setupApiMocks(page, ['ROLE_USER'])
@@ -238,8 +249,10 @@ test('symbol preference persists after save and reload', async ({ page }) => {
   await page.getByRole('button', { name: '自选交易对' }).click()
   const preferenceDialog = page.locator('.el-dialog:has-text("自选交易对")').last()
 
-  await preferenceDialog.locator('.el-checkbox:has-text("ETH-USDT")').click()
-  await preferenceDialog.locator('.el-checkbox:has-text("SOL-USDT")').click()
+  await symbolCheckbox(preferenceDialog, 'ETH-USDT').click()
+  await expect(symbolCheckboxInput(preferenceDialog, 'ETH-USDT')).not.toHaveClass(/is-checked/)
+  await symbolCheckbox(preferenceDialog, 'SOL-USDT').click()
+  await expect(symbolCheckboxInput(preferenceDialog, 'SOL-USDT')).toHaveClass(/is-checked/)
 
   const saveRequest = page.waitForResponse(response =>
     response.url().includes('/api/v2/user/symbols') &&
@@ -254,9 +267,9 @@ test('symbol preference persists after save and reload', async ({ page }) => {
   await page.getByRole('button', { name: '自选交易对' }).click()
   const reloadedDialog = page.locator('.el-dialog:has-text("自选交易对")').last()
 
-  await expect(reloadedDialog.locator('.el-checkbox:has-text("BTC-USDT")')).toHaveClass(/is-checked/)
-  await expect(reloadedDialog.locator('.el-checkbox:has-text("SOL-USDT")')).toHaveClass(/is-checked/)
-  await expect(reloadedDialog.locator('.el-checkbox:has-text("ETH-USDT")')).not.toHaveClass(/is-checked/)
+  await expect(symbolCheckboxInput(reloadedDialog, 'BTC-USDT')).toHaveClass(/is-checked/)
+  await expect(symbolCheckboxInput(reloadedDialog, 'SOL-USDT')).toHaveClass(/is-checked/)
+  await expect(symbolCheckboxInput(reloadedDialog, 'ETH-USDT')).not.toHaveClass(/is-checked/)
 })
 
 test('custom symbol can be validated and added from preference dialog', async ({ page }) => {
@@ -276,7 +289,8 @@ test('custom symbol can be validated and added from preference dialog', async ({
   await addRequest
 
   expect(state.selectedSymbols).toContain('DOGE-USDT')
-  await expect(preferenceDialog.locator('.el-checkbox:has-text("DOGE-USDT")')).toHaveClass(/is-checked/)
+  await expect(symbolCheckbox(preferenceDialog, 'DOGE-USDT')).toBeVisible()
+  await expect(symbolCheckboxInput(preferenceDialog, 'DOGE-USDT')).toHaveClass(/is-checked/)
 })
 
 test('custom btc-quote symbol can be validated and added from preference dialog', async ({ page }) => {
@@ -287,8 +301,6 @@ test('custom btc-quote symbol can be validated and added from preference dialog'
   await page.getByRole('button', { name: '自选交易对' }).click()
   const preferenceDialog = page.locator('.el-dialog:has-text("自选交易对")').last()
 
-  await preferenceDialog.locator('.custom-symbol-form .el-select').first().click()
-  await page.getByRole('option', { name: 'BTC' }).click()
   await preferenceDialog.getByPlaceholder('输入 BTCUSDT / BTCUSDC / ETHBTC').fill('ETHBTC')
   const addRequest = page.waitForResponse(response =>
     response.url().includes('/api/v2/user/preferences/symbols/custom') &&
@@ -298,5 +310,6 @@ test('custom btc-quote symbol can be validated and added from preference dialog'
   await addRequest
 
   expect(state.selectedSymbols).toContain('ETH-BTC')
-  await expect(preferenceDialog.locator('.el-checkbox:has-text("ETH-BTC")')).toHaveClass(/is-checked/)
+  await expect(symbolCheckbox(preferenceDialog, 'ETH-BTC')).toBeVisible()
+  await expect(symbolCheckboxInput(preferenceDialog, 'ETH-BTC')).toHaveClass(/is-checked/)
 })

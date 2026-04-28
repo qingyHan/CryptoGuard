@@ -2,13 +2,13 @@ package com.crypto.api.service.strategy;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
+import com.crypto.api.service.support.BacktestMetricsCalculator;
 import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -180,52 +180,14 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
     // ── Metrics ──────────────────────────────────────────────────────────────
 
     protected void applyMetrics(BacktestTradingEngine engine) {
-        BacktestResult result = engine.getResult();
-        BigDecimal finalCash  = engine.getCash();
-        List<BigDecimal> returns = engine.getReturns();
-        BigDecimal totalFees  = engine.getTotalFees();
-        BigDecimal totalSlippage = engine.getTotalSlippage();
-
-        BigDecimal initialCash = result.getEquityCurve().isEmpty()
-                ? BigDecimal.valueOf(10000)
-                : result.getEquityCurve().get(0).getEquity();
-        if (initialCash.compareTo(BigDecimal.ZERO) <= 0) {
-            initialCash = BigDecimal.valueOf(10000);
-        }
-
-        BigDecimal totalReturn = finalCash.subtract(initialCash)
-                .divide(initialCash, 8, RoundingMode.HALF_UP)
-                .multiply(BigDecimal.valueOf(100));
-        result.setTotalReturn(totalReturn.doubleValue());
-        result.setFinalCapital(finalCash.doubleValue());
-
-        long sellCount = result.getTrades().stream().filter(t -> "SELL".equals(t.getType())).count();
-        result.setTotalTrades((int) sellCount);
-
-        long winCount = result.getTrades().stream()
-                .filter(t -> "SELL".equals(t.getType()) && t.getProfit() != null
-                        && t.getProfit().compareTo(BigDecimal.ZERO) > 0).count();
-        long lossCount = result.getTrades().stream()
-                .filter(t -> "SELL".equals(t.getType()) && t.getProfit() != null
-                        && t.getProfit().compareTo(BigDecimal.ZERO) < 0).count();
-        result.setWinningTrades((int) winCount);
-        result.setLosingTrades((int) lossCount);
-        result.setWinRate(sellCount > 0 ? (double) winCount / sellCount * 100 : 0.0);
-
-        if (!returns.isEmpty()) {
-            double mean = returns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0);
-            double variance = returns.stream().mapToDouble(r -> {
-                double d = r.doubleValue() - mean; return d * d;
-            }).average().orElse(0);
-            double stdDev = Math.sqrt(variance);
-            result.setSharpeRatio(stdDev > 0 ? mean / stdDev * Math.sqrt(252) : 0);
-        }
-
-        result.setTotalFees(totalFees.doubleValue());
-        result.setTotalSlippage(totalSlippage.doubleValue());
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
+                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
 
         log.debug("[{}] Backtest done — trades={} winRate={:.2f}% return={:.4f}%",
-                getStrategyName(), result.getTotalTrades(), result.getWinRate(), result.getTotalReturn());
+                getStrategyName(),
+                engine.getResult().getTotalTrades(),
+                engine.getResult().getWinRate(),
+                engine.getResult().getTotalReturn());
     }
 
     // ── Signal record ─────────────────────────────────────────────────────────

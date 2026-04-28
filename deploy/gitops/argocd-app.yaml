@@ -3,11 +3,14 @@ kind: Application
 metadata:
   name: crypto-prod
   namespace: argocd
+  annotations:
+    platform.crypto/template: "true"
+    platform.crypto/render-required: "Set CRYPTO_GIT_REPO_URL and CRYPTO_GIT_REVISION before applying"
 spec:
   project: default
   source:
-    repoURL: https://example.com/crypto.git
-    targetRevision: main
+    repoURL: ${CRYPTO_GIT_REPO_URL}
+    targetRevision: ${CRYPTO_GIT_REVISION}
     path: deploy/k8s/overlays/prod
   destination:
     server: https://kubernetes.default.svc

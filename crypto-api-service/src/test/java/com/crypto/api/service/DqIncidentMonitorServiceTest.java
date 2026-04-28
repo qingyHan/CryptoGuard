@@ -68,6 +68,7 @@ class DqIncidentMonitorServiceTest {
         DqIncidentMonitorService.DqIncidentSnapshot snapshot = service.evaluateCurrentIncident();
 
         assertEquals("PASS", snapshot.status());
+        assertEquals("CLOSED", snapshot.lifecycleStatus());
         assertFalse(snapshot.escalated());
         assertEquals("HEALTHY", snapshot.sourceHealthStatus());
         assertEquals("LOW_DQ_SCORE", snapshot.topReasonCode());
@@ -122,6 +123,8 @@ class DqIncidentMonitorServiceTest {
 
         DqIncidentMonitorService.DqIncidentSnapshot snapshot = service.getCurrentSnapshot();
         assertEquals("ALERT", snapshot.status());
+        assertEquals("MITIGATING", snapshot.lifecycleStatus());
+        assertTrue(snapshot.operatorActionRequired());
         assertTrue(snapshot.escalated());
         assertEquals("Bybit", snapshot.topExchange());
         assertEquals("INVALID_PRICE", snapshot.topReasonCode());
@@ -135,7 +138,9 @@ class DqIncidentMonitorServiceTest {
         verify(valueOperations).set(eq("monitor:dq:incident:current"), any(Map.class), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
         verify(valueOperations).set(eq("control:collector:dq:remediation:current"), any(Map.class), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
         verify(listOperations).leftPush(eq("monitor:dq:remediation:audit"), any(Map.class));
+        verify(listOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), any(Map.class));
         verify(listOperations).trim("monitor:dq:remediation:audit", 0, 49);
+        verify(listOperations).trim("monitor:dq:incident:lifecycle:audit", 0, 49);
         verify(webSocketPushService).pushDqIncident(any(Map.class));
         verify(webSocketPushService).broadcastSystemMessage(any(Map.class));
     }
@@ -303,6 +308,7 @@ class DqIncidentMonitorServiceTest {
         assertTrue(acknowledgement.active());
         assertEquals("ops-bob", acknowledgement.operator());
         assertEquals("ALERT", acknowledgement.incidentStatus());
+        assertFalse(service.getCurrentSnapshot().operatorActionRequired());
         verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), any(Map.class), eq(600000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
         verify(listOperations).leftPush(eq("monitor:dq:incident:ack:audit"), any(Map.class));
     }

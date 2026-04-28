@@ -555,16 +555,24 @@ public class AnalysisService {
      * 获取模型信号
      */
     public List<Map<String, Object>> getModelSignals(String symbol, String model, int limit) {
+        return getModelSignals(symbol, model, null, limit);
+    }
+
+    public List<Map<String, Object>> getModelSignals(String symbol, String model, String timeframe, int limit) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        return featureModelRepository.queryModelSignals(dbSymbol, model, limit);
+        return featureModelRepository.queryModelSignals(dbSymbol, model, timeframe, limit);
     }
 
     /**
      * 获取当前生效模型信号。
      */
     public List<Map<String, Object>> getActiveModelSignals(String symbol, int limit) {
+        return getActiveModelSignals(symbol, null, limit);
+    }
+
+    public List<Map<String, Object>> getActiveModelSignals(String symbol, String timeframe, int limit) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-        return featureModelRepository.queryActiveModelSignals(dbSymbol, limit);
+        return featureModelRepository.queryActiveModelSignals(dbSymbol, timeframe, limit);
     }
 
     /**

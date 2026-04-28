@@ -13,6 +13,13 @@
         <div class="stat-value compact">{{ incident.status || 'STARTING' }}</div>
         <div class="incident-meta">{{ incident.statusReason || 'not-evaluated-yet' }}</div>
       </div>
+      <div class="stat-card" :class="lifecycleCardClass">
+        <div class="stat-label">事件生命周期</div>
+        <div class="stat-value compact">{{ incident.lifecycleStatus || 'OPEN' }}</div>
+        <div class="incident-meta">
+          {{ incident.operatorActionRequired ? '待确认/处置' : (incident.lifecycleReason || 'stable') }}
+        </div>
+      </div>
       <div class="stat-card" :class="remediationCardClass">
         <div class="stat-label">自动处置基线</div>
         <div class="stat-value compact">{{ remediation.active ? remediation.action : 'NONE' }}</div>
@@ -195,6 +202,33 @@
         </el-card>
       </el-col>
     </el-row>
+
+    <el-card class="panel-card">
+      <template #header>
+        <div class="panel-header">
+          <span>最近生命周期变更</span>
+          <span class="panel-hint">区分 open、mitigating、recovering、closed</span>
+        </div>
+      </template>
+      <div v-if="lifecycleHistory.length === 0" class="empty-state">最近暂无生命周期变更</div>
+      <div v-else class="reason-list">
+        <div
+          v-for="(entry, idx) in lifecycleHistory.slice(0, 4)"
+          :key="`${entry.updatedAt || idx}-${entry.lifecycleStatus || 'OPEN'}`"
+          class="audit-card"
+        >
+          <div class="audit-header">
+            <span class="audit-title">{{ entry.lifecycleStatus || 'OPEN' }}</span>
+            <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
+          </div>
+          <div class="audit-main">{{ entry.status || 'UNKNOWN' }}</div>
+          <div class="audit-meta">
+            {{ entry.previousLifecycleStatus || '-' }} → {{ entry.lifecycleStatus || '-' }}
+          </div>
+          <div class="audit-meta">{{ entry.reason || '-' }}</div>
+        </div>
+      </div>
+    </el-card>
 
     <el-card class="panel-card">
       <template #header>
@@ -385,11 +419,15 @@ const incident = ref({
   status: 'STARTING',
   severity: 'INFO',
   statusReason: 'not-evaluated-yet',
+  lifecycleStatus: 'OPEN',
+  lifecycleReason: 'not-evaluated-yet',
+  operatorActionRequired: false,
   recentQuarantinedEvents: 0,
   sourceHealthStatus: 'STARTING',
   topReasonCode: '',
   topExchange: ''
 })
+const lifecycleHistory = ref([])
 const remediation = ref({
   active: false,
   action: 'NONE',
@@ -453,6 +491,12 @@ const incidentCardClass = computed(() => ({
   subtle: incident.value.status === 'PASS' || incident.value.status === 'STARTING'
 }))
 
+const lifecycleCardClass = computed(() => ({
+  danger: incident.value.lifecycleStatus === 'OPEN' && incident.value.operatorActionRequired,
+  warning: ['OPEN', 'MITIGATING', 'RECOVERING'].includes(incident.value.lifecycleStatus),
+  subtle: incident.value.lifecycleStatus === 'CLOSED'
+}))
+
 const remediationCardClass = computed(() => ({
   danger: remediation.value.active && remediation.value.forceLoadShedding,
   warning: remediation.value.active && !remediation.value.forceLoadShedding,
@@ -496,6 +540,7 @@ const loadData = async () => {
       ...incident.value,
       ...(data.incident || {})
     }
+    lifecycleHistory.value = Array.isArray(data.lifecycleHistory) ? data.lifecycleHistory : []
     remediation.value = {
       ...remediation.value,
       ...(data.remediation || {})

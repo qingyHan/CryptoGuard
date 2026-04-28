@@ -148,7 +148,7 @@ test('backtest page renders parameter configuration form', async ({ page }) => {
   await page.goto('/backtest')
 
   // Page main heading
-  await expect(page.getByText('策略回测')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '策略回测' })).toBeVisible()
   // Parameter config card
   await expect(page.getByText('回测参数配置')).toBeVisible()
 })
@@ -184,9 +184,9 @@ test('submitting backtest POST request shows result card with key metrics', asyn
 
   // After a successful backtest, the result section (total return or sharpe) should appear.
   // The front-end typically renders totalReturn as a percentage string like "3.00%" or the metric header.
-  await expect(
-    page.getByText(/总收益|totalReturn|夏普|回测结果|完成/i)
-  ).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.card-title').filter({ hasText: '回测结果统计' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.stat-label').filter({ hasText: '总收益率' })).toBeVisible()
+  await expect(page.locator('.stat-label').filter({ hasText: '夏普比率' })).toBeVisible()
 })
 
 test('backtest result equity chart section is rendered after run', async ({ page }) => {

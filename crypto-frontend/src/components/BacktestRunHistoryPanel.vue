@@ -89,9 +89,10 @@ const fetchRuns = async () => {
   loading.value = true
   try {
     const res = await getRecentBacktestRuns(20)
-    runs.value = res?.data || []
+    runs.value = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : [])
   } catch (err) {
     console.error('获取回测历史失败:', err)
+    runs.value = []
   } finally {
     loading.value = false
   }

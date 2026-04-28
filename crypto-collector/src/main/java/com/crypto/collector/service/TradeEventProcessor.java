@@ -318,12 +318,6 @@ public class TradeEventProcessor {
                 tradeEvent.setEventType("trade");
             }
 
-            String json = JsonUtil.toJson(tradeEvent);
-            if (json == null || json.isEmpty()) {
-                log.warn("Failed to serialize trade event: {}", tradeEvent);
-                return;
-            }
-
             String source       = normalizeSource(tradeEvent.getSourceExchange());
             tradeEvent.setSourceExchange(source);
             String sourceSymbol = tradeEvent.getSourceSymbol();
@@ -345,6 +339,12 @@ public class TradeEventProcessor {
             }
             if (tradeEvent.getDqScore() == null) {
                 tradeEvent.setDqScore(computeDqScore(tradeEvent));
+            }
+
+            String json = JsonUtil.toJson(tradeEvent);
+            if (json == null || json.isEmpty()) {
+                log.warn("Failed to serialize trade event: {}", tradeEvent);
+                return;
             }
 
             try {

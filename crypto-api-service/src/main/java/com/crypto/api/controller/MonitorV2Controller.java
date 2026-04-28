@@ -161,6 +161,12 @@ public class MonitorV2Controller {
         return ApiResponse.success(dqIncidentMonitorService.getRecentAcknowledgementAudits(limit));
     }
 
+    @GetMapping("/dq/incident/lifecycle/history")
+    public ApiResponse<List<Map<String, Object>>> dqIncidentLifecycleHistory(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(dqIncidentMonitorService.getRecentIncidentLifecycleAudits(limit));
+    }
+
     @PostMapping("/dq/incident/ack")
     public ApiResponse<DqIncidentMonitorService.DqIncidentAcknowledgement> acknowledgeDqIncident(
             @RequestBody(required = false) DqIncidentAckRequest request) {

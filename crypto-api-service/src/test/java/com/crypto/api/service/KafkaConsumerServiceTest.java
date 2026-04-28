@@ -71,7 +71,8 @@ class KafkaConsumerServiceTest {
                         "maxPrice", BigDecimal.valueOf(50300),
                         "spreadPct", BigDecimal.valueOf(0.82)))
                 .build();
-        when(alertService.saveAlert(org.mockito.ArgumentMatchers.any(AlertRecord.class))).thenReturn(true);
+        when(alertService.ingestAlert(org.mockito.ArgumentMatchers.any(AlertRecord.class)))
+                .thenAnswer(invocation -> AlertIngestionResult.created(invocation.getArgument(0)));
 
         service.consumeAlert(mapper.writeValueAsString(alert), acknowledgment);
 
@@ -86,6 +87,34 @@ class KafkaConsumerServiceTest {
         assertEquals(DateTimeUtil.utcDateTimeToTimestamp(LocalDateTime.of(2026, 4, 20, 12, 0)),
                 arbitrageCaptor.getValue().getDetectedAt());
         assertEquals(0, BigDecimal.valueOf(0.0082).compareTo(arbitrageCaptor.getValue().getSpreadPct()));
+    }
+
+    @Test
+    void consumeAlertShouldSuppressDedupedAlertPush() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        KafkaConsumerService service = new KafkaConsumerService(
+                alertService,
+                strategyService,
+                webSocketPushService,
+                mapper,
+                alertExplanationService
+        );
+        AlertRecord alert = AlertRecord.builder()
+                .alertId("alert-price-dup")
+                .alertType(AlertType.PRICE_SPIKE)
+                .symbol("BTC-USDT")
+                .severity(AlertSeverity.HIGH)
+                .triggerTime(LocalDateTime.of(2026, 4, 20, 12, 0))
+                .currentPrice(BigDecimal.valueOf(50000))
+                .message("duplicate")
+                .build();
+        when(alertService.ingestAlert(org.mockito.ArgumentMatchers.any(AlertRecord.class)))
+                .thenAnswer(invocation -> AlertIngestionResult.deduped(invocation.getArgument(0)));
+
+        service.consumeAlert(mapper.writeValueAsString(alert), acknowledgment);
+
+        verify(acknowledgment).acknowledge();
+        verifyNoInteractions(webSocketPushService);
     }
 
     @Test

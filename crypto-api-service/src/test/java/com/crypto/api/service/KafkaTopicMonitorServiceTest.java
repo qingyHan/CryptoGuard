@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -20,10 +20,10 @@ import static org.mockito.Mockito.when;
 class KafkaTopicMonitorServiceTest {
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     private KafkaTopicMonitorService service;
 
@@ -82,6 +82,19 @@ class KafkaTopicMonitorServiceTest {
     }
 
     @Test
+    void evaluateShouldHandlePlainStringStartingStatus() {
+        long now = System.currentTimeMillis();
+        mockTopic("crypto-trades", 0L, 0.0d, now - 1_000L, "STARTING", "CollectorService");
+        mockTopic("crypto-trades-dwd", 190L, 24.8d, now - 3_000L, "RUNNING", "DwdEtlJob");
+
+        KafkaTopicMonitorService.TopicHealthSnapshot snapshot = service.evaluate();
+
+        assertThat(snapshot.ready()).isFalse();
+        assertThat(snapshot.inactiveRequiredTopics()).contains("crypto-trades=STARTING");
+        assertThat(snapshot.topics().get("crypto-trades").status()).isEqualTo("STARTING");
+    }
+
+    @Test
     void evaluateShouldRequireArbitrageTopicWhenFeatureToggleEnabled() {
         long now = System.currentTimeMillis();
         ReflectionTestUtils.setField(service, "includeArbitrageTopic", true);
@@ -104,10 +117,10 @@ class KafkaTopicMonitorServiceTest {
                            String status,
                            String producer) {
         String prefix = "monitor:kafka:topic:" + topic + ":";
-        Map<String, Object> values = Map.of(
-                prefix + "messages_received", messagesReceived,
+        Map<String, String> values = Map.of(
+                prefix + "messages_received", String.valueOf(messagesReceived),
                 prefix + "messages_per_second", String.format("%.2f", messagesPerSecond),
-                prefix + "last_message_time", lastMessageTime,
+                prefix + "last_message_time", String.valueOf(lastMessageTime),
                 prefix + "status", status,
                 prefix + "producer", producer
         );

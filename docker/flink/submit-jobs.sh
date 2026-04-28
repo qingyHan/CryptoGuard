@@ -18,6 +18,13 @@ REDIS_HOST="${REDIS_HOST:-redis}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 DEBUG_PRINT_ENABLED="${DEBUG_PRINT_ENABLED:-false}"
 KAFKA_STARTING_OFFSETS="${KAFKA_STARTING_OFFSETS:-latest}"
+FLINK_STATE_BACKEND="${FLINK_STATE_BACKEND:-hashmap}"
+FLINK_CHECKPOINTS_DIR="${FLINK_CHECKPOINTS_DIR:-file:///opt/flink/checkpoints}"
+FLINK_SAVEPOINTS_DIR="${FLINK_SAVEPOINTS_DIR:-file:///opt/flink/savepoints}"
+FLINK_CHECKPOINT_INTERVAL_MS="${FLINK_CHECKPOINT_INTERVAL_MS:-120000}"
+FLINK_CHECKPOINT_TIMEOUT_MS="${FLINK_CHECKPOINT_TIMEOUT_MS:-120000}"
+FLINK_CHECKPOINT_MIN_PAUSE_MS="${FLINK_CHECKPOINT_MIN_PAUSE_MS:-60000}"
+FLINK_CHECKPOINT_MAX_CONCURRENT="${FLINK_CHECKPOINT_MAX_CONCURRENT:-1}"
 
 ACTIVE_STATES_REGEX='RUNNING|RESTARTING|CREATED|INITIALIZING|DEPLOYING|RECONCILING|CANCELLING|FAILING'
 
@@ -41,7 +48,8 @@ active_job_records() {
     | sed 's/},{/}\
 {/g' \
     | grep -F "\"name\":\"${job_name}" \
-    | grep -E "\"state\":\"(${ACTIVE_STATES_REGEX})\""
+    | grep -E "\"state\":\"(${ACTIVE_STATES_REGEX})\"" \
+    || true
 }
 
 active_job_ids() {
@@ -136,6 +144,7 @@ main() {
   wait_for_jobmanager
   wait_for_taskmanager
   log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}"
+  log "Checkpoint routing: backend=${FLINK_STATE_BACKEND}, checkpoints=${FLINK_CHECKPOINTS_DIR}, savepoints=${FLINK_SAVEPOINTS_DIR}"
 
   # ===================================================================
   # 核心作业（必须启动）
@@ -155,6 +164,13 @@ main() {
     --redis.port "${REDIS_PORT}" \
     --parallelism 2 \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
 
   # 2. 原始交易数据落盘 ODS（回测和离线分析的唯一数据来源）
@@ -166,6 +182,13 @@ main() {
     --clickhouse.url "${CLICKHOUSE_URL}" \
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --parallelism 1 \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
   # 3. ODS→DWD 清洗去重（数据仓库分层的关键环节）
@@ -181,6 +204,13 @@ main() {
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism 1 \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
   # ===================================================================
@@ -202,6 +232,13 @@ main() {
       --arbitrage.spread.threshold 0.003 \
       --arbitrage.min.duration.ms 5000 \
       --parallelism 1 \
+      --state.backend "${FLINK_STATE_BACKEND}" \
+      --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+      --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+      --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+      --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+      --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
       --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
       --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
   else

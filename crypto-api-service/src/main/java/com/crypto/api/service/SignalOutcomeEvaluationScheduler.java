@@ -110,7 +110,7 @@ public class SignalOutcomeEvaluationScheduler {
                     continue;
                 }
                 if (featureModelRepository.existsSignalOutcome(
-                        candidate.stdSymbol(), candidate.modelName(), candidate.ts(), horizonMinutes)) {
+                        candidate.stdSymbol(), candidate.timeframe(), candidate.modelName(), candidate.ts(), horizonMinutes)) {
                     continue;
                 }
                 BigDecimal entryPrice = closeSeries.closeAt(candidate.ts());
@@ -124,6 +124,7 @@ public class SignalOutcomeEvaluationScheduler {
                 String outcome = determineOutcome(candidate.signal(), returnBps, properties.getOutcome().getNeutralThresholdBps());
                 outcomes.add(new ModelSignalOutcomeRecord(
                         candidate.stdSymbol(),
+                        candidate.timeframe(),
                         candidate.ts(),
                         candidate.modelName(),
                         candidate.signal(),
@@ -237,12 +238,13 @@ public class SignalOutcomeEvaluationScheduler {
         };
     }
 
-    private record SignalCandidate(String stdSymbol, LocalDateTime ts, String modelName, String signal, BigDecimal score) {
+    private record SignalCandidate(String stdSymbol, String timeframe, LocalDateTime ts, String modelName, String signal, BigDecimal score) {
         private static SignalCandidate from(Map<String, Object> row) {
             if (row == null) {
                 return null;
             }
             Object symbol = row.get("std_symbol");
+            Object timeframe = row.get("timeframe");
             Object ts = row.get("ts");
             Object modelName = row.get("model_name");
             Object signal = row.get("signal");
@@ -255,7 +257,9 @@ public class SignalOutcomeEvaluationScheduler {
             if (signalTs == null) {
                 return null;
             }
-            return new SignalCandidate(stdSymbol, signalTs, model, signalValue, toBigDecimal(row.get("score")));
+            String signalTimeframe = timeframe == null || String.valueOf(timeframe).isBlank()
+                    ? "1m" : String.valueOf(timeframe).trim();
+            return new SignalCandidate(stdSymbol, signalTimeframe, signalTs, model, signalValue, toBigDecimal(row.get("score")));
         }
     }
 

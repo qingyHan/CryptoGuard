@@ -4,7 +4,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -24,7 +24,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class KafkaTopicMonitorService {
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
 
     @Value("${crypto.monitor.kafka.required-topics:crypto-trades,crypto-trades-dwd}")
     private String requiredTopicsConfig;

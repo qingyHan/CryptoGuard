@@ -11,6 +11,12 @@ import '@/assets/styles/global.css'
 const app = createApp(App)
 const pinia = createPinia()
 
+if (import.meta.env.DEV) {
+  app.config.warnHandler = (message) => {
+    console.warn(`[Vue warn] ${message}`)
+  }
+}
+
 // 显式安装 ElementPlus 和样式，确保弹窗正常
 app.use(ElementPlus)
 app.use(pinia)

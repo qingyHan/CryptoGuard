@@ -218,6 +218,27 @@ function Test-ReleaseGateResult {
     if (-not (Has-Property -Object $ReleaseGate -Name "flinkCheckpoint")) {
         $reasons.Add("releaseGate.flinkCheckpoint missing") | Out-Null
     }
+    if (-not (Has-Property -Object $ReleaseGate -Name "kafkaTopicContract")) {
+        $reasons.Add("releaseGate.kafkaTopicContract missing") | Out-Null
+    } elseif (-not (To-Bool -Value $ReleaseGate.kafkaTopicContract.ready)) {
+        $status = if (Has-Property -Object $ReleaseGate.kafkaTopicContract -Name "status") { $ReleaseGate.kafkaTopicContract.status } else { "UNKNOWN" }
+        $reasons.Add("releaseGate.kafkaTopicContract not ready: $status") | Out-Null
+    }
+    if (-not (Has-Property -Object $ReleaseGate -Name "storageIdempotence")) {
+        $reasons.Add("releaseGate.storageIdempotence missing") | Out-Null
+    } elseif (-not (To-Bool -Value $ReleaseGate.storageIdempotence.ready)) {
+        $status = if (Has-Property -Object $ReleaseGate.storageIdempotence -Name "status") { $ReleaseGate.storageIdempotence.status } else { "UNKNOWN" }
+        $reasons.Add("releaseGate.storageIdempotence not ready: $status") | Out-Null
+    }
+    if (-not (Has-Property -Object $ReleaseGate -Name "modelRegistry")) {
+        $reasons.Add("releaseGate.modelRegistry missing") | Out-Null
+    } elseif (-not (To-Bool -Value $ReleaseGate.modelRegistry.ready)) {
+        $status = if (Has-Property -Object $ReleaseGate.modelRegistry -Name "status") { $ReleaseGate.modelRegistry.status } else { "UNKNOWN" }
+        $reasons.Add("releaseGate.modelRegistry not ready: $status") | Out-Null
+    }
+    if (-not (Has-Property -Object $ReleaseGate -Name "schedulerCoordinator")) {
+        $reasons.Add("releaseGate.schedulerCoordinator missing") | Out-Null
+    }
 
     $ready = $reasons.Count -eq 0 -and (To-Bool -Value $ReleaseGate.ready)
     return [pscustomobject]@{
@@ -392,6 +413,25 @@ if ($null -ne $releaseGate) {
         }
     } else {
         $lines += "- details: missing releaseGate.kafkaTopics"
+    }
+    $lines += ""
+
+    $lines += "### Model Registry Gate"
+    if (Has-Property -Object $releaseGate -Name "modelRegistry") {
+        $lines += "- status: $($releaseGate.modelRegistry.status)"
+        $lines += "- ready: $($releaseGate.modelRegistry.ready)"
+        $lines += "- featureVersion: $($releaseGate.modelRegistry.featureVersion)"
+        $lines += "- featureTimeframes: $([string]::Join(', ', @($releaseGate.modelRegistry.featureTimeframes)))"
+        $lines += "- reasons: $([string]::Join(', ', @($releaseGate.modelRegistry.reasons)))"
+        if (Has-Property -Object $releaseGate.modelRegistry -Name "models") {
+            $lines += "| Role | Model | Version | Training Window |"
+            $lines += "| --- | --- | --- | --- |"
+            foreach ($model in @($releaseGate.modelRegistry.models)) {
+                $lines += "| $($model.role) | $($model.modelName) | $($model.modelVersion) | $($model.trainingWindow) |"
+            }
+        }
+    } else {
+        $lines += "- details: missing releaseGate.modelRegistry"
     }
     $lines += ""
 }

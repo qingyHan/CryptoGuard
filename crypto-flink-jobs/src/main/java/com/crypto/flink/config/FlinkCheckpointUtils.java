@@ -19,10 +19,12 @@ import org.slf4j.LoggerFactory;
  *
  * <h3>参数列表</h3>
  * <ul>
- *   <li>{@code checkpoint.interval} — 检查点间隔（ms），默认 60000</li>
+ *   <li>{@code checkpoint.interval} — 检查点间隔（ms），默认 120000</li>
  *   <li>{@code checkpoint.timeout} — 检查点超时（ms），默认 120000</li>
- *   <li>{@code checkpoint.min-pause} — 两次检查点最小间隔（ms），默认 30000</li>
+ *   <li>{@code checkpoint.min-pause} — 两次检查点最小间隔（ms），默认 60000</li>
  *   <li>{@code checkpoint.max-concurrent} — 最大并发检查点数，默认 1</li>
+ *   <li>{@code state.checkpoints.dir} — checkpoint 存储目录，默认 file:///opt/flink/checkpoints</li>
+ *   <li>{@code state.savepoints.dir} — savepoint 存储目录，默认 file:///opt/flink/savepoints</li>
  * </ul>
  *
  * @author Qingyang Han
@@ -72,9 +74,9 @@ public final class FlinkCheckpointUtils {
         String stateBackend = params.get("state.backend",
                 System.getProperty("state.backend", "hashmap"));
         String checkpointsDir = params.get("state.checkpoints.dir",
-                System.getProperty("state.checkpoints.dir", "file:///tmp/flink-checkpoints"));
+                System.getProperty("state.checkpoints.dir", "file:///opt/flink/checkpoints"));
         String savepointsDir = params.get("state.savepoints.dir",
-                System.getProperty("state.savepoints.dir", "file:///tmp/flink-savepoints"));
+                System.getProperty("state.savepoints.dir", "file:///opt/flink/savepoints"));
 
         Configuration flinkConf = new Configuration();
         flinkConf.set(StateBackendOptions.STATE_BACKEND, stateBackend);

@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.entity.StrategyConfig;
+import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
@@ -12,30 +13,24 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.redis.core.RedisTemplate;
 
 /**
  * 策略监控服务 - 用户自定义策略的实时监控引擎
  * 
  * 本服务是系统的重要组件，实现了用户在前端配置的预警策略的实时监控。
- * 与Flink的预警引擎不同，本服务直接从OKX API获取实时价格，根据用户自定义的
- * 阈值和时间窗口进行检测，确保用户配置的策略能够被准确执行。
+ * 与Flink的预警引擎不同，本服务从本地融合行情缓存/ClickHouse 快照读取价格，
+ * 根据用户自定义的阈值和时间窗口进行检测，确保用户配置的策略能够被准确执行。
  * 
  * 核心功能：
  * 1. 策略读取：每10秒从MySQL数据库读取所有启用的策略配置
- * 2. 价格获取：从OKX REST API获取实时市场价格（支持多币种）
+ * 2. 价格获取：从本地融合行情缓存获取实时市场价格，缺失时读取 ClickHouse 最新K线
  * 3. 历史缓存：维护价格历史缓存（保留2小时数据），用于计算涨跌幅
  * 4. 策略检测：根据用户配置的阈值和时间窗口检测价格异常
  * 5. 预警生成：满足条件时生成预警记录并保存到数据库
@@ -49,7 +44,7 @@ import org.springframework.data.redis.core.RedisTemplate;
  * 
  * 工作流程：
  * 定时任务（@Scheduled，每10秒） → 读取启用的策略列表（从MySQL） → 
- * 获取当前市场价格（从OKX API） → 更新价格历史缓存 → 遍历每个策略：
+ * 获取当前市场价格（从本地行情链路） → 更新价格历史缓存 → 遍历每个策略：
  * 获取策略适用的币种列表 → 对每个币种：获取历史价格（根据策略的timeWindow参数） → 
  * 计算涨跌幅 = (当前价格 - 历史价格) / 历史价格 * 100 → 判断是否超过阈值 → 
  * 检查冷却期（避免重复预警） → 生成预警记录 → 保存预警到MySQL → 
@@ -68,7 +63,7 @@ import org.springframework.data.redis.core.RedisTemplate;
  * 
  * 与Flink预警引擎的区别：
  * 特性对比：
- * - 数据源：Flink预警引擎使用Kafka交易流，策略监控服务使用OKX REST API
+ * - 数据源：Flink预警引擎使用Kafka交易流，策略监控服务使用融合行情/ClickHouse快照
  * - 配置来源：Flink预警引擎使用硬编码阈值，策略监控服务使用用户自定义配置
  * - 检测频率：Flink预警引擎是实时（毫秒级），策略监控服务是定时（10秒）
  * - 适用场景：Flink预警引擎适用于系统级预警（3%等固定规则），策略监控服务适用于用户个性化预警（0.1%等自定义规则）
@@ -85,8 +80,7 @@ public class StrategyMonitorService {
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final RedisTemplate<String, Object> redisTemplate;
-    private final HttpClient httpClient;
-    private final ObjectMapper objectMapper;
+    private final MarketDataService marketDataService;
     
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
@@ -94,6 +88,8 @@ public class StrategyMonitorService {
     // [P1-2 FIX] 冷却期持久化到 Redis，重启不丢失
     private static final String COOLDOWN_PREFIX = "strategy:cooldown:";
     private static final int COOLDOWN_MINUTES = 5;
+    private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
+    private volatile long lastMissingPriceWarnAtMs = 0L;
     
     // 统一使用 BTC-USDT 格式，与策略配置和 OKX instrument id 保持一致
     private static final List<String> SUPPORTED_SYMBOLS = Arrays.asList(
@@ -103,15 +99,13 @@ public class StrategyMonitorService {
     public StrategyMonitorService(StrategyService strategyService,
             AlertService alertService,
             ScheduledJobCoordinator scheduledJobCoordinator,
-            RedisTemplate<String, Object> redisTemplate) {
+            RedisTemplate<String, Object> redisTemplate,
+            MarketDataService marketDataService) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.redisTemplate = redisTemplate;
-        this.httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
-        this.objectMapper = new ObjectMapper();
+        this.marketDataService = marketDataService;
         
         log.info("StrategyMonitorService initialized - will check strategies every 10 seconds");
     }
@@ -125,7 +119,7 @@ public class StrategyMonitorService {
      * 执行流程：
      * 1. 从数据库查询所有启用的策略配置（enabled=true）
      * 2. 如果没有任何策略，直接返回（节省资源）
-     * 3. 批量获取所有支持币种的当前价格（从OKX API）
+     * 3. 批量获取所有支持币种的当前价格（优先本地融合行情，缺失时本地数据兜底）
      * 4. 更新价格历史缓存（用于后续计算涨跌幅）
      * 5. 遍历每个策略，调用checkStrategy进行检测
      * 6. 异常处理：单个策略检测失败不影响其他策略
@@ -282,7 +276,7 @@ public class StrategyMonitorService {
                 .strategyId(strategy.getId())
                 .tenantId(strategy.getTenantId())
                 .userId(strategy.getUserId())
-                .sourceExchange("okx")
+                .sourceExchange("fused")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
                 .build();
@@ -333,7 +327,7 @@ public class StrategyMonitorService {
                 .strategyId(strategy.getId())
                 .tenantId(strategy.getTenantId())
                 .userId(strategy.getUserId())
-                .sourceExchange("okx")
+                .sourceExchange("fused")
                 .isRead(false)
                 .createdAt(DateTimeUtil.nowUtc())
                 .build();
@@ -343,53 +337,92 @@ public class StrategyMonitorService {
     }
 
     /**
-     * [P1-1 FIX] 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为 OKX HTTP API
+     * [P1-1 FIX] 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为本地行情服务。
      */
-    private Map<String, BigDecimal> fetchCurrentPrices() {
+    Map<String, BigDecimal> fetchCurrentPrices() {
         Map<String, BigDecimal> prices = new HashMap<>();
+        List<String> missingSymbols = new ArrayList<>();
         
         // 优先从 Redis 读取 Collector 写入的融合价格
         for (String symbol : SUPPORTED_SYMBOLS) {
-            try {
-                Object cachedPrice = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
-                if (cachedPrice != null) {
-                    BigDecimal price = cachedPrice instanceof BigDecimal
-                            ? (BigDecimal) cachedPrice
-                            : new BigDecimal(cachedPrice.toString());
-                    if (price.compareTo(BigDecimal.ZERO) > 0) {
-                        prices.put(symbol, price);
-                    }
-                }
-            } catch (Exception e) {
-                log.debug("Redis price read failed for {}: {}", symbol, e.getMessage());
+            BigDecimal cachedPrice = readFusedPriceFromRedis(symbol);
+            if (cachedPrice != null) {
+                prices.put(symbol, cachedPrice);
             }
         }
         
-        // 对 Redis 中缺失的 symbol，降级为 OKX API 单个获取
+        // Redis 缺失时只使用本地行情服务，它内部会走 Redis 实时缓存和 ClickHouse 最新K线。
         for (String symbol : SUPPORTED_SYMBOLS) {
             if (!prices.containsKey(symbol)) {
                 try {
-                    String url = "https://www.okx.com/api/v5/market/ticker?instId=" + symbol;
-                    HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(url))
-                        .timeout(Duration.ofSeconds(5))
-                        .GET()
-                        .build();
-                    HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                    if (response.statusCode() == 200) {
-                        JsonNode root = objectMapper.readTree(response.body());
-                        if ("0".equals(root.get("code").asText()) && root.has("data") && root.get("data").size() > 0) {
-                            String lastPrice = root.get("data").get(0).get("last").asText();
-                            prices.put(symbol, new BigDecimal(lastPrice));
-                        }
+                    MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol);
+                    BigDecimal price = priceData == null ? null : priceData.getPrice();
+                    if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
+                        prices.put(symbol, price);
+                    } else {
+                        missingSymbols.add(symbol);
                     }
                 } catch (Exception e) {
-                    log.warn("Failed to fetch price from OKX for {}: {}", symbol, e.getMessage());
+                    missingSymbols.add(symbol);
+                    log.debug("Local market price lookup failed for {}: {}", symbol, e.getMessage());
                 }
             }
         }
+
+        warnMissingPricesIfNeeded(missingSymbols);
         
         return prices;
+    }
+
+    private BigDecimal readFusedPriceFromRedis(String symbol) {
+        try {
+            Object cachedPrice = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+            BigDecimal price = toBigDecimal(cachedPrice);
+            return price != null && price.compareTo(BigDecimal.ZERO) > 0 ? price : null;
+        } catch (Exception e) {
+            log.debug("Redis fused price read failed for {}: {}", symbol, e.getMessage());
+            return null;
+        }
+    }
+
+    private void warnMissingPricesIfNeeded(List<String> missingSymbols) {
+        if (missingSymbols == null || missingSymbols.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastMissingPriceWarnAtMs < MISSING_PRICE_WARN_INTERVAL_MS) {
+            return;
+        }
+        lastMissingPriceWarnAtMs = now;
+        log.warn("Strategy monitor skipped symbols without local market price: {}", missingSymbols);
+    }
+
+    @SuppressWarnings("unchecked")
+    private BigDecimal toBigDecimal(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return BigDecimal.valueOf(number.doubleValue());
+        }
+        if (value instanceof Map<?, ?> map) {
+            Object nestedValue = map.get("value");
+            if (nestedValue != null) {
+                return toBigDecimal(nestedValue);
+            }
+        }
+        String text = value.toString();
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(text.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

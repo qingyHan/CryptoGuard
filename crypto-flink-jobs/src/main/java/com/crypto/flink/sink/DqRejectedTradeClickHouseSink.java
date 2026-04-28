@@ -38,7 +38,7 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
     private static class DqRejectedTradeSinkWriter extends AbstractClickHouseSinkWriter<DqRejectedTradeEvent> {
 
         DqRejectedTradeSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password, 200);
+            super(clickhouseUrl, password);
         }
 
         @Override

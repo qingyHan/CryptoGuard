@@ -41,6 +41,9 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
     @Value("${app-config.bootstrap.admin.email:admin@crypto.local}")
     private String adminEmail;
 
+    @Value("${app-config.bootstrap.admin.reset-password:false}")
+    private boolean resetExistingAdminPassword;
+
     public AuthBootstrapInitializer(TenantMapper tenantMapper,
             RoleMapper roleMapper,
             UserMapper userMapper,
@@ -119,6 +122,12 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
         wrapper.eq(User::getUsername, adminUsername).last("LIMIT 1");
         User existed = userMapper.selectOne(wrapper);
         if (existed != null) {
+            if (resetExistingAdminPassword && !passwordEncoder.matches(adminPassword, existed.getPasswordHash())) {
+                existed.setPasswordHash(passwordEncoder.encode(adminPassword));
+                existed.setUpdatedAt(DateTimeUtil.nowUtc());
+                userMapper.updateById(existed);
+                log.info("Synchronized bootstrap admin password for existing user: {}", adminUsername);
+            }
             return existed;
         }
 

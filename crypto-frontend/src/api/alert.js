@@ -32,6 +32,16 @@ export const markAlertAsRead = (alertId) => {
 }
 
 /**
+ * 解除预警
+ */
+export const resolveAlert = (alertId) => {
+  return request({
+    url: `/alerts/${alertId}/resolve`,
+    method: 'put'
+  })
+}
+
+/**
  * 批量标记预警已读
  */
 export const batchMarkAsRead = (alertIds) => {

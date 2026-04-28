@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -11,9 +12,12 @@ import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -26,9 +30,28 @@ public class ClickHouseSchemaInitializer {
 
     static final String SHARED_SCHEMA_RESOURCE_PATH = "db/clickhouse/20-layered-schema.sql";
 
+    private static final List<CanonicalTableMigration> CANONICAL_TABLE_MIGRATIONS = List.of(
+            klineMigration("dws_kline_1m"),
+            klineMigration("dws_kline_5m"),
+            klineMigration("dws_kline_15m"),
+            klineMigration("dws_kline_1h"),
+            new CanonicalTableMigration(
+                    "ads_feature_snapshot_1m",
+                    List.of("std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
+                            "feature_version", "source_window_start", "source_window_end",
+                            "lookback_bars", "feature_set_hash", "updated_at"),
+                    List.of("std_symbol", "ts", "rsi", "macd", "vol", "trend")),
+            new CanonicalTableMigration(
+                    "ads_model_signal_1m",
+                    List.of("std_symbol", "timeframe", "ts", "model_name", "signal", "score",
+                            "model_version", "feature_version", "feature_ts", "training_window", "updated_at"),
+                    List.of("std_symbol", "ts", "model_name", "signal", "score"))
+    );
+
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final Resource sharedSchemaResource;
 
+    @Autowired
     public ClickHouseSchemaInitializer(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this(clickHouseJdbcTemplate, new ClassPathResource(SHARED_SCHEMA_RESOURCE_PATH));
     }
@@ -42,6 +65,7 @@ public class ClickHouseSchemaInitializer {
     @SuppressWarnings("null")
     public void ensureTables() {
         List<String> ddls = loadBootstrapStatements();
+        Map<String, String> canonicalCreateStatements = canonicalCreateStatements(ddls);
 
         int successCount = 0;
         for (String ddl : ddls) {
@@ -52,10 +76,15 @@ public class ClickHouseSchemaInitializer {
                 log.warn("ClickHouse ensure table failed: {}", ex.getMessage());
             }
         }
+        int migrationCount = applyCanonicalMigrations(canonicalCreateStatements);
         log.info("ClickHouse schema initializer finished from {}: {}/{} statements applied",
                 sharedSchemaResource.getDescription(),
                 successCount,
                 ddls.size());
+        if (migrationCount > 0) {
+            log.info("ClickHouse schema initializer migrated {} legacy tables to canonical idempotent schemas",
+                    migrationCount);
+        }
     }
 
     List<String> loadBootstrapStatements() {
@@ -91,5 +120,138 @@ public class ClickHouseSchemaInitializer {
         String normalized = statement.stripLeading().toUpperCase(Locale.ROOT);
         return normalized.startsWith("CREATE DATABASE")
                 || normalized.startsWith("USE ");
+    }
+
+    private int applyCanonicalMigrations(Map<String, String> canonicalCreateStatements) {
+        int migrated = 0;
+        for (CanonicalTableMigration migration : CANONICAL_TABLE_MIGRATIONS) {
+            String canonicalCreate = canonicalCreateStatements.get(migration.tableName());
+            if (!StringUtils.hasText(canonicalCreate)) {
+                continue;
+            }
+            TableShape shape = queryTableShape(migration.tableName());
+            if (shape.tableMissing()) {
+                continue;
+            }
+            if (shape.isCanonical(migration.requiredColumns())) {
+                continue;
+            }
+            try {
+                migrateTableToCanonicalShape(migration, shape, canonicalCreate);
+                migrated++;
+            } catch (Exception ex) {
+                log.warn("ClickHouse canonical migration failed: table={}, err={}",
+                        migration.tableName(), ex.getMessage());
+            }
+        }
+        return migrated;
+    }
+
+    private void migrateTableToCanonicalShape(
+            CanonicalTableMigration migration,
+            TableShape currentShape,
+            String canonicalCreateStatement
+    ) {
+        String suffix = String.valueOf(System.currentTimeMillis());
+        String tempTable = migration.tableName() + "__canonical_" + suffix;
+        String legacyTable = migration.tableName() + "__legacy_" + suffix;
+        String tempCreateStatement = canonicalCreateStatement.replaceFirst(
+                "(?i)CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+" + migration.tableName(),
+                "CREATE TABLE " + tempTable);
+
+        List<String> copyColumns = migration.copyColumns().stream()
+                .filter(currentShape.columns()::contains)
+                .toList();
+
+        clickHouseJdbcTemplate.execute("DROP TABLE IF EXISTS " + quoteIdentifier(tempTable));
+        clickHouseJdbcTemplate.execute(tempCreateStatement);
+        if (!copyColumns.isEmpty()) {
+            String columns = copyColumns.stream()
+                    .map(ClickHouseSchemaInitializer::quoteIdentifier)
+                    .collect(Collectors.joining(", "));
+            clickHouseJdbcTemplate.execute("INSERT INTO " + quoteIdentifier(tempTable)
+                    + " (" + columns + ") SELECT " + columns + " FROM " + quoteIdentifier(migration.tableName()));
+        }
+        clickHouseJdbcTemplate.execute("RENAME TABLE "
+                + quoteIdentifier(migration.tableName()) + " TO " + quoteIdentifier(legacyTable) + ", "
+                + quoteIdentifier(tempTable) + " TO " + quoteIdentifier(migration.tableName()));
+        log.info("ClickHouse table migrated to canonical schema: table={}, previousEngine={}, legacyTable={}",
+                migration.tableName(), currentShape.engine(), legacyTable);
+    }
+
+    private TableShape queryTableShape(String tableName) {
+        String engine = null;
+        try {
+            engine = clickHouseJdbcTemplate.queryForObject(
+                    "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?",
+                    String.class,
+                    tableName);
+        } catch (Exception ex) {
+            return TableShape.absent();
+        }
+        if (!StringUtils.hasText(engine)) {
+            return TableShape.absent();
+        }
+
+        List<String> columns = new ArrayList<>();
+        try {
+            columns = clickHouseJdbcTemplate.queryForList(
+                    "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
+                    String.class,
+                    tableName);
+        } catch (Exception ex) {
+            log.warn("ClickHouse table column lookup failed: table={}, err={}", tableName, ex.getMessage());
+        }
+        return new TableShape(engine, columns, false);
+    }
+
+    private static Map<String, String> canonicalCreateStatements(List<String> statements) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (String statement : statements) {
+            String normalized = statement.stripLeading().toUpperCase(Locale.ROOT);
+            if (!normalized.startsWith("CREATE TABLE IF NOT EXISTS ")) {
+                continue;
+            }
+            String tableName = statement.stripLeading()
+                    .replaceFirst("(?is)^CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+([A-Za-z0-9_]+).*", "$1");
+            if (StringUtils.hasText(tableName) && !tableName.equals(statement.stripLeading())) {
+                result.put(tableName, statement);
+            }
+        }
+        return result;
+    }
+
+    private static String quoteIdentifier(String identifier) {
+        if (identifier == null || !identifier.matches("[A-Za-z0-9_]+")) {
+            throw new IllegalArgumentException("Unsafe ClickHouse identifier: " + identifier);
+        }
+        return "`" + identifier + "`";
+    }
+
+    private static CanonicalTableMigration klineMigration(String tableName) {
+        return new CanonicalTableMigration(
+                tableName,
+                List.of("std_symbol", "open_time", "close_time", "open", "high", "low",
+                        "close", "volume", "quote_volume", "trades", "updated_at"),
+                List.of("std_symbol", "open_time", "close_time", "open", "high", "low",
+                        "close", "volume", "quote_volume", "trades"));
+    }
+
+    private record CanonicalTableMigration(
+            String tableName,
+            List<String> requiredColumns,
+            List<String> copyColumns
+    ) {}
+
+    private record TableShape(String engine, List<String> columns, boolean tableMissing) {
+
+        static TableShape absent() {
+            return new TableShape("", List.of(), true);
+        }
+
+        boolean isCanonical(List<String> requiredColumns) {
+            return engine.toLowerCase(Locale.ROOT).contains("replacingmergetree")
+                    && columns.containsAll(requiredColumns);
+        }
     }
 }

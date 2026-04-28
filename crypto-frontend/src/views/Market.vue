@@ -303,7 +303,10 @@
             :key="item.symbol"
             :span="12"
           >
-            <el-checkbox :label="item.symbol">
+            <el-checkbox
+              :label="item.symbol"
+              :value="item.symbol"
+            >
               {{ item.symbol }}
             </el-checkbox>
           </el-col>
@@ -332,6 +335,7 @@ import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { CandlestickChart, BarChart } from 'echarts/charts'
 import {
+  TitleComponent,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -343,6 +347,7 @@ use([
   CanvasRenderer,
   CandlestickChart,
   BarChart,
+  TitleComponent,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -908,6 +913,18 @@ const addCustomSymbol = async () => {
       : []
     if (result?.maxSelectable) {
       maxSelectable.value = Number(result.maxSelectable)
+    }
+    const addedSymbol = normalizeSymbol(result?.addedSymbol)
+    if (addedSymbol && !availableSymbolOptions.value.some(item => item.symbol === addedSymbol)) {
+      availableSymbolOptions.value = [
+        ...availableSymbolOptions.value,
+        {
+          symbol: addedSymbol,
+          displayName: addedSymbol,
+          baseCurrency: addedSymbol.split('-')[0] || '',
+          quoteCurrency: addedSymbol.split('-')[1] || ''
+        }
+      ]
     }
     if (selected.length > 0) {
       editingSelectedSymbols.value = selected

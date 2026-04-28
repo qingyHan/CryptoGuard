@@ -46,7 +46,7 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
     private static class DwdSinkWriter extends AbstractClickHouseSinkWriter<TradeEvent> {
 
         DwdSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password, 200);
+            super(clickhouseUrl, password);
         }
 
         @Override

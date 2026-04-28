@@ -11,6 +11,7 @@ import com.crypto.flink.analytics.RealTimeAnalyzer;
 import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.ArbitrageAnalysisFunction;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
@@ -201,8 +202,10 @@ public class KlineAggregationJob {
         // ── 5. 预警合流输出（统一格式 AlertRecord → Kafka crypto-alerts）─────────
         DataStream<AlertRecord> totalAlertStream = normalAlerts.union(arbitrageAlerts);
 
-        KafkaSink<String> alertSink = KafkaSink.<String>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<String> alertSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "kline-aggregation-alerts")
                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                         .setTopic(KafkaTopics.CRYPTO_ALERTS)
                         .setValueSerializationSchema(new SimpleStringSchema())
@@ -210,7 +213,7 @@ public class KlineAggregationJob {
                 .build();
 
         totalAlertStream
-                .map(JsonUtil::toJson)
+                .map(new AlertRecordJsonMapper())
                 .returns(Types.STRING)
                 .sinkTo(alertSink)
                 .name("Alert Kafka Sink");
@@ -221,6 +224,29 @@ public class KlineAggregationJob {
                         redisHost,
                         redisPort))
                 .name("Alert Topic Monitor Sink");
+
+        KafkaSink<String> klineKafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "kline-aggregation-kline")
+                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                        .setTopic(KafkaTopics.CRYPTO_KLINE)
+                        .setValueSerializationSchema(new SimpleStringSchema())
+                        .build())
+                .build();
+
+        enrichedKlineStream
+                .map(new KlineDataJsonMapper())
+                .returns(Types.STRING)
+                .sinkTo(klineKafkaSink)
+                .name("Kline Kafka Sink");
+        enrichedKlineStream
+                .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        KafkaTopics.CRYPTO_KLINE,
+                        "KlineAggregationJob",
+                        redisHost,
+                        redisPort))
+                .name("Kline Topic Monitor Sink");
 
         // ── 6. 持久化 Sinks（ClickHouse & Redis）────────────────────────────────
         enrichedKlineStream
@@ -273,6 +299,24 @@ public class KlineAggregationJob {
             this.duration  = duration;
             this.label     = label;
             this.dwsTable  = dwsTable;
+        }
+    }
+
+    private static final class AlertRecordJsonMapper extends RichMapFunction<AlertRecord, String> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String map(AlertRecord value) {
+            return JsonUtil.toJson(value);
+        }
+    }
+
+    private static final class KlineDataJsonMapper extends RichMapFunction<KlineData, String> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String map(KlineData value) {
+            return JsonUtil.toJson(value);
         }
     }
 

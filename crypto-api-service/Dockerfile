@@ -1,22 +1,30 @@
 # 使用预构建的 JAR 文件
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21-jre
 
 # 设置时区
-RUN apk add --no-cache tzdata && \
-    cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libstdc++6 \
+        tzdata \
+        wget && \
+    ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     echo "Asia/Shanghai" > /etc/timezone && \
-    apk del tzdata
+    rm -rf /var/lib/apt/lists/*
 
 # 创建应用目录
 WORKDIR /app
 
+# 创建非root用户
+RUN groupadd --system appgroup && \
+    useradd --system --gid appgroup --home-dir /app --shell /usr/sbin/nologin appuser && \
+    mkdir -p /app/logs && \
+    chown -R appuser:appgroup /app
+
 # 复制已构建的 FAT JAR 包（使用通配符避免版本硬编码）
 # 注意: 排除 *-original.jar，仅复制 Spring Boot repackaged JAR
-COPY target/crypto-api-service-*.jar app.jar
+COPY --chown=appuser:appgroup target/crypto-api-service-*.jar app.jar
 
-# 创建非root用户
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
-RUN chown -R appuser:appgroup /app
 USER appuser
 
 # 暴露端口

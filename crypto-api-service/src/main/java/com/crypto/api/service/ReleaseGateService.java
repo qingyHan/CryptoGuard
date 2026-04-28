@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -37,7 +38,20 @@ public class ReleaseGateService {
                     "std_symbol", "open_time", "close_time", "open", "high",
                     "low", "close", "volume", "quote_volume", "trades"),
             "ads_feature_snapshot_1m", List.of(
-                    "std_symbol", "ts", "rsi", "macd", "vol", "trend")
+                    "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
+                    "feature_version", "source_window_start", "source_window_end",
+                    "lookback_bars", "feature_set_hash"),
+            "ads_model_signal_1m", List.of(
+                    "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
+                    "model_version", "feature_version", "feature_ts", "training_window"),
+            "ads_model_signal_active_1m", List.of(
+                    "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
+                    "gate_status", "gate_action", "recommendation_status",
+                    "model_version", "feature_version", "feature_ts", "training_window"),
+            "ads_signal_outcome_eval_1m", List.of(
+                    "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
+                    "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
+                    "return_bps", "aligned_return_bps", "outcome")
     );
 
     private static final Map<String, List<String>> LEGACY_SCHEMA_COLUMNS = Map.of(
@@ -54,6 +68,16 @@ public class ReleaseGateService {
             "dws_kline_1m",
             "ads_feature_snapshot_1m"
     );
+    private static final List<String> REQUIRED_IDEMPOTENT_TABLES = List.of(
+            "dws_kline_1m",
+            "dws_kline_5m",
+            "dws_kline_15m",
+            "dws_kline_1h",
+            "ads_feature_snapshot_1m",
+            "ads_model_signal_1m",
+            "ads_model_signal_active_1m",
+            "ads_signal_outcome_eval_1m"
+    );
 
     private final StorageStatsRepository storageStatsRepository;
     private final BacktestRunSchemaSupport backtestRunSchemaSupport;
@@ -61,6 +85,7 @@ public class ReleaseGateService {
     private final LatencyMonitorService latencyMonitorService;
     private final KafkaTopicMonitorService kafkaTopicMonitorService;
     private final SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService;
+    private final ModelVersionRegistry modelVersionRegistry;
     private final RestTemplate restTemplate;
 
     @Value("${release-gate.websocket-info-url:http://127.0.0.1:${server.port:8080}/ws/info}")
@@ -209,6 +234,21 @@ public class ReleaseGateService {
             failures.add("kafka.topics");
         }
 
+        KafkaTopicContractCheck kafkaTopicContractCheck = evaluateKafkaTopicContracts();
+        if (!kafkaTopicContractCheck.ready()) {
+            failures.add("kafka.topic-contract");
+        }
+
+        StorageIdempotenceCheck storageIdempotenceCheck = evaluateStorageIdempotence();
+        if (!storageIdempotenceCheck.ready()) {
+            failures.add("storage.idempotence");
+        }
+
+        ModelVersionRegistry.RegistryReadiness modelRegistryCheck = modelVersionRegistry.evaluateReadiness();
+        if (!modelRegistryCheck.ready()) {
+            failures.add("model.registry");
+        }
+
         SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinatorCheck =
                 schedulerCoordinatorMonitorService.evaluate();
         if (!schedulerCoordinatorCheck.ready()) {
@@ -220,6 +260,9 @@ public class ReleaseGateService {
                 && freshnessCheck.ready()
                 && dqQuarantineCheck.ready()
                 && kafkaTopicCheck.ready()
+                && kafkaTopicContractCheck.ready()
+                && storageIdempotenceCheck.ready()
+                && modelRegistryCheck.ready()
                 && schedulerCoordinatorCheck.ready();
         return new ReleaseGateSnapshot(
                 ready ? "PASS" : "FAIL",
@@ -234,6 +277,9 @@ public class ReleaseGateService {
                 freshnessCheck,
                 dqQuarantineCheck,
                 kafkaTopicCheck,
+                kafkaTopicContractCheck,
+                storageIdempotenceCheck,
+                modelRegistryCheck,
                 schedulerCoordinatorCheck,
                 failures);
     }
@@ -446,6 +492,88 @@ public class ReleaseGateService {
                 reasons);
     }
 
+    private KafkaTopicContractCheck evaluateKafkaTopicContracts() {
+        List<TopicContractItem> topics = new ArrayList<>();
+        List<String> incompleteTopics = new ArrayList<>();
+        List<String> reservedTopics = new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+
+        for (KafkaTopics.TopicContract contract : KafkaTopics.contracts()) {
+            List<String> topicReasons = new ArrayList<>();
+            if (isBlank(contract.topic())) {
+                topicReasons.add("missingTopicName");
+            }
+            if (isBlank(contract.owner())) {
+                topicReasons.add("missingOwner");
+            }
+            if (isBlank(contract.schemaVersion())) {
+                topicReasons.add("missingSchemaVersion");
+            }
+            if (isBlank(contract.payload())) {
+                topicReasons.add("missingPayload");
+            }
+            if (contract.requiresRuntimeFlow()) {
+                if (contract.producers() == null || contract.producers().isEmpty()) {
+                    topicReasons.add("missingProducer");
+                }
+                if (contract.consumers() == null || contract.consumers().isEmpty()) {
+                    topicReasons.add("missingConsumer");
+                }
+            }
+            if (contract.lifecycle() == KafkaTopics.TopicLifecycle.RESERVED) {
+                reservedTopics.add(contract.topic());
+            }
+            boolean ready = topicReasons.isEmpty();
+            if (!ready) {
+                incompleteTopics.add(contract.topic());
+                reasons.add(contract.topic() + "=" + String.join("|", topicReasons));
+            }
+            topics.add(new TopicContractItem(
+                    contract.topic(),
+                    contract.schemaVersion(),
+                    contract.payload(),
+                    contract.owner(),
+                    contract.producers() == null ? List.of() : List.copyOf(contract.producers()),
+                    contract.consumers() == null ? List.of() : List.copyOf(contract.consumers()),
+                    contract.lifecycle().name(),
+                    ready,
+                    topicReasons));
+        }
+
+        boolean ready = incompleteTopics.isEmpty();
+        return new KafkaTopicContractCheck(
+                ready,
+                ready ? "PASS" : "FAIL",
+                topics,
+                incompleteTopics,
+                reservedTopics,
+                reasons);
+    }
+
+    private StorageIdempotenceCheck evaluateStorageIdempotence() {
+        Map<String, StorageEngineCheck> tables = new LinkedHashMap<>();
+        List<String> nonIdempotentTables = new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+
+        for (String table : REQUIRED_IDEMPOTENT_TABLES) {
+            String engine = stringValue(storageStatsRepository.queryTableEngine(table), "");
+            boolean ready = engine.toLowerCase().contains("replacingmergetree");
+            if (!ready) {
+                nonIdempotentTables.add(table);
+                reasons.add(table + "=" + (engine.isBlank() ? "UNKNOWN" : engine));
+            }
+            tables.put(table, new StorageEngineCheck(table, engine, ready));
+        }
+
+        boolean ready = nonIdempotentTables.isEmpty();
+        return new StorageIdempotenceCheck(
+                ready,
+                ready ? "PASS" : "FAIL",
+                tables,
+                nonIdempotentTables,
+                reasons);
+    }
+
     private Set<String> toStringSet(Object value) {
         if (value == null) {
             return Set.of();
@@ -504,6 +632,10 @@ public class ReleaseGateService {
         return text.isEmpty() ? fallback : text;
     }
 
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
     private Map<String, Long> toLongMap(Object value) {
         if (!(value instanceof Map<?, ?> rawMap)) {
             return Map.of();
@@ -531,6 +663,9 @@ public class ReleaseGateService {
             FreshnessCheck freshness,
             DqQuarantineCheck dqQuarantine,
             KafkaTopicMonitorService.TopicHealthSnapshot kafkaTopics,
+            KafkaTopicContractCheck kafkaTopicContract,
+            StorageIdempotenceCheck storageIdempotence,
+            ModelVersionRegistry.RegistryReadiness modelRegistry,
             SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerCoordinator,
             List<String> failures
     ) {}
@@ -605,6 +740,41 @@ public class ReleaseGateService {
             @JsonFormat(shape = JsonFormat.Shape.STRING)
             java.time.Instant latestQuarantinedAt,
             List<String> reasons
+    ) {}
+
+    public record KafkaTopicContractCheck(
+            boolean ready,
+            String status,
+            List<TopicContractItem> topics,
+            List<String> incompleteTopics,
+            List<String> reservedTopics,
+            List<String> reasons
+    ) {}
+
+    public record TopicContractItem(
+            String topic,
+            String schemaVersion,
+            String payload,
+            String owner,
+            List<String> producers,
+            List<String> consumers,
+            String lifecycle,
+            boolean ready,
+            List<String> reasons
+    ) {}
+
+    public record StorageIdempotenceCheck(
+            boolean ready,
+            String status,
+            Map<String, StorageEngineCheck> tables,
+            List<String> nonIdempotentTables,
+            List<String> reasons
+    ) {}
+
+    public record StorageEngineCheck(
+            String table,
+            String engine,
+            boolean ready
     ) {}
 
     public record FreshnessTableCheck(

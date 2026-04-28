@@ -18,6 +18,12 @@
           @change="loadAnalysisData"
           @symbols-loaded="onSymbolsLoaded"
         />
+        <el-segmented
+          v-model="selectedModelTimeframe"
+          :options="modelTimeframeOptions"
+          size="default"
+          @change="loadAnalysisData"
+        />
         <el-button
           type="primary"
           :loading="loading"
@@ -527,6 +533,8 @@ const selectedSymbol = computed({
 // 统一使用 BASE-QUOTE 格式（与后端/数据库一致）
 const symbols = computed(() => marketStore.symbols)
 const selectedCompareSymbols = ref([...marketStore.symbols])
+const selectedModelTimeframe = ref('1m')
+const modelTimeframeOptions = ['1m', '5m', '15m', '1h']
 
 const onSymbolsLoaded = (loadedSymbols) => {
   marketStore.symbols = loadedSymbols
@@ -889,7 +897,7 @@ const applyModelOutcomeScorecard = (payload) => {
 const loadPrimaryAnalysisData = async () => {
   const [reportRes, modelSignalsRes] = await Promise.allSettled([
     getComprehensiveReport(selectedSymbol.value),
-    getModelSignals(selectedSymbol.value)
+    getModelSignals(selectedSymbol.value, '', 120, selectedModelTimeframe.value)
   ])
 
   if (reportRes.status === 'fulfilled' && reportRes.value) {

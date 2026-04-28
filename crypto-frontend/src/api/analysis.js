@@ -134,12 +134,13 @@ export const getBacktestAttributionV2 = (runId) => {
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  * @param {number} limit - 返回条数
+ * @param {string} timeframe - 特征周期
  */
-export const getModelSignals = (symbol, model = '', limit = 120) => {
+export const getModelSignals = (symbol, model = '', limit = 120, timeframe = '1m') => {
   return request({
     url: '/v2/analysis/model/signals',
     method: 'get',
-    params: { symbol, model, limit }
+    params: { symbol, model, limit, timeframe }
   })
 }
 

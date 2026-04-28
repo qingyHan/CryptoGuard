@@ -72,6 +72,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
     private final AtomicLong fallbackCount = new AtomicLong(0L);
     private final AtomicReference<String> lastFallbackReason = new AtomicReference<>("");
     private final AtomicReference<String> lastFallbackJobName = new AtomicReference<>("");
+    private final AtomicLong lastRedisAccessSuccessAtMs = new AtomicLong(0L);
     private final AtomicLong lastExecutionGuardSkipAtMs = new AtomicLong(0L);
     private final AtomicLong executionGuardSkipCount = new AtomicLong(0L);
     private final AtomicReference<String> lastExecutionGuardSkipJobName = new AtomicReference<>("");
@@ -130,6 +131,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
         try {
             ValueOperations<String, String> valueOps = stringRedisTemplate.opsForValue();
             Boolean acquired = valueOps.setIfAbsent(lockKey, token, Duration.ofMillis(redisLockTtlMs));
+            recordRedisAccessSuccess();
             if (!Boolean.TRUE.equals(acquired)) {
                 log.info("Skip scheduled job because distributed lock is already active: {}", jobName);
                 return false;
@@ -282,6 +284,15 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
         return fallbackCount.get();
     }
 
+    boolean redisRecoveredSinceLastFallback() {
+        long lastFallback = lastFallbackAtMs.get();
+        return lastFallback <= 0L || lastRedisAccessSuccessAtMs.get() > lastFallback;
+    }
+
+    void recordRedisAccessSuccess() {
+        lastRedisAccessSuccessAtMs.set(System.currentTimeMillis());
+    }
+
     String lastFallbackReason() {
         return lastFallbackReason.get();
     }
@@ -340,8 +351,10 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
                     token,
                     Duration.ofMillis(guardWindowMs));
             if (Boolean.TRUE.equals(acquired)) {
+                recordRedisAccessSuccess();
                 return true;
             }
+            recordRedisAccessSuccess();
             recordExecutionGuardSkip(jobName);
             log.warn("Skip scheduled job because execution guard window is still active: jobName={} runId={} guardWindowMs={}",
                     jobName, runId, guardWindowMs);
@@ -388,6 +401,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
                         token,
                         String.valueOf(redisLockTtlMs));
                 if (Long.valueOf(1L).equals(renewed)) {
+                    recordRedisAccessSuccess();
                     execution.recordRenewSuccess();
                     return;
                 }
@@ -432,6 +446,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
     private void tryRelease(String lockKey, String token, String jobName) {
         try {
             stringRedisTemplate.execute(RELEASE_LOCK_SCRIPT, List.of(lockKey), token);
+            recordRedisAccessSuccess();
         } catch (Exception ex) {
             log.warn("Failed to release distributed scheduled-job lock: jobName={} key={} error={}",
                     jobName, lockKey, ex.getMessage());

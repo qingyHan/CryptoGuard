@@ -9,7 +9,7 @@ import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
-import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -17,14 +17,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -62,30 +59,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private static final String DQ_REMEDIATION_KEY = "control:collector:dq:remediation:current";
     private static final String COLLECTOR_LEADERSHIP_LOCK_KEY = "control:collector:leadership:lock";
-    private static final String LEADERSHIP_VALUE_SEPARATOR = "|";
-    private static final DefaultRedisScript<Long> RELEASE_LEADERSHIP_LOCK_SCRIPT;
-    private static final DefaultRedisScript<Long> RENEW_LEADERSHIP_LOCK_SCRIPT;
-
-    static {
-        RELEASE_LEADERSHIP_LOCK_SCRIPT = new DefaultRedisScript<>();
-        RELEASE_LEADERSHIP_LOCK_SCRIPT.setScriptText(
-                "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
-                        "  return redis.call('DEL', KEYS[1]) " +
-                        "else " +
-                        "  return 0 " +
-                        "end");
-        RELEASE_LEADERSHIP_LOCK_SCRIPT.setResultType(Long.class);
-
-        RENEW_LEADERSHIP_LOCK_SCRIPT = new DefaultRedisScript<>();
-        RENEW_LEADERSHIP_LOCK_SCRIPT.setScriptText(
-                "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
-                        "  redis.call('PSETEX', KEYS[1], ARGV[2], ARGV[3]) " +
-                        "  return 1 " +
-                        "else " +
-                        "  return 0 " +
-                        "end");
-        RENEW_LEADERSHIP_LOCK_SCRIPT.setResultType(Long.class);
-    }
 
     // ── Injected specialist services ──────────────────────────────────────────
 
@@ -154,7 +127,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final AtomicReference<String> leadershipReason = new AtomicReference<>("booting");
     private final AtomicReference<String> observedLeaderInstanceId = new AtomicReference<>("");
     private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
-    private volatile DqRemediationPlan currentDqRemediation = DqRemediationPlan.inactive("not-loaded");
+    private volatile DqRemediationCommand currentDqRemediation = DqRemediationCommand.inactive("not-loaded");
     private final String leadershipRunId = UUID.randomUUID().toString();
     private volatile String leadershipLockToken = "";
     private volatile Thread leadershipCoordinatorThread;
@@ -384,7 +357,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         ingressLoadSheddingActive.set(false);
         pressureModeSinceMs.set(0L);
         recoveryModeSinceMs.set(0L);
-        currentDqRemediation = DqRemediationPlan.inactive(reason == null ? "runtime-stopped" : reason);
+        currentDqRemediation = DqRemediationCommand.inactive(reason == null ? "runtime-stopped" : reason);
         collectorRuntimeActive.set(false);
         tradeEventProcessor.setOnMessageSentCallback(null);
         tradeEventProcessor.setOnBinanceFresh(null);
@@ -398,7 +371,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             }
             leadershipActive.set(true);
             leadershipLockToken = "";
-            observeLeadershipToken(buildLeadershipToken(System.currentTimeMillis(), System.currentTimeMillis()));
+            observeLeadershipToken(leadershipLease().buildToken(System.currentTimeMillis(), System.currentTimeMillis()));
             updateLeadershipStatus("STANDALONE", reason);
             startCollectorRuntime(reason);
             return;
@@ -477,12 +450,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private boolean tryAcquireLeadership() {
         try {
             long now = System.currentTimeMillis();
-            String token = buildLeadershipToken(now, now);
-            Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
-                    effectiveLeadershipLockKey(),
-                    token,
-                    Duration.ofMillis(normalizedLeadershipLockTtlMs()));
-            if (!Boolean.TRUE.equals(acquired)) {
+            CollectorLeadershipLease lease = leadershipLease();
+            String token = lease.buildToken(now, now);
+            if (!lease.tryAcquire(token)) {
                 return false;
             }
             leadershipActive.set(true);
@@ -505,17 +475,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         try {
             long now = System.currentTimeMillis();
-            LeadershipLockPayload currentPayload = parseLeadershipToken(currentToken);
-            String renewedToken = buildLeadershipToken(
+            CollectorLeadershipLease lease = leadershipLease();
+            CollectorLeadershipLease.LeadershipLockPayload currentPayload =
+                    CollectorLeadershipLease.parseToken(currentToken);
+            String renewedToken = lease.buildToken(
                     currentPayload == null ? now : currentPayload.acquiredAtMs(),
                     now);
-            Long renewed = stringRedisTemplate.execute(
-                    RENEW_LEADERSHIP_LOCK_SCRIPT,
-                    List.of(effectiveLeadershipLockKey()),
-                    currentToken,
-                    String.valueOf(normalizedLeadershipLockTtlMs()),
-                    renewedToken);
-            if (!Long.valueOf(1L).equals(renewed)) {
+            if (!lease.renew(currentToken, renewedToken)) {
                 return false;
             }
             leadershipLockToken = renewedToken;
@@ -536,10 +502,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         leadershipActive.set(false);
         if (stringRedisTemplate != null && token != null && !token.isBlank()) {
             try {
-                stringRedisTemplate.execute(
-                        RELEASE_LEADERSHIP_LOCK_SCRIPT,
-                        List.of(effectiveLeadershipLockKey()),
-                        token);
+                leadershipLease().releaseIfOwned(token);
             } catch (Exception ex) {
                 log.warn("Collector leadership release failed: {}", ex.getMessage());
             }
@@ -556,7 +519,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             return;
         }
         try {
-            observeLeadershipToken(stringRedisTemplate.opsForValue().get(effectiveLeadershipLockKey()));
+            observeLeadershipToken(leadershipLease().currentToken());
         } catch (Exception ex) {
             log.debug("Failed to observe collector leadership lock: {}", ex.getMessage());
             observedLeaderInstanceId.set("");
@@ -565,7 +528,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private void observeLeadershipToken(String token) {
-        LeadershipLockPayload payload = parseLeadershipToken(token);
+        CollectorLeadershipLease.LeadershipLockPayload payload = CollectorLeadershipLease.parseToken(token);
         if (payload == null) {
             observedLeaderInstanceId.set("");
             observedLeaderRunId.set("");
@@ -594,37 +557,18 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         return Math.max(10_000L, leadershipLockTtlMs);
     }
 
+    private CollectorLeadershipLease leadershipLease() {
+        return new CollectorLeadershipLease(
+                stringRedisTemplate,
+                effectiveLeadershipLockKey(),
+                leadershipInstanceId,
+                leadershipRunId,
+                normalizedLeadershipLockTtlMs());
+    }
+
     private long currentLeadershipPollIntervalMs() {
         long interval = leadershipActive.get() ? leadershipLockRenewIntervalMs : leadershipAcquireIntervalMs;
         return Math.max(1_000L, interval);
-    }
-
-    private String buildLeadershipToken(long acquiredAtMs, long updatedAtMs) {
-        return String.join(
-                LEADERSHIP_VALUE_SEPARATOR,
-                leadershipInstanceId == null || leadershipInstanceId.isBlank() ? "crypto-collector" : leadershipInstanceId.trim(),
-                leadershipRunId,
-                String.valueOf(acquiredAtMs),
-                String.valueOf(updatedAtMs));
-    }
-
-    static LeadershipLockPayload parseLeadershipToken(String token) {
-        if (token == null || token.isBlank()) {
-            return null;
-        }
-        String[] parts = token.split("\\Q" + LEADERSHIP_VALUE_SEPARATOR + "\\E");
-        if (parts.length < 4) {
-            return null;
-        }
-        try {
-            return new LeadershipLockPayload(
-                    parts[0],
-                    parts[1],
-                    Long.parseLong(parts[2]),
-                    Long.parseLong(parts[3]));
-        } catch (NumberFormatException ex) {
-            return null;
-        }
     }
 
     // ── ReconnectDelegate implementation ──────────────────────────────────────
@@ -820,103 +764,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         return (dCount <= 0 || dMs <= 0) ? 0.0d : (dCount * 1000.0d) / dMs;
     }
 
-    static List<List<String>> partitionSymbols(List<String> symbols, int batchSize) {
-        int size = Math.max(1, batchSize);
-        List<String> normalized = new ArrayList<>();
-        if (symbols != null) {
-            for (String symbol : symbols) {
-                if (symbol == null) {
-                    continue;
-                }
-                String trimmed = symbol.trim();
-                if (!trimmed.isEmpty() && !normalized.contains(trimmed)) {
-                    normalized.add(trimmed);
-                }
-            }
-        }
-        if (normalized.isEmpty()) {
-            return List.of();
-        }
-        List<List<String>> groups = new ArrayList<>();
-        for (int i = 0; i < normalized.size(); i += size) {
-            groups.add(List.copyOf(normalized.subList(i, Math.min(normalized.size(), i + size))));
-        }
-        return List.copyOf(groups);
-    }
-
-    static List<String> selectLoadSheddingSymbols(List<String> configuredSymbols, List<String> coreSymbols) {
-        if (configuredSymbols == null || configuredSymbols.isEmpty()) {
-            return List.of();
-        }
-        LinkedHashSet<String> selected = new LinkedHashSet<>();
-        Set<String> configured = new LinkedHashSet<>(configuredSymbols);
-        if (coreSymbols != null) {
-            for (String coreSymbol : coreSymbols) {
-                if (configured.contains(coreSymbol)) {
-                    selected.add(coreSymbol);
-                }
-            }
-        }
-        if (selected.isEmpty()) {
-            selected.add(configuredSymbols.get(0));
-        }
-        return List.copyOf(selected);
-    }
-
-    static LoadSheddingDecision evaluateLoadSheddingTransition(
-            boolean enabled,
-            boolean currentlyActive,
-            boolean pressureMode,
-            long nowMs,
-            long pressureSinceMs,
-            long recoverySinceMs,
-            long activationMs,
-            long recoveryMs) {
-        if (!enabled) {
-            return new LoadSheddingDecision(
-                    0L,
-                    nowMs,
-                    currentlyActive ? LoadSheddingAction.RESTORE_FULL : LoadSheddingAction.NOOP,
-                    "disabled");
-        }
-
-        if (pressureMode) {
-            long nextPressureSince = pressureSinceMs <= 0L ? nowMs : pressureSinceMs;
-            boolean shouldActivate = !currentlyActive && (nowMs - nextPressureSince) >= Math.max(1_000L, activationMs);
-            return new LoadSheddingDecision(
-                    nextPressureSince,
-                    0L,
-                    shouldActivate ? LoadSheddingAction.ACTIVATE_REDUCED : LoadSheddingAction.NOOP,
-                    "ingress_pressure");
-        }
-
-        long nextRecoverySince = recoverySinceMs <= 0L ? nowMs : recoverySinceMs;
-        boolean shouldRecover = currentlyActive && (nowMs - nextRecoverySince) >= Math.max(5_000L, recoveryMs);
-        return new LoadSheddingDecision(
-                0L,
-                nextRecoverySince,
-                shouldRecover ? LoadSheddingAction.RESTORE_FULL : LoadSheddingAction.NOOP,
-                "pressure_recovered");
-    }
-
-    static Set<String> buildTrackedSymbolsSnapshot(
-            Collection<String> okxSymbols,
-            Collection<String> bybitSymbols,
-            Collection<String> binanceSymbols,
-            Function<String, String> binanceStdResolver) {
-        LinkedHashSet<String> tracked = new LinkedHashSet<>();
-        addAllNormalized(tracked, okxSymbols, Function.identity());
-        addAllNormalized(tracked, bybitSymbols, BinanceEndpointManager::normalizeToStdSymbol);
-        addAllNormalized(tracked, binanceSymbols, symbol -> {
-            String resolved = binanceStdResolver == null ? null : binanceStdResolver.apply(symbol);
-            if (resolved != null && !resolved.isBlank()) {
-                return resolved;
-            }
-            return BinanceEndpointManager.normalizeToStdSymbol(symbol);
-        });
-        return tracked;
-    }
-
     private List<String> resolveSymbols(String exchange, List<String> fallback) {
         List<String> mapped = symbolMappingClient.getSourceSymbols(exchange);
         return (mapped != null && !mapped.isEmpty()) ? mapped
@@ -1021,41 +868,29 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private List<List<String>> buildOkxConnectionGroups(List<String> symbols) {
-        return partitionSymbols(normalizeOkxSymbols(symbols), Math.max(1, okxApiProperties.getSubscriptionBatchSize()));
+        return CollectorSymbolPlanner.partitionSymbols(
+                normalizeOkxSymbols(symbols),
+                Math.max(1, okxApiProperties.getSubscriptionBatchSize()));
     }
 
     private List<List<String>> buildBinanceConnectionGroups(List<String> symbols) {
-        return partitionSymbols(normalizeBinanceSymbols(symbols), Math.max(1, binanceProperties.getConnectionBatchSize()));
+        return CollectorSymbolPlanner.partitionSymbols(
+                normalizeBinanceSymbols(symbols),
+                Math.max(1, binanceProperties.getConnectionBatchSize()));
     }
 
     private List<String> resolveOkxGroupSymbols(String symbol) {
-        return resolveReconnectGroup(
+        return CollectorSymbolPlanner.resolveReconnectGroup(
                 normalizeOkxSymbol(symbol),
                 activeOkxSymbols == null || activeOkxSymbols.isEmpty() ? configuredOkxSymbols : activeOkxSymbols,
                 Math.max(1, okxApiProperties.getSubscriptionBatchSize()));
     }
 
     private List<String> resolveBinanceGroupSymbols(String symbol) {
-        return resolveReconnectGroup(
+        return CollectorSymbolPlanner.resolveReconnectGroup(
                 binanceEndpointManager.normalizeBinanceSubscriptionSymbol(symbol),
                 activeBinanceSymbols == null || activeBinanceSymbols.isEmpty() ? configuredBinanceSymbols : activeBinanceSymbols,
                 Math.max(1, binanceProperties.getConnectionBatchSize()));
-    }
-
-    static List<String> resolveReconnectGroup(String symbol, List<String> activeSymbols, int batchSize) {
-        return resolveGroupForSymbol(symbol, partitionSymbols(activeSymbols, batchSize));
-    }
-
-    static List<String> resolveGroupForSymbol(String symbol, List<List<String>> groups) {
-        if (symbol == null || symbol.isBlank()) {
-            return List.of();
-        }
-        for (List<String> group : groups) {
-            if (group.contains(symbol)) {
-                return group;
-            }
-        }
-        return List.of(symbol);
     }
 
     private List<String> normalizeOkxSymbols(List<String> symbols) {
@@ -1160,10 +995,10 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private synchronized void reconcileLoadSheddingState() {
-        DqRemediationPlan remediationPlan = loadDqRemediationPlan();
+        DqRemediationCommand remediationPlan = loadDqRemediationPlan();
         currentDqRemediation = remediationPlan;
         long now = System.currentTimeMillis();
-        LoadSheddingDecision decision = evaluateLoadSheddingTransition(
+        CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 loadSheddingEnabled,
                 ingressLoadSheddingActive.get(),
                 tradeEventProcessor.isIngressPressureMode(),
@@ -1177,9 +1012,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         recoveryModeSinceMs.set(decision.nextRecoverySinceMs());
 
         boolean nextIngressLoadSheddingActive = ingressLoadSheddingActive.get();
-        if (decision.action() == LoadSheddingAction.ACTIVATE_REDUCED) {
+        if (decision.action() == CollectorLoadSheddingPolicy.LoadSheddingAction.ACTIVATE_REDUCED) {
             nextIngressLoadSheddingActive = true;
-        } else if (decision.action() == LoadSheddingAction.RESTORE_FULL) {
+        } else if (decision.action() == CollectorLoadSheddingPolicy.LoadSheddingAction.RESTORE_FULL) {
             nextIngressLoadSheddingActive = false;
         }
 
@@ -1206,9 +1041,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         boolean effectiveLoadShedding = nextIngressLoadSheddingActive || remediationPlan.forceLoadShedding();
         if (effectiveLoadShedding) {
-            nextOkxSymbols = selectLoadSheddingSymbols(nextOkxSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
-            nextBinanceSymbols = selectLoadSheddingSymbols(nextBinanceSymbols, normalizeBinanceSymbols(loadSheddingCoreSymbols));
-            nextBybitSymbols = selectLoadSheddingSymbols(nextBybitSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
+            nextOkxSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextOkxSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
+            nextBinanceSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextBinanceSymbols, normalizeBinanceSymbols(loadSheddingCoreSymbols));
+            nextBybitSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextBybitSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
         }
 
         String reason = buildLoadProfileReason(decision, remediationPlan, nextIngressLoadSheddingActive, effectiveLoadShedding);
@@ -1364,49 +1199,43 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private void refreshTrackedSymbols() {
         trackedSymbols.clear();
-        trackedSymbols.addAll(buildTrackedSymbolsSnapshot(
+        trackedSymbols.addAll(CollectorSymbolPlanner.buildTrackedSymbolsSnapshot(
                 activeOkxSymbols,
                 activeBybitSymbols,
                 activeBinanceSymbols,
                 binanceEndpointManager::resolveStdSymbol));
     }
 
-    private DqRemediationPlan loadDqRemediationPlan() {
+    private DqRemediationCommand loadDqRemediationPlan() {
         if (!externalRemediationEnabled) {
-            return DqRemediationPlan.inactive("disabled");
+            return DqRemediationCommand.inactive("disabled");
         }
         try {
-            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(DQ_REMEDIATION_KEY));
+            Map<String, Object> payload = toMap(loadDqRemediationPayload());
             if (payload.isEmpty()) {
-                return DqRemediationPlan.inactive("missing-plan");
+                return DqRemediationCommand.inactive("missing-plan");
             }
             long now = System.currentTimeMillis();
-            long expireAt = MonitoringUtils.toLong(payload.get("expireAt"));
-            boolean active = toBoolean(payload.get("active"))
-                    && (expireAt <= 0L || expireAt > now);
-            String exchange = stringValue(payload.get("exchange")).toUpperCase();
-            List<String> suppressedSymbols = normalizeStdSymbols(toStringList(payload.get("suppressedSymbols")));
-            return new DqRemediationPlan(
-                    active,
-                    stringValue(payload.get("action")),
-                    stringValue(payload.get("scope")),
-                    exchange,
-                    suppressedSymbols,
-                    toBoolean(payload.get("forceLoadShedding")) && active,
-                    toBoolean(payload.get("pauseExchange")) && active,
-                    stringValue(payload.get("reason")),
-                    stringValue(payload.get("incidentStatus")),
-                    expireAt,
-                    MonitoringUtils.toLong(payload.get("updatedAt")));
+            return DqRemediationCommand.fromPayload(payload, now);
         } catch (Exception ex) {
             log.warn("Failed to load DQ remediation plan: {}", ex.getMessage());
-            return DqRemediationPlan.inactive("read-error");
+            return DqRemediationCommand.inactive("read-error");
         }
+    }
+
+    private Object loadDqRemediationPayload() {
+        if (stringRedisTemplate != null) {
+            String raw = stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
+            if (raw != null && !raw.isBlank()) {
+                return raw;
+            }
+        }
+        return redisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
     }
 
     private List<String> applySuppressedSymbols(
             List<String> configuredSymbols,
-            DqRemediationPlan remediationPlan,
+            DqRemediationCommand remediationPlan,
             String exchange,
             Function<String, String> stdResolver) {
         if (!remediationPlan.active()
@@ -1432,8 +1261,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private String buildLoadProfileReason(
-            LoadSheddingDecision decision,
-            DqRemediationPlan remediationPlan,
+            CollectorLoadSheddingPolicy.LoadSheddingDecision decision,
+            DqRemediationCommand remediationPlan,
             boolean ingressLoadShedding,
             boolean effectiveLoadShedding) {
         List<String> reasons = new ArrayList<>();
@@ -1454,32 +1283,14 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         return reasons.isEmpty() ? "steady" : String.join(",", reasons);
     }
 
-    private boolean toBoolean(Object value) {
-        if (value instanceof Boolean bool) {
-            return bool;
-        }
-        return value != null && Boolean.parseBoolean(String.valueOf(value));
-    }
-
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
-    private List<String> toStringList(Object value) {
-        if (value instanceof List<?> list) {
-            List<String> values = new ArrayList<>();
-            for (Object item : list) {
-                String str = stringValue(item);
-                if (!str.isBlank()) {
-                    values.add(str);
-                }
-            }
-            return values;
-        }
-        return List.of();
-    }
-
     private Map<String, Object> toMap(Object value) {
+        if (value instanceof String rawJson && !rawJson.isBlank()) {
+            return JsonUtil.fromJsonToMap(rawJson);
+        }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> result = new ConcurrentHashMap<>();
             map.forEach((key, item) -> {
@@ -1490,21 +1301,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             return result;
         }
         return Map.of();
-    }
-
-    private static void addAllNormalized(
-            Set<String> target,
-            Collection<String> symbols,
-            Function<String, String> normalizer) {
-        if (target == null || symbols == null || symbols.isEmpty() || normalizer == null) {
-            return;
-        }
-        for (String symbol : symbols) {
-            String normalized = normalizer.apply(symbol);
-            if (normalized != null && !normalized.isBlank()) {
-                target.add(normalized);
-            }
-        }
     }
 
     interface SubscriptionSwitcher {
@@ -1542,19 +1338,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
     }
 
-    enum LoadSheddingAction {
-        NOOP,
-        ACTIVATE_REDUCED,
-        RESTORE_FULL
-    }
-
-    record LoadSheddingDecision(
-            long nextPressureSinceMs,
-            long nextRecoverySinceMs,
-            LoadSheddingAction action,
-            String reason) {
-    }
-
     private record LoadProfileState(
             List<String> okxSymbols,
             List<String> binanceSymbols,
@@ -1563,56 +1346,4 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             boolean ingressLoadSheddingActive) {
     }
 
-    record LeadershipLockPayload(
-            String instanceId,
-            String runId,
-            long acquiredAtMs,
-            long updatedAtMs) {
-    }
-
-    private record DqRemediationPlan(
-            boolean active,
-            String action,
-            String scope,
-            String exchange,
-            List<String> suppressedSymbols,
-            boolean forceLoadShedding,
-            boolean pauseExchange,
-            String reason,
-            String incidentStatus,
-            long expireAt,
-            long updatedAt) {
-
-        static DqRemediationPlan inactive(String reason) {
-            return new DqRemediationPlan(
-                    false,
-                    "NONE",
-                    "NONE",
-                    "",
-                    List.of(),
-                    false,
-                    false,
-                    reason,
-                    "PASS",
-                    0L,
-                    System.currentTimeMillis());
-        }
-
-        Map<String, Object> toMap() {
-            Map<String, Object> payload = new ConcurrentHashMap<>();
-            payload.put("active", active);
-            payload.put("action", action);
-            payload.put("scope", scope);
-            payload.put("exchange", exchange);
-            payload.put("suppressedSymbols", suppressedSymbols);
-            payload.put("suppressedSymbolCount", suppressedSymbols == null ? 0 : suppressedSymbols.size());
-            payload.put("forceLoadShedding", forceLoadShedding);
-            payload.put("pauseExchange", pauseExchange);
-            payload.put("reason", reason);
-            payload.put("incidentStatus", incidentStatus);
-            payload.put("expireAt", expireAt);
-            payload.put("updatedAt", updatedAt);
-            return payload;
-        }
-    }
 }

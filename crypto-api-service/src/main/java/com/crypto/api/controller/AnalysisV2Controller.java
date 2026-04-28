@@ -271,6 +271,7 @@ public class AnalysisV2Controller {
         data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
+        data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
         data.put("timestamp", System.currentTimeMillis());
         return ApiResponse.success(data);
     }
@@ -304,13 +305,16 @@ public class AnalysisV2Controller {
     public ApiResponse<Map<String, Object>> modelSignals(
             @RequestParam(defaultValue = "BTC-USDT") String symbol,
             @RequestParam(required = false) String model,
+            @RequestParam(required = false) String timeframe,
             @RequestParam(defaultValue = "120") int limit) {
         Map<String, Object> recommendation = resolveModelRecommendation(symbol, model, 72);
         ModelGateMonitorService.ModelGateSnapshot gate = modelGateMonitorService.getCurrentOrEvaluateGate(symbol, 72);
         String effectiveModel = resolveEffectiveModel(model, recommendation, gate);
         boolean activeWritePath = model == null || model.isBlank();
+        String effectiveTimeframe = normalizeTimeframe(timeframe);
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
+        data.put("timeframe", effectiveTimeframe);
         data.put("model", effectiveModel);
         data.put("requestedModel", model == null ? "" : model);
         data.put("effectiveModel", effectiveModel);
@@ -319,8 +323,8 @@ public class AnalysisV2Controller {
         data.put("gate", gate);
         data.put("gateHistory", modelGateMonitorService.getRecentGateAudits(symbol, 5));
         data.put("items", activeWritePath
-                ? analysisService.getActiveModelSignals(symbol, limit)
-                : analysisService.getModelSignals(symbol, effectiveModel, limit));
+                ? analysisService.getActiveModelSignals(symbol, effectiveTimeframe, limit)
+                : analysisService.getModelSignals(symbol, effectiveModel, effectiveTimeframe, limit));
         return ApiResponse.success(data);
     }
 
@@ -470,6 +474,7 @@ public class AnalysisV2Controller {
         data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
         data.put("acknowledgement", dqIncidentMonitorService.getCurrentAcknowledgement());
         data.put("acknowledgementHistory", dqIncidentMonitorService.getRecentAcknowledgementAudits(10));
+        data.put("lifecycleHistory", dqIncidentMonitorService.getRecentIncidentLifecycleAudits(10));
         data.put("items", items);
         return ApiResponse.success(data);
     }
@@ -518,6 +523,17 @@ public class AnalysisV2Controller {
         }
         Object recommended = recommendation == null ? null : recommendation.get("recommendedModel");
         return recommended == null ? "" : String.valueOf(recommended).trim();
+    }
+
+    private String normalizeTimeframe(String timeframe) {
+        if (timeframe == null || timeframe.isBlank()) {
+            return "1m";
+        }
+        String value = timeframe.trim();
+        return switch (value) {
+            case "1m", "5m", "15m", "1h" -> value;
+            default -> "1m";
+        };
     }
 
     private boolean isBlank(String value) {

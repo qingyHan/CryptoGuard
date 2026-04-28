@@ -122,6 +122,28 @@ public interface AlertService {
     boolean saveAlert(AlertRecord alertRecord);
 
     /**
+     * 摄入预警记录，并执行指纹去重、生命周期和降噪路由。
+     *
+     * @param alertRecord 预警记录
+     * @return 摄入结果
+     */
+    default AlertIngestionResult ingestAlert(AlertRecord alertRecord) {
+        return saveAlert(alertRecord)
+                ? AlertIngestionResult.created(alertRecord)
+                : AlertIngestionResult.invalid();
+    }
+
+    /**
+     * 将预警标记为已解除。
+     *
+     * @param id 预警ID
+     * @return 是否成功
+     */
+    default boolean resolveAlert(Long id) {
+        return false;
+    }
+
+    /**
      * 删除过期预警
      *
      * @param days 保留天数

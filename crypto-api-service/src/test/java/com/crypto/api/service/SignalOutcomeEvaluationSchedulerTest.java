@@ -64,11 +64,13 @@ class SignalOutcomeEvaluationSchedulerTest {
         LocalDateTime sellTs = now.minusMinutes(10);
         when(featureModelRepository.querySignalsForOutcomeEvaluation(eq(List.of("BTC-USDT")), any(), any(), eq(50)))
                 .thenReturn(List.of(
-                        Map.of("std_symbol", "BTC-USDT", "ts", buyTs, "model_name", "stat-v1", "signal", "BUY", "score", new BigDecimal("0.81")),
-                        Map.of("std_symbol", "BTC-USDT", "ts", sellTs, "model_name", "stat-v1", "signal", "SELL", "score", new BigDecimal("0.24"))));
+                        Map.of("std_symbol", "BTC-USDT", "timeframe", "5m", "ts", buyTs,
+                                "model_name", "stat-v1", "signal", "BUY", "score", new BigDecimal("0.81")),
+                        Map.of("std_symbol", "BTC-USDT", "timeframe", "5m", "ts", sellTs,
+                                "model_name", "stat-v1", "signal", "SELL", "score", new BigDecimal("0.24"))));
         when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), eq(buyTs), eq(sellTs.plusMinutes(5)), isNull()))
                 .thenReturn(buildOutcomeKlines(buyTs, sellTs));
-        when(featureModelRepository.existsSignalOutcome(any(), any(), any(), eq(5))).thenReturn(false);
+        when(featureModelRepository.existsSignalOutcome(any(), eq("5m"), any(), any(), eq(5))).thenReturn(false);
 
         scheduler.runOutcomeEvaluationInternal();
 
@@ -82,6 +84,7 @@ class SignalOutcomeEvaluationSchedulerTest {
                 .findFirst()
                 .orElseThrow();
         assertEquals("HIT", buyOutcome.outcome());
+        assertEquals("5m", buyOutcome.timeframe());
         assertTrue(buyOutcome.returnBps().compareTo(BigDecimal.ZERO) > 0);
         assertEquals(0, buyOutcome.returnBps().compareTo(buyOutcome.alignedReturnBps()));
 

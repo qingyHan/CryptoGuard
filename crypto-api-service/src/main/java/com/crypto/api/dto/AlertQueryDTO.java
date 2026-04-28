@@ -1,6 +1,7 @@
 package com.crypto.api.dto;
 
 import com.crypto.common.enums.AlertSeverity;
+import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertType;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -45,6 +46,11 @@ public class AlertQueryDTO implements Serializable {
      * 是否已读: null-全部, true-已读, false-未读
      */
     private Boolean isRead;
+
+    /**
+     * 生命周期状态
+     */
+    private AlertLifecycleStatus lifecycleStatus;
 
     /**
      * 开始时间。支持 ISO-8601 UTC instant 或受控 UTC 文本格式。

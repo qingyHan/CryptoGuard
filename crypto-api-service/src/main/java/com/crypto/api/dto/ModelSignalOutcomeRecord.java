@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
  */
 public record ModelSignalOutcomeRecord(
         String stdSymbol,
+        String timeframe,
         LocalDateTime signalTs,
         String modelName,
         String signal,
@@ -19,4 +20,21 @@ public record ModelSignalOutcomeRecord(
         BigDecimal returnBps,
         BigDecimal alignedReturnBps,
         String outcome) {
+
+    public ModelSignalOutcomeRecord(
+            String stdSymbol,
+            LocalDateTime signalTs,
+            String modelName,
+            String signal,
+            BigDecimal score,
+            Integer horizonMinutes,
+            LocalDateTime evaluatedAt,
+            BigDecimal entryPrice,
+            BigDecimal exitPrice,
+            BigDecimal returnBps,
+            BigDecimal alignedReturnBps,
+            String outcome) {
+        this(stdSymbol, "1m", signalTs, modelName, signal, score, horizonMinutes, evaluatedAt,
+                entryPrice, exitPrice, returnBps, alignedReturnBps, outcome);
+    }
 }

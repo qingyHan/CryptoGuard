@@ -14,9 +14,12 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -38,6 +41,7 @@ public class FeatureSnapshotScheduler {
     private final FeatureModelRepository featureModelRepository;
     private final ModelProperties modelProperties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final ModelVersionRegistry modelVersionRegistry;
 
     public FeatureSnapshotScheduler(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
@@ -47,6 +51,7 @@ public class FeatureSnapshotScheduler {
         this.featureModelRepository = featureModelRepository;
         this.modelProperties = modelProperties;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.modelVersionRegistry = new ModelVersionRegistry(modelProperties);
     }
 
     @Scheduled(fixedRateString = "${crypto.model.featureSnapshotIntervalMs:60000}")
@@ -64,16 +69,20 @@ public class FeatureSnapshotScheduler {
         }
 
         int lookbackBars = Math.max(40, modelProperties.getFeatureLookbackBars());
+        List<String> timeframes = resolveFeatureTimeframes();
         List<FeatureSnapshotRecord> records = new ArrayList<>();
 
         for (String symbol : symbols) {
-            try {
-                FeatureSnapshotRecord record = buildRecord(symbol, lookbackBars);
-                if (record != null) {
-                    records.add(record);
+            for (String timeframe : timeframes) {
+                try {
+                    FeatureSnapshotRecord record = buildRecord(symbol, timeframe, lookbackBars);
+                    if (record != null) {
+                        records.add(record);
+                    }
+                } catch (Exception ex) {
+                    log.warn("Build feature snapshot failed: symbol={}, timeframe={}, err={}",
+                            symbol, timeframe, ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.warn("Build feature snapshot failed: symbol={}, err={}", symbol, ex.getMessage());
             }
         }
 
@@ -83,13 +92,14 @@ public class FeatureSnapshotScheduler {
         }
     }
 
-    private FeatureSnapshotRecord buildRecord(String symbol, int lookbackBars) {
+    private FeatureSnapshotRecord buildRecord(String symbol, String timeframe, int lookbackBars) {
         String stdSymbol = SymbolUtils.normalizeSymbol(symbol);
         if (stdSymbol == null || stdSymbol.isBlank()) {
             return null;
         }
+        String safeTimeframe = normalizeTimeframe(timeframe);
 
-        List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(stdSymbol, "1m", null, null, lookbackBars);
+        List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(stdSymbol, safeTimeframe, null, null, lookbackBars);
         if (klines == null || klines.size() < 30) {
             return null;
         }
@@ -102,7 +112,7 @@ public class FeatureSnapshotScheduler {
         }
 
         LocalDateTime ts = latest.getOpenTime().withSecond(0).withNano(0);
-        if (featureModelRepository.existsFeatureSnapshot(stdSymbol, ts)) {
+        if (featureModelRepository.existsFeatureSnapshot(stdSymbol, safeTimeframe, ts)) {
             return null;
         }
 
@@ -129,12 +139,70 @@ public class FeatureSnapshotScheduler {
             volume = BigDecimal.ZERO;
         }
 
+        LocalDateTime sourceWindowStart = ordered.get(0).getOpenTime() == null
+                ? ts
+                : ordered.get(0).getOpenTime().withSecond(0).withNano(0);
+        String featureVersion = modelVersionRegistry.featureVersion(safeTimeframe);
+        String featureSetHash = featureSetHash(stdSymbol, safeTimeframe, ts, featureVersion, lookbackBars, rsi, macd, volume, trend);
+
         return new FeatureSnapshotRecord(
                 stdSymbol,
+                safeTimeframe,
                 ts,
                 rsi.setScale(4, RoundingMode.HALF_UP),
                 macd.setScale(6, RoundingMode.HALF_UP),
                 volume.setScale(8, RoundingMode.HALF_UP),
-                trend);
+                trend,
+                featureVersion,
+                sourceWindowStart,
+                ts,
+                lookbackBars,
+                featureSetHash);
+    }
+
+    private List<String> resolveFeatureTimeframes() {
+        List<String> configured = modelProperties.getFeatureTimeframes();
+        if (configured == null || configured.isEmpty()) {
+            return List.of("1m", "5m", "15m", "1h");
+        }
+        return configured.stream()
+                .map(this::normalizeTimeframe)
+                .filter(timeframe -> !timeframe.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private String normalizeTimeframe(String timeframe) {
+        if (timeframe == null || timeframe.isBlank()) {
+            return "1m";
+        }
+        return timeframe.trim();
+    }
+
+    private String featureSetHash(String stdSymbol,
+            String timeframe,
+            LocalDateTime ts,
+            String featureVersion,
+            int lookbackBars,
+            BigDecimal rsi,
+            BigDecimal macd,
+            BigDecimal volume,
+            String trend) {
+        String payload = String.join("|",
+                stdSymbol == null ? "" : stdSymbol,
+                timeframe == null ? "" : timeframe,
+                ts == null ? "" : ts.toString(),
+                featureVersion == null ? "" : featureVersion,
+                String.valueOf(lookbackBars),
+                rsi == null ? "" : rsi.toPlainString(),
+                macd == null ? "" : macd.toPlainString(),
+                volume == null ? "" : volume.toPlainString(),
+                trend == null ? "" : trend);
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            return Integer.toHexString(payload.hashCode());
+        }
     }
 }

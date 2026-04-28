@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.dto.auth.LoginRequest;
+import com.crypto.api.entity.RefreshToken;
 import com.crypto.api.entity.Role;
 import com.crypto.api.entity.User;
 import com.crypto.api.repository.RefreshTokenMapper;
@@ -100,6 +101,10 @@ class AuthServiceTest {
         assertEquals(86400L, response.getExpiresIn());
         assertNotNull(response.getUser());
         assertEquals("admin", response.getUser().getUsername());
+        ArgumentCaptor<RefreshToken> tokenCaptor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenMapper).insert(tokenCaptor.capture());
+        assertNotEquals("refresh-token", tokenCaptor.getValue().getToken());
+        assertEquals(64, tokenCaptor.getValue().getToken().length());
     }
 
     @Test
@@ -197,6 +202,44 @@ class AuthServiceTest {
         when(jwtTokenProvider.getTokenType("access-token")).thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
 
         assertThrows(BadCredentialsException.class, () -> authService.refresh("access-token"));
+    }
+
+    @Test
+    void refresh_successful_rotatesHashedRefreshToken() {
+        String oldToken = "old-refresh-token";
+        String newToken = "new-refresh-token";
+        when(jwtTokenProvider.validateToken(oldToken)).thenReturn(true);
+        when(jwtTokenProvider.getTokenType(oldToken)).thenReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH);
+        when(jwtTokenProvider.getUserId(oldToken)).thenReturn(1L);
+
+        RefreshToken dbToken = RefreshToken.builder()
+                .id(10L)
+                .userId(1L)
+                .token("legacy-plaintext")
+                .expiresAt(LocalDateTime.now().plusDays(1))
+                .revoked(0)
+                .build();
+        when(refreshTokenMapper.selectOne(any())).thenReturn(dbToken);
+        when(userMapper.selectById(1L)).thenReturn(buildUser(1L, "admin"));
+        Role role = new Role();
+        role.setRoleCode("USER");
+        when(roleMapper.selectRolesByUserId(1L)).thenReturn(List.of(role));
+        when(jwtTokenProvider.createAccessToken(any())).thenReturn("new-access-token");
+        when(jwtTokenProvider.createRefreshToken(any())).thenReturn(newToken);
+        when(jwtTokenProvider.getExpiration(newToken)).thenReturn(LocalDateTime.now().plusDays(7));
+        when(jwtTokenProvider.getAccessTokenTtlSeconds()).thenReturn(3600L);
+
+        AuthTokenResponse response = authService.refresh(oldToken);
+
+        assertEquals("new-access-token", response.getAccessToken());
+        assertEquals(newToken, response.getRefreshToken());
+        assertEquals(1, dbToken.getRevoked());
+        assertNotEquals(oldToken, dbToken.getToken());
+        assertEquals(64, dbToken.getToken().length());
+        ArgumentCaptor<RefreshToken> tokenCaptor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenMapper).insert(tokenCaptor.capture());
+        assertNotEquals(newToken, tokenCaptor.getValue().getToken());
+        assertEquals(64, tokenCaptor.getValue().getToken().length());
     }
 
     // =========== logout() ===========

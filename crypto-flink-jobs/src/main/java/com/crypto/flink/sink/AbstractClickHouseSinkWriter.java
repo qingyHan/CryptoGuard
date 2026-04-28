@@ -45,6 +45,8 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
 
     /** 默认批写入大小 */
     protected static final int DEFAULT_BATCH_SIZE = 100;
+    private static final int MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS = 3;
+    private static final long MEMORY_PRESSURE_RETRY_BACKOFF_MS = 500L;
 
     private final String clickhouseUrl;
     private final String password;
@@ -115,24 +117,37 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (buffer.isEmpty()) {
             return;
         }
-        try {
-            ensureConnection();
-            for (T row : buffer) {
-                bindRow(stmt, row);
-                stmt.addBatch();
+        SQLException lastFailure = null;
+        for (int attempt = 1; attempt <= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS; attempt++) {
+            try {
+                ensureConnection();
+                for (T row : buffer) {
+                    bindRow(stmt, row);
+                    stmt.addBatch();
+                }
+                stmt.executeBatch();
+                log.debug("[{}] Flushed {} records", getTableName(), buffer.size());
+                buffer.clear();
+                return;
+            } catch (SQLException e) {
+                lastFailure = e;
+                resetConnection();
+                if (!isRetriableMemoryPressure(e) || attempt >= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS) {
+                    break;
+                }
+                log.warn("[{}] ClickHouse memory pressure while flushing {} records; retry {}/{} after {}ms: {}",
+                        getTableName(),
+                        buffer.size(),
+                        attempt,
+                        MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS - 1,
+                        MEMORY_PRESSURE_RETRY_BACKOFF_MS * attempt,
+                        e.getMessage());
+                sleepBeforeRetry(attempt);
             }
-            stmt.executeBatch();
-            log.debug("[{}] Flushed {} records", getTableName(), buffer.size());
-            buffer.clear();
-        } catch (SQLException e) {
-            closeQuietly(stmt);
-            closeQuietly(connection);
-            connection = null;
-            stmt = null;
-            throw new IOException(String.format(
-                    "[%s] Flush failed for %d buffered records; failing the sink to preserve recovery semantics",
-                    getTableName(), buffer.size()), e);
         }
+        throw new IOException(String.format(
+                "[%s] Flush failed for %d buffered records; failing the sink to preserve recovery semantics",
+                getTableName(), buffer.size()), lastFailure);
     }
 
     private void ensureConnection() throws SQLException {
@@ -147,6 +162,39 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
         stmt = connection.prepareStatement(getInsertSql());
         log.info("[{}] ClickHouse connection established", getTableName());
+    }
+
+    private void resetConnection() {
+        closeQuietly(stmt);
+        closeQuietly(connection);
+        connection = null;
+        stmt = null;
+    }
+
+    private boolean isRetriableMemoryPressure(SQLException exception) {
+        Throwable current = exception;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null) {
+                String normalized = message.toLowerCase();
+                if (normalized.contains("memory_limit_exceeded")
+                        || normalized.contains("memory limit exceeded")
+                        || normalized.contains("overcommittracker")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private void sleepBeforeRetry(int attempt) throws IOException {
+        try {
+            Thread.sleep(MEMORY_PRESSURE_RETRY_BACKOFF_MS * attempt);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while backing off ClickHouse flush retry", interrupted);
+        }
     }
 
     // ── Static utilities for subclasses ─────────────────────────────────────

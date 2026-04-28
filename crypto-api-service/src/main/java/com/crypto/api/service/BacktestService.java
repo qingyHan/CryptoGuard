@@ -2,9 +2,8 @@ package com.crypto.api.service;
 
 import com.crypto.api.dto.MACDResult;
 import com.crypto.api.dto.BacktestResult;
-import com.crypto.api.dto.Trade;
-import com.crypto.api.dto.EquityPoint;
 import com.crypto.api.dto.BacktestParams;
+import com.crypto.api.service.support.BacktestMetricsCalculator;
 import com.crypto.api.service.support.BacktestTradingEngine;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.entity.KlineData;
@@ -13,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.*;
 
 /**
@@ -78,7 +76,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -138,7 +136,7 @@ public class BacktestService {
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -180,7 +178,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -253,7 +251,7 @@ public class BacktestService {
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -306,7 +304,7 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
@@ -362,190 +360,9 @@ public class BacktestService {
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
-        calculateBacktestMetrics(engine.getResult(), engine.getCash(),
+        BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
-    }
-
-    /**
-     * 计算回测指标
-     */
-    private void calculateBacktestMetrics(BacktestResult result, BigDecimal finalCash,
-            List<BigDecimal> returns, BigDecimal totalFees, BigDecimal totalSlippage) {
-        BigDecimal initialCash = result.getEquityCurve().isEmpty()
-                ? BigDecimal.ZERO
-                : result.getEquityCurve().get(0).getEquity();
-        if (initialCash.compareTo(BigDecimal.ZERO) <= 0) {
-            initialCash = BigDecimal.valueOf(10000);
-        }
-        final BigDecimal initialCashFinal = initialCash;
-        // 总收益率
-        BigDecimal totalReturn = finalCash.subtract(initialCash)
-                .divide(initialCash, 8, RoundingMode.HALF_UP)
-                .multiply(BigDecimal.valueOf(100));
-        result.setTotalReturn(totalReturn.doubleValue());
-        result.setFinalCapital(finalCash.doubleValue());
-
-        // 统计交易
-        long sellCount = result.getTrades().stream().filter(t -> t.getType().equals("SELL")).count();
-        result.setTotalTrades((int) sellCount);
-
-        // 盈亏统计
-        long winCount = result.getTrades().stream()
-                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
-                        && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
-                .count();
-        long lossCount = result.getTrades().stream()
-                .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
-                        && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
-                .count();
-
-        result.setWinningTrades((int) winCount);
-        result.setLosingTrades((int) lossCount);
-        result.setWinRate(sellCount > 0 ? (double) winCount / sellCount * 100 : 0.0);
-
-        // 平均盈亏
-        if (!returns.isEmpty()) {
-            double avgProfit = result.getTrades().stream()
-                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
-                            && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
-                    .mapToDouble(t -> t.getProfit().divide(initialCashFinal, 8, RoundingMode.HALF_UP)
-                            .multiply(BigDecimal.valueOf(100)).doubleValue())
-                    .average()
-                    .orElse(0.0);
-
-            double avgLoss = result.getTrades().stream()
-                    .filter(t -> t.getType().equals("SELL") && t.getProfit() != null
-                            && t.getProfit().compareTo(BigDecimal.ZERO) < 0)
-                    .mapToDouble(t -> t.getProfit().divide(initialCashFinal, 8, RoundingMode.HALF_UP)
-                            .multiply(BigDecimal.valueOf(100)).doubleValue())
-                    .average()
-                    .orElse(0.0);
-
-            result.setAvgProfit(avgProfit);
-            result.setAvgLoss(Math.abs(avgLoss));
-        }
-
-        // 最大回撤
-        BigDecimal maxEquity = initialCash;
-        BigDecimal maxDrawdown = BigDecimal.ZERO;
-
-        for (EquityPoint point : result.getEquityCurve()) {
-            if (point.getEquity().compareTo(maxEquity) > 0) {
-                maxEquity = point.getEquity();
-            }
-
-            BigDecimal drawdown = maxEquity.subtract(point.getEquity())
-                    .divide(maxEquity, 8, RoundingMode.HALF_UP);
-
-            if (drawdown.compareTo(maxDrawdown) > 0) {
-                maxDrawdown = drawdown;
-            }
-        }
-        result.setMaxDrawdown(maxDrawdown.multiply(BigDecimal.valueOf(100)).doubleValue());
-
-        // 夏普比率 — 年化：Sharpe_annual = (avgReturn / stdDev) * sqrt(N)
-        // 其中 N = crypto 全年交易数（365 天 × 24h，按每笔交易频率近似为 per-trade Sharpe × sqrt(交易数/年)）
-        if (!returns.isEmpty()) {
-            double avgReturn = returns.stream()
-                    .mapToDouble(BigDecimal::doubleValue)
-                    .average()
-                    .orElse(0.0);
-
-            double stdDev = Math.sqrt(returns.stream()
-                    .mapToDouble(r -> Math.pow(r.doubleValue() - avgReturn, 2))
-                    .average()
-                    .orElse(0.0));
-
-            // 计算回测时间跨度（毫秒），用于推算年化因子
-            double backtestDays = computeBacktestDays(result);
-            double tradesPerYear = backtestDays > 0
-                    ? returns.size() * (365.0 / backtestDays)
-                    : returns.size(); // fallback: 假设 1 年
-            double annualizationFactor = Math.sqrt(Math.max(1.0, tradesPerYear));
-            result.setSharpeRatio(stdDev > 0 ? (avgReturn / stdDev) * annualizationFactor : 0.0);
-        } else {
-            result.setSharpeRatio(0.0);
-        }
-
-        // 年化收益率: R_annual = (1 + R_total)^(365/T) - 1
-        double backtestDays = computeBacktestDays(result);
-        if (backtestDays > 0 && backtestDays < 365 * 10) {
-            double totalReturnDecimal = result.getTotalReturn() / 100.0;
-            double annualizedDecimal = Math.pow(1.0 + totalReturnDecimal, 365.0 / backtestDays) - 1.0;
-            result.setAnnualizedReturn(annualizedDecimal * 100.0);
-        } else {
-            result.setAnnualizedReturn(result.getTotalReturn());
-        }
-
-        // Sortino 比率 — 年化
-        if (!returns.isEmpty()) {
-            double avg = returns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
-            double downside = returns.stream()
-                    .mapToDouble(r -> Math.min(0.0, r.doubleValue()))
-                    .map(r -> r * r)
-                    .average()
-                    .orElse(0.0);
-            double downsideDev = Math.sqrt(downside);
-            double tradesPerYear = backtestDays > 0
-                    ? returns.size() * (365.0 / backtestDays)
-                    : returns.size();
-            double annualizationFactor = Math.sqrt(Math.max(1.0, tradesPerYear));
-            result.setSortinoRatio(downsideDev > 0 ? (avg / downsideDev) * annualizationFactor : 0.0);
-        } else {
-            result.setSortinoRatio(0.0);
-        }
-
-        // Calmar 比率
-        double maxDd = result.getMaxDrawdown() / 100.0;
-        result.setCalmarRatio(maxDd > 0 ? (result.getAnnualizedReturn() / 100.0) / maxDd : 0.0);
-
-        // Profit Factor
-        double grossProfit = result.getTrades().stream()
-                .filter(t -> "SELL".equalsIgnoreCase(t.getType()))
-                .map(Trade::getProfit)
-                .filter(Objects::nonNull)
-                .mapToDouble(p -> Math.max(0.0, p.doubleValue()))
-                .sum();
-        double grossLoss = result.getTrades().stream()
-                .filter(t -> "SELL".equalsIgnoreCase(t.getType()))
-                .map(Trade::getProfit)
-                .filter(Objects::nonNull)
-                .mapToDouble(p -> Math.min(0.0, p.doubleValue()))
-                .sum();
-        result.setProfitFactor(grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : 0.0);
-
-        // Information Ratio: IR = mean(excess returns) / std(excess returns)
-        // Using 0% benchmark (risk-free rate ≈ 0 for crypto)
-        if (!returns.isEmpty() && returns.size() > 1) {
-            double meanReturn = returns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
-            double trackingError = Math.sqrt(returns.stream()
-                    .mapToDouble(r -> Math.pow(r.doubleValue() - meanReturn, 2))
-                    .average()
-                    .orElse(0.0));
-            double tradesPerYear = backtestDays > 0
-                    ? returns.size() * (365.0 / backtestDays)
-                    : returns.size();
-            double annualizationFactor = Math.sqrt(Math.max(1.0, tradesPerYear));
-            result.setInformationRatio(trackingError > 0 ? (meanReturn / trackingError) * annualizationFactor : 0.0);
-        } else {
-            result.setInformationRatio(0.0);
-        }
-
-        result.setTotalFees(totalFees == null ? 0.0 : totalFees.doubleValue());
-        result.setTotalSlippage(totalSlippage == null ? 0.0 : totalSlippage.doubleValue());
-    }
-
-    /** 根据资金曲线首末时间戳计算回测天数 */
-    private double computeBacktestDays(BacktestResult result) {
-        List<EquityPoint> curve = result.getEquityCurve();
-        if (curve == null || curve.size() < 2) {
-            return 0.0;
-        }
-        long firstTs = curve.get(0).getTimestamp();
-        long lastTs = curve.get(curve.size() - 1).getTimestamp();
-        double ms = lastTs - firstTs;
-        return ms / (1000.0 * 60 * 60 * 24);
     }
 
     private double averageClose(List<KlineData> series, int period) {

@@ -9,6 +9,7 @@ import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.VolumeStatisticsAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
@@ -113,8 +114,10 @@ public class VolumeAnalysisJob {
         }
 
         // Sink到Kafka
-        KafkaSink<AlertRecord> kafkaSink = KafkaSink.<AlertRecord>builder()
-                .setBootstrapServers(kafkaServers)
+        KafkaSink<AlertRecord> kafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<AlertRecord>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "volume-alert-sink")
                 .setRecordSerializer(KafkaRecordSerializationSchema.builder()
                         .setTopic(KafkaTopics.CRYPTO_ALERTS)
                         .setValueSerializationSchema(new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
@@ -124,7 +127,6 @@ public class VolumeAnalysisJob {
                             }
                         })
                         .build())
-                .setTransactionalIdPrefix("volume-alert-sink")
                 .build();
 
         allAlerts.sinkTo(kafkaSink);

@@ -48,6 +48,7 @@ public class RuleBasedSignalScheduler {
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final ModelGateMonitorService modelGateMonitorService;
     private final BaselineWeightProvider baselineWeightProvider;
+    private final ModelVersionRegistry modelVersionRegistry;
 
     @Value("${crypto.model.gate.lookbackHours:72}")
     private int gateLookbackHours;
@@ -70,6 +71,7 @@ public class RuleBasedSignalScheduler {
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.modelGateMonitorService = modelGateMonitorService;
         this.baselineWeightProvider = baselineWeightProvider;
+        this.modelVersionRegistry = new ModelVersionRegistry(properties);
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
@@ -111,11 +113,16 @@ public class RuleBasedSignalScheduler {
             String baselineSignal = toSignal(baselineScore);
             ModelSignalRecord baselineRecord = new ModelSignalRecord(
                     snapshot.symbol(),
+                    snapshot.timeframe(),
                     snapshot.ts(),
                     baselineModel,
                     baselineSignal,
-                    toScore(baselineScore));
-            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), baselineModel, snapshot.ts())) {
+                    toScore(baselineScore),
+                    modelVersionRegistry.modelVersion(baselineModel),
+                    snapshot.featureVersion(),
+                    snapshot.ts(),
+                    modelVersionRegistry.trainingWindow(baselineModel));
+            if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), baselineModel, snapshot.ts())) {
                 signals.add(baselineRecord);
             }
 
@@ -127,11 +134,16 @@ public class RuleBasedSignalScheduler {
                 String canarySignal = toSignal(canaryScore);
                 canaryRecord = new ModelSignalRecord(
                         snapshot.symbol(),
+                        snapshot.timeframe(),
                         snapshot.ts(),
                         canaryModel,
                         canarySignal,
-                        toScore(canaryScore));
-                if (!featureModelRepository.existsModelSignal(snapshot.symbol(), canaryModel, snapshot.ts())) {
+                        toScore(canaryScore),
+                        modelVersionRegistry.modelVersion(canaryModel),
+                        snapshot.featureVersion(),
+                        snapshot.ts(),
+                        modelVersionRegistry.trainingWindow(canaryModel));
+                if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel, snapshot.ts())) {
                     signals.add(canaryRecord);
                 }
             }
@@ -142,6 +154,7 @@ public class RuleBasedSignalScheduler {
             }
             ActiveModelSignalRecord nextActiveSignal = new ActiveModelSignalRecord(
                     activeRecord.stdSymbol(),
+                    activeRecord.timeframe(),
                     activeRecord.ts(),
                     activeRecord.modelName(),
                     activeRecord.signal(),
@@ -149,9 +162,13 @@ public class RuleBasedSignalScheduler {
                     gateSnapshot == null ? "NO_GATE" : gateSnapshot.gateStatus(),
                     gateSnapshot == null ? "HOLD_BASELINE" : gateSnapshot.gateAction(),
                     gateSnapshot == null ? "" : gateSnapshot.recommendationStatus(),
-                    DateTimeUtil.nowUtc());
+                    DateTimeUtil.nowUtc(),
+                    activeRecord.modelVersion(),
+                    activeRecord.featureVersion(),
+                    activeRecord.featureTs(),
+                    activeRecord.trainingWindow());
             Map<String, Object> currentActiveSignal =
-                    featureModelRepository.queryLatestActiveModelSignal(snapshot.symbol(), snapshot.ts());
+                    featureModelRepository.queryLatestActiveModelSignal(snapshot.symbol(), snapshot.timeframe(), snapshot.ts());
             if (sameActiveSignal(currentActiveSignal, nextActiveSignal)) {
                 continue;
             }
@@ -190,10 +207,14 @@ public class RuleBasedSignalScheduler {
             return false;
         }
         return sameText(current.get("model_name"), next.modelName())
+                && sameText(current.get("timeframe"), next.timeframe())
                 && sameText(current.get("signal"), next.signal())
                 && sameText(current.get("gate_status"), next.gateStatus())
                 && sameText(current.get("gate_action"), next.gateAction())
                 && sameText(current.get("recommendation_status"), next.recommendationStatus())
+                && sameText(current.get("model_version"), next.modelVersion())
+                && sameText(current.get("feature_version"), next.featureVersion())
+                && sameText(current.get("training_window"), next.trainingWindow())
                 && sameScore(current.get("score"), next.score());
     }
 
@@ -305,7 +326,7 @@ public class RuleBasedSignalScheduler {
     }
 
     private boolean isCanary(FeatureSnapshot snapshot) {
-        int bucket = Math.abs(Objects.hash(snapshot.symbol(), snapshot.ts().getDayOfYear(),
+        int bucket = Math.abs(Objects.hash(snapshot.symbol(), snapshot.timeframe(), snapshot.ts().getDayOfYear(),
                 snapshot.ts().getHour(), snapshot.ts().getMinute())) % 1000;
         return bucket < Math.round(properties.getCanaryRatio() * 1000);
     }
@@ -420,9 +441,18 @@ public class RuleBasedSignalScheduler {
         return 1.0 / (1.0 + Math.exp(-logit));
     }
 
-    private record FeatureSnapshot(String symbol, LocalDateTime ts, double rsi, double macd, double vol, String trend) {
+    private record FeatureSnapshot(
+            String symbol,
+            String timeframe,
+            LocalDateTime ts,
+            double rsi,
+            double macd,
+            double vol,
+            String trend,
+            String featureVersion) {
         static FeatureSnapshot from(Map<String, Object> row) {
             String symbol = asString(row.get("std_symbol"));
+            String timeframe = asString(row.get("timeframe"));
             LocalDateTime ts = asTime(row.get("latest_ts"));
             if (ts == null) {
                 ts = asTime(row.get("ts"));
@@ -431,7 +461,9 @@ public class RuleBasedSignalScheduler {
             double macd = asDouble(row.get("macd"));
             double vol = asDouble(row.get("vol"));
             String trend = asString(row.get("trend"));
-            return new FeatureSnapshot(symbol, ts, rsi, macd, vol, trend);
+            String featureVersion = asString(row.get("feature_version"));
+            return new FeatureSnapshot(symbol, timeframe == null || timeframe.isBlank() ? "1m" : timeframe, ts, rsi, macd, vol, trend,
+                    featureVersion == null || featureVersion.isBlank() ? "technical-1m-v1" : featureVersion);
         }
 
         boolean isValid() {
