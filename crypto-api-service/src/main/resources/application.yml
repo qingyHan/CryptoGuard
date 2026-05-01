@@ -238,6 +238,20 @@ crypto:
       lookbackHours: ${MODEL_GATE_LOOKBACK_HOURS:72}
       scorecardLimit: ${MODEL_GATE_SCORECARD_LIMIT:12}
       auditLimit: ${MODEL_GATE_AUDIT_LIMIT:50}
+  notification:
+    retryEnabled: ${ALERT_NOTIFICATION_RETRY_ENABLED:false}
+    retryIntervalMs: ${ALERT_NOTIFICATION_RETRY_INTERVAL_MS:300000}
+    retryBatchLimit: ${ALERT_NOTIFICATION_RETRY_BATCH_LIMIT:50}
+    webhook:
+      enabled: ${ALERT_WEBHOOK_ENABLED:false}
+      url: ${ALERT_WEBHOOK_URL:}
+      secret: ${ALERT_WEBHOOK_SECRET:}
+      timeoutMs: ${ALERT_WEBHOOK_TIMEOUT_MS:3000}
+    email:
+      enabled: ${ALERT_EMAIL_ENABLED:false}
+      url: ${ALERT_EMAIL_PROVIDER_URL:}
+      secret: ${ALERT_EMAIL_PROVIDER_SECRET:}
+      timeoutMs: ${ALERT_EMAIL_TIMEOUT_MS:3000}
   scheduler:
     coordinator:
       mode: ${SCHEDULED_JOB_COORDINATOR_MODE:redis}

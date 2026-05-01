@@ -103,3 +103,35 @@ export const deleteExpiredAlerts = (days = 30) => {
     params: { days }
   })
 }
+
+/**
+ * 获取预警通知路由概览
+ */
+export const getAlertNotificationOverview = (limit = 20) => {
+  return request({
+    url: '/alerts/notifications/overview',
+    method: 'get',
+    params: { limit }
+  })
+}
+
+/**
+ * 标记通知送达记录为已读
+ */
+export const markAlertNotificationRead = (id) => {
+  return request({
+    url: `/alerts/notifications/${id}/read`,
+    method: 'put'
+  })
+}
+
+/**
+ * 重试失败的外部预警通知
+ */
+export const retryFailedAlertNotifications = (limit = 20) => {
+  return request({
+    url: '/alerts/notifications/retry-failed',
+    method: 'post',
+    params: { limit }
+  })
+}

@@ -28,7 +28,7 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
-    @Value("${springdoc.swagger-ui.enabled:true}")
+    @Value("${springdoc.swagger-ui.enabled:false}")
     private boolean swaggerEnabled;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
@@ -75,6 +75,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v2/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v2/monitor/dq/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/v2/analysis/model/registry/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/v2/user/symbols/**").authenticated()
                         .requestMatchers("/api/v2/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()

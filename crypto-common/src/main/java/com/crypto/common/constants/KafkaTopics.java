@@ -83,6 +83,16 @@ public final class KafkaTopics {
      */
     public static final String CRYPTO_ARBITRAGE = "crypto-arbitrage";
 
+    /**
+     * 链上转账事件主题 (E-08)
+     * <p>
+     * <strong>Payload:</strong> {@link com.crypto.common.entity.OnChainTransferEvent} JSON<br>
+     * <strong>Producer:</strong> On-chain collector<br>
+     * <strong>Consumer:</strong> On-chain ETL / API evidence pipeline
+     * </p>
+     */
+    public static final String CRYPTO_ONCHAIN_TRANSFERS = "crypto-onchain-transfers";
+
     public static List<TopicContract> contracts() {
         return List.of(
                 new TopicContract(
@@ -140,6 +150,14 @@ public final class KafkaTopics {
                         "arbitrage",
                         List.of("CrossExchangeArbitrageJob"),
                         List.of("KafkaConsumerService"),
+                        TopicLifecycle.OPTIONAL),
+                new TopicContract(
+                        CRYPTO_ONCHAIN_TRANSFERS,
+                        "v1.onchain-transfer",
+                        "OnChainTransferEvent JSON",
+                        "onchain",
+                        List.of("OnChainCollector"),
+                        List.of("OnChainEtlJob", "AnalysisV2Controller"),
                         TopicLifecycle.OPTIONAL)
         );
     }

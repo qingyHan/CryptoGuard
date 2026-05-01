@@ -33,6 +33,10 @@ export function useWebSocket(autoConnect = false) {
     appStore.addAlert(alert)
   }
 
+  const handleNotification = (notification) => {
+    appStore.addNotification(notification)
+  }
+
   const handlePriceUpdate = (data) => {
     if (data?.symbol) {
       appStore.updatePrice(data.symbol, data)
@@ -46,6 +50,7 @@ export function useWebSocket(autoConnect = false) {
     onWebSocketEvent('connect', handleConnect)
     onWebSocketEvent('disconnect', handleDisconnect)
     onWebSocketEvent('alert', handleAlert)
+    onWebSocketEvent('notification', handleNotification)
     onWebSocketEvent('priceUpdate', handlePriceUpdate)
     listenersRegistered = true
   }
@@ -57,6 +62,7 @@ export function useWebSocket(autoConnect = false) {
     offWebSocketEvent('connect', handleConnect)
     offWebSocketEvent('disconnect', handleDisconnect)
     offWebSocketEvent('alert', handleAlert)
+    offWebSocketEvent('notification', handleNotification)
     offWebSocketEvent('priceUpdate', handlePriceUpdate)
     listenersRegistered = false
   }

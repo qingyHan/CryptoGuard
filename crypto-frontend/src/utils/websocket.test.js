@@ -80,12 +80,14 @@ describe('websocket utility', () => {
     const onArbitrage = vi.fn()
     const onDqQuarantine = vi.fn()
     const onDqIncident = vi.fn()
+    const onNotification = vi.fn()
     websocket.onWebSocketEvent('connect', onConnect)
     websocket.onWebSocketEvent('onConnect', onLegacyConnect)
     websocket.onWebSocketEvent('alert', onAlert)
     websocket.onWebSocketEvent('arbitrage', onArbitrage)
     websocket.onWebSocketEvent('dqQuarantine', onDqQuarantine)
     websocket.onWebSocketEvent('dqIncident', onDqIncident)
+    websocket.onWebSocketEvent('notification', onNotification)
 
     const connected = await websocket.initWebSocket()
 
@@ -97,6 +99,7 @@ describe('websocket utility', () => {
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/arbitrage', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine/incident', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/user/queue/notifications', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/market-stats', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/system', expect.any(Function))
     expect(onConnect).toHaveBeenCalledTimes(1)
@@ -118,6 +121,10 @@ describe('websocket utility', () => {
     const dqIncidentSubscription = subscriptionHandles.find(item => item.destination === '/topic/dq-quarantine/incident')
     dqIncidentSubscription.callback({ body: JSON.stringify({ status: 'ALERT', recentQuarantinedEvents: 12 }) })
     expect(onDqIncident).toHaveBeenCalledWith({ status: 'ALERT', recentQuarantinedEvents: 12 })
+
+    const notificationSubscription = subscriptionHandles.find(item => item.destination === '/user/queue/notifications')
+    notificationSubscription.callback({ body: JSON.stringify({ type: 'ALERT', symbol: 'BTC-USDT' }) })
+    expect(onNotification).toHaveBeenCalledWith({ type: 'ALERT', symbol: 'BTC-USDT' })
   })
 
   it('should cleanup subscriptions and reset connection state when closed', async () => {

@@ -364,7 +364,8 @@ function Test-ClickHouseRecovered {
         return $false
     }
     try {
-        Invoke-RestMethod -Uri "http://localhost:8793/ping" -TimeoutSec 8 | Out-Null
+        $clickHouseHttpPort = if ($env:CLICKHOUSE_HTTP_HOST_PORT) { $env:CLICKHOUSE_HTTP_HOST_PORT } else { "18123" }
+        Invoke-RestMethod -Uri "http://localhost:$clickHouseHttpPort/ping" -TimeoutSec 8 | Out-Null
     } catch {
         return $false
     }

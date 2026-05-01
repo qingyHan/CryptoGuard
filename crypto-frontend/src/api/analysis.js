@@ -189,6 +189,93 @@ export const getModelOutcomeScorecard = (symbol, model = '', recentHours = 72, l
 }
 
 /**
+ * v2: 获取模型治理快照（Champion/Challenger + 物理 Registry）
+ * @param {string} symbol - 交易对
+ * @param {number} recentHours - 最近统计窗口（小时）
+ */
+export const getModelGovernance = (symbol, recentHours = 72) => {
+  return request({
+    url: '/v2/analysis/model/governance',
+    method: 'get',
+    params: { symbol, recentHours }
+  })
+}
+
+/**
+ * v2: 审批模型产物，进入可晋升状态
+ * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ */
+export const approveModelArtifact = (payload = {}) => {
+  return request({
+    url: '/v2/analysis/model/registry/approve',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * v2: 晋升模型产物为当前角色 ACTIVE 版本
+ * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ */
+export const promoteModelArtifact = (payload = {}) => {
+  return request({
+    url: '/v2/analysis/model/registry/promote',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * v2: 回滚模型产物为当前角色 ACTIVE 版本
+ * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ */
+export const rollbackModelArtifact = (payload = {}) => {
+  return request({
+    url: '/v2/analysis/model/registry/rollback',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * v2: 获取多时间框架共振分析
+ * @param {string} symbol - 交易对
+ */
+export const getTimeframeConfluence = (symbol) => {
+  return request({
+    url: '/v2/analysis/timeframe/confluence',
+    method: 'get',
+    params: { symbol }
+  })
+}
+
+/**
+ * v2: 获取实时风控决策
+ * @param {string} symbol - 交易对
+ * @param {Object} params - { accountEquity, riskPct }
+ */
+export const getRiskDecision = (symbol, params = {}) => {
+  return request({
+    url: '/v2/analysis/risk/decision',
+    method: 'get',
+    params: { symbol, ...params }
+  })
+}
+
+/**
+ * v2: 获取链上交易所流向证据
+ * @param {string} symbol - 交易对
+ * @param {Object} params - { recentHours, limit }
+ */
+export const getOnChainExchangeFlow = (symbol, params = {}) => {
+  return request({
+    url: '/v2/analysis/onchain/exchange-flow',
+    method: 'get',
+    params: { symbol, ...params }
+  })
+}
+
+/**
  * v2: 获取数据质量报告（跨交易对汇总）
  * @param {Object} params - 查询参数 { symbols, range }
  */
@@ -245,6 +332,16 @@ export const releaseManualDqOverride = (payload = {}) => {
     url: '/v2/monitor/dq/remediation/manual/release',
     method: 'post',
     data: payload
+  })
+}
+
+/**
+ * v2: 获取 DQ 自治闭环状态
+ */
+export const getDqAutonomyStatus = () => {
+  return request({
+    url: '/v2/monitor/dq/autonomy',
+    method: 'get'
   })
 }
 

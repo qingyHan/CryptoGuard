@@ -24,7 +24,9 @@ export const useAppStore = defineStore('app', () => {
   // 实时数据
   const realtimePrices = ref({})
   const latestAlerts = ref([])
+  const latestNotifications = ref([])
   const unreadAlertCount = ref(0)
+  const unreadNotificationCount = ref(0)
   
   // 计算属性
   const isOnline = computed(() => wsConnected.value || systemHealth.value !== 'offline')
@@ -62,6 +64,14 @@ export const useAppStore = defineStore('app', () => {
       unreadAlertCount.value++
     }
   }
+
+  const addNotification = (notification) => {
+    latestNotifications.value.unshift(notification)
+    if (latestNotifications.value.length > 50) {
+      latestNotifications.value = latestNotifications.value.slice(0, 50)
+    }
+    unreadNotificationCount.value++
+  }
   
   const updateServiceStatus = (service, status) => {
     if (serviceStatus.value[service] !== undefined) {
@@ -71,6 +81,10 @@ export const useAppStore = defineStore('app', () => {
   
   const setUnreadCount = (count) => {
     unreadAlertCount.value = count
+  }
+
+  const setUnreadNotificationCount = (count) => {
+    unreadNotificationCount.value = count
   }
   
   return {
@@ -82,7 +96,9 @@ export const useAppStore = defineStore('app', () => {
     serviceStatus,
     realtimePrices,
     latestAlerts,
+    latestNotifications,
     unreadAlertCount,
+    unreadNotificationCount,
     // Computed
     isOnline,
     // Actions
@@ -90,8 +106,10 @@ export const useAppStore = defineStore('app', () => {
     setWsReconnecting,
     updatePrice,
     addAlert,
+    addNotification,
     updateServiceStatus,
-    setUnreadCount
+    setUnreadCount,
+    setUnreadNotificationCount
   }
 })
 

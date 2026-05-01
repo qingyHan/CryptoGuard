@@ -90,7 +90,7 @@ export function downsampleKlines(klines, maxPoints = 800) {
   // 构建 {x, y, original} 结构
   const data = klines.map((k, idx) => ({
     x: k.openTime ? new Date(k.openTime).getTime() : idx,
-    y: Number(k.close) || 0,
+    y: Number(k.close ?? k.closePrice ?? k.close_price) || 0,
     original: k
   }))
 

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.longThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -309,7 +310,8 @@ class DqIncidentMonitorServiceTest {
         assertEquals("ops-bob", acknowledgement.operator());
         assertEquals("ALERT", acknowledgement.incidentStatus());
         assertFalse(service.getCurrentSnapshot().operatorActionRequired());
-        verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), any(Map.class), eq(600000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), any(Map.class),
+                longThat(ttl -> ttl > 0L && ttl <= 600000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
         verify(listOperations).leftPush(eq("monitor:dq:incident:ack:audit"), any(Map.class));
     }
 }

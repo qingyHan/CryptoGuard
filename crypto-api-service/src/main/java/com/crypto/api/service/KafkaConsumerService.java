@@ -13,6 +13,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -51,17 +52,29 @@ public class KafkaConsumerService {
     private final WebSocketPushService webSocketPushService;
     private final ObjectMapper objectMapper;
     private final AlertExplanationService alertExplanationService;
+    private final AlertNotificationRoutingService alertNotificationRoutingService;
 
     public KafkaConsumerService(AlertService alertService, 
                                  StrategyService strategyService,
                                  WebSocketPushService webSocketPushService,
                                  ObjectMapper objectMapper,
                                  AlertExplanationService alertExplanationService) {
+        this(alertService, strategyService, webSocketPushService, objectMapper, alertExplanationService, null);
+    }
+
+    @Autowired
+    public KafkaConsumerService(AlertService alertService,
+                                 StrategyService strategyService,
+                                 WebSocketPushService webSocketPushService,
+                                 ObjectMapper objectMapper,
+                                 AlertExplanationService alertExplanationService,
+                                 AlertNotificationRoutingService alertNotificationRoutingService) {
         this.alertService = alertService;
         this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
         this.objectMapper = objectMapper;
         this.alertExplanationService = alertExplanationService;
+        this.alertNotificationRoutingService = alertNotificationRoutingService;
     }
 
     /**
@@ -117,6 +130,9 @@ public class KafkaConsumerService {
                         }
                     }
                     log.debug("推送预警到WebSocket客户端：id={}", persistedAlert.getId());
+                    if (alertNotificationRoutingService != null) {
+                        alertNotificationRoutingService.routeAlert(persistedAlert);
+                    }
                     // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
                     triggerExplanationIfHighSeverity(persistedAlert);
                 } else {

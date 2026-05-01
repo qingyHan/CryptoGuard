@@ -4,6 +4,7 @@ import com.crypto.api.config.ModelProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -33,6 +34,7 @@ public class ModelGateMonitorService {
     private final AnalysisService analysisService;
     private final ModelOutcomeRecommendationService recommendationService;
     private final ModelProperties modelProperties;
+    private final ModelVersionRegistry modelVersionRegistry;
     private final RedisTemplate<String, Object> redisTemplate;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
@@ -53,16 +55,28 @@ public class ModelGateMonitorService {
     @Value("${crypto.model.gate.auditLimit:50}")
     private int gateAuditLimit;
 
+    @Autowired
     public ModelGateMonitorService(AnalysisService analysisService,
             ModelOutcomeRecommendationService recommendationService,
             ModelProperties modelProperties,
+            ModelVersionRegistry modelVersionRegistry,
             RedisTemplate<String, Object> redisTemplate,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.analysisService = analysisService;
         this.recommendationService = recommendationService;
         this.modelProperties = modelProperties;
+        this.modelVersionRegistry = modelVersionRegistry == null ? new ModelVersionRegistry(modelProperties) : modelVersionRegistry;
         this.redisTemplate = redisTemplate;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+    }
+
+    public ModelGateMonitorService(AnalysisService analysisService,
+            ModelOutcomeRecommendationService recommendationService,
+            ModelProperties modelProperties,
+            RedisTemplate<String, Object> redisTemplate,
+            ScheduledJobCoordinator scheduledJobCoordinator) {
+        this(analysisService, recommendationService, modelProperties,
+                new ModelVersionRegistry(modelProperties), redisTemplate, scheduledJobCoordinator);
     }
 
     @Scheduled(fixedRateString = "${crypto.model.gate.refreshIntervalMs:300000}")
@@ -141,6 +155,59 @@ public class ModelGateMonitorService {
             log.warn("Read model gate audit history failed: {}", ex.getMessage());
             return List.of();
         }
+    }
+
+    public ModelGovernanceSnapshot getCurrentOrEvaluateGovernance(String symbol, int recentHours) {
+        int safeRecentHours = sanitizeRecentHours(recentHours);
+        ModelGateSnapshot gate = getCurrentOrEvaluateGate(symbol, safeRecentHours);
+        ModelVersionRegistry.RegistryReadiness registry = modelVersionRegistry.evaluateReadiness();
+        ModelGovernanceCandidate champion = governanceCandidate(
+                "champion",
+                modelProperties.getBaselineModelName(),
+                Math.max(0.0d, 1.0d - sanitizeCanaryRatio()),
+                gate != null && sameText(gate.selectedModel(), modelProperties.getBaselineModelName()));
+        ModelGovernanceCandidate challenger = governanceCandidate(
+                "challenger",
+                modelProperties.getCanaryModelName(),
+                sanitizeCanaryRatio(),
+                gate != null && sameText(gate.selectedModel(), modelProperties.getCanaryModelName()));
+        ModelGovernanceDecision decision = buildGovernanceDecision(gate, registry, champion, challenger);
+        boolean ready = registry.ready() && !decision.manualReviewRequired();
+        return new ModelGovernanceSnapshot(
+                symbol == null ? "" : symbol.trim(),
+                safeRecentHours,
+                ready,
+                System.currentTimeMillis(),
+                registry,
+                champion,
+                challenger,
+                sanitizeCanaryRatio(),
+                gate,
+                decision);
+    }
+
+    public ModelVersionRegistry.PhysicalRegistrySnapshot getPhysicalRegistrySnapshot(int auditLimit) {
+        return modelVersionRegistry.physicalRegistrySnapshot(auditLimit);
+    }
+
+    public ModelVersionRegistry.PhysicalModelRegistryEntry registerModelArtifact(
+            ModelVersionRegistry.ModelRegistryRegistration registration) {
+        return modelVersionRegistry.registerModelArtifact(registration);
+    }
+
+    public ModelVersionRegistry.ModelRegistryTransitionResult approveModelArtifact(
+            ModelVersionRegistry.ModelRegistryTransitionRequest request) {
+        return modelVersionRegistry.approveModelArtifact(request);
+    }
+
+    public ModelVersionRegistry.ModelRegistryTransitionResult promoteModelArtifact(
+            ModelVersionRegistry.ModelRegistryTransitionRequest request) {
+        return modelVersionRegistry.promoteModelArtifact(request);
+    }
+
+    public ModelVersionRegistry.ModelRegistryTransitionResult rollbackModelArtifact(
+            ModelVersionRegistry.ModelRegistryTransitionRequest request) {
+        return modelVersionRegistry.rollbackModelArtifact(request);
     }
 
     ModelGateSnapshot evaluateGate(String symbol, int recentHours, int scorecardLimit) {
@@ -234,6 +301,108 @@ public class ModelGateMonitorService {
                 updatedAt);
     }
 
+    private ModelGovernanceCandidate governanceCandidate(String role,
+            String modelName,
+            double trafficRatio,
+            boolean active) {
+        String safeModelName = stringValue(modelName);
+        return new ModelGovernanceCandidate(
+                role,
+                safeModelName,
+                modelVersionRegistry.modelVersion(safeModelName),
+                modelVersionRegistry.trainingWindow(safeModelName),
+                trafficRatio,
+                active);
+    }
+
+    private ModelGovernanceDecision buildGovernanceDecision(ModelGateSnapshot gate,
+            ModelVersionRegistry.RegistryReadiness registry,
+            ModelGovernanceCandidate champion,
+            ModelGovernanceCandidate challenger) {
+        List<String> reasons = new ArrayList<>();
+        if (registry != null && registry.reasons() != null) {
+            reasons.addAll(registry.reasons());
+        }
+        if (gate != null && gate.reasons() != null) {
+            reasons.addAll(gate.reasons());
+        }
+
+        String status = "HOLD_CHAMPION";
+        String action = "KEEP_CHAMPION_ACTIVE";
+        String selectedModel = champion.modelName();
+        String effectiveChampionModel = champion.modelName();
+        boolean challengerEligible = false;
+        boolean rollbackRecommended = false;
+        boolean manualReviewRequired = false;
+        boolean automatedDecisionReady = false;
+        boolean switchAllowed = gate != null && gate.switchAllowed();
+
+        String recommendationStatus = gate == null ? "" : stringValue(gate.recommendationStatus());
+        switch (recommendationStatus) {
+            case "PROMOTE_CANARY" -> {
+                status = "PROMOTE_CHALLENGER";
+                action = "SWITCH_CHAMPION_TO_CHALLENGER";
+                selectedModel = challenger.modelName();
+                effectiveChampionModel = challenger.modelName();
+                challengerEligible = true;
+                automatedDecisionReady = true;
+            }
+            case "KEEP_BASELINE" -> {
+                status = "ROLLBACK_TO_CHAMPION";
+                action = "KEEP_OR_RESTORE_CHAMPION";
+                selectedModel = champion.modelName();
+                effectiveChampionModel = champion.modelName();
+                rollbackRecommended = true;
+                automatedDecisionReady = true;
+            }
+            case "KEEP_CURRENT" -> {
+                status = "FOLLOW_SCORECARD";
+                action = "FOLLOW_SELECTED_MODEL";
+                selectedModel = gate.selectedModel();
+                effectiveChampionModel = selectedModel;
+                challengerEligible = sameText(selectedModel, challenger.modelName());
+                automatedDecisionReady = true;
+            }
+            case "OBSERVE_CANARY" -> {
+                status = "OBSERVE_CHALLENGER";
+                action = "HOLD_CHAMPION_UNTIL_THRESHOLDS_PASS";
+                selectedModel = champion.modelName();
+                effectiveChampionModel = champion.modelName();
+            }
+            case "OBSERVE_BEST" -> {
+                status = "MANUAL_REVIEW";
+                action = "REQUIRE_MODEL_OWNER_REVIEW";
+                selectedModel = champion.modelName();
+                effectiveChampionModel = champion.modelName();
+                manualReviewRequired = true;
+            }
+            default -> {
+                status = "NO_OUTCOME_DATA";
+                action = "WAIT_FOR_SCORECARD";
+                reasons.add("scorecard-not-ready");
+            }
+        }
+
+        if (registry == null || !registry.ready()) {
+            manualReviewRequired = true;
+            automatedDecisionReady = false;
+        }
+
+        return new ModelGovernanceDecision(
+                status,
+                action,
+                selectedModel,
+                champion.modelName(),
+                challenger.modelName(),
+                effectiveChampionModel,
+                challengerEligible,
+                switchAllowed,
+                rollbackRecommended,
+                manualReviewRequired,
+                automatedDecisionReady,
+                reasons.stream().filter(reason -> reason != null && !reason.isBlank()).distinct().toList());
+    }
+
     private void persistAuditIfNeeded(ModelGateSnapshot previous, ModelGateSnapshot current) {
         if (!requiresAudit(previous, current)) {
             return;
@@ -296,6 +465,14 @@ public class ModelGateMonitorService {
         return Math.max(1, Math.min(limit <= 0 ? gateScorecardLimit : limit, 24));
     }
 
+    private double sanitizeCanaryRatio() {
+        double ratio = modelProperties.getCanaryRatio();
+        if (Double.isNaN(ratio)) {
+            return 0.0d;
+        }
+        return Math.max(0.0d, Math.min(ratio, 1.0d));
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
@@ -327,6 +504,10 @@ public class ModelGateMonitorService {
 
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private boolean sameText(Object left, Object right) {
+        return stringValue(left).equalsIgnoreCase(stringValue(right));
     }
 
     private long toLong(Object value) {
@@ -416,4 +597,41 @@ public class ModelGateMonitorService {
             return payload;
         }
     }
+
+    public record ModelGovernanceSnapshot(
+            String symbol,
+            int recentHours,
+            boolean ready,
+            long evaluatedAt,
+            ModelVersionRegistry.RegistryReadiness registry,
+            ModelGovernanceCandidate champion,
+            ModelGovernanceCandidate challenger,
+            double canaryRatio,
+            ModelGateSnapshot gate,
+            ModelGovernanceDecision decision
+    ) {}
+
+    public record ModelGovernanceCandidate(
+            String role,
+            String modelName,
+            String modelVersion,
+            String trainingWindow,
+            double trafficRatio,
+            boolean active
+    ) {}
+
+    public record ModelGovernanceDecision(
+            String status,
+            String action,
+            String selectedModel,
+            String registeredChampionModel,
+            String challengerModel,
+            String effectiveChampionModel,
+            boolean challengerEligible,
+            boolean switchAllowed,
+            boolean rollbackRecommended,
+            boolean manualReviewRequired,
+            boolean automatedDecisionReady,
+            List<String> reasons
+    ) {}
 }

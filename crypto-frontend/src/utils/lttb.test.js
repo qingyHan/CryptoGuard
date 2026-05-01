@@ -101,6 +101,19 @@ describe('downsampleKlines', () => {
     expect(result[result.length - 1]).toBe(klines[klines.length - 1])
   })
 
+  it('should support closePrice field from API DTOs', () => {
+    const klines = Array.from({ length: 120 }, (_, i) => ({
+      openTime: `2024-01-01T00:${String(i).padStart(2, '0')}:00Z`,
+      closePrice: String(100 + Math.cos(i / 6) * 8)
+    }))
+
+    const result = downsampleKlines(klines, 24)
+
+    expect(result).toHaveLength(24)
+    expect(result[0]).toBe(klines[0])
+    expect(result[result.length - 1]).toBe(klines[klines.length - 1])
+  })
+
   it('should default maxPoints to 800', () => {
     const klines = makeKlines(1000)
     const result = downsampleKlines(klines)

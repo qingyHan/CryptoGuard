@@ -4,6 +4,7 @@ import DqQuarantineWorkbench from './DqQuarantineWorkbench.vue'
 
 const analysisApi = vi.hoisted(() => ({
   getDqQuarantine: vi.fn(),
+  getDqAutonomyStatus: vi.fn(),
   acknowledgeDqIncident: vi.fn(),
   applyManualDqOverride: vi.fn(),
   releaseManualDqOverride: vi.fn()
@@ -38,6 +39,7 @@ const makeStaticComponent = (name) => ({
 describe('DqQuarantineWorkbench', () => {
   beforeEach(() => {
     analysisApi.getDqQuarantine.mockReset()
+    analysisApi.getDqAutonomyStatus.mockReset()
     websocketState.handlers.clear()
     websocketState.connected = true
   })
@@ -119,6 +121,21 @@ describe('DqQuarantineWorkbench', () => {
         ]
       }
     })
+    analysisApi.getDqAutonomyStatus.mockResolvedValue({
+      data: {
+        ready: true,
+        status: 'PASS',
+        remediationActive: true,
+        collectorReachable: true,
+        collectorCommandObserved: true,
+        collectorCompliant: true,
+        collectorRole: 'LEADER',
+        expectedAction: 'SUPPRESS_SYMBOLS',
+        expectedExchange: 'OKX',
+        expectedSuppressedSymbols: ['BTC-USDT'],
+        reasons: []
+      }
+    })
 
     const wrapper = shallowMount(DqQuarantineWorkbench, {
       global: {
@@ -158,6 +175,9 @@ describe('DqQuarantineWorkbench', () => {
     expect(wrapper.text()).toContain('最近处置审计')
     expect(wrapper.text()).toContain('人工接管审计')
     expect(wrapper.text()).toContain('事件确认审计')
+    expect(wrapper.text()).toContain('自治闭环校验')
+    expect(wrapper.text()).toContain('采集执行闭环')
+    expect(wrapper.text()).toContain('collector 已执行')
     expect(wrapper.text()).toContain('ACTIVATED')
     expect(wrapper.text()).toContain('Top 隔离原因')
     expect(wrapper.text()).toContain('LOW_DQ_SCORE')

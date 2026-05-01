@@ -102,6 +102,8 @@ symbol-mapping:
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
 
 collector:
+  web:
+    allowed-origins: ${COLLECTOR_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:80,http://localhost:38000}
   leadership:
     # 多副本 collector 的 active-passive 协调；本地单实例开发可按需关闭
     enabled: ${COLLECTOR_LEADERSHIP_ENABLED:true}

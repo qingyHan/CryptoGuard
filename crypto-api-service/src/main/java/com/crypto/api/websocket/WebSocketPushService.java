@@ -219,18 +219,20 @@ public class WebSocketPushService {
      * @param username 用户名
      * @param message  消息内容
      */
-    public void pushToUser(String username, Object message) {
+    public boolean pushToUser(String username, Object message) {
         if (username == null || username.isBlank() || message == null) {
             log.warn("pushToUser参数无效：用户名={}", username);
-            return;
+            return false;
         }
         try {
             messagingTemplate.convertAndSendToUser(username, "/queue/notifications", message);
 
             log.debug("推送消息给用户：{}", username);
+            return true;
 
         } catch (Exception e) {
             log.error("推送消息给用户失败：{}", e.getMessage(), e);
+            return false;
         }
     }
 

@@ -14,7 +14,11 @@ const analysisApi = vi.hoisted(() => ({
   getModelSignals: vi.fn(),
   getModelDrift: vi.fn(),
   getModelOutcomes: vi.fn(),
-  getModelOutcomeScorecard: vi.fn()
+  getModelOutcomeScorecard: vi.fn(),
+  getModelGovernance: vi.fn(),
+  getTimeframeConfluence: vi.fn(),
+  getRiskDecision: vi.fn(),
+  getOnChainExchangeFlow: vi.fn()
 }))
 
 const marketApi = vi.hoisted(() => ({
@@ -79,9 +83,22 @@ const stubs = {
     template: '<section>model {{ signals.length }} {{ drifts.length }}</section>'
   },
   ModelOutcomePanel: {
-    props: ['summary', 'items', 'scorecards', 'activeScorecards', 'recommendation', 'gate', 'gateHistory'],
-    template: '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }}</section>'
+    props: ['summary', 'items', 'scorecards', 'activeScorecards', 'recommendation', 'governance', 'physicalRegistry', 'gate', 'gateHistory'],
+    template: '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }} {{ physicalRegistry.status }}</section>'
   },
+  MultiTimeframeConfluencePanel: {
+    props: ['data'],
+    template: '<section>confluence {{ data.signal }} {{ data.availableCount }}/{{ data.expectedCount }}</section>'
+  },
+  RiskDecisionPanel: {
+    props: ['data'],
+    template: '<section>risk {{ data.decisionStatus }} {{ data.action }}</section>'
+  },
+  OnChainExchangeFlowPanel: {
+    props: ['flow'],
+    template: '<section>onchain {{ flow.status }} {{ flow.summary.netflow_usd }} {{ flow.items.length }}</section>'
+  },
+  SentimentDriversPanel: makeStaticComponent('SentimentDriversPanel'),
   BacktestAttributionPanel: makeStaticComponent('BacktestAttributionPanel'),
   DataQualityPanel: {
     props: ['stats', 'sourceHealth', 'incident', 'remediation', 'remediationHistory', 'manualOverride', 'acknowledgement'],
@@ -252,6 +269,80 @@ function mockHappyPath() {
       activeItems: [{ model_name: 'stat-v1', horizon_minutes: 15, hit_rate: 70.0 }]
     }
   })
+  analysisApi.getModelGovernance.mockResolvedValue({
+    data: {
+      governance: {
+        ready: true,
+        decision: {
+          status: 'KEEP_CHAMPION'
+        }
+      },
+      physicalRegistry: {
+        physicalRegistryEnabled: true,
+        ready: true,
+        status: 'PASS',
+        entries: [
+          {
+            role: 'baseline',
+            modelName: 'stat-v1',
+            modelVersion: 'stat-v1.technical-v1'
+          }
+        ],
+        audits: [
+          {
+            changeType: 'BOOTSTRAPPED',
+            modelName: 'stat-v1'
+          }
+        ],
+        reasons: []
+      }
+    }
+  })
+  analysisApi.getTimeframeConfluence.mockResolvedValue({
+    data: {
+      symbol: 'BTC-USDT',
+      status: 'CONFIRMED',
+      signal: 'BUY',
+      dominantDirection: 'BULLISH',
+      confidence: 0.82,
+      availableCount: 4,
+      expectedCount: 4,
+      riskFlags: [],
+      timeframes: []
+    }
+  })
+  analysisApi.getRiskDecision.mockResolvedValue({
+    data: {
+      symbol: 'BTC-USDT',
+      decisionStatus: 'TRADE_READY',
+      riskLevel: 'MEDIUM',
+      action: 'PLACE_ORDER',
+      side: 'LONG',
+      confidence: 0.8,
+      reasons: ['confluence-confirmed'],
+      riskProfile: {},
+      position: {},
+      orderIntent: {}
+    }
+  })
+  analysisApi.getOnChainExchangeFlow.mockResolvedValue({
+    data: {
+      symbol: 'BTC-USDT',
+      recentHours: 72,
+      evidenceSource: 'ads_onchain_exchange_flow_1h',
+      summary: {
+        status: 'READY',
+        netflow_usd: 1250000,
+        latest_signal: 'EXCHANGE_INFLOW'
+      },
+      items: [
+        {
+          window_start: '2026-04-20T12:00:00Z',
+          netflow_signal: 'EXCHANGE_INFLOW'
+        }
+      ]
+    }
+  })
   analysisApi.getBacktestAttributionV2.mockResolvedValue({ data: null })
   marketApi.getKlineData.mockResolvedValue({
     data: [
@@ -300,13 +391,16 @@ describe('Analysis view', () => {
     expect(analysisApi.getCorrelationAnalysis).toHaveBeenCalledWith(['BTC-USDT', 'ETH-USDT'], 24)
     expect(analysisApi.getQualityReport).toHaveBeenCalledTimes(1)
     expect(analysisApi.getPipelineStatus).toHaveBeenCalledTimes(1)
+    expect(analysisApi.getOnChainExchangeFlow).toHaveBeenCalledWith('BTC-USDT', { recentHours: 72, limit: 24 })
     expect(analysisApi.getModelDrift).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)
+    expect(analysisApi.getModelGovernance).toHaveBeenCalledWith('BTC-USDT', 72)
     expect(marketApi.getKlineData).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('report 上涨 乐观 0.02')
     expect(wrapper.text()).toContain('dq 0.97 0.93 WATCH SUPPRESS_SYMBOLS 1')
-    expect(wrapper.text()).toContain('outcome 66.67 1 1 1 stat-v1 stat-v1 1')
+    expect(wrapper.text()).toContain('outcome 66.67 1 1 1 stat-v1 stat-v1 1 PASS')
+    expect(wrapper.text()).toContain('onchain READY 1250000 1')
     expect(wrapper.text()).toContain('数据管道体征')
   })
 
@@ -319,24 +413,29 @@ describe('Analysis view', () => {
     expect(analysisApi.getModelSignals).toHaveBeenCalledTimes(2)
     expect(analysisApi.getQualityReport).toHaveBeenCalledTimes(1)
     expect(analysisApi.getPipelineStatus).toHaveBeenCalledTimes(1)
+    expect(analysisApi.getOnChainExchangeFlow).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelDrift).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)
+    expect(analysisApi.getModelGovernance).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(120_000)
     await flushPromises()
     expect(analysisApi.getQualityReport).toHaveBeenCalledTimes(2)
     expect(analysisApi.getPipelineStatus).toHaveBeenCalledTimes(2)
+    expect(analysisApi.getOnChainExchangeFlow).toHaveBeenCalledTimes(2)
     expect(analysisApi.getCorrelationAnalysis).toHaveBeenCalledTimes(2)
     expect(marketApi.getKlineData).toHaveBeenCalledTimes(4)
     expect(analysisApi.getModelDrift).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)
+    expect(analysisApi.getModelGovernance).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(120_000)
     await flushPromises()
     expect(analysisApi.getModelDrift).toHaveBeenCalledTimes(2)
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(2)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(2)
+    expect(analysisApi.getModelGovernance).toHaveBeenCalledTimes(2)
   })
 })

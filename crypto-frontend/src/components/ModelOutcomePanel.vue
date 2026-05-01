@@ -10,6 +10,9 @@
           <el-tag size="small" :type="gateTagType">
             {{ gate.gateStatus || 'NO_GATE' }}
           </el-tag>
+          <el-tag size="small" :type="registryTagType">
+            Registry {{ registryStatusText }}
+          </el-tag>
           <el-tag size="small" :type="summary.hitRate >= 55 ? 'success' : 'warning'">
             命中率 {{ formatPercent(summary.hitRate) }}
           </el-tag>
@@ -54,6 +57,68 @@
         <div class="summary-value">{{ gate.selectedModel || '-' }}</div>
         <div class="summary-subtle">{{ gate.gateAction || 'HOLD_BASELINE' }}</div>
       </div>
+      <div class="summary-item recommendation">
+        <div class="summary-label">治理决策</div>
+        <div class="summary-value">{{ governanceDecision.status || 'NO_DECISION' }}</div>
+        <div class="summary-subtle">{{ governanceDecision.action || 'WAIT_FOR_SCORECARD' }}</div>
+      </div>
+      <div class="summary-item recommendation">
+        <div class="summary-label">模型 Registry</div>
+        <div class="summary-value">{{ registryStatusText }}</div>
+        <div class="summary-subtle">{{ registrySubtleText }}</div>
+      </div>
+    </div>
+
+    <div v-if="registryReasonTags.length > 0" class="registry-reasons">
+      <el-tag
+        v-for="reason in registryReasonTags"
+        :key="reason"
+        size="small"
+        type="warning"
+      >
+        {{ reason }}
+      </el-tag>
+    </div>
+
+    <div v-if="registryEntryRows.length > 0" class="scorecard-section">
+      <div class="section-title">物理模型 Registry</div>
+      <el-table :data="registryEntryRows" height="180" stripe>
+        <el-table-column prop="role" label="角色" width="90" />
+        <el-table-column prop="modelName" label="模型" min-width="120">
+          <template #default="{ row }">{{ row.modelName || row.model_name || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="modelVersion" label="版本" min-width="150">
+          <template #default="{ row }">{{ row.modelVersion || row.model_version || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="featureVersion" label="特征版本" min-width="130">
+          <template #default="{ row }">{{ row.featureVersion || row.feature_version || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="trainingWindow" label="训练窗口" min-width="160">
+          <template #default="{ row }">{{ row.trainingWindow || row.training_window || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column prop="artifactSha256" label="Artifact Hash" min-width="150">
+          <template #default="{ row }">{{ shortHash(row.artifactSha256 || row.artifact_sha256) }}</template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div v-if="registryAuditRows.length > 0" class="scorecard-section">
+      <div class="section-title">Registry 审计记录</div>
+      <el-table :data="registryAuditRows" height="170" stripe>
+        <el-table-column prop="createdAt" label="时间" min-width="150">
+          <template #default="{ row }">{{ formatTime(row.createdAt || row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="changeType" label="变更" width="140">
+          <template #default="{ row }">{{ row.changeType || row.change_type || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="modelName" label="模型" min-width="120">
+          <template #default="{ row }">{{ row.modelName || row.model_name || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column prop="operator" label="操作人" width="110" />
+        <el-table-column prop="reason" label="原因" min-width="190" />
+      </el-table>
     </div>
 
     <div v-if="gateHistoryRows.length > 0" class="scorecard-section">
@@ -191,6 +256,14 @@ const props = defineProps({
     type: Object,
     default: () => ({})
   },
+  governance: {
+    type: Object,
+    default: () => ({})
+  },
+  physicalRegistry: {
+    type: Object,
+    default: () => ({})
+  },
   gate: {
     type: Object,
     default: () => ({})
@@ -206,6 +279,25 @@ const scorecardRows = computed(() => (props.scorecards || []).slice(0, 8))
 const activeScorecardRows = computed(() => (props.activeScorecards || []).slice(0, 8))
 const gateHistoryRows = computed(() => (props.gateHistory || []).slice(0, 5))
 const pathTypeText = computed(() => props.summary?.pathType === 'COMPARE' ? '模型对比路径' : '线上生效路径')
+const governanceDecision = computed(() => props.governance?.decision || {})
+const registrySnapshot = computed(() => props.physicalRegistry || {})
+const registryEntryRows = computed(() => (registrySnapshot.value.entries || []).slice(0, 6))
+const registryAuditRows = computed(() => (registrySnapshot.value.audits || []).slice(0, 6))
+const registryReasonTags = computed(() => (registrySnapshot.value.reasons || []).slice(0, 4))
+const registryStatusText = computed(() => {
+  if (!registrySnapshot.value.physicalRegistryEnabled) {
+    return 'CONFIG_ONLY'
+  }
+  return registrySnapshot.value.status || (registrySnapshot.value.ready ? 'PASS' : 'FAIL')
+})
+const registrySubtleText = computed(() => {
+  const entries = registryEntryRows.value.length
+  const audits = registryAuditRows.value.length
+  if (!registrySnapshot.value.physicalRegistryEnabled) {
+    return '当前使用配置兜底'
+  }
+  return `${entries} 个模型条目 / ${audits} 条审计`
+})
 const recommendationTagType = computed(() => {
   switch (props.recommendation?.status) {
     case 'PROMOTE_CANARY':
@@ -234,6 +326,18 @@ const gateTagType = computed(() => {
       return 'info'
   }
 })
+const registryTagType = computed(() => {
+  if (!registrySnapshot.value.physicalRegistryEnabled) {
+    return 'info'
+  }
+  if (registrySnapshot.value.ready || registrySnapshot.value.status === 'PASS') {
+    return 'success'
+  }
+  if (registrySnapshot.value.status === 'CONFIG_FALLBACK') {
+    return 'warning'
+  }
+  return 'danger'
+})
 
 const formatTime = (date) => formatDateTime(date, { showDate: true, showSeconds: true })
 
@@ -245,6 +349,12 @@ const formatPercent = (value) => {
 const formatBps = (value) => {
   const safe = Number(value || 0)
   return `${safe >= 0 ? '+' : ''}${safe.toFixed(2)}`
+}
+
+const shortHash = (value) => {
+  const text = String(value || '')
+  if (!text) return '-'
+  return text.length <= 14 ? text : `${text.slice(0, 10)}...${text.slice(-4)}`
 }
 
 const getSignalTagType = (signal) => {
@@ -295,6 +405,13 @@ const getReturnClass = (value) => {
 
 .scorecard-section {
   margin-bottom: 16px;
+}
+
+.registry-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
 }
 
 .section-title {

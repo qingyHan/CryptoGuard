@@ -6,21 +6,28 @@ import com.crypto.api.dto.Trade;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
+import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -31,13 +38,35 @@ import java.util.Map;
 @RequestMapping("/api/v2/analysis")
 public class AnalysisV2Controller {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
     private final AnalysisService analysisService;
     private final BacktestRunStore backtestRunStore;
     private final BacktestRunPersistenceService persistenceService;
     private final ClickHouseRepository clickHouseRepository;
+    private final OnChainAnalyticsRepository onChainAnalyticsRepository;
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
     private final ModelGateMonitorService modelGateMonitorService;
+
+    @Autowired
+    public AnalysisV2Controller(AnalysisService analysisService,
+            BacktestRunStore backtestRunStore,
+            BacktestRunPersistenceService persistenceService,
+            ClickHouseRepository clickHouseRepository,
+            OnChainAnalyticsRepository onChainAnalyticsRepository,
+            DqIncidentMonitorService dqIncidentMonitorService,
+            ModelOutcomeRecommendationService modelOutcomeRecommendationService,
+            ModelGateMonitorService modelGateMonitorService) {
+        this.analysisService = analysisService;
+        this.backtestRunStore = backtestRunStore;
+        this.persistenceService = persistenceService;
+        this.clickHouseRepository = clickHouseRepository;
+        this.onChainAnalyticsRepository = onChainAnalyticsRepository;
+        this.dqIncidentMonitorService = dqIncidentMonitorService;
+        this.modelOutcomeRecommendationService = modelOutcomeRecommendationService;
+        this.modelGateMonitorService = modelGateMonitorService;
+    }
 
     public AnalysisV2Controller(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
@@ -46,13 +75,8 @@ public class AnalysisV2Controller {
             DqIncidentMonitorService dqIncidentMonitorService,
             ModelOutcomeRecommendationService modelOutcomeRecommendationService,
             ModelGateMonitorService modelGateMonitorService) {
-        this.analysisService = analysisService;
-        this.backtestRunStore = backtestRunStore;
-        this.persistenceService = persistenceService;
-        this.clickHouseRepository = clickHouseRepository;
-        this.dqIncidentMonitorService = dqIncidentMonitorService;
-        this.modelOutcomeRecommendationService = modelOutcomeRecommendationService;
-        this.modelGateMonitorService = modelGateMonitorService;
+        this(analysisService, backtestRunStore, persistenceService, clickHouseRepository, null,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
     }
 
     @GetMapping("/factors")
@@ -65,6 +89,7 @@ public class AnalysisV2Controller {
         data.put("trend", analysisService.getTrendAnalysis(symbol, period));
         data.put("indicators", analysisService.getTechnicalIndicators(symbol));
         data.put("sentiment", analysisService.getMarketSentiment(symbol));
+        data.put("timeframeConfluence", analysisService.getMultiTimeframeConfluence(symbol));
         return ApiResponse.success(data);
     }
 
@@ -450,6 +475,107 @@ public class AnalysisV2Controller {
         return ApiResponse.success(data);
     }
 
+    @GetMapping("/model/governance")
+    public ApiResponse<Map<String, Object>> modelGovernance(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(required = false) Integer recentHours) {
+        int safeRecentHours = recentHours == null || recentHours <= 0 ? 72 : Math.min(recentHours, 24 * 30);
+        safeRecentHours = Math.max(24, safeRecentHours);
+        ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                modelGateMonitorService.getCurrentOrEvaluateGovernance(symbol, safeRecentHours);
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol);
+        data.put("recentHours", safeRecentHours);
+        data.put("governance", governance);
+        data.put("physicalRegistry", modelGateMonitorService.getPhysicalRegistrySnapshot(20));
+        data.put("history", modelGateMonitorService.getRecentGateAudits(symbol, 10));
+        return ApiResponse.success(data);
+    }
+
+    @PostMapping("/model/registry/register")
+    public ApiResponse<ModelVersionRegistry.PhysicalModelRegistryEntry> registerModelArtifact(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(modelGateMonitorService.registerModelArtifact(toModelRegistryRegistration(payload)));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @PostMapping("/model/registry/approve")
+    public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> approveModelArtifact(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
+                    toModelRegistryTransitionRequest(payload, "model artifact approved by operator")));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @PostMapping("/model/registry/promote")
+    public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> promoteModelArtifact(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
+                    toModelRegistryTransitionRequest(payload, "model artifact promoted by operator")));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @PostMapping("/model/registry/rollback")
+    public ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> rollbackModelArtifact(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
+                    toModelRegistryTransitionRequest(payload, "model artifact rolled back by operator")));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @GetMapping("/timeframe/confluence")
+    public ApiResponse<Map<String, Object>> timeframeConfluence(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol) {
+        return ApiResponse.success(analysisService.getMultiTimeframeConfluence(symbol));
+    }
+
+    @GetMapping("/risk/decision")
+    public ApiResponse<Map<String, Object>> riskDecision(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(required = false) BigDecimal accountEquity,
+            @RequestParam(required = false) Double riskPct) {
+        return ApiResponse.success(analysisService.getRealtimeRiskDecision(symbol, accountEquity, riskPct));
+    }
+
+    @GetMapping("/onchain/exchange-flow")
+    public ApiResponse<Map<String, Object>> onChainExchangeFlow(
+            @RequestParam(defaultValue = "BTC-USDT") String symbol,
+            @RequestParam(defaultValue = "72") int recentHours,
+            @RequestParam(defaultValue = "24") int limit) {
+        int safeRecentHours = Math.max(1, Math.min(recentHours <= 0 ? 72 : recentHours, 24 * 30));
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        Map<String, Object> summary = onChainAnalyticsRepository == null
+                ? Map.of("std_symbol", symbol, "recentHours", safeRecentHours, "status", "DISABLED")
+                : onChainAnalyticsRepository.queryExchangeFlowSummary(symbol, safeRecentHours);
+        List<Map<String, Object>> items = onChainAnalyticsRepository == null
+                ? List.of()
+                : onChainAnalyticsRepository.queryRecentExchangeFlows(symbol, safeRecentHours, safeLimit);
+        Map<String, Object> labelCoverage = onChainAnalyticsRepository == null
+                ? Map.of("std_symbol", symbol, "recentHours", safeRecentHours, "status", "DISABLED")
+                : onChainAnalyticsRepository.queryLabelCoverage(symbol, safeRecentHours);
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", symbol == null ? "" : symbol);
+        data.put("recentHours", safeRecentHours);
+        data.put("summary", summary);
+        data.put("items", items);
+        data.put("labelCoverage", labelCoverage);
+        data.put("evidenceScore", buildOnChainEvidenceScore(summary, labelCoverage, items));
+        data.put("evidenceSource", "ads_onchain_exchange_flow_1h");
+        return ApiResponse.success(data);
+    }
+
     @GetMapping("/dq/quarantine")
     public ApiResponse<Map<String, Object>> dqQuarantine(
             @RequestParam(required = false) String symbol,
@@ -493,6 +619,69 @@ public class AnalysisV2Controller {
         }
     }
 
+    private Map<String, Object> buildOnChainEvidenceScore(
+            Map<String, Object> summary,
+            Map<String, Object> labelCoverage,
+            List<Map<String, Object>> items) {
+        double flowConfidence = clamp01(safeMetric(summary.get("confidence")));
+        double labelCoverageRatio = clamp01(safeMetric(labelCoverage.get("label_coverage")));
+        double windowDepth = Math.min(1.0d, safeMetric(summary.get("window_count")) / 24.0d);
+        double whaleDepth = Math.min(1.0d, safeMetric(summary.get("whale_count")) / 3.0d);
+        double score = flowConfidence * 45.0d
+                + labelCoverageRatio * 35.0d
+                + windowDepth * 10.0d
+                + whaleDepth * 10.0d;
+
+        List<String> reasons = new ArrayList<>();
+        if (items == null || items.isEmpty()) {
+            reasons.add("NO_RECENT_FLOW_WINDOWS");
+        }
+        if (flowConfidence < 0.5d) {
+            reasons.add("LOW_FLOW_CONFIDENCE");
+        }
+        if (labelCoverageRatio < 0.4d) {
+            reasons.add("LOW_LABEL_COVERAGE");
+        }
+        if (safeMetric(summary.get("transfer_count")) <= 0) {
+            reasons.add("NO_TRANSFER_DEPTH");
+        }
+
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("score", BigDecimal.valueOf(score).setScale(2, java.math.RoundingMode.HALF_UP));
+        evidence.put("grade", evidenceGrade(score, reasons));
+        evidence.put("flowConfidence", BigDecimal.valueOf(flowConfidence).setScale(4, java.math.RoundingMode.HALF_UP));
+        evidence.put("labelCoverage", BigDecimal.valueOf(labelCoverageRatio).setScale(4, java.math.RoundingMode.HALF_UP));
+        evidence.put("windowDepth", BigDecimal.valueOf(windowDepth).setScale(4, java.math.RoundingMode.HALF_UP));
+        evidence.put("whaleDepth", BigDecimal.valueOf(whaleDepth).setScale(4, java.math.RoundingMode.HALF_UP));
+        evidence.put("reasons", reasons);
+        return evidence;
+    }
+
+    private String evidenceGrade(double score, List<String> reasons) {
+        if (reasons.contains("NO_RECENT_FLOW_WINDOWS") || reasons.contains("NO_TRANSFER_DEPTH")) {
+            return "INSUFFICIENT_EVIDENCE";
+        }
+        if (score >= 75.0d) {
+            return "STRONG";
+        }
+        if (score >= 55.0d) {
+            return "MODERATE";
+        }
+        return "WEAK";
+    }
+
+    private double safeMetric(Object value) {
+        double parsed = toDouble(value);
+        return parsed < 0 ? 0.0d : parsed;
+    }
+
+    private double clamp01(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return 0.0d;
+        }
+        return Math.max(0.0d, Math.min(1.0d, value));
+    }
+
     int resolveGateLookbackHours(Integer horizonMinutes) {
         if (horizonMinutes == null || horizonMinutes <= 0) {
             return 72;
@@ -523,6 +712,91 @@ public class AnalysisV2Controller {
         }
         Object recommended = recommendation == null ? null : recommendation.get("recommendedModel");
         return recommended == null ? "" : String.valueOf(recommended).trim();
+    }
+
+    private ModelVersionRegistry.ModelRegistryRegistration toModelRegistryRegistration(Map<String, Object> payload) {
+        Map<String, Object> safePayload = payload == null ? Map.of() : payload;
+        Map<String, Object> artifacts = mapValue(safePayload.get("artifacts"));
+        String metricsJson = stringValue(safePayload.get("metricsJson"));
+        if (metricsJson.isBlank() && safePayload.containsKey("metrics")) {
+            metricsJson = toJson(safePayload.get("metrics"));
+        }
+        return new ModelVersionRegistry.ModelRegistryRegistration(
+                stringOrDefault(safePayload.get("role"), "canary"),
+                stringValue(safePayload.get("modelName")),
+                stringValue(safePayload.get("modelVersion")),
+                stringValue(safePayload.get("featureVersion")),
+                stringValue(safePayload.get("trainingWindow")),
+                firstNonBlank(
+                        stringValue(safePayload.get("artifactUri")),
+                        stringValue(artifacts.get("onnx")),
+                        stringValue(artifacts.get("uri"))),
+                firstNonBlank(
+                        stringValue(safePayload.get("artifactSha256")),
+                        stringValue(artifacts.get("onnxSha256")),
+                        stringValue(artifacts.get("sha256"))),
+                stringValue(safePayload.get("trainingDataset")),
+                metricsJson,
+                stringOrDefault(safePayload.get("status"), "REGISTERED"),
+                firstNonBlank(
+                        stringValue(safePayload.get("operator")),
+                        stringValue(safePayload.get("registeredBy")),
+                        "api"),
+                stringOrDefault(safePayload.get("reason"), "model registry api registration"));
+    }
+
+    private ModelVersionRegistry.ModelRegistryTransitionRequest toModelRegistryTransitionRequest(
+            Map<String, Object> payload,
+            String defaultReason) {
+        Map<String, Object> safePayload = payload == null ? Map.of() : payload;
+        return new ModelVersionRegistry.ModelRegistryTransitionRequest(
+                stringValue(safePayload.get("role")),
+                firstNonBlank(
+                        stringValue(safePayload.get("modelName")),
+                        stringValue(safePayload.get("model"))),
+                firstNonBlank(
+                        stringValue(safePayload.get("modelVersion")),
+                        stringValue(safePayload.get("version"))),
+                firstNonBlank(
+                        stringValue(safePayload.get("operator")),
+                        stringValue(safePayload.get("approvedBy")),
+                        stringValue(safePayload.get("promotedBy")),
+                        "api"),
+                stringOrDefault(safePayload.get("reason"), defaultReason));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> mapValue(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    }
+
+    private String toJson(Object value) {
+        try {
+            return OBJECT_MAPPER.writeValueAsString(value);
+        } catch (Exception ex) {
+            return "{}";
+        }
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) {
+            return "";
+        }
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value.trim();
+            }
+        }
+        return "";
+    }
+
+    private String stringOrDefault(Object value, String fallback) {
+        String stringValue = stringValue(value);
+        return stringValue.isBlank() ? fallback : stringValue;
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private String normalizeTimeframe(String timeframe) {

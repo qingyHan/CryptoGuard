@@ -3,13 +3,17 @@
     <!-- 实时状态栏 -->
     <div class="realtime-status-bar">
       <div class="status-left">
-        <span
-          class="live-indicator"
-          :class="{ active: isLive }"
-        >
-          <span class="live-dot" />
-          {{ isLive ? 'LIVE' : 'OFFLINE' }}
-        </span>
+        <RealtimeStatusCard
+          :active="isLive"
+          :connected="wsConnected"
+          :reconnecting="wsReconnecting"
+          title=""
+          variant="inline"
+          compact
+          standby-label="POLLING"
+          offline-label="OFFLINE"
+          reconnecting-label="RECONNECT"
+        />
         <span class="update-info">
           <el-icon><Clock /></el-icon>
           最后更新: {{ lastUpdateTime }}
@@ -355,7 +359,7 @@ use([
   LegendComponent
 ])
 import { ElMessage } from 'element-plus'
-import { useMarketStore } from '@/stores'
+import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2 } from '@/api/market'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { formatPrice, formatVolume } from '@/utils/formatters'
@@ -378,8 +382,10 @@ import { Clock, Refresh, VideoPlay, VideoPause, Search, Setting } from '@element
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import MarketTickerGrid from '@/components/MarketTickerGrid.vue'
 import MarketKlineChart from '@/components/MarketKlineChart.vue'
+import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import TimeRangeSelector from '@/components/TimeRangeSelector.vue'
 
+const appStore = useAppStore()
 const marketStore = useMarketStore()
 const PRICE_FLASH_RESET_MS = 1000
 
@@ -404,6 +410,7 @@ const loadError = ref(false)
 const autoRefresh = ref(true)
 const isLive = ref(false)
 const wsConnected = ref(getConnectionStatus())
+const wsReconnecting = computed(() => appStore.wsReconnecting)
 const lastUpdateTime = ref('')
 const refreshCountdown = ref(10)
 const searchKeyword = ref('')
@@ -1300,39 +1307,6 @@ onUnmounted(() => {
 
 .status-right {
   margin-left: auto;
-}
-
-.live-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: bold;
-  font-size: 13px;
-  padding: 4px 12px;
-  background: rgba(255, 255, 255, 0.5);
-  border-radius: 20px;
-  color: #888;
-}
-
-.live-indicator.active {
-  color: #10b981;
-}
-
-.live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #888;
-}
-
-.live-indicator.active .live-dot {
-  background: #10b981;
-  animation: pulse 1.5s infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(1.2); }
 }
 
 .update-info, .refresh-countdown {

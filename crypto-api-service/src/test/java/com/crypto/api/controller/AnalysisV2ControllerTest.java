@@ -3,14 +3,17 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.repository.OnChainAnalyticsRepository;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
+import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -18,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentCaptor.forClass;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -430,5 +435,293 @@ class AnalysisV2ControllerTest {
         assertNotNull(data);
         assertInstanceOf(ModelGateMonitorService.ModelGateSnapshot.class, data.get("gate"));
         assertInstanceOf(List.class, data.get("history"));
+    }
+
+    @Test
+    void modelGovernanceShouldExposeChampionChallengerAndDecision() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        ModelGateMonitorService.ModelGateSnapshot gate = new ModelGateMonitorService.ModelGateSnapshot(
+                "BTC-USDT", 72, "stat-v1", "dl-v1", "PROMOTE_CANARY", "dl-v1", "dl-v1",
+                "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 36L, 68.0d, 15.2d,
+                List.of("canary-outperforms-baseline"), Map.of("model_name", "dl-v1"),
+                1_713_600_000_000L);
+        ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                new ModelGateMonitorService.ModelGovernanceSnapshot(
+                        "BTC-USDT",
+                        72,
+                        true,
+                        1_713_600_000_000L,
+                        new ModelVersionRegistry.RegistryReadiness(
+                                true,
+                                "PASS",
+                                "technical-1m-v1",
+                                List.of("1m", "5m", "15m", "1h"),
+                                List.of(
+                                        new ModelVersionRegistry.ModelRegistryEntry(
+                                                "baseline", "stat-v1", "stat-v1.technical-v1",
+                                                "rule-calibrated-bootstrap"),
+                                        new ModelVersionRegistry.ModelRegistryEntry(
+                                                "canary", "dl-v1", "dl-v1.onnx-v1",
+                                                "offline-xgboost-bootstrap")),
+                                List.of()),
+                        new ModelGateMonitorService.ModelGovernanceCandidate(
+                                "champion", "stat-v1", "stat-v1.technical-v1",
+                                "rule-calibrated-bootstrap", 0.9d, false),
+                        new ModelGateMonitorService.ModelGovernanceCandidate(
+                                "challenger", "dl-v1", "dl-v1.onnx-v1",
+                                "offline-xgboost-bootstrap", 0.1d, true),
+                        0.1d,
+                        gate,
+                        new ModelGateMonitorService.ModelGovernanceDecision(
+                                "PROMOTE_CHALLENGER",
+                                "SWITCH_CHAMPION_TO_CHALLENGER",
+                                "dl-v1",
+                                "stat-v1",
+                                "dl-v1",
+                                "dl-v1",
+                                true,
+                                true,
+                                false,
+                                false,
+                                true,
+                                List.of("canary-outperforms-baseline")));
+        when(modelGateMonitorService.getCurrentOrEvaluateGovernance("BTC-USDT", 72)).thenReturn(governance);
+        when(modelGateMonitorService.getPhysicalRegistrySnapshot(20)).thenReturn(
+                new ModelVersionRegistry.PhysicalRegistrySnapshot(
+                        true,
+                        true,
+                        "PASS",
+                        List.of(new ModelVersionRegistry.PhysicalModelRegistryEntry(
+                                "baseline", "stat-v1", "stat-v1.technical-v1", "technical-1m-v1",
+                                "rule-calibrated-bootstrap", "registry://models/stat-v1/technical-v1",
+                                "sha256-stat-v1", "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration",
+                                "{}", "ACTIVE", "mlops", null, null, null)),
+                        List.of(),
+                        List.of(),
+                        1_713_600_000_000L));
+        when(modelGateMonitorService.getRecentGateAudits("BTC-USDT", 10)).thenReturn(List.of(
+                Map.of("changeType", "MODEL_SWITCHED", "selectedModel", "dl-v1")));
+
+        ApiResponse<Map<String, Object>> response = controller.modelGovernance("BTC-USDT", 72);
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        assertInstanceOf(ModelGateMonitorService.ModelGovernanceSnapshot.class, data.get("governance"));
+        assertInstanceOf(ModelVersionRegistry.PhysicalRegistrySnapshot.class, data.get("physicalRegistry"));
+        assertInstanceOf(List.class, data.get("history"));
+        ModelGateMonitorService.ModelGovernanceSnapshot actual =
+                (ModelGateMonitorService.ModelGovernanceSnapshot) data.get("governance");
+        ModelVersionRegistry.PhysicalRegistrySnapshot registry =
+                (ModelVersionRegistry.PhysicalRegistrySnapshot) data.get("physicalRegistry");
+        assertEquals("PROMOTE_CHALLENGER", actual.decision().status());
+        assertEquals("dl-v1", actual.decision().effectiveChampionModel());
+        assertEquals("challenger", actual.challenger().role());
+        assertEquals("PASS", registry.status());
+    }
+
+    @Test
+    void registerModelArtifactShouldAcceptTrainingManifestShape() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        ModelVersionRegistry.PhysicalModelRegistryEntry entry =
+                new ModelVersionRegistry.PhysicalModelRegistryEntry(
+                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v2",
+                        "2026-04-01..2026-04-30", "models/signal_model.onnx", "sha256-real",
+                        "clickhouse://dataset", "{\"accuracy\":0.61}", "TRAINED", "mlops",
+                        null, null, null);
+        when(modelGateMonitorService.registerModelArtifact(any())).thenReturn(entry);
+
+        ApiResponse<ModelVersionRegistry.PhysicalModelRegistryEntry> response = controller.registerModelArtifact(Map.of(
+                "role", "canary",
+                "modelName", "dl-v1",
+                "modelVersion", "dl-v1.real-20260430",
+                "featureVersion", "technical-1m-v2",
+                "trainingWindow", "2026-04-01..2026-04-30",
+                "trainingDataset", "clickhouse://dataset",
+                "status", "TRAINED",
+                "registeredBy", "mlops",
+                "artifacts", Map.of(
+                        "onnx", "models/signal_model.onnx",
+                        "onnxSha256", "sha256-real"),
+                "metrics", Map.of("accuracy", 0.61)));
+
+        var registrationCaptor = forClass(ModelVersionRegistry.ModelRegistryRegistration.class);
+        verify(modelGateMonitorService).registerModelArtifact(registrationCaptor.capture());
+        assertEquals(200, response.getCode());
+        assertEquals("dl-v1.real-20260430", response.getData().modelVersion());
+        assertEquals("models/signal_model.onnx", registrationCaptor.getValue().artifactUri());
+        assertEquals("sha256-real", registrationCaptor.getValue().artifactSha256());
+    }
+
+    @Test
+    void promoteModelArtifactShouldAcceptGovernanceTransitionPayload() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        ModelVersionRegistry.PhysicalModelRegistryEntry target =
+                new ModelVersionRegistry.PhysicalModelRegistryEntry(
+                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v2",
+                        "2026-04-01..2026-04-30", "models/signal_model.onnx", "sha256-real",
+                        "clickhouse://dataset", "{\"accuracy\":0.61}", "ACTIVE", "mlops-lead",
+                        null, null, null);
+        when(modelGateMonitorService.promoteModelArtifact(any())).thenReturn(
+                new ModelVersionRegistry.ModelRegistryTransitionResult(
+                        "PROMOTE",
+                        target,
+                        List.of(),
+                        "outcome gate passed",
+                        "mlops-lead",
+                        null));
+
+        ApiResponse<ModelVersionRegistry.ModelRegistryTransitionResult> response = controller.promoteModelArtifact(Map.of(
+                "role", "canary",
+                "model", "dl-v1",
+                "version", "dl-v1.real-20260430",
+                "promotedBy", "mlops-lead",
+                "reason", "outcome gate passed"));
+
+        var requestCaptor = forClass(ModelVersionRegistry.ModelRegistryTransitionRequest.class);
+        verify(modelGateMonitorService).promoteModelArtifact(requestCaptor.capture());
+        assertEquals(200, response.getCode());
+        assertEquals("PROMOTE", response.getData().action());
+        assertEquals("ACTIVE", response.getData().target().status());
+        assertEquals("dl-v1", requestCaptor.getValue().modelName());
+        assertEquals("dl-v1.real-20260430", requestCaptor.getValue().modelVersion());
+        assertEquals("mlops-lead", requestCaptor.getValue().operator());
+    }
+
+    @Test
+    void onChainExchangeFlowShouldExposeSummaryAndRecentItems() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        OnChainAnalyticsRepository onChainAnalyticsRepository = mock(OnChainAnalyticsRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                onChainAnalyticsRepository, dqIncidentMonitorService,
+                modelOutcomeRecommendationService, modelGateMonitorService);
+        when(onChainAnalyticsRepository.queryExchangeFlowSummary("BTC-USDT", 72)).thenReturn(Map.of(
+                "std_symbol", "BTC-USDT",
+                "netflow_usd", 1_250_000.0d,
+                "latest_signal", "EXCHANGE_INFLOW",
+                "confidence", 0.86d,
+                "window_count", 24,
+                "whale_count", 3,
+                "transfer_count", 12));
+        when(onChainAnalyticsRepository.queryRecentExchangeFlows("BTC-USDT", 72, 24)).thenReturn(List.of(
+                Map.of("window_start", "2026-04-30 12:00:00", "netflow_signal", "EXCHANGE_INFLOW")));
+        when(onChainAnalyticsRepository.queryLabelCoverage("BTC-USDT", 72)).thenReturn(Map.of(
+                "std_symbol", "BTC-USDT",
+                "transfer_count", 12,
+                "labeled_address_refs", 20,
+                "label_coverage", 0.83d,
+                "labeled_transfer_ratio", 0.91d,
+                "status", "READY"));
+
+        ApiResponse<Map<String, Object>> response = controller.onChainExchangeFlow("BTC-USDT", 72, 24);
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertEquals("BTC-USDT", data.get("symbol"));
+        assertEquals("ads_onchain_exchange_flow_1h", data.get("evidenceSource"));
+        assertInstanceOf(Map.class, data.get("summary"));
+        assertInstanceOf(List.class, data.get("items"));
+        assertInstanceOf(Map.class, data.get("labelCoverage"));
+        Map<?, ?> evidenceScore = (Map<?, ?>) data.get("evidenceScore");
+        assertEquals("STRONG", evidenceScore.get("grade"));
+        verify(onChainAnalyticsRepository).queryExchangeFlowSummary("BTC-USDT", 72);
+        verify(onChainAnalyticsRepository).queryRecentExchangeFlows("BTC-USDT", 72, 24);
+        verify(onChainAnalyticsRepository).queryLabelCoverage("BTC-USDT", 72);
+    }
+
+    @Test
+    void timeframeConfluenceShouldExposeMultiFrameDecision() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        when(analysisService.getMultiTimeframeConfluence("BTC-USDT")).thenReturn(Map.of(
+                "symbol", "BTC-USDT",
+                "status", "STRONG_CONFLUENCE",
+                "signal", "BUY",
+                "dominantDirection", "BULLISH",
+                "confidence", 78.5d,
+                "timeframes", List.of(Map.of("timeframe", "1m", "direction", "BULLISH"))));
+
+        ApiResponse<Map<String, Object>> response = controller.timeframeConfluence("BTC-USDT");
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        assertEquals("STRONG_CONFLUENCE", data.get("status"));
+        assertEquals("BUY", data.get("signal"));
+        assertInstanceOf(List.class, data.get("timeframes"));
+    }
+
+    @Test
+    void riskDecisionShouldExposeRealtimeExecutionIntent() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        BacktestRunStore backtestRunStore = mock(BacktestRunStore.class);
+        BacktestRunPersistenceService persistenceService = mock(BacktestRunPersistenceService.class);
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
+        ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
+        AnalysisV2Controller controller = new AnalysisV2Controller(
+                analysisService, backtestRunStore, persistenceService, clickHouseRepository,
+                dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
+        when(analysisService.getRealtimeRiskDecision("BTC-USDT", new BigDecimal("10000"), 1.0d)).thenReturn(Map.of(
+                "symbol", "BTC-USDT",
+                "decisionStatus", "READY",
+                "riskLevel", "MEDIUM",
+                "action", "OPEN_LONG",
+                "orderIntent", Map.of(
+                        "entryPrice", new BigDecimal("100.00000000"),
+                        "stopLossPrice", new BigDecimal("99.20000000"),
+                        "takeProfitPrice", new BigDecimal("101.60000000"))));
+
+        ApiResponse<Map<String, Object>> response = controller.riskDecision("BTC-USDT", new BigDecimal("10000"), 1.0d);
+
+        assertEquals(200, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertNotNull(data);
+        assertEquals("READY", data.get("decisionStatus"));
+        assertEquals("OPEN_LONG", data.get("action"));
+        assertInstanceOf(Map.class, data.get("orderIntent"));
     }
 }

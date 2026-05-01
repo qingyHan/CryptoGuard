@@ -1,13 +1,13 @@
 <template>
   <div class="dq-view">
     <div class="stats-bar">
-      <div class="stat-card live">
-        <span class="live-dot" :class="{ active: wsConnected }" />
-        <div>
-          <div class="stat-label">实时链路</div>
-          <div class="stat-value">{{ wsConnected ? 'LIVE' : 'POLLING' }}</div>
-        </div>
-      </div>
+      <RealtimeStatusCard
+        class="stat-card live"
+        :active="wsConnected"
+        :connected="wsConnected"
+        variant="card"
+        compact
+      />
       <div class="stat-card" :class="incidentCardClass">
         <div class="stat-label">自动升级态</div>
         <div class="stat-value compact">{{ incident.status || 'STARTING' }}</div>
@@ -25,6 +25,13 @@
         <div class="stat-value compact">{{ remediation.active ? remediation.action : 'NONE' }}</div>
         <div class="incident-meta">
           {{ remediation.active ? `${remediation.exchange || 'UNKNOWN'} / ${remediation.suppressedSymbolCount || 0} 对` : (remediation.reason || 'stable') }}
+        </div>
+      </div>
+      <div class="stat-card" :class="autonomyCardClass">
+        <div class="stat-label">采集执行闭环</div>
+        <div class="stat-value compact">{{ autonomy.status || 'UNKNOWN' }}</div>
+        <div class="incident-meta">
+          {{ autonomy.collectorCompliant ? 'collector 已执行' : firstAutonomyReason }}
         </div>
       </div>
       <div class="stat-card" :class="manualOverrideCardClass">
@@ -202,6 +209,50 @@
         </el-card>
       </el-col>
     </el-row>
+
+    <el-card class="panel-card">
+      <template #header>
+        <div class="panel-header">
+          <span>自治闭环校验</span>
+          <span class="panel-hint">核对 API 处置计划是否已被 collector 消化</span>
+        </div>
+      </template>
+      <div class="autonomy-grid">
+        <div class="summary-row">
+          <span class="summary-label">预期动作</span>
+          <span class="summary-value">{{ autonomy.expectedAction || 'NONE' }}</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">目标交易所</span>
+          <span class="summary-value">{{ autonomy.expectedExchange || 'GLOBAL' }}</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">采集角色</span>
+          <span class="summary-value">{{ autonomy.collectorRole || 'UNKNOWN' }}</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-label">命令观测</span>
+          <span class="summary-value">{{ autonomy.collectorCommandObserved ? 'OBSERVED' : 'MISSING' }}</span>
+        </div>
+      </div>
+      <div class="symbol-row">
+        <span class="summary-label">预期抑制</span>
+        <el-tag
+          v-for="symbol in autonomy.expectedSuppressedSymbols || []"
+          :key="symbol"
+          size="small"
+          type="warning"
+        >
+          {{ symbol }}
+        </el-tag>
+        <span v-if="!(autonomy.expectedSuppressedSymbols || []).length" class="empty-state inline">无</span>
+      </div>
+      <div v-if="(autonomy.reasons || []).length" class="autonomy-reasons">
+        <el-tag v-for="reason in autonomy.reasons" :key="reason" type="danger" size="small">
+          {{ reason }}
+        </el-tag>
+      </div>
+    </el-card>
 
     <el-card class="panel-card">
       <template #header>
@@ -402,9 +453,11 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import {
   acknowledgeDqIncident,
   applyManualDqOverride,
+  getDqAutonomyStatus,
   getDqQuarantine,
   releaseManualDqOverride
 } from '@/api/analysis'
@@ -437,6 +490,21 @@ const remediation = ref({
   reason: 'not-evaluated-yet'
 })
 const remediationHistory = ref([])
+const autonomy = ref({
+  ready: false,
+  status: 'UNKNOWN',
+  remediationActive: false,
+  collectorReachable: false,
+  collectorCommandObserved: false,
+  collectorCompliant: false,
+  collectorRole: 'UNKNOWN',
+  expectedAction: 'NONE',
+  expectedExchange: '',
+  expectedSuppressedSymbols: [],
+  observedActiveSymbols: [],
+  observedDqRemediation: {},
+  reasons: []
+})
 const manualOverride = ref({
   active: false,
   action: 'NONE',
@@ -503,6 +571,20 @@ const remediationCardClass = computed(() => ({
   subtle: !remediation.value.active
 }))
 
+const autonomyCardClass = computed(() => ({
+  danger: autonomy.value.status === 'FAIL',
+  warning: autonomy.value.remediationActive && autonomy.value.status !== 'PASS',
+  subtle: autonomy.value.status === 'PASS'
+}))
+
+const firstAutonomyReason = computed(() => {
+  const reasons = Array.isArray(autonomy.value.reasons) ? autonomy.value.reasons : []
+  if (reasons.length > 0) {
+    return reasons[0]
+  }
+  return autonomy.value.collectorReachable ? '等待命令观测' : 'collector 不可达'
+})
+
 const manualOverrideCardClass = computed(() => ({
   danger: manualOverride.value.active && manualOverride.value.pauseExchange,
   warning: manualOverride.value.active && !manualOverride.value.pauseExchange,
@@ -531,7 +613,10 @@ const buildParams = () => {
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await getDqQuarantine(buildParams())
+    const [res, autonomyRes] = await Promise.all([
+      getDqQuarantine(buildParams()),
+      getDqAutonomyStatus()
+    ])
     const data = res?.data || {}
     summary.value = data.summary || {}
     topReasons.value = data.topReasons || []
@@ -556,6 +641,10 @@ const loadData = async () => {
       ...(data.acknowledgement || {})
     }
     acknowledgementHistory.value = Array.isArray(data.acknowledgementHistory) ? data.acknowledgementHistory : []
+    autonomy.value = {
+      ...autonomy.value,
+      ...(autonomyRes?.data || {})
+    }
   } catch (error) {
     console.error('加载 DQ 隔离工作台失败:', error)
     ElMessage.error('加载 DQ 隔离工作台失败')
@@ -859,19 +948,6 @@ onUnmounted(() => {
   line-height: 1.4;
 }
 
-.live-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: #cbd5e1;
-  box-shadow: 0 0 0 6px rgba(203, 213, 225, 0.25);
-}
-
-.live-dot.active {
-  background: #22c55e;
-  box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.18);
-}
-
 .panel-card,
 .table-card {
   border-radius: 18px;
@@ -1000,6 +1076,25 @@ onUnmounted(() => {
   color: #475569;
 }
 
+.autonomy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.symbol-row,
+.autonomy-reasons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.empty-state.inline {
+  padding: 0;
+}
+
 .control-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1056,7 +1151,8 @@ onUnmounted(() => {
 }
 
 @media (max-width: 900px) {
-  .control-grid {
+  .control-grid,
+  .autonomy-grid {
     grid-template-columns: 1fr;
   }
 }

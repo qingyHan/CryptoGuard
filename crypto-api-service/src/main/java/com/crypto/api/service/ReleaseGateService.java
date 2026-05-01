@@ -51,7 +51,20 @@ public class ReleaseGateService {
             "ads_signal_outcome_eval_1m", List.of(
                     "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                     "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                    "return_bps", "aligned_return_bps", "outcome")
+                    "return_bps", "aligned_return_bps", "outcome"),
+            "ods_onchain_transfer_raw", List.of(
+                    "chain", "tx_hash", "log_index", "asset", "block_time", "ingest_time",
+                    "from_address", "to_address", "amount", "amount_usd", "source", "raw_json"),
+            "dwd_onchain_transfer_norm", List.of(
+                    "chain", "tx_hash", "log_index", "asset", "std_symbol", "block_time", "ingest_time",
+                    "from_address", "to_address", "from_label", "to_label", "direction",
+                    "amount", "amount_usd", "confidence", "source"),
+            "dws_onchain_exchange_flow_1h", List.of(
+                    "std_symbol", "chain", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
+                    "transfer_count", "whale_count", "source_count"),
+            "ads_onchain_exchange_flow_1h", List.of(
+                    "std_symbol", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
+                    "netflow_signal", "whale_count", "transfer_count", "top_chain", "confidence")
     );
 
     private static final Map<String, List<String>> LEGACY_SCHEMA_COLUMNS = Map.of(
@@ -76,7 +89,10 @@ public class ReleaseGateService {
             "ads_feature_snapshot_1m",
             "ads_model_signal_1m",
             "ads_model_signal_active_1m",
-            "ads_signal_outcome_eval_1m"
+            "ads_signal_outcome_eval_1m",
+            "dwd_onchain_transfer_norm",
+            "dws_onchain_exchange_flow_1h",
+            "ads_onchain_exchange_flow_1h"
     );
 
     private final StorageStatsRepository storageStatsRepository;

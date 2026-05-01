@@ -286,7 +286,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
 
     boolean redisRecoveredSinceLastFallback() {
         long lastFallback = lastFallbackAtMs.get();
-        return lastFallback <= 0L || lastRedisAccessSuccessAtMs.get() > lastFallback;
+        return lastFallback <= 0L || lastRedisAccessSuccessAtMs.get() >= lastFallback;
     }
 
     void recordRedisAccessSuccess() {

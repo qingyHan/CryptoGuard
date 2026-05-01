@@ -20,6 +20,7 @@ images:
     newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend
     newTag: ${CRYPTO_IMAGE_TAG}
 patches:
+  - path: configmap-patch.yaml
   - path: secret-patch.yaml
   - path: api-hpa-patch.yaml
   - path: collector-hpa-patch.yaml

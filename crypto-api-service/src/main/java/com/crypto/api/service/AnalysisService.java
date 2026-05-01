@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
 import com.crypto.common.utils.DateTimeUtil;
@@ -333,6 +334,119 @@ public class AnalysisService {
     }
 
     /**
+     * 多时间框架共振分析。
+     *
+     * <p>基于最新 1m/5m/15m/1h 特征快照，输出主导方向、置信度、
+     * 周期冲突和可消费信号。这里不替代模型信号，而是给模型/预警
+     * 增加跨周期一致性判断。</p>
+     */
+    public Map<String, Object> getMultiTimeframeConfluence(String symbol) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        List<String> expectedTimeframes = List.of("1m", "5m", "15m", "1h");
+        List<Map<String, Object>> rows = featureModelRepository.queryLatestFeatureSnapshots(List.of(dbSymbol));
+        Map<String, FeatureFrame> framesByTimeframe = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            FeatureFrame frame = FeatureFrame.from(row);
+            if (frame != null && expectedTimeframes.contains(frame.timeframe())) {
+                framesByTimeframe.put(frame.timeframe(), frame);
+            }
+        }
+
+        List<Map<String, Object>> framePayload = new ArrayList<>();
+        List<String> missingTimeframes = new ArrayList<>();
+        List<String> riskFlags = new ArrayList<>();
+        List<String> drivers = new ArrayList<>();
+
+        double bullishWeight = 0.0d;
+        double bearishWeight = 0.0d;
+        double availableWeight = 0.0d;
+        int availableCount = 0;
+        Object latestTs = null;
+
+        for (String timeframe : expectedTimeframes) {
+            FeatureFrame frame = framesByTimeframe.get(timeframe);
+            if (frame == null) {
+                missingTimeframes.add(timeframe);
+                continue;
+            }
+            availableCount++;
+            double weight = timeframeWeight(timeframe);
+            double strength = signalStrength(frame);
+            availableWeight += weight;
+            latestTs = latestTs == null ? frame.latestTs() : latestTs;
+
+            if ("BULLISH".equals(frame.direction())) {
+                bullishWeight += weight * strength / 100.0d;
+            } else if ("BEARISH".equals(frame.direction())) {
+                bearishWeight += weight * strength / 100.0d;
+            }
+            if (frame.rsi() >= 70.0d) {
+                riskFlags.add(timeframe + ":OVERBOUGHT");
+            } else if (frame.rsi() <= 30.0d) {
+                riskFlags.add(timeframe + ":OVERSOLD");
+            }
+            drivers.add(timeframe + ":" + frame.direction() + "@" + roundDouble(strength));
+            framePayload.add(frame.toMap(strength));
+        }
+
+        boolean hasConflict = bullishWeight > 0.0d && bearishWeight > 0.0d;
+        boolean shortTermDivergence = hasShortTermDivergence(framesByTimeframe);
+        if (!missingTimeframes.isEmpty()) {
+            riskFlags.add("MISSING_TIMEFRAMES=" + String.join(",", missingTimeframes));
+        }
+        if (shortTermDivergence) {
+            riskFlags.add("SHORT_TERM_DIVERGENCE");
+        }
+
+        double alignmentScore = availableWeight <= 0.0d
+                ? 0.0d
+                : (bullishWeight - bearishWeight) / availableWeight;
+        double confidence = Math.min(100.0d, Math.abs(alignmentScore) * 100.0d);
+        if (availableCount >= 2 && confidence < 45.0d) {
+            riskFlags.add("LOW_CONFIDENCE");
+        }
+
+        String dominantDirection = dominantDirection(alignmentScore);
+        String status = confluenceStatus(availableCount, confidence, hasConflict, shortTermDivergence);
+        String signal = resolveConfluenceSignal(status, dominantDirection);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("symbol", dbSymbol);
+        result.put("status", status);
+        result.put("signal", signal);
+        result.put("dominantDirection", dominantDirection);
+        result.put("confidence", roundDouble(confidence));
+        result.put("alignmentScore", roundDouble(alignmentScore));
+        result.put("bullishWeight", roundDouble(bullishWeight));
+        result.put("bearishWeight", roundDouble(bearishWeight));
+        result.put("availableCount", availableCount);
+        result.put("expectedCount", expectedTimeframes.size());
+        result.put("expectedTimeframes", expectedTimeframes);
+        result.put("missingTimeframes", missingTimeframes);
+        result.put("riskFlags", riskFlags.stream().distinct().toList());
+        result.put("drivers", drivers);
+        result.put("timeframes", framePayload);
+        result.put("latestTs", latestTs);
+        result.put("generatedAt", DateTimeUtil.nowUtc());
+        return result;
+    }
+
+    /**
+     * Build a realtime risk decision from the latest price and multi-timeframe confluence signal.
+     */
+    public Map<String, Object> getRealtimeRiskDecision(String symbol, BigDecimal accountEquity, Double riskPct) {
+        String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
+        List<KlineData> latestFirst = queryLatestKlines(dbSymbol, 1);
+        BigDecimal currentPrice = latestFirst.isEmpty() ? BigDecimal.ZERO : latestFirst.get(0).getClose();
+        return RealtimeRiskDecisionEngine.decide(
+                dbSymbol,
+                currentPrice,
+                getMultiTimeframeConfluence(dbSymbol),
+                accountEquity,
+                riskPct);
+    }
+
+    /**
      * 多因子情绪评分引擎
      *
      * <p>基于 5 个已有数据源的加权评分，输出 0-100 分数 + 驱动因子列表。</p>
@@ -408,6 +522,81 @@ public class AnalysisService {
         driver.put("contribution", BigDecimal.valueOf(contribution).setScale(2, RoundingMode.HALF_UP));
         driver.put("direction", direction);
         return driver;
+    }
+
+    private boolean hasShortTermDivergence(Map<String, FeatureFrame> framesByTimeframe) {
+        FeatureFrame shortFrame = framesByTimeframe.get("1m");
+        if (shortFrame == null || "NEUTRAL".equals(shortFrame.direction())) {
+            return false;
+        }
+        for (String higherTimeframe : List.of("15m", "1h")) {
+            FeatureFrame higherFrame = framesByTimeframe.get(higherTimeframe);
+            if (higherFrame != null && !"NEUTRAL".equals(higherFrame.direction())
+                    && !shortFrame.direction().equals(higherFrame.direction())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String confluenceStatus(int availableCount, double confidence, boolean hasConflict, boolean shortTermDivergence) {
+        if (availableCount < 2) {
+            return "INSUFFICIENT_DATA";
+        }
+        if (shortTermDivergence) {
+            return "DIVERGENCE";
+        }
+        if (hasConflict) {
+            return "CONFLICT";
+        }
+        if (confidence >= 70.0d) {
+            return "STRONG_CONFLUENCE";
+        }
+        if (confidence >= 45.0d) {
+            return "CONFLUENCE";
+        }
+        return "MIXED";
+    }
+
+    private String dominantDirection(double alignmentScore) {
+        if (alignmentScore >= 0.15d) {
+            return "BULLISH";
+        }
+        if (alignmentScore <= -0.15d) {
+            return "BEARISH";
+        }
+        return "NEUTRAL";
+    }
+
+    private String resolveConfluenceSignal(String status, String dominantDirection) {
+        boolean tradableStatus = "STRONG_CONFLUENCE".equals(status) || "CONFLUENCE".equals(status);
+        if (tradableStatus && "BULLISH".equals(dominantDirection)) {
+            return "BUY";
+        }
+        if (tradableStatus && "BEARISH".equals(dominantDirection)) {
+            return "SELL";
+        }
+        return "HOLD";
+    }
+
+    private double timeframeWeight(String timeframe) {
+        return switch (timeframe) {
+            case "5m" -> 1.5d;
+            case "15m" -> 2.0d;
+            case "1h" -> 3.0d;
+            default -> 1.0d;
+        };
+    }
+
+    private double signalStrength(FeatureFrame frame) {
+        double trendBonus = "NEUTRAL".equals(frame.direction()) ? 0.0d : 15.0d;
+        double rsiDistance = Math.min(Math.abs(frame.rsi() - 50.0d) * 1.2d, 30.0d);
+        double macdDistance = Math.min(Math.abs(frame.macd()) * 10.0d, 25.0d);
+        return Math.min(100.0d, 35.0d + trendBonus + rsiDistance + macdDistance);
+    }
+
+    private double roundDouble(double value) {
+        return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
     }
 
     /**
@@ -917,5 +1106,98 @@ public class AnalysisService {
         result.put("symbol", symbol);
         result.put("message", "数据不足");
         return result;
+    }
+
+    private record FeatureFrame(
+            String timeframe,
+            double rsi,
+            double macd,
+            double vol,
+            String trend,
+            String featureVersion,
+            Object latestTs,
+            String direction
+    ) {
+        static FeatureFrame from(Map<String, Object> row) {
+            if (row == null) {
+                return null;
+            }
+            String timeframe = stringValue(row.get("timeframe"));
+            if (timeframe.isBlank()) {
+                timeframe = "1m";
+            }
+            double rsi = doubleValue(row.get("rsi"));
+            double macd = doubleValue(row.get("macd"));
+            double vol = doubleValue(row.get("vol"));
+            String trend = stringValue(row.get("trend"));
+            String featureVersion = stringValue(row.get("feature_version"));
+            Object latestTs = row.get("latest_ts");
+            return new FeatureFrame(
+                    timeframe,
+                    rsi,
+                    macd,
+                    vol,
+                    trend,
+                    featureVersion,
+                    latestTs,
+                    directionOf(trend, rsi, macd));
+        }
+
+        Map<String, Object> toMap(double strength) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("timeframe", timeframe);
+            payload.put("direction", direction);
+            payload.put("strength", BigDecimal.valueOf(strength).setScale(2, RoundingMode.HALF_UP).doubleValue());
+            payload.put("rsi", BigDecimal.valueOf(rsi).setScale(2, RoundingMode.HALF_UP).doubleValue());
+            payload.put("macd", BigDecimal.valueOf(macd).setScale(6, RoundingMode.HALF_UP).doubleValue());
+            payload.put("vol", BigDecimal.valueOf(vol).setScale(4, RoundingMode.HALF_UP).doubleValue());
+            payload.put("trend", trend);
+            payload.put("featureVersion", featureVersion);
+            payload.put("latestTs", latestTs);
+            return payload;
+        }
+
+        private static String directionOf(String trend, double rsi, double macd) {
+            String normalizedTrend = trend == null ? "" : trend.trim().toUpperCase(Locale.ROOT);
+            if (normalizedTrend.contains("UP") || normalizedTrend.contains("BULL")
+                    || normalizedTrend.contains("上涨")) {
+                return "BULLISH";
+            }
+            if (normalizedTrend.contains("DOWN") || normalizedTrend.contains("BEAR")
+                    || normalizedTrend.contains("下跌")) {
+                return "BEARISH";
+            }
+            if (macd > 0.0d && rsi >= 50.0d) {
+                return "BULLISH";
+            }
+            if (macd < 0.0d && rsi <= 50.0d) {
+                return "BEARISH";
+            }
+            if (rsi >= 60.0d) {
+                return "BULLISH";
+            }
+            if (rsi <= 40.0d) {
+                return "BEARISH";
+            }
+            return "NEUTRAL";
+        }
+
+        private static String stringValue(Object value) {
+            return value == null ? "" : String.valueOf(value).trim();
+        }
+
+        private static double doubleValue(Object value) {
+            if (value instanceof Number number) {
+                return number.doubleValue();
+            }
+            if (value == null) {
+                return 0.0d;
+            }
+            try {
+                return Double.parseDouble(String.valueOf(value));
+            } catch (Exception ex) {
+                return 0.0d;
+            }
+        }
     }
 }

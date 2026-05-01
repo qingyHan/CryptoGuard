@@ -21,6 +21,20 @@ ONNX graph out of the box.
 | 2     | normalized Vol | `tanh(vol / 1000)`            | [0,  1]  |
 | 3     | trend bias     | UP=+0.3 / DOWN=-0.3 / else=0  | {-0.3, 0, +0.3} |
 
+### Training
+
+Use the repository training script so the model artifact can be traced back to
+its dataset, training window, metrics, and SHA-256 hashes:
+
+```bash
+python tools/model/train_signal_model.py --source clickhouse --symbols BTC-USDT,ETH-USDT
+```
+
+The script reads `ads_feature_snapshot_1m` and `dws_kline_*` through the
+ClickHouse HTTP API, exports `baseline_weights.json`, `signal_model.onnx`, and
+`model_registry_manifest.json`. Use `--source synthetic` only for local smoke
+tests or bootstrap environments without labeled historical data.
+
 ### Training (example — PyTorch → ONNX export)
 
 ```python

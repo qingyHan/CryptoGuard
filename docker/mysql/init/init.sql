@@ -260,6 +260,27 @@ CREATE TABLE IF NOT EXISTS user_symbol_preferences (
     INDEX idx_tenant_user_sort (tenant_id, user_id, sort_order)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户交易对偏好';
 
+CREATE TABLE IF NOT EXISTS alert_notification_deliveries (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT COMMENT '用户ID',
+    username VARCHAR(64) COMMENT '用户名',
+    alert_record_id BIGINT COMMENT '预警记录ID',
+    alert_id VARCHAR(64) COMMENT '预警唯一标识',
+    symbol VARCHAR(32) COMMENT '交易对',
+    severity VARCHAR(16) COMMENT '严重程度',
+    channel VARCHAR(32) NOT NULL COMMENT '通知渠道',
+    delivery_status VARCHAR(16) NOT NULL COMMENT '送达状态',
+    routing_reason VARCHAR(64) COMMENT '路由原因',
+    delivered_at DATETIME(3) COMMENT '送达时间',
+    read_at DATETIME(3) COMMENT '阅读时间',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    INDEX idx_alert_notification_user (tenant_id, user_id, created_at),
+    INDEX idx_alert_notification_alert (alert_record_id),
+    INDEX idx_alert_notification_status (delivery_status, created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '预警通知送达记录';
+
 -- ========================================
 -- 6. 回测与审计模型
 -- ========================================
@@ -315,6 +336,60 @@ CREATE TABLE IF NOT EXISTS api_audit_logs (
     INDEX idx_endpoint (endpoint),
     INDEX idx_created_at (created_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'API审计日志';
+
+CREATE TABLE IF NOT EXISTS model_registry_entries (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    role VARCHAR(32) NOT NULL COMMENT '角色: baseline/canary/challenger',
+    model_name VARCHAR(128) NOT NULL COMMENT '模型名称',
+    model_version VARCHAR(128) NOT NULL COMMENT '模型版本',
+    feature_version VARCHAR(128) NOT NULL COMMENT '特征版本',
+    training_window VARCHAR(255) NOT NULL COMMENT '训练窗口',
+    artifact_uri VARCHAR(512) NOT NULL COMMENT '模型产物URI',
+    artifact_sha256 VARCHAR(128) NOT NULL COMMENT '模型产物指纹',
+    training_dataset VARCHAR(512) NOT NULL COMMENT '训练数据集',
+    metrics_json JSON COMMENT '训练/验证指标JSON',
+    status VARCHAR(32) NOT NULL DEFAULT 'REGISTERED' COMMENT '状态',
+    registered_by VARCHAR(64) DEFAULT 'system' COMMENT '登记人',
+    promoted_at DATETIME(3) COMMENT '晋升时间',
+    active_role VARCHAR(32) GENERATED ALWAYS AS (CASE WHEN UPPER(status) = 'ACTIVE' THEN LOWER(role) ELSE NULL END) STORED COMMENT 'ACTIVE角色唯一键',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_model_registry_role_version (role, model_name, model_version),
+    UNIQUE KEY uk_model_registry_active_role (active_role),
+    INDEX idx_model_registry_status (status, updated_at),
+    INDEX idx_model_registry_model (model_name, model_version)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '物理模型注册表';
+
+CALL sp_add_column_if_missing('model_registry_entries', 'active_role', '`active_role` VARCHAR(32) GENERATED ALWAYS AS (CASE WHEN UPPER(`status`) = ''ACTIVE'' THEN LOWER(`role`) ELSE NULL END) STORED COMMENT ''ACTIVE角色唯一键''');
+
+UPDATE model_registry_entries e
+JOIN (
+    SELECT LOWER(role) AS role_key, MAX(id) AS keep_id
+    FROM model_registry_entries
+    WHERE UPPER(status) = 'ACTIVE'
+    GROUP BY LOWER(role)
+) k ON LOWER(e.role) = k.role_key
+SET e.status = 'RETIRED', e.updated_at = CURRENT_TIMESTAMP
+WHERE UPPER(e.status) = 'ACTIVE'
+  AND e.id <> k.keep_id;
+
+CALL sp_add_index_if_missing('model_registry_entries', 'uk_model_registry_active_role', 'UNIQUE KEY `uk_model_registry_active_role` (`active_role`)');
+
+CREATE TABLE IF NOT EXISTS model_registry_audits (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    model_registry_id BIGINT COMMENT '模型注册ID',
+    model_name VARCHAR(128) NOT NULL COMMENT '模型名称',
+    model_version VARCHAR(128) NOT NULL COMMENT '模型版本',
+    change_type VARCHAR(64) NOT NULL COMMENT '变更类型',
+    status VARCHAR(32) NOT NULL COMMENT '状态',
+    artifact_uri VARCHAR(512) COMMENT '模型产物URI',
+    artifact_sha256 VARCHAR(128) COMMENT '模型产物指纹',
+    reason VARCHAR(512) COMMENT '变更原因',
+    operator VARCHAR(64) DEFAULT 'system' COMMENT '操作人',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    INDEX idx_model_registry_audit_model (model_name, model_version, created_at),
+    INDEX idx_model_registry_audit_change (change_type, created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '模型注册审计';
 
 -- ========================================
 -- 7. 存储治理模型
@@ -480,6 +555,89 @@ ON DUPLICATE KEY UPDATE
     is_active = VALUES(is_active),
     collect_enabled = VALUES(collect_enabled),
     updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO model_registry_entries
+    (role, model_name, model_version, feature_version, training_window, artifact_uri, artifact_sha256,
+     training_dataset, metrics_json, status, registered_by, promoted_at)
+SELECT
+    'baseline',
+    'stat-v1',
+    'stat-v1.technical-v1',
+    'technical-1m-v1',
+    'rule-calibrated-bootstrap',
+    'registry://models/stat-v1/technical-v1',
+    'config-managed-stat-v1-technical-v1',
+    'clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration',
+    JSON_OBJECT(),
+    'ACTIVE',
+    'system',
+    CURRENT_TIMESTAMP(3)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM model_registry_entries
+    WHERE LOWER(role) = 'baseline'
+      AND UPPER(status) = 'ACTIVE'
+)
+ON DUPLICATE KEY UPDATE
+    feature_version = VALUES(feature_version),
+    training_window = VALUES(training_window),
+    artifact_uri = VALUES(artifact_uri),
+    artifact_sha256 = VALUES(artifact_sha256),
+    training_dataset = VALUES(training_dataset),
+    metrics_json = VALUES(metrics_json),
+    status = VALUES(status),
+    registered_by = VALUES(registered_by),
+    promoted_at = VALUES(promoted_at),
+    updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO model_registry_entries
+    (role, model_name, model_version, feature_version, training_window, artifact_uri, artifact_sha256,
+     training_dataset, metrics_json, status, registered_by, promoted_at)
+SELECT
+    'canary',
+    'dl-v1',
+    'dl-v1.onnx-v1',
+    'technical-1m-v1',
+    'offline-xgboost-bootstrap',
+    'registry://models/dl-v1/onnx-v1',
+    'config-managed-dl-v1-onnx-v1',
+    'clickhouse://ads_feature_snapshot_1m/offline-xgboost-bootstrap',
+    JSON_OBJECT(),
+    'REGISTERED',
+    'system',
+    NULL
+ON DUPLICATE KEY UPDATE
+    feature_version = VALUES(feature_version),
+    training_window = VALUES(training_window),
+    artifact_uri = VALUES(artifact_uri),
+    artifact_sha256 = VALUES(artifact_sha256),
+    training_dataset = VALUES(training_dataset),
+    metrics_json = VALUES(metrics_json),
+    status = VALUES(status),
+    registered_by = VALUES(registered_by),
+    promoted_at = VALUES(promoted_at),
+    updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO model_registry_audits
+    (model_registry_id, model_name, model_version, change_type, status, artifact_uri, artifact_sha256, reason, operator)
+SELECT
+    e.id,
+    e.model_name,
+    e.model_version,
+    'BOOTSTRAPPED',
+    e.status,
+    e.artifact_uri,
+    e.artifact_sha256,
+    'mysql-init-seed',
+    'system'
+FROM model_registry_entries e
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM model_registry_audits a
+    WHERE a.model_name = e.model_name
+      AND a.model_version = e.model_version
+      AND a.change_type = 'BOOTSTRAPPED'
+);
 
 -- 插入默认映射（OKX/Binance/Bybit）
 INSERT INTO instrument_dim (exchange, source_symbol, std_symbol, base_currency, quote_currency, status)

@@ -24,6 +24,7 @@ const callbacks = {
   onArbitrage: new Set(),
   onDqQuarantine: new Set(),
   onDqIncident: new Set(),
+  onNotification: new Set(),
   onMarketStats: new Set(),
   onPriceUpdate: new Set()
 }
@@ -43,6 +44,8 @@ const eventAliases = {
   onDqQuarantine: 'onDqQuarantine',
   dqIncident: 'onDqIncident',
   onDqIncident: 'onDqIncident',
+  notification: 'onNotification',
+  onNotification: 'onNotification',
   marketStats: 'onMarketStats',
   onMarketStats: 'onMarketStats',
   priceUpdate: 'onPriceUpdate',
@@ -242,6 +245,16 @@ function subscribeToTopics() {
     }
   })
   subscriptions.set('dq-quarantine-incident', dqIncidentSub)
+
+  const notificationSub = stompClient.subscribe('/user/queue/notifications', (message) => {
+    try {
+      const notification = JSON.parse(message.body)
+      callbacks.onNotification.forEach(cb => cb(notification))
+    } catch (e) {
+      console.error('[WebSocket] Failed to parse user notification:', e)
+    }
+  })
+  subscriptions.set('user-notifications', notificationSub)
   
   // 订阅市场统计主题
   const statsSub = stompClient.subscribe('/topic/market-stats', (message) => {

@@ -31,5 +31,7 @@ create_topic "crypto-alerts" 3 604800000
 create_topic "crypto-market-stats" 3 604800000
 # LT6: cross-exchange arbitrage alerts (7 days retention — operational window)
 create_topic "crypto-arbitrage" 3 604800000
+# E-08: on-chain transfer evidence stream (14 days retention — replay/debug window)
+create_topic "crypto-onchain-transfers" 6 1209600000
 
 echo "[kafka-topic-init] topics initialized successfully"

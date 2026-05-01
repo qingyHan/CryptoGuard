@@ -5,6 +5,7 @@ import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
+import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
@@ -68,6 +69,9 @@ class MonitorV2ControllerIntegrationTest {
 
     @MockitoBean
     private DqIncidentMonitorService dqIncidentMonitorService;
+
+    @MockitoBean
+    private DqAutonomyMonitorService dqAutonomyMonitorService;
 
     @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -319,6 +323,39 @@ class MonitorV2ControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.action").value("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"))
                 .andExpect(jsonPath("$.data.exchange").value("BYBIT"))
                 .andExpect(jsonPath("$.data.forceLoadShedding").value(true));
+    }
+
+    @Test
+    @WithMockUser
+    void dqAutonomyShouldExposeCollectorCommandCompliance() throws Exception {
+        when(dqAutonomyMonitorService.evaluate()).thenReturn(
+                new DqAutonomyMonitorService.DqAutonomySnapshot(
+                        true,
+                        "PASS",
+                        true,
+                        true,
+                        true,
+                        true,
+                        "LEADER",
+                        "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
+                        "BYBIT",
+                        List.of("BTC-USDT", "ETH-USDT"),
+                        List.of(),
+                        Map.of(
+                                "active", true,
+                                "action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD",
+                                "exchange", "BYBIT",
+                                "pauseExchange", true),
+                        List.of(),
+                        1_776_420_000_000L));
+
+        mockMvc.perform(get("/api/v2/monitor/dq/autonomy"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.ready").value(true))
+                .andExpect(jsonPath("$.data.collectorCompliant").value(true))
+                .andExpect(jsonPath("$.data.expectedExchange").value("BYBIT"))
+                .andExpect(jsonPath("$.data.observedDqRemediation.pauseExchange").value(true));
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
+import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
@@ -34,6 +35,7 @@ public class MonitorV2Controller {
     private final LatencyMonitorService latencyMonitorService;
     private final ReleaseGateService releaseGateService;
     private final DqIncidentMonitorService dqIncidentMonitorService;
+    private final DqAutonomyMonitorService dqAutonomyMonitorService;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -42,13 +44,15 @@ public class MonitorV2Controller {
             ClickHouseRepository clickHouseRepository,
             LatencyMonitorService latencyMonitorService,
             ReleaseGateService releaseGateService,
-            DqIncidentMonitorService dqIncidentMonitorService) {
+            DqIncidentMonitorService dqIncidentMonitorService,
+            DqAutonomyMonitorService dqAutonomyMonitorService) {
         this.redisTemplate = redisTemplate;
         this.dataFlowMonitorController = dataFlowMonitorController;
         this.clickHouseRepository = clickHouseRepository;
         this.latencyMonitorService = latencyMonitorService;
         this.releaseGateService = releaseGateService;
         this.dqIncidentMonitorService = dqIncidentMonitorService;
+        this.dqAutonomyMonitorService = dqAutonomyMonitorService;
     }
 
     @GetMapping("/latency")
@@ -104,6 +108,11 @@ public class MonitorV2Controller {
     @GetMapping("/dq/remediation")
     public ApiResponse<DqIncidentMonitorService.DqRemediationPlan> dqRemediation() {
         return ApiResponse.success(dqIncidentMonitorService.getCurrentRemediationPlan());
+    }
+
+    @GetMapping("/dq/autonomy")
+    public ApiResponse<DqAutonomyMonitorService.DqAutonomySnapshot> dqAutonomy() {
+        return ApiResponse.success(dqAutonomyMonitorService.evaluate());
     }
 
     @GetMapping("/dq/remediation/history")

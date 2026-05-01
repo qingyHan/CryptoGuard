@@ -1,13 +1,13 @@
 <template>
   <div class="arbitrage-view">
     <div class="stats-bar">
-      <div class="stat-card live">
-        <span class="live-dot" :class="{ active: wsConnected }" />
-        <div>
-          <div class="stat-label">实时链路</div>
-          <div class="stat-value">{{ wsConnected ? 'LIVE' : 'POLLING' }}</div>
-        </div>
-      </div>
+      <RealtimeStatusCard
+        class="stat-card live"
+        :active="wsConnected"
+        :connected="wsConnected"
+        variant="card"
+        compact
+      />
       <div class="stat-card">
         <div class="stat-label">24h 唯一机会</div>
         <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
@@ -216,6 +216,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 
@@ -524,18 +525,6 @@ onUnmounted(() => {
   margin-top: 4px;
   font-size: 11px;
   color: #64748b;
-}
-
-.live-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: #94a3b8;
-}
-
-.live-dot.active {
-  background: #16a34a;
-  box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.12);
 }
 
 .top-panels {

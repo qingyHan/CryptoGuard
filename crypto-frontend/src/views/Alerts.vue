@@ -2,11 +2,18 @@
   <div class="alerts-view">
     <!-- 预警统计栏 -->
     <div class="alert-stats-bar">
-      <div class="stat-item">
-        <span class="live-dot active"></span>
-        <span class="stat-label">预警监控</span>
-        <span class="stat-value live">LIVE</span>
-      </div>
+      <RealtimeStatusCard
+        class="stat-item"
+        :active="wsConnected"
+        :connected="wsConnected"
+        :reconnecting="wsReconnecting"
+        title="预警监控"
+        variant="stat"
+        compact
+        standby-label="POLLING"
+        offline-label="OFFLINE"
+        reconnecting-label="RECONNECT"
+      />
       <div class="stat-item">
         <span class="stat-label">总预警</span>
         <span class="stat-value">{{ pagination.total }}</span>
@@ -34,6 +41,12 @@
         <span class="severity-tag low">低 {{ severityCounts.LOW }}</span>
       </div>
     </div>
+
+    <AlertNotificationRoutingPanel
+      :data="notificationOverview"
+      @read="markNotificationRead"
+      @retry="retryNotificationFailures"
+    />
 
     <el-card>
       <template #header>
@@ -394,11 +407,29 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { getAlerts, markAlertAsRead, resolveAlert, batchMarkAsRead, deleteAlert, batchDeleteAlerts, deleteExpiredAlerts } from '@/api/alert'
+import {
+  getAlerts,
+  markAlertAsRead,
+  resolveAlert,
+  batchMarkAsRead,
+  deleteAlert,
+  batchDeleteAlerts,
+  deleteExpiredAlerts,
+  getAlertNotificationOverview,
+  markAlertNotificationRead,
+  retryFailedAlertNotifications
+} from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Delete } from '@element-plus/icons-vue'
+import { useAppStore } from '@/stores'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
+import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
+
+const appStore = useAppStore()
+const wsConnected = computed(() => appStore.wsConnected)
+const wsReconnecting = computed(() => appStore.wsReconnecting)
 
 // 查询表单
 const queryForm = reactive({
@@ -436,6 +467,12 @@ const lifecycleCounts = reactive({
   RESOLVED: 0
 })
 const suppressedCount = ref(0)
+const notificationOverview = ref({
+  subscriptions: [],
+  channels: [],
+  summary: {},
+  deliveries: []
+})
 
 // 详情对话框
 const detailDialogVisible = ref(false)
@@ -517,6 +554,20 @@ const updateStats = (alerts) => {
   suppressedCount.value = alerts.reduce((sum, item) => sum + Math.max((item.dedupCount || 1) - 1, 0), 0)
 }
 
+const loadNotificationOverview = async () => {
+  try {
+    const res = await getAlertNotificationOverview(20)
+    notificationOverview.value = res?.data || res || {
+      subscriptions: [],
+      channels: [],
+      summary: {},
+      deliveries: []
+    }
+  } catch (error) {
+    console.warn('加载通知路由概览失败:', error)
+  }
+}
+
 // 查询
 const handleQuery = () => {
   pagination.page = 1
@@ -558,6 +609,29 @@ const markAsRead = async (id) => {
   } catch (error) {
     console.error('标记失败:', error)
     ElMessage.error('标记失败')
+  }
+}
+
+const markNotificationRead = async (id) => {
+  try {
+    await markAlertNotificationRead(id)
+    ElMessage.success('通知已读')
+    loadNotificationOverview()
+  } catch (error) {
+    console.error('通知已读失败:', error)
+    ElMessage.error('通知已读失败')
+  }
+}
+
+const retryNotificationFailures = async () => {
+  try {
+    const res = await retryFailedAlertNotifications(20)
+    const result = res?.data || res || {}
+    ElMessage.success(`已重试 ${result.scanned || 0} 条，成功 ${result.delivered || 0} 条`)
+    loadNotificationOverview()
+  } catch (error) {
+    console.error('通知重试失败:', error)
+    ElMessage.error('通知重试失败')
   }
 }
 
@@ -673,6 +747,7 @@ const getRowClassName = ({ row }) => {
 // 初始化
 onMounted(() => {
   loadAlerts()
+  loadNotificationOverview()
 })
 </script>
 
@@ -695,17 +770,6 @@ onMounted(() => {
       display: flex;
       align-items: center;
       gap: 8px;
-      
-      .live-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: #52c41a;
-        
-        &.active {
-          animation: pulse 2s infinite;
-        }
-      }
       
       .stat-label {
         opacity: 0.8;
@@ -766,17 +830,6 @@ onMounted(() => {
           }
         }
       }
-    }
-  }
-  
-  @keyframes pulse {
-    0%, 100% {
-      opacity: 1;
-      box-shadow: 0 0 8px rgba(82, 196, 26, 0.8);
-    }
-    50% {
-      opacity: 0.6;
-      box-shadow: 0 0 16px rgba(82, 196, 26, 1);
     }
   }
   

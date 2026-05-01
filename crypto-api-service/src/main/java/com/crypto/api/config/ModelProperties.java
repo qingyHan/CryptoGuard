@@ -70,6 +70,21 @@ public class ModelProperties {
     private String baselineTrainingWindow = "rule-calibrated-bootstrap";
 
     /**
+     * 基线模型产物 URI。
+     */
+    private String baselineArtifactUri = "registry://models/stat-v1/technical-v1";
+
+    /**
+     * 基线模型产物校验指纹。
+     */
+    private String baselineArtifactSha256 = "config-managed-stat-v1-technical-v1";
+
+    /**
+     * 基线模型训练数据集描述。
+     */
+    private String baselineTrainingDataset = "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration";
+
+    /**
      * Canary模型名称
      */
     private String canaryModelName = "dl-v1";
@@ -83,6 +98,21 @@ public class ModelProperties {
      * Canary模型训练窗口描述。
      */
     private String canaryTrainingWindow = "offline-xgboost-bootstrap";
+
+    /**
+     * Canary模型产物 URI。
+     */
+    private String canaryArtifactUri = "registry://models/dl-v1/onnx-v1";
+
+    /**
+     * Canary模型产物校验指纹。
+     */
+    private String canaryArtifactSha256 = "config-managed-dl-v1-onnx-v1";
+
+    /**
+     * Canary模型训练数据集描述。
+     */
+    private String canaryTrainingDataset = "clickhouse://ads_feature_snapshot_1m/offline-xgboost-bootstrap";
 
     /**
      * 特征集版本。

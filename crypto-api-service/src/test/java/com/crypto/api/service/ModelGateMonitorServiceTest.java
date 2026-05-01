@@ -104,4 +104,74 @@ class ModelGateMonitorServiceTest {
         assertTrue(service.getCurrentOrEvaluateGate("BTC-USDT", 72).switchAllowed());
         assertEquals("dl-v1", service.getCurrentOrEvaluateGate("BTC-USDT", 72).selectedModel());
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void governanceShouldPromoteChallengerWhenCanaryPassesOutcomeGate() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        ModelProperties modelProperties = new ModelProperties();
+        modelProperties.setCanaryRatio(0.25d);
+        List<Map<String, Object>> scorecards = List.of(
+                Map.of("model_name", "dl-v1", "sample_count", 36L, "hit_rate", 68.0d, "avg_aligned_return_bps", 15.2d),
+                Map.of("model_name", "stat-v1", "sample_count", 40L, "hit_rate", 60.0d, "avg_aligned_return_bps", 8.0d));
+        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
+                "status", "PROMOTE_CANARY",
+                "recommendedModel", "dl-v1",
+                "reasons", List.of("canary-outperforms-baseline")));
+
+        ModelGateMonitorService service = new ModelGateMonitorService(
+                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
+        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
+
+        ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                service.getCurrentOrEvaluateGovernance("BTC-USDT", 72);
+
+        assertTrue(governance.ready());
+        assertEquals(0.25d, governance.canaryRatio());
+        assertEquals("champion", governance.champion().role());
+        assertEquals("challenger", governance.challenger().role());
+        assertEquals("PROMOTE_CHALLENGER", governance.decision().status());
+        assertEquals("SWITCH_CHAMPION_TO_CHALLENGER", governance.decision().action());
+        assertEquals("dl-v1", governance.decision().effectiveChampionModel());
+        assertTrue(governance.decision().challengerEligible());
+        assertTrue(governance.decision().automatedDecisionReady());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void governanceShouldRollbackToChampionWhenBaselineRemainsBest() {
+        AnalysisService analysisService = mock(AnalysisService.class);
+        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        ModelProperties modelProperties = new ModelProperties();
+        List<Map<String, Object>> scorecards = List.of(
+                Map.of("model_name", "stat-v1", "sample_count", 30L, "hit_rate", 63.0d, "avg_aligned_return_bps", 10.0d),
+                Map.of("model_name", "dl-v1", "sample_count", 30L, "hit_rate", 49.0d, "avg_aligned_return_bps", -2.0d));
+        when(analysisService.getModelOutcomeScorecards("ETH-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(recommendationService.recommend("ETH-USDT", 72, scorecards)).thenReturn(Map.of(
+                "status", "KEEP_BASELINE",
+                "recommendedModel", "stat-v1",
+                "reasons", List.of("baseline-still-best")));
+
+        ModelGateMonitorService service = new ModelGateMonitorService(
+                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
+        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
+
+        ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                service.getCurrentOrEvaluateGovernance("ETH-USDT", 72);
+
+        assertTrue(governance.ready());
+        assertEquals("ROLLBACK_TO_CHAMPION", governance.decision().status());
+        assertEquals("KEEP_OR_RESTORE_CHAMPION", governance.decision().action());
+        assertEquals("stat-v1", governance.decision().effectiveChampionModel());
+        assertTrue(governance.decision().rollbackRecommended());
+        assertTrue(governance.decision().automatedDecisionReady());
+    }
 }

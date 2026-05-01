@@ -1,24 +1,60 @@
 package com.crypto.api.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.entity.ModelRegistryAudit;
+import com.crypto.api.entity.ModelRegistryEntryEntity;
+import com.crypto.api.repository.ModelRegistryAuditMapper;
+import com.crypto.api.repository.ModelRegistryEntryMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
  * Centralizes model/feature version metadata used when persisting model signals.
  */
+@Slf4j
 @Service
 public class ModelVersionRegistry {
 
     private static final Pattern SAFE_TIMEFRAME = Pattern.compile("^[0-9]+[mhd]$");
+    private static final String PHYSICAL_REGISTRY_READ_FAILED_REASON = "physicalRegistry.readFailed";
 
     private final ModelProperties properties;
+    private final ModelRegistryEntryMapper registryEntryMapper;
+    private final ModelRegistryAuditMapper registryAuditMapper;
+
+    @Autowired
+    public ModelVersionRegistry(ModelProperties properties,
+            ObjectProvider<ModelRegistryEntryMapper> registryEntryMapper,
+            ObjectProvider<ModelRegistryAuditMapper> registryAuditMapper) {
+        this.properties = properties;
+        this.registryEntryMapper = registryEntryMapper == null ? null : registryEntryMapper.getIfAvailable();
+        this.registryAuditMapper = registryAuditMapper == null ? null : registryAuditMapper.getIfAvailable();
+    }
 
     public ModelVersionRegistry(ModelProperties properties) {
         this.properties = properties;
+        this.registryEntryMapper = null;
+        this.registryAuditMapper = null;
+    }
+
+    ModelVersionRegistry(ModelProperties properties,
+            ModelRegistryEntryMapper registryEntryMapper,
+            ModelRegistryAuditMapper registryAuditMapper) {
+        this.properties = properties;
+        this.registryEntryMapper = registryEntryMapper;
+        this.registryAuditMapper = registryAuditMapper;
     }
 
     public String featureVersion() {
@@ -38,6 +74,10 @@ public class ModelVersionRegistry {
     }
 
     public String modelVersion(String modelName) {
+        ModelRegistryEntryEntity physicalEntry = findPhysicalEntry(modelName);
+        if (physicalEntry != null && !isBlank(physicalEntry.getModelVersion())) {
+            return physicalEntry.getModelVersion().trim();
+        }
         if (same(modelName, properties.getCanaryModelName())) {
             return blankTo(properties.getCanaryModelVersion(), modelName + ".v1");
         }
@@ -48,6 +88,10 @@ public class ModelVersionRegistry {
     }
 
     public String trainingWindow(String modelName) {
+        ModelRegistryEntryEntity physicalEntry = findPhysicalEntry(modelName);
+        if (physicalEntry != null && !isBlank(physicalEntry.getTrainingWindow())) {
+            return physicalEntry.getTrainingWindow().trim();
+        }
         if (same(modelName, properties.getCanaryModelName())) {
             return blankTo(properties.getCanaryTrainingWindow(), "offline-xgboost-bootstrap");
         }
@@ -59,12 +103,17 @@ public class ModelVersionRegistry {
 
     public RegistryReadiness evaluateReadiness() {
         List<String> reasons = new ArrayList<>();
-        List<ModelRegistryEntry> models = List.of(
-                modelEntry("baseline", properties.getBaselineModelName(), properties.getBaselineModelVersion(),
-                        properties.getBaselineTrainingWindow()),
-                modelEntry("canary", properties.getCanaryModelName(), properties.getCanaryModelVersion(),
-                        properties.getCanaryTrainingWindow())
-        );
+        PhysicalRegistryReadResult physicalRead = physicalRows();
+        List<ModelRegistryEntryEntity> physicalRows = physicalRead.rows();
+        List<ModelRegistryEntry> models = physicalRows.isEmpty()
+                ? configEntries()
+                : physicalRows.stream()
+                        .map(entry -> modelEntry(entry.getRole(), entry.getModelName(), entry.getModelVersion(),
+                                entry.getTrainingWindow()))
+                        .toList();
+        if (!isBlank(physicalRead.failureReason())) {
+            reasons.add(physicalRead.failureReason());
+        }
 
         for (ModelRegistryEntry entry : models) {
             if (isBlank(entry.modelName())) {
@@ -92,6 +141,19 @@ public class ModelVersionRegistry {
                 reasons.add("featureTimeframe.invalid=" + timeframe);
             }
         }
+        if (same(properties.getBaselineModelName(), properties.getCanaryModelName())) {
+            reasons.add("modelName.duplicate=baseline,canary");
+        }
+        if (Double.isNaN(properties.getCanaryRatio()) || properties.getCanaryRatio() < 0.0d
+                || properties.getCanaryRatio() > 1.0d) {
+            reasons.add("canaryRatio.invalid=" + properties.getCanaryRatio());
+        }
+        if (!physicalRows.isEmpty()) {
+            List<PhysicalModelRegistryEntry> physicalEntries = physicalRows.stream()
+                    .map(this::toPhysicalEntry)
+                    .toList();
+            reasons.addAll(physicalReadinessReasons(physicalEntries));
+        }
 
         boolean ready = reasons.isEmpty();
         return new RegistryReadiness(
@@ -115,6 +177,487 @@ public class ModelVersionRegistry {
                 .toList();
     }
 
+    public PhysicalRegistrySnapshot physicalRegistrySnapshot(int auditLimit) {
+        long evaluatedAt = System.currentTimeMillis();
+        if (registryEntryMapper == null) {
+            RegistryReadiness readiness = evaluateReadiness();
+            return new PhysicalRegistrySnapshot(
+                    false,
+                    readiness.ready(),
+                    "CONFIG_ONLY",
+                    configPhysicalEntries(),
+                    List.of(),
+                    List.of("physical-registry-mapper-unavailable"),
+                    evaluatedAt);
+        }
+        try {
+            PhysicalRegistryReadResult physicalRead = physicalRows();
+            List<ModelRegistryEntryEntity> rows = physicalRead.rows();
+            List<PhysicalModelRegistryEntry> entries = rows.stream()
+                    .map(this::toPhysicalEntry)
+                    .toList();
+            List<ModelRegistryAuditRecord> audits = recentAudits(auditLimit);
+            List<String> reasons = new ArrayList<>();
+            if (!isBlank(physicalRead.failureReason())) {
+                reasons.add(physicalRead.failureReason());
+            }
+            reasons.addAll(physicalReadinessReasons(entries));
+            boolean ready = reasons.isEmpty();
+            return new PhysicalRegistrySnapshot(
+                    true,
+                    ready,
+                    ready ? "PASS" : "FAIL",
+                    entries,
+                    audits,
+                    reasons,
+                    evaluatedAt);
+        } catch (Exception ex) {
+            log.warn("Evaluate physical model registry failed: {}", ex.getMessage());
+            RegistryReadiness readiness = evaluateReadiness();
+            return new PhysicalRegistrySnapshot(
+                    false,
+                    readiness.ready(),
+                    "CONFIG_FALLBACK",
+                    configPhysicalEntries(),
+                    List.of(),
+                    List.of(PHYSICAL_REGISTRY_READ_FAILED_REASON),
+                    evaluatedAt);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public PhysicalModelRegistryEntry registerModelArtifact(ModelRegistryRegistration registration) {
+        if (registryEntryMapper == null) {
+            throw new IllegalStateException("physical model registry mapper unavailable");
+        }
+        ModelRegistryRegistration safe = sanitizeRegistration(registration);
+        LocalDateTime now = LocalDateTime.now();
+        ModelRegistryEntryEntity existing = registryEntryMapper.selectOne(
+                new QueryWrapper<ModelRegistryEntryEntity>()
+                        .eq("role", safe.role())
+                        .eq("model_name", safe.modelName())
+                        .eq("model_version", safe.modelVersion())
+                        .last("LIMIT 1 FOR UPDATE"));
+        ModelRegistryEntryEntity entry = existing == null
+                ? ModelRegistryEntryEntity.builder()
+                        .role(safe.role())
+                        .modelName(safe.modelName())
+                        .modelVersion(safe.modelVersion())
+                        .createdAt(now)
+                        .build()
+                : existing;
+        entry.setFeatureVersion(safe.featureVersion());
+        entry.setTrainingWindow(safe.trainingWindow());
+        entry.setArtifactUri(safe.artifactUri());
+        entry.setArtifactSha256(safe.artifactSha256());
+        entry.setTrainingDataset(safe.trainingDataset());
+        entry.setMetricsJson(safe.metricsJson());
+        entry.setStatus(safe.status());
+        entry.setRegisteredBy(safe.operator());
+        entry.setPromotedAt(same(safe.status(), "ACTIVE") ? now : entry.getPromotedAt());
+        entry.setUpdatedAt(now);
+        if (same(safe.status(), "ACTIVE")) {
+            retireActivePeers(entry, safe.reason(), safe.operator(), now);
+        }
+        if (existing == null) {
+            registryEntryMapper.insert(entry);
+            persistAudit(entry, "REGISTERED", safe.reason(), safe.operator());
+        } else {
+            registryEntryMapper.updateById(entry);
+            persistAudit(entry, "UPDATED", safe.reason(), safe.operator());
+        }
+        return toPhysicalEntry(entry);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ModelRegistryTransitionResult approveModelArtifact(ModelRegistryTransitionRequest request) {
+        ensurePhysicalRegistryAvailable();
+        ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact approved");
+        LocalDateTime now = LocalDateTime.now();
+        ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        entry.setStatus("APPROVED");
+        entry.setRegisteredBy(safe.operator());
+        entry.setUpdatedAt(now);
+        registryEntryMapper.updateById(entry);
+        persistAudit(entry, "APPROVED", safe.reason(), safe.operator());
+        return new ModelRegistryTransitionResult(
+                "APPROVE",
+                toPhysicalEntry(entry),
+                List.of(),
+                safe.reason(),
+                safe.operator(),
+                now);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ModelRegistryTransitionResult promoteModelArtifact(ModelRegistryTransitionRequest request) {
+        ensurePhysicalRegistryAvailable();
+        ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact promoted");
+        LocalDateTime now = LocalDateTime.now();
+        ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
+        entry.setStatus("ACTIVE");
+        entry.setRegisteredBy(safe.operator());
+        entry.setPromotedAt(now);
+        entry.setUpdatedAt(now);
+        registryEntryMapper.updateById(entry);
+        persistAudit(entry, "PROMOTED", safe.reason(), safe.operator());
+        return new ModelRegistryTransitionResult(
+                "PROMOTE",
+                toPhysicalEntry(entry),
+                retired,
+                safe.reason(),
+                safe.operator(),
+                now);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ModelRegistryTransitionResult rollbackModelArtifact(ModelRegistryTransitionRequest request) {
+        ensurePhysicalRegistryAvailable();
+        ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact rollback");
+        LocalDateTime now = LocalDateTime.now();
+        ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
+        entry.setStatus("ACTIVE");
+        entry.setRegisteredBy(safe.operator());
+        entry.setPromotedAt(now);
+        entry.setUpdatedAt(now);
+        registryEntryMapper.updateById(entry);
+        persistAudit(entry, "ROLLED_BACK", safe.reason(), safe.operator());
+        return new ModelRegistryTransitionResult(
+                "ROLLBACK",
+                toPhysicalEntry(entry),
+                retired,
+                safe.reason(),
+                safe.operator(),
+                now);
+    }
+
+    private ModelRegistryRegistration sanitizeRegistration(ModelRegistryRegistration registration) {
+        if (registration == null) {
+            throw new IllegalArgumentException("model registry registration is required");
+        }
+        String role = blankTo(registration.role(), "canary").toLowerCase(Locale.ROOT);
+        if (!List.of("baseline", "canary", "candidate", "shadow").contains(role)) {
+            throw new IllegalArgumentException("unsupported model registry role: " + role);
+        }
+        String modelName = required(registration.modelName(), "modelName");
+        String modelVersion = required(registration.modelVersion(), "modelVersion");
+        String featureVersion = required(registration.featureVersion(), "featureVersion");
+        String trainingWindow = required(registration.trainingWindow(), "trainingWindow");
+        String artifactUri = required(registration.artifactUri(), "artifactUri");
+        String artifactSha256 = required(registration.artifactSha256(), "artifactSha256");
+        String trainingDataset = required(registration.trainingDataset(), "trainingDataset");
+        String status = blankTo(registration.status(), "REGISTERED").toUpperCase(Locale.ROOT);
+        String operator = blankTo(registration.operator(), "system");
+        String metricsJson = blankTo(registration.metricsJson(), "{}");
+        String reason = blankTo(registration.reason(), "model artifact registration");
+        return new ModelRegistryRegistration(
+                role, modelName, modelVersion, featureVersion, trainingWindow, artifactUri,
+                artifactSha256, trainingDataset, metricsJson, status, operator, reason);
+    }
+
+    private ModelRegistryTransitionRequest sanitizeTransitionRequest(ModelRegistryTransitionRequest request,
+            String defaultReason) {
+        if (request == null) {
+            throw new IllegalArgumentException("model registry transition request is required");
+        }
+        String role = blankTo(request.role(), "").toLowerCase(Locale.ROOT);
+        if (!role.isBlank() && !List.of("baseline", "canary", "candidate", "shadow").contains(role)) {
+            throw new IllegalArgumentException("unsupported model registry role: " + role);
+        }
+        String modelName = required(request.modelName(), "modelName");
+        String modelVersion = required(request.modelVersion(), "modelVersion");
+        String operator = blankTo(request.operator(), "mlops");
+        String reason = blankTo(request.reason(), defaultReason);
+        return new ModelRegistryTransitionRequest(role, modelName, modelVersion, operator, reason);
+    }
+
+    private void ensurePhysicalRegistryAvailable() {
+        if (registryEntryMapper == null) {
+            throw new IllegalStateException("physical model registry mapper unavailable");
+        }
+    }
+
+    private ModelRegistryEntryEntity requirePhysicalEntry(ModelRegistryTransitionRequest request) {
+        QueryWrapper<ModelRegistryEntryEntity> query = new QueryWrapper<ModelRegistryEntryEntity>()
+                            .eq("model_name", request.modelName())
+                            .eq("model_version", request.modelVersion())
+                            .orderByDesc("updated_at")
+                            .last("LIMIT 2 FOR UPDATE");
+        if (!isBlank(request.role())) {
+            query.eq("role", request.role());
+        }
+        List<ModelRegistryEntryEntity> rows = registryEntryMapper.selectList(query);
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalArgumentException("model registry entry not found: "
+                    + request.modelName() + "/" + request.modelVersion());
+        }
+        if (rows.size() > 1) {
+            throw new IllegalArgumentException("model registry entry is ambiguous; role is required");
+        }
+        return rows.get(0);
+    }
+
+    private List<PhysicalModelRegistryEntry> retireActivePeers(ModelRegistryEntryEntity target,
+            String reason,
+            String operator,
+            LocalDateTime now) {
+        String role = blankTo(target.getRole(), "");
+        if (role.isBlank()) {
+            return List.of();
+        }
+        List<ModelRegistryEntryEntity> peers = registryEntryMapper.selectList(
+                new QueryWrapper<ModelRegistryEntryEntity>()
+                        .eq("role", role)
+                        .eq("status", "ACTIVE")
+                        .last("FOR UPDATE"));
+        if (peers == null || peers.isEmpty()) {
+            return List.of();
+        }
+        List<PhysicalModelRegistryEntry> retired = new ArrayList<>();
+        for (ModelRegistryEntryEntity peer : peers) {
+            if (sameRegistryEntry(peer, target)) {
+                continue;
+            }
+            peer.setStatus("RETIRED");
+            peer.setUpdatedAt(now);
+            registryEntryMapper.updateById(peer);
+            persistAudit(peer, "RETIRED",
+                    "superseded by " + target.getModelName() + "/" + target.getModelVersion()
+                            + "; " + blankTo(reason, "model promotion"),
+                    operator);
+            retired.add(toPhysicalEntry(peer));
+        }
+        return retired;
+    }
+
+    private List<ModelRegistryEntry> configEntries() {
+        return List.of(
+                modelEntry("baseline", properties.getBaselineModelName(), properties.getBaselineModelVersion(),
+                        properties.getBaselineTrainingWindow()),
+                modelEntry("canary", properties.getCanaryModelName(), properties.getCanaryModelVersion(),
+                        properties.getCanaryTrainingWindow())
+        );
+    }
+
+    private PhysicalRegistryReadResult physicalRows() {
+        if (registryEntryMapper == null) {
+            return new PhysicalRegistryReadResult(List.of(), null);
+        }
+        try {
+            List<ModelRegistryEntryEntity> rows = registryEntryMapper.selectList(
+                    new QueryWrapper<ModelRegistryEntryEntity>()
+                            .orderByAsc("role")
+                            .orderByDesc("updated_at"));
+            if (rows == null || rows.isEmpty()) {
+                bootstrapPhysicalRegistry();
+                rows = registryEntryMapper.selectList(
+                        new QueryWrapper<ModelRegistryEntryEntity>()
+                                .orderByAsc("role")
+                                .orderByDesc("updated_at"));
+            }
+            return new PhysicalRegistryReadResult(rows == null ? List.of() : rows, null);
+        } catch (Exception ex) {
+            log.warn("Read physical model registry failed: {}", ex.getMessage());
+            return new PhysicalRegistryReadResult(List.of(), PHYSICAL_REGISTRY_READ_FAILED_REASON);
+        }
+    }
+
+    private void bootstrapPhysicalRegistry() {
+        if (registryEntryMapper == null) {
+            return;
+        }
+        for (ModelRegistryEntryEntity seed : configSeedEntities()) {
+            registryEntryMapper.insert(seed);
+            persistAudit(seed, "BOOTSTRAPPED", "configuration bootstrap");
+        }
+    }
+
+    private List<ModelRegistryEntryEntity> configSeedEntities() {
+        LocalDateTime now = LocalDateTime.now();
+        return List.of(
+                ModelRegistryEntryEntity.builder()
+                        .role("baseline")
+                        .modelName(blankTo(properties.getBaselineModelName(), "stat-v1"))
+                        .modelVersion(blankTo(properties.getBaselineModelVersion(), "stat-v1.technical-v1"))
+                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
+                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "rule-calibrated-bootstrap"))
+                        .artifactUri(blankTo(properties.getBaselineArtifactUri(), "registry://models/stat-v1/technical-v1"))
+                        .artifactSha256(blankTo(properties.getBaselineArtifactSha256(), "config-managed-stat-v1-technical-v1"))
+                        .trainingDataset(blankTo(properties.getBaselineTrainingDataset(),
+                                "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration"))
+                        .metricsJson("{}")
+                        .status("ACTIVE")
+                        .registeredBy("system")
+                        .promotedAt(now)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build(),
+                ModelRegistryEntryEntity.builder()
+                        .role("canary")
+                        .modelName(blankTo(properties.getCanaryModelName(), "dl-v1"))
+                        .modelVersion(blankTo(properties.getCanaryModelVersion(), "dl-v1.onnx-v1"))
+                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
+                        .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "offline-xgboost-bootstrap"))
+                        .artifactUri(blankTo(properties.getCanaryArtifactUri(), "registry://models/dl-v1/onnx-v1"))
+                        .artifactSha256(blankTo(properties.getCanaryArtifactSha256(), "config-managed-dl-v1-onnx-v1"))
+                        .trainingDataset(blankTo(properties.getCanaryTrainingDataset(),
+                                "clickhouse://ads_feature_snapshot_1m/offline-xgboost-bootstrap"))
+                        .metricsJson("{}")
+                        .status("REGISTERED")
+                        .registeredBy("system")
+                        .promotedAt(null)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build()
+        );
+    }
+
+    private void persistAudit(ModelRegistryEntryEntity entry, String changeType, String reason) {
+        persistAudit(entry, changeType, reason, "system");
+    }
+
+    private void persistAudit(ModelRegistryEntryEntity entry, String changeType, String reason, String operator) {
+        if (registryAuditMapper == null || entry == null) {
+            return;
+        }
+        try {
+            registryAuditMapper.insert(ModelRegistryAudit.builder()
+                    .modelRegistryId(entry.getId())
+                    .modelName(entry.getModelName())
+                    .modelVersion(entry.getModelVersion())
+                    .changeType(changeType)
+                    .status(entry.getStatus())
+                    .artifactUri(entry.getArtifactUri())
+                    .artifactSha256(entry.getArtifactSha256())
+                    .reason(reason)
+                    .operator(blankTo(operator, "system"))
+                    .createdAt(LocalDateTime.now())
+                    .build());
+        } catch (Exception ex) {
+            log.warn("Persist model registry audit failed: {}", ex.getMessage());
+        }
+    }
+
+    private ModelRegistryEntryEntity findPhysicalEntry(String modelName) {
+        if (registryEntryMapper == null || isBlank(modelName)) {
+            return null;
+        }
+        try {
+            return registryEntryMapper.selectOne(
+                    new QueryWrapper<ModelRegistryEntryEntity>()
+                            .eq("model_name", modelName.trim())
+                            .orderByDesc("updated_at")
+                            .last("LIMIT 1"));
+        } catch (Exception ex) {
+            log.warn("Find physical model registry entry failed: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private List<PhysicalModelRegistryEntry> configPhysicalEntries() {
+        return configSeedEntities().stream()
+                .map(this::toPhysicalEntry)
+                .toList();
+    }
+
+    private PhysicalModelRegistryEntry toPhysicalEntry(ModelRegistryEntryEntity entry) {
+        return new PhysicalModelRegistryEntry(
+                entry.getRole(),
+                entry.getModelName(),
+                entry.getModelVersion(),
+                entry.getFeatureVersion(),
+                entry.getTrainingWindow(),
+                entry.getArtifactUri(),
+                entry.getArtifactSha256(),
+                entry.getTrainingDataset(),
+                entry.getMetricsJson(),
+                entry.getStatus(),
+                entry.getRegisteredBy(),
+                entry.getPromotedAt(),
+                entry.getCreatedAt(),
+                entry.getUpdatedAt());
+    }
+
+    private List<ModelRegistryAuditRecord> recentAudits(int limit) {
+        if (registryAuditMapper == null) {
+            return List.of();
+        }
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 20 : limit, 100));
+        try {
+            List<ModelRegistryAudit> rows = registryAuditMapper.selectList(
+                    new QueryWrapper<ModelRegistryAudit>()
+                            .orderByDesc("created_at")
+                            .last("LIMIT " + safeLimit));
+            if (rows == null) {
+                return List.of();
+            }
+            return rows.stream()
+                    .map(row -> new ModelRegistryAuditRecord(
+                            row.getModelName(),
+                            row.getModelVersion(),
+                            row.getChangeType(),
+                            row.getStatus(),
+                            row.getArtifactUri(),
+                            row.getArtifactSha256(),
+                            row.getReason(),
+                            row.getOperator(),
+                            row.getCreatedAt()))
+                    .toList();
+        } catch (Exception ex) {
+            log.warn("Read model registry audits failed: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private List<String> physicalReadinessReasons(List<PhysicalModelRegistryEntry> entries) {
+        List<String> reasons = new ArrayList<>();
+        if (entries == null || entries.isEmpty()) {
+            reasons.add("physicalRegistry=empty");
+            return reasons;
+        }
+        boolean hasBaseline = entries.stream().anyMatch(entry -> same(entry.role(), "baseline"));
+        boolean hasCanary = entries.stream().anyMatch(entry -> same(entry.role(), "canary"));
+        if (!hasBaseline) {
+            reasons.add("baseline.entry=missing");
+        }
+        if (!hasCanary) {
+            reasons.add("canary.entry=missing");
+        }
+        for (PhysicalModelRegistryEntry entry : entries) {
+            String role = blankTo(entry.role(), "unknown").toLowerCase(Locale.ROOT);
+            if (isBlank(entry.modelName())) reasons.add(role + ".modelName=blank");
+            if (isBlank(entry.modelVersion())) reasons.add(role + ".modelVersion=blank");
+            if (isBlank(entry.featureVersion())) reasons.add(role + ".featureVersion=blank");
+            if (isBlank(entry.trainingWindow())) reasons.add(role + ".trainingWindow=blank");
+            if (isBlank(entry.artifactUri())) reasons.add(role + ".artifactUri=blank");
+            if (isBlank(entry.artifactSha256())) reasons.add(role + ".artifactSha256=blank");
+            if (isBlank(entry.trainingDataset())) reasons.add(role + ".trainingDataset=blank");
+            if (!same(entry.status(), "ACTIVE")
+                    && !same(entry.status(), "APPROVED")
+                    && !same(entry.status(), "REGISTERED")
+                    && !same(entry.status(), "TRAINED")
+                    && !same(entry.status(), "CANDIDATE")
+                    && !same(entry.status(), "RETIRED")) {
+                reasons.add(role + ".status.invalid=" + entry.status());
+            }
+        }
+        Map<String, Integer> activeCountByRole = new LinkedHashMap<>();
+        for (PhysicalModelRegistryEntry entry : entries) {
+            if (same(entry.status(), "ACTIVE")) {
+                String role = blankTo(entry.role(), "unknown").toLowerCase(Locale.ROOT);
+                activeCountByRole.merge(role, 1, Integer::sum);
+            }
+        }
+        activeCountByRole.forEach((role, count) -> {
+            if (count > 1) {
+                reasons.add(role + ".active.duplicate=" + count);
+            }
+        });
+        return reasons.stream().distinct().toList();
+    }
+
     private ModelRegistryEntry modelEntry(String role, String modelName, String modelVersion, String trainingWindow) {
         return new ModelRegistryEntry(
                 role,
@@ -127,6 +670,18 @@ public class ModelVersionRegistry {
         return left != null && right != null && left.trim().equalsIgnoreCase(right.trim());
     }
 
+    private static boolean sameRegistryEntry(ModelRegistryEntryEntity left, ModelRegistryEntryEntity right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.getId() != null && right.getId() != null) {
+            return left.getId().equals(right.getId());
+        }
+        return same(left.getRole(), right.getRole())
+                && same(left.getModelName(), right.getModelName())
+                && same(left.getModelVersion(), right.getModelVersion());
+    }
+
     private static String blankTo(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value.trim();
     }
@@ -134,6 +689,18 @@ public class ModelVersionRegistry {
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
+
+    private static String required(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " is required");
+        }
+        return value.trim();
+    }
+
+    private record PhysicalRegistryReadResult(
+            List<ModelRegistryEntryEntity> rows,
+            String failureReason
+    ) {}
 
     public record RegistryReadiness(
             boolean ready,
@@ -149,5 +716,76 @@ public class ModelVersionRegistry {
             String modelName,
             String modelVersion,
             String trainingWindow
+    ) {}
+
+    public record ModelRegistryRegistration(
+            String role,
+            String modelName,
+            String modelVersion,
+            String featureVersion,
+            String trainingWindow,
+            String artifactUri,
+            String artifactSha256,
+            String trainingDataset,
+            String metricsJson,
+            String status,
+            String operator,
+            String reason
+    ) {}
+
+    public record ModelRegistryTransitionRequest(
+            String role,
+            String modelName,
+            String modelVersion,
+            String operator,
+            String reason
+    ) {}
+
+    public record ModelRegistryTransitionResult(
+            String action,
+            PhysicalModelRegistryEntry target,
+            List<PhysicalModelRegistryEntry> retiredEntries,
+            String reason,
+            String operator,
+            LocalDateTime changedAt
+    ) {}
+
+    public record PhysicalRegistrySnapshot(
+            boolean physicalRegistryEnabled,
+            boolean ready,
+            String status,
+            List<PhysicalModelRegistryEntry> entries,
+            List<ModelRegistryAuditRecord> audits,
+            List<String> reasons,
+            long evaluatedAt
+    ) {}
+
+    public record PhysicalModelRegistryEntry(
+            String role,
+            String modelName,
+            String modelVersion,
+            String featureVersion,
+            String trainingWindow,
+            String artifactUri,
+            String artifactSha256,
+            String trainingDataset,
+            String metricsJson,
+            String status,
+            String registeredBy,
+            LocalDateTime promotedAt,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {}
+
+    public record ModelRegistryAuditRecord(
+            String modelName,
+            String modelVersion,
+            String changeType,
+            String status,
+            String artifactUri,
+            String artifactSha256,
+            String reason,
+            String operator,
+            LocalDateTime createdAt
     ) {}
 }

@@ -10,6 +10,8 @@ param(
     [string]$MysqlPassword = "",
     [string]$ClickHousePassword = "",
     [string]$RedisPassword = "",
+    [string]$CorsAllowedOrigins = "",
+    [string]$CollectorCorsAllowedOrigins = "",
     [switch]$EnableClientDryRun
 )
 
@@ -85,6 +87,31 @@ function Test-SecretValue {
     }
 }
 
+function Test-CorsOrigins {
+    param(
+        [string]$Name,
+        [string]$Value,
+        [System.Collections.Generic.List[string]]$Failures
+    )
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        Add-Failure -Failures $Failures -Message "$Name is blank"
+        return
+    }
+    if ($Value -match "\$\{|\*|localhost|127\.0\.0\.1|example\.com") {
+        Add-Failure -Failures $Failures -Message "$Name contains placeholder, wildcard, localhost, or example origin"
+    }
+    $origins = @($Value.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($origins.Count -eq 0) {
+        Add-Failure -Failures $Failures -Message "$Name contains no usable origins"
+        return
+    }
+    foreach ($origin in $origins) {
+        if ($origin -notmatch "^https?://") {
+            Add-Failure -Failures $Failures -Message "$Name origin is not http(s): $origin"
+        }
+    }
+}
+
 function Get-RegexValue {
     param(
         [string]$Text,
@@ -106,6 +133,8 @@ $resolved = [ordered]@{
     MysqlPassword = Resolve-ReadinessValue -Primary $MysqlPassword -EnvName "MYSQL_PASSWORD"
     ClickHousePassword = Resolve-ReadinessValue -Primary $ClickHousePassword -EnvName "CLICKHOUSE_PASSWORD"
     RedisPassword = Resolve-ReadinessValue -Primary $RedisPassword -EnvName "REDIS_PASSWORD"
+    CorsAllowedOrigins = Resolve-ReadinessValue -Primary $CorsAllowedOrigins -EnvName "CORS_ALLOWED_ORIGINS"
+    CollectorCorsAllowedOrigins = Resolve-ReadinessValue -Primary $CollectorCorsAllowedOrigins -EnvName "COLLECTOR_CORS_ALLOWED_ORIGINS"
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -138,6 +167,8 @@ Test-SecretValue -Name "JWT_SECRET" -Value $resolved.JwtSecret -MinLength 32 -Fa
 Test-SecretValue -Name "MYSQL_PASSWORD" -Value $resolved.MysqlPassword -MinLength 12 -Failures $failures
 Test-SecretValue -Name "CLICKHOUSE_PASSWORD" -Value $resolved.ClickHousePassword -MinLength 12 -Failures $failures
 Test-SecretValue -Name "REDIS_PASSWORD" -Value $resolved.RedisPassword -MinLength 8 -Failures $failures
+Test-CorsOrigins -Name "CORS_ALLOWED_ORIGINS" -Value $resolved.CorsAllowedOrigins -Failures $failures
+Test-CorsOrigins -Name "COLLECTOR_CORS_ALLOWED_ORIGINS" -Value $resolved.CollectorCorsAllowedOrigins -Failures $failures
 
 $rendered = ""
 $gitopsRendered = ""
@@ -156,12 +187,20 @@ if (Test-Path $OverlayPath) {
         $rendered = Replace-Token -Text $rendered -Token '${MYSQL_PASSWORD}' -Value $resolved.MysqlPassword
         $rendered = Replace-Token -Text $rendered -Token '${CLICKHOUSE_PASSWORD}' -Value $resolved.ClickHousePassword
         $rendered = Replace-Token -Text $rendered -Token '${REDIS_PASSWORD}' -Value $resolved.RedisPassword
+        $rendered = Replace-Token -Text $rendered -Token '${CORS_ALLOWED_ORIGINS}' -Value $resolved.CorsAllowedOrigins
+        $rendered = Replace-Token -Text $rendered -Token '${COLLECTOR_CORS_ALLOWED_ORIGINS}' -Value $resolved.CollectorCorsAllowedOrigins
 
         if ($rendered -match "\$\{[A-Z0-9_]+\}") {
             Add-Failure -Failures $failures -Message "rendered manifest contains unresolved placeholders"
         }
         if ($rendered -match "registry\.example\.com|example\.com") {
             Add-Failure -Failures $failures -Message "rendered manifest contains example registry/url"
+        }
+        if ($rendered -match "CORS_ALLOWED_ORIGINS:\s*.*(\*|localhost|127\.0\.0\.1|example\.com)") {
+            Add-Failure -Failures $failures -Message "rendered manifest contains non-production CORS_ALLOWED_ORIGINS"
+        }
+        if ($rendered -match "COLLECTOR_CORS_ALLOWED_ORIGINS:\s*.*(\*|localhost|127\.0\.0\.1|example\.com)") {
+            Add-Failure -Failures $failures -Message "rendered manifest contains non-production COLLECTOR_CORS_ALLOWED_ORIGINS"
         }
         if ($rendered -match ":latest(\s|$)") {
             Add-Failure -Failures $failures -Message "rendered manifest contains latest image tag"
@@ -235,6 +274,8 @@ $masked = [ordered]@{
     MysqlPassword = if ([string]::IsNullOrWhiteSpace($resolved.MysqlPassword)) { "" } else { "***" }
     ClickHousePassword = if ([string]::IsNullOrWhiteSpace($resolved.ClickHousePassword)) { "" } else { "***" }
     RedisPassword = if ([string]::IsNullOrWhiteSpace($resolved.RedisPassword)) { "" } else { "***" }
+    CorsAllowedOrigins = $resolved.CorsAllowedOrigins
+    CollectorCorsAllowedOrigins = $resolved.CollectorCorsAllowedOrigins
 }
 
 $result = [ordered]@{

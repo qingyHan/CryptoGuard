@@ -150,7 +150,7 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       TZ: Asia/Shanghai
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-8793}:8123"
+      - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
       - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
@@ -336,6 +336,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      COLLECTOR_CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://localhost:5173,http://localhost:3000,http://localhost:80"
       # 容器内访问 API 服务（用于符号映射）
       SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/v2/market/mappings
       SYMBOL_MAPPING_AUTH_URL: http://crypto-api:8080/api/v2/auth/login

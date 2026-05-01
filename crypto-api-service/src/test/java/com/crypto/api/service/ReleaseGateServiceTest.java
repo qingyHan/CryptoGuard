@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
+import com.crypto.api.repository.ModelRegistryAuditMapper;
+import com.crypto.api.repository.ModelRegistryEntryMapper;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
@@ -17,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -82,7 +85,7 @@ class ReleaseGateServiceTest {
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
-        assertEquals("PASS", snapshot.status());
+        assertEquals("PASS", snapshot.status(), snapshot.failures().toString());
         assertTrue(snapshot.ready());
         assertTrue(snapshot.schemaReady());
         assertTrue(snapshot.schemaTables().get("ads_feature_snapshot_1m").ready());
@@ -121,7 +124,7 @@ class ReleaseGateServiceTest {
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
 
-        assertEquals("PASS", snapshot.status());
+        assertEquals("PASS", snapshot.status(), snapshot.failures().toString());
         assertTrue(snapshot.ready());
         assertTrue(snapshot.collectorIngress().ready());
         assertEquals("PASS_STANDBY", snapshot.collectorIngress().status());
@@ -210,6 +213,10 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
         when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
+        when(repository.queryTableColumns("ods_onchain_transfer_raw")).thenReturn(odsOnchainTransferColumns());
+        when(repository.queryTableColumns("dwd_onchain_transfer_norm")).thenReturn(dwdOnchainTransferColumns());
+        when(repository.queryTableColumns("dws_onchain_exchange_flow_1h")).thenReturn(dwsOnchainFlowColumns());
+        when(repository.queryTableColumns("ads_onchain_exchange_flow_1h")).thenReturn(adsOnchainFlowColumns());
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(77L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at"))
                 .thenReturn(LocalDateTime.now().minusSeconds(30));
@@ -421,6 +428,33 @@ class ReleaseGateServiceTest {
                 .anyMatch(reason -> reason.contains("baseline.modelVersion")));
     }
 
+    @Test
+    void evaluateShouldFailWhenPhysicalModelRegistryCannotBeRead() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 2);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        when(entryMapper.selectList(any())).thenThrow(new IllegalStateException("model_registry_entries missing"));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus, registry);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.modelRegistry().ready());
+        assertTrue(snapshot.failures().contains("model.registry"));
+        assertTrue(snapshot.modelRegistry().reasons().contains("physicalRegistry.readFailed"));
+    }
+
     private Map<String, LatencyMonitorService.LatencySnapshot> healthyFreshnessSnapshots() {
         Instant now = Instant.now().minusSeconds(30);
         return Map.of(
@@ -447,6 +481,10 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
         when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
+        when(repository.queryTableColumns("ods_onchain_transfer_raw")).thenReturn(odsOnchainTransferColumns());
+        when(repository.queryTableColumns("dwd_onchain_transfer_norm")).thenReturn(dwdOnchainTransferColumns());
+        when(repository.queryTableColumns("dws_onchain_exchange_flow_1h")).thenReturn(dwsOnchainFlowColumns());
+        when(repository.queryTableColumns("ads_onchain_exchange_flow_1h")).thenReturn(adsOnchainFlowColumns());
     }
 
     private List<String> featureSnapshotColumns() {
@@ -474,6 +512,31 @@ class ReleaseGateServiceTest {
                 "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                 "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
                 "return_bps", "aligned_return_bps", "outcome");
+    }
+
+    private List<String> odsOnchainTransferColumns() {
+        return List.of(
+                "chain", "tx_hash", "log_index", "asset", "block_time", "ingest_time",
+                "from_address", "to_address", "amount", "amount_usd", "source", "raw_json");
+    }
+
+    private List<String> dwdOnchainTransferColumns() {
+        return List.of(
+                "chain", "tx_hash", "log_index", "asset", "std_symbol", "block_time", "ingest_time",
+                "from_address", "to_address", "from_label", "to_label", "direction",
+                "amount", "amount_usd", "confidence", "source");
+    }
+
+    private List<String> dwsOnchainFlowColumns() {
+        return List.of(
+                "std_symbol", "chain", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
+                "transfer_count", "whale_count", "source_count");
+    }
+
+    private List<String> adsOnchainFlowColumns() {
+        return List.of(
+                "std_symbol", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
+                "netflow_signal", "whale_count", "transfer_count", "top_chain", "confidence");
     }
 
     private ReleaseGateFixture healthyReleaseGate(Map<String, Object> collectorStatus) {

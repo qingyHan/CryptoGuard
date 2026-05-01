@@ -300,3 +300,82 @@ CREATE TABLE IF NOT EXISTS ads_arbitrage_alerts (
 PARTITION BY toYYYYMM(detected_at)
 ORDER BY (symbol, detected_at)
 TTL detected_at + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ods_onchain_transfer_raw (
+    chain String CODEC(ZSTD(3)),
+    tx_hash String CODEC(ZSTD(3)),
+    log_index UInt32 CODEC(T64, ZSTD(3)),
+    asset String CODEC(ZSTD(3)),
+    block_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    from_address String CODEC(ZSTD(3)),
+    to_address String CODEC(ZSTD(3)),
+    amount Decimal(38, 18) CODEC(ZSTD(3)),
+    amount_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    source String CODEC(ZSTD(3)),
+    raw_json String CODEC(ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMMDD(block_time)
+ORDER BY (chain, asset, block_time, tx_hash, log_index)
+TTL block_time + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS dwd_onchain_transfer_norm (
+    chain String CODEC(ZSTD(3)),
+    tx_hash String CODEC(ZSTD(3)),
+    log_index UInt32 CODEC(T64, ZSTD(3)),
+    asset String CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    block_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    from_address String CODEC(ZSTD(3)),
+    to_address String CODEC(ZSTD(3)),
+    from_label String CODEC(ZSTD(3)),
+    to_label String CODEC(ZSTD(3)),
+    direction String CODEC(ZSTD(3)),
+    amount Decimal(38, 18) CODEC(ZSTD(3)),
+    amount_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    confidence Decimal(6, 4) CODEC(ZSTD(3)),
+    source String CODEC(ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_onchain_symbol std_symbol TYPE set(100) GRANULARITY 4,
+    INDEX idx_onchain_direction direction TYPE set(10) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMMDD(block_time)
+ORDER BY (std_symbol, block_time, tx_hash, log_index)
+TTL block_time + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_onchain_exchange_flow_1h (
+    std_symbol String CODEC(ZSTD(3)),
+    chain String CODEC(ZSTD(3)),
+    window_start DateTime CODEC(DoubleDelta, ZSTD(3)),
+    inflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    outflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    netflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    transfer_count UInt64 CODEC(T64, ZSTD(3)),
+    whale_count UInt64 CODEC(T64, ZSTD(3)),
+    source_count UInt32 CODEC(T64, ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_flow_symbol std_symbol TYPE set(100) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(window_start)
+ORDER BY (std_symbol, chain, window_start)
+TTL window_start + INTERVAL 365 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_onchain_exchange_flow_1h (
+    std_symbol String CODEC(ZSTD(3)),
+    window_start DateTime CODEC(DoubleDelta, ZSTD(3)),
+    inflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    outflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    netflow_usd Decimal(24, 8) CODEC(ZSTD(3)),
+    netflow_signal String CODEC(ZSTD(3)),
+    whale_count UInt64 CODEC(T64, ZSTD(3)),
+    transfer_count UInt64 CODEC(T64, ZSTD(3)),
+    top_chain String CODEC(ZSTD(3)),
+    confidence Decimal(6, 4) CODEC(ZSTD(3)),
+    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_ads_flow_symbol std_symbol TYPE set(100) GRANULARITY 4,
+    INDEX idx_ads_flow_signal netflow_signal TYPE set(10) GRANULARITY 4
+) ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(window_start)
+ORDER BY (std_symbol, window_start)
+TTL window_start + INTERVAL 365 DAY;
