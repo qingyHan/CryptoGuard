@@ -332,37 +332,31 @@ public class RuleBasedSignalScheduler {
     }
 
     private double computeBaselineScore(FeatureSnapshot snapshot) {
-        double rsi = normalizeRsi(snapshot.rsi());
-        double macd = normalizeMacd(snapshot.macd());
-        double vol = normalizeVol(snapshot.vol());
-        double trendBias = trendBias(snapshot.trend());
-        double logit = baselineWeightProvider.computeLogit(rsi, macd, vol, trendBias);
+        SignalFeaturePreprocessor.FeatureVector features = SignalFeaturePreprocessor.fromRaw(
+                snapshot.rsi(), snapshot.macd(), snapshot.vol(), snapshot.trend());
+        double logit = baselineWeightProvider.computeLogit(
+                features.normalizedRsi(),
+                features.normalizedMacd(),
+                features.normalizedVol(),
+                features.trendBias());
         return sigmoid(logit);
     }
 
     /**
      * Canary 模型评分：优先使用 ONNX 推断服务，否则回退到非线性规则分数。
      *
-     * <p>ONNX 特征向量（v1 schema，见 {@link SignalInferencePort}）：
+     * <p>ONNX 特征向量（见 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}）：
      * [normalizedRsi, normalizedMacd, normalizedVol, trendBias]
      */
     private double computeCanaryScore(FeatureSnapshot snapshot) {
-        double rsi       = normalizeRsi(snapshot.rsi());
-        double macd      = normalizeMacd(snapshot.macd());
-        double vol       = normalizeVol(snapshot.vol());
-        double trendBias = trendBias(snapshot.trend());
+        SignalFeaturePreprocessor.FeatureVector features = SignalFeaturePreprocessor.fromRaw(
+                snapshot.rsi(), snapshot.macd(), snapshot.vol(), snapshot.trend());
 
         // 提取到局部变量：避免 @Nullable 字段在 null-check 后仍被编译器认为可能为 null
         SignalInferencePort port = this.inferencePort;
         if (port != null && port.isReady()) {
             try {
-                float[] features = {
-                    (float) rsi,
-                    (float) macd,
-                    (float) vol,
-                    (float) trendBias
-                };
-                float onnxScore = port.infer(features);
+                float onnxScore = port.infer(features.toFloatArray());
                 log.debug("ONNX canary score for {}: {}", snapshot.symbol(), onnxScore);
                 return Math.max(0.0, Math.min(1.0, onnxScore));
             } catch (SignalInferencePort.InferenceException e) {
@@ -372,41 +366,11 @@ public class RuleBasedSignalScheduler {
         }
 
         // 规则回退（原非线性评分函数）
-        double nonlinear = Math.tanh(macd * 1.3 + rsi * 0.9) - 0.35 * vol + trendBias;
-        double logit     = nonlinear + 0.12 * Math.sin(rsi * Math.PI);
+        double nonlinear = Math.tanh(features.normalizedMacd() * 1.3 + features.normalizedRsi() * 0.9)
+                - 0.35 * features.normalizedVol()
+                + features.trendBias();
+        double logit = nonlinear + 0.12 * Math.sin(features.normalizedRsi() * Math.PI);
         return sigmoid(logit);
-    }
-
-    private double normalizeRsi(double rsi) {
-        return Math.max(-1.0, Math.min(1.0, (rsi - 50.0) / 50.0));
-    }
-
-    private double normalizeMacd(double macd) {
-        if (Double.isNaN(macd) || Double.isInfinite(macd)) {
-            return 0.0;
-        }
-        return Math.tanh(macd / 2.0);
-    }
-
-    private double normalizeVol(double vol) {
-        if (Double.isNaN(vol) || Double.isInfinite(vol)) {
-            return 0.0;
-        }
-        return Math.tanh(vol / 1000.0);
-    }
-
-    private double trendBias(String trend) {
-        if (trend == null) {
-            return 0.0;
-        }
-        String t = trend.trim().toUpperCase();
-        if (t.contains("UP") || t.contains("BULL")) {
-            return 0.15;
-        }
-        if (t.contains("DOWN") || t.contains("BEAR")) {
-            return -0.15;
-        }
-        return 0.0;
     }
 
     private String toSignal(double score) {

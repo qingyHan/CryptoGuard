@@ -4,6 +4,11 @@ import onnx
 from onnx import TensorProto, helper
 
 
+FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess-v2"
+FEATURE_NAMES = ["normalizedRsi", "normalizedMacd", "normalizedVol", "trendBias"]
+LINEAR_WEIGHTS = [0.6, 0.9, -0.3, 1.0]
+
+
 def build_model():
     input_tensor = helper.make_tensor_value_info("features", TensorProto.FLOAT, [1, 4])
     output_tensor = helper.make_tensor_value_info("score", TensorProto.FLOAT, [1, 1])
@@ -12,7 +17,7 @@ def build_model():
         "linear_weight",
         TensorProto.FLOAT,
         dims=[4, 1],
-        vals=[0.6, 0.9, -0.3, 1.0],
+        vals=LINEAR_WEIGHTS,
     )
     bias = helper.make_tensor(
         "linear_bias",
@@ -27,7 +32,7 @@ def build_model():
 
     graph = helper.make_graph(
         [matmul, add, sigmoid],
-        "signal_model_v1",
+        "signal_model_v2",
         [input_tensor],
         [output_tensor],
         [weights, bias],
@@ -39,6 +44,10 @@ def build_model():
         opset_imports=[helper.make_opsetid("", 17)],
     )
     model.ir_version = 9
+    helper.set_model_props(model, {
+        "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
+        "featureNames": ",".join(FEATURE_NAMES),
+    })
     onnx.checker.check_model(model)
     return model
 

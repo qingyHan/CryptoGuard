@@ -15,6 +15,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -300,7 +301,18 @@ public class AlertNotificationRoutingService {
         if (rule.getId() == null) {
             ruleMapper.insert(rule);
         } else {
-            ruleMapper.updateById(rule);
+            UpdateWrapper<AlertNotificationRule> wrapper = new UpdateWrapper<>();
+            wrapper.eq("id", rule.getId())
+                    .eq("tenant_id", rule.getTenantId());
+            if (rule.getUserId() == null) {
+                wrapper.isNull("user_id");
+            } else {
+                wrapper.eq("user_id", rule.getUserId());
+            }
+            int updated = ruleMapper.update(rule, wrapper);
+            if (updated <= 0) {
+                throw new AccessDeniedException("Notification rule is not accessible");
+            }
         }
         return rule;
     }

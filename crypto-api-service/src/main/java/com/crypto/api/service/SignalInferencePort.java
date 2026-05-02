@@ -7,12 +7,12 @@ package com.crypto.api.service;
  * 实现类可以是基于 ONNX Runtime 的 {@link OnnxInferenceService}，
  * 也可以是用于测试的桩实现（Stub）。
  *
- * <h3>特征向量约定（v1 schema）</h3>
+ * <h3>特征向量约定（{@link SignalFeaturePreprocessor#SCHEMA_VERSION}）</h3>
  * <pre>
- *   index 0 — normalized RSI : (rsi - 50) / 50          ∈ [-1, 1]
- *   index 1 — normalized MACD: tanh(macd / 2)           ∈ [-1, 1]
- *   index 2 — normalized Vol : tanh(vol / 1000)         ∈ [ 0, 1]
- *   index 3 — trend bias     : UP=+0.3 / DOWN=-0.3 / else 0.0
+ *   index 0 - normalized RSI : sigmoid((rsi - 50) / 20)              in [0, 1]
+ *   index 1 - normalized MACD: tanh(macd / 0.005)                    in [-1, 1]
+ *   index 2 - normalized Vol : 1 - 1 / (1 + max(vol, 0) / 0.02)      in [0, 1]
+ *   index 3 - trend bias     : bullish=+0.5 / bearish=-0.5 / else 0
  * </pre>
  *
  * @author Qingyang Han

@@ -38,6 +38,7 @@ from sklearn.metrics import accuracy_score, classification_report
 from sklearn.model_selection import train_test_split
 
 
+FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess-v2"
 FEATURE_NAMES = ["normalizedRsi", "normalizedMacd", "normalizedVol", "trendBias"]
 DEFAULT_SYMBOLS = ["BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"]
 
@@ -98,6 +99,7 @@ def generate_synthetic_training_data(n_samples: int = 10000, seed: int = 42) -> 
             "trainingDataset": "synthetic://signal-model/bootstrap",
             "trainingWindow": f"synthetic-samples-{n_samples}",
             "featureVersion": "technical-1m-v1",
+            "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
             "sampleCount": int(n_samples),
             "labelRule": "simulated-direction",
         },
@@ -261,6 +263,7 @@ FORMAT JSONEachRow
             ),
             "trainingWindow": f"{first_ts}..{last_ts}",
             "featureVersion": ",".join(feature_versions) or "unknown",
+            "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
             "sampleCount": int(len(rows)),
             "symbols": symbols,
             "timeframe": timeframe,
@@ -349,6 +352,7 @@ def export_weights_json(
 
     weights_data = {
         "version": model_version,
+        "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
         "featureNames": FEATURE_NAMES,
         "featureImportances": {name: round(float(imp), 6) for name, imp in zip(FEATURE_NAMES, importances)},
         "normalizedWeights": {name: round(float(weight), 6) for name, weight in zip(FEATURE_NAMES, normalized)},
@@ -420,6 +424,10 @@ def write_registry_manifest(
         "modelName": args.model_name,
         "modelVersion": args.model_version,
         "featureVersion": dataset_metadata.get("featureVersion", "unknown"),
+        "featurePreprocessingVersion": dataset_metadata.get(
+            "featurePreprocessingVersion",
+            FEATURE_PREPROCESSING_VERSION,
+        ),
         "trainingWindow": dataset_metadata.get("trainingWindow", ""),
         "trainingDataset": dataset_metadata.get("trainingDataset", ""),
         "status": "TRAINED",

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import DqQuarantineWorkbench from '@/features/dq/DqQuarantineWorkbenchPage.vue'
+import DqQuarantineWorkbench from '@/features/dq/DqQuarantineWorkbenchWorkspace.vue'
 
 const analysisApi = vi.hoisted(() => ({
   getDqQuarantine: vi.fn(),

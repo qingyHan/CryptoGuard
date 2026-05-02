@@ -26,7 +26,7 @@ public class BaselineWeightProvider {
 
     private static final String WEIGHTS_PATH = "models/baseline_weights.json";
 
-    // 默认硬编码权重（回退值，与原 computeBaselineScore 一致）
+    // Fallback weights used only when the trained resource is unavailable.
     private static final double DEFAULT_RSI = 0.6;
     private static final double DEFAULT_MACD = 0.9;
     private static final double DEFAULT_VOL = -0.3;
@@ -39,6 +39,7 @@ public class BaselineWeightProvider {
     private volatile double wTrend = DEFAULT_TREND;
     private volatile double bias = DEFAULT_BIAS;
     private volatile String version = "v1-hardcoded";
+    private volatile String featurePreprocessingVersion = SignalFeaturePreprocessor.SCHEMA_VERSION;
 
     @PostConstruct
     public void init() {
@@ -50,22 +51,37 @@ public class BaselineWeightProvider {
         try (InputStream is = resource.getInputStream()) {
             ObjectMapper mapper = new ObjectMapper();
             JsonNode root = mapper.readTree(is);
-
-            JsonNode lw = root.path("linearWeights");
-            if (!lw.isMissingNode()) {
-                wRsi = lw.path("normalizedRsi").asDouble(DEFAULT_RSI);
-                wMacd = lw.path("normalizedMacd").asDouble(DEFAULT_MACD);
-                wVol = lw.path("normalizedVol").asDouble(DEFAULT_VOL);
-                wTrend = lw.path("trendBias").asDouble(DEFAULT_TREND);
+            if (!applyWeights(root)) {
+                return;
             }
-            bias = root.path("bias").asDouble(DEFAULT_BIAS);
-            version = root.path("version").asText("v1-hardcoded");
 
-            log.info("加载训练权重 {}: rsi={}, macd={}, vol={}, trend={}, bias={}",
-                    version, wRsi, wMacd, wVol, wTrend, bias);
+            log.info("加载训练权重 {} (featurePreprocessing={}): rsi={}, macd={}, vol={}, trend={}, bias={}",
+                    version, featurePreprocessingVersion, wRsi, wMacd, wVol, wTrend, bias);
         } catch (Exception e) {
             log.warn("加载权重文件失败, 使用默认权重: {}", e.getMessage());
         }
+    }
+
+    boolean applyWeights(JsonNode root) {
+        String artifactFeaturePreprocessingVersion = root.path("featurePreprocessingVersion").asText("");
+        if (!SignalFeaturePreprocessor.SCHEMA_VERSION.equals(artifactFeaturePreprocessingVersion)) {
+            log.warn("权重文件 featurePreprocessingVersion 不匹配: expected={}, actual={}, 使用默认权重",
+                    SignalFeaturePreprocessor.SCHEMA_VERSION,
+                    artifactFeaturePreprocessingVersion.isBlank() ? "<missing>" : artifactFeaturePreprocessingVersion);
+            return false;
+        }
+
+        JsonNode lw = root.path("linearWeights");
+        if (!lw.isMissingNode()) {
+            wRsi = lw.path("normalizedRsi").asDouble(DEFAULT_RSI);
+            wMacd = lw.path("normalizedMacd").asDouble(DEFAULT_MACD);
+            wVol = lw.path("normalizedVol").asDouble(DEFAULT_VOL);
+            wTrend = lw.path("trendBias").asDouble(DEFAULT_TREND);
+        }
+        bias = root.path("bias").asDouble(DEFAULT_BIAS);
+        version = root.path("version").asText("v1-hardcoded");
+        featurePreprocessingVersion = artifactFeaturePreprocessingVersion;
+        return true;
     }
 
     /** 计算加权 logit 分数。 */
@@ -84,4 +100,5 @@ public class BaselineWeightProvider {
     public double getWeightTrend() { return wTrend; }
     public double getBias()        { return bias; }
     public String getVersion()     { return version; }
+    public String getFeaturePreprocessingVersion() { return featurePreprocessingVersion; }
 }

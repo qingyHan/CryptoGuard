@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick, ref } from 'vue'
-import Analysis from '@/features/analysis/AnalysisPage.vue'
+import Analysis from '@/features/analysis/AnalysisWorkspace.vue'
 import { useMarketStore } from '@/stores'
 
 const analysisApi = vi.hoisted(() => ({

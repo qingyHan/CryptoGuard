@@ -1,6 +1,7 @@
 package com.crypto.api.service.risk;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.RiskExecutionConfig;
 import com.crypto.api.repository.RiskExecutionConfigMapper;
 import com.crypto.common.utils.DateTimeUtil;
@@ -114,7 +115,18 @@ public class RiskConfigService {
         if (config.getId() == null) {
             configMapper.insert(config);
         } else {
-            configMapper.updateById(config);
+            UpdateWrapper<RiskExecutionConfig> wrapper = new UpdateWrapper<>();
+            wrapper.eq("id", config.getId())
+                    .eq("tenant_id", config.getTenantId());
+            if (tenantScope) {
+                wrapper.isNull("user_id");
+            } else {
+                wrapper.eq("user_id", config.getUserId());
+            }
+            int updated = configMapper.update(config, wrapper);
+            if (updated <= 0) {
+                throw new AccessDeniedException("Risk config is not accessible");
+            }
         }
         return config;
     }

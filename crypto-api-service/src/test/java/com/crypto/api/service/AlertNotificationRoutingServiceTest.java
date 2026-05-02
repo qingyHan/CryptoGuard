@@ -19,6 +19,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
@@ -30,10 +31,12 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
@@ -328,6 +331,59 @@ class AlertNotificationRoutingServiceTest {
         assertEquals("TELEGRAM", rule.getChannel());
         assertEquals("CRITICAL", rule.getSeverityMin());
         verify(ruleMapper).insert(any(AlertNotificationRule.class));
+    }
+
+    @Test
+    void saveNotificationRuleShouldScopeUpdateToCurrentTenantAndUser() {
+        AlertNotificationRoutingService service = new AlertNotificationRoutingService(
+                deliveryMapper,
+                ruleMapper,
+                symbolPreferenceMapper,
+                userMapper,
+                webSocketPushService,
+                externalChannelClient,
+                () -> LocalDateTime.of(2026, 4, 30, 12, 0));
+        when(ruleMapper.update(any(AlertNotificationRule.class), any(UpdateWrapper.class))).thenReturn(1);
+
+        AlertNotificationRule rule = service.saveNotificationRule(1L, 42L, Map.of(
+                "id", 7L,
+                "name", "critical-telegram",
+                "symbolPattern", "BTC-*",
+                "severityMin", "CRITICAL",
+                "channel", "TELEGRAM",
+                "enabled", true));
+
+        assertEquals(7L, rule.getId());
+        assertEquals(1L, rule.getTenantId());
+        assertEquals(42L, rule.getUserId());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<UpdateWrapper<AlertNotificationRule>> wrapperCaptor =
+                ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(ruleMapper).update(any(AlertNotificationRule.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment().toLowerCase();
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("user_id"));
+        verify(ruleMapper, never()).updateById(any(AlertNotificationRule.class));
+    }
+
+    @Test
+    void saveNotificationRuleShouldRejectUpdateOutsideCurrentScope() {
+        AlertNotificationRoutingService service = new AlertNotificationRoutingService(
+                deliveryMapper,
+                ruleMapper,
+                symbolPreferenceMapper,
+                userMapper,
+                webSocketPushService,
+                externalChannelClient,
+                () -> LocalDateTime.of(2026, 4, 30, 12, 0));
+        when(ruleMapper.update(any(AlertNotificationRule.class), any(UpdateWrapper.class))).thenReturn(0);
+
+        assertThrows(AccessDeniedException.class, () -> service.saveNotificationRule(1L, 42L, Map.of(
+                "id", 7L,
+                "name", "critical-telegram",
+                "channel", "TELEGRAM")));
+        verify(ruleMapper, never()).updateById(any(AlertNotificationRule.class));
     }
 
     private AlertNotificationRoutingService service() {

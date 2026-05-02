@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import StorageGovernance from '@/features/storage-governance/StorageGovernancePage.vue'
+import StorageGovernance from '@/features/storage-governance/StorageGovernanceWorkspace.vue'
 
 const storageAdminApi = vi.hoisted(() => ({
   getStorageOverview: vi.fn(),

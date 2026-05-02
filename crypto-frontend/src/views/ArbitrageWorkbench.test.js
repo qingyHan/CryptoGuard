@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import ArbitrageWorkbench from '@/features/arbitrage/ArbitrageWorkbenchPage.vue'
+import ArbitrageWorkbench from '@/features/arbitrage/ArbitrageWorkbenchWorkspace.vue'
 
 const arbitrageApi = vi.hoisted(() => ({
   getArbitrageOpportunities: vi.fn()

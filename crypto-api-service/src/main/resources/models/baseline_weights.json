@@ -1,5 +1,6 @@
 {
   "version": "v2-xgboost",
+  "featurePreprocessingVersion": "signal-feature-preprocess-v2",
   "featureNames": [
     "normalizedRsi",
     "normalizedMacd",

@@ -205,7 +205,7 @@ class RuleBasedSignalSchedulerTest {
                 entry("ts", latestTs),
                 entry("model_name", "stat-v1"),
                 entry("signal", "HOLD"),
-                entry("score", new BigDecimal("0.500000")),
+                entry("score", new BigDecimal("0.574443")),
                 entry("gate_status", "BASELINE_LOCKED"),
                 entry("gate_action", "KEEP_BASELINE"),
                 entry("recommendation_status", "KEEP_BASELINE"),

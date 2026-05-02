@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import Layout from '@/features/layout/AppLayout.vue'
+import Layout from '@/features/layout/AppLayoutWorkspace.vue'
 
 const routerMocks = vi.hoisted(() => ({
   push: vi.fn(),
