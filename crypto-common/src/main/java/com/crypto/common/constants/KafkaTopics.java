@@ -87,8 +87,8 @@ public final class KafkaTopics {
      * 链上转账事件主题 (E-08)
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.OnChainTransferEvent} JSON<br>
-     * <strong>Producer:</strong> On-chain collector<br>
-     * <strong>Consumer:</strong> On-chain ETL / API evidence pipeline
+     * <strong>Producer:</strong> External on-chain source (production acceptance)<br>
+     * <strong>Consumer:</strong> External on-chain ETL / API evidence pipeline
      * </p>
      */
     public static final String CRYPTO_ONCHAIN_TRANSFERS = "crypto-onchain-transfers";
@@ -156,15 +156,16 @@ public final class KafkaTopics {
                         "v1.onchain-transfer",
                         "OnChainTransferEvent JSON",
                         "onchain",
-                        List.of("OnChainCollector"),
-                        List.of("OnChainEtlJob", "AnalysisV2Controller"),
-                        TopicLifecycle.OPTIONAL)
+                        List.of("ExternalOnChainSource"),
+                        List.of("ExternalOnChainEtl", "AnalysisV2Controller"),
+                        TopicLifecycle.EXTERNAL_ACCEPTANCE)
         );
     }
 
     public enum TopicLifecycle {
         ACTIVE,
         OPTIONAL,
+        EXTERNAL_ACCEPTANCE,
         RESERVED
     }
 

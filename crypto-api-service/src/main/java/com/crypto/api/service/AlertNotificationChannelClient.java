@@ -30,7 +30,9 @@ public class AlertNotificationChannelClient {
         this.properties = properties;
         long timeoutMs = Math.max(
                 safeTimeout(properties.getWebhook().getTimeoutMs()),
-                safeTimeout(properties.getEmail().getTimeoutMs()));
+                Math.max(
+                        safeTimeout(properties.getEmail().getTimeoutMs()),
+                        safeTimeout(properties.getTelegram().getTimeoutMs())));
         this.restTemplate = restTemplateBuilder
                 .connectTimeout(Duration.ofMillis(timeoutMs))
                 .readTimeout(Duration.ofMillis(timeoutMs))
@@ -90,7 +92,21 @@ public class AlertNotificationChannelClient {
         payload.put("message", alertRecord == null ? "" : alertRecord.getMessage());
         payload.put("triggerTime", alertRecord == null ? null : alertRecord.getTriggerTime());
         payload.put("sentAt", DateTimeUtil.nowUtc());
+        if (AlertNotificationRoutingService.CHANNEL_TELEGRAM.equalsIgnoreCase(channel)) {
+            payload.put("parseMode", "HTML");
+            payload.put("text", telegramText(alertRecord, username));
+        }
         return payload;
+    }
+
+    private String telegramText(AlertRecord alertRecord, String username) {
+        String symbol = alertRecord == null ? "" : safeString(alertRecord.getSymbol());
+        String severity = alertRecord == null || alertRecord.getSeverity() == null
+                ? "" : alertRecord.getSeverity().name();
+        String message = alertRecord == null ? "" : safeString(alertRecord.getMessage());
+        return "[Crypto Alert] " + severity + " " + symbol
+                + (username == null || username.isBlank() ? "" : " @" + username)
+                + "\n" + message;
     }
 
     private long safeTimeout(long value) {
@@ -99,6 +115,10 @@ public class AlertNotificationChannelClient {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private String safeString(String value) {
+        return value == null ? "" : value;
     }
 
     public record DeliveryAttempt(String status, String reason) {

@@ -291,6 +291,7 @@ public class AnalysisV2Controller {
         data.put("quarantineReasons", quarantineReasons);
         data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
         data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
+        data.put("gapReport", dqIncidentMonitorService.getCurrentGapReport());
         data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
         data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
         data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));
@@ -595,6 +596,7 @@ public class AnalysisV2Controller {
         data.put("topReasons", reasons);
         data.put("incident", dqIncidentMonitorService.getCurrentSnapshot());
         data.put("remediation", dqIncidentMonitorService.getCurrentRemediationPlan());
+        data.put("gapReport", dqIncidentMonitorService.getCurrentGapReport());
         data.put("remediationHistory", dqIncidentMonitorService.getRecentRemediationAudits(10));
         data.put("manualOverride", dqIncidentMonitorService.getCurrentManualOverride());
         data.put("manualOverrideHistory", dqIncidentMonitorService.getRecentManualOverrideAudits(10));

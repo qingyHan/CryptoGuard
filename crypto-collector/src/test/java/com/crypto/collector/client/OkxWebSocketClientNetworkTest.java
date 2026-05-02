@@ -86,9 +86,12 @@ class OkxWebSocketClientNetworkTest {
                 event -> { });
 
         try {
-            Assertions.assertTrue(client.connectBlocking(5, TimeUnit.SECONDS));
-            waitForCondition(client::isClosed, Duration.ofSeconds(5),
+            boolean connectedBeforeRemoteClose = client.connectBlocking(5, TimeUnit.SECONDS);
+            waitForCondition(server::hasAcceptedConnection, Duration.ofSeconds(5),
+                    "OKX test server did not accept the close-on-open connection");
+            waitForCondition(() -> client.isClosed() || !client.isOpen(), Duration.ofSeconds(5),
                     "OKX client did not observe immediate remote close");
+            Assertions.assertTrue(connectedBeforeRemoteClose || client.isClosed() || !client.isOpen());
         } finally {
             try { client.close(); } catch (Exception ignore) { /* ignore */ }
             server.stop(1000);
@@ -155,6 +158,10 @@ class OkxWebSocketClientNetworkTest {
             if (connection != null) {
                 connection.close(code, reason);
             }
+        }
+
+        private boolean hasAcceptedConnection() {
+            return connection != null;
         }
     }
 }

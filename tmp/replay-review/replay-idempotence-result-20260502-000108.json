@@ -1,0 +1,31 @@
+{
+  "generatedAt": "2026-05-02T00:01:08.3700123+08:00",
+  "success": true,
+  "dryRun": true,
+  "clickHouseUrl": "http://localhost:18123",
+  "database": "crypto_replay_probe",
+  "error": null,
+  "probes": [
+    {
+      "name": "dws_kline_1m_replacing_key",
+      "success": true,
+      "dryRun": true,
+      "expectedValue": "101.25000000",
+      "actualValue": "<dry-run>"
+    },
+    {
+      "name": "ads_active_signal_replacing_key",
+      "success": true,
+      "dryRun": true,
+      "expectedValue": "dl-v1:SELL",
+      "actualValue": "<dry-run>"
+    },
+    {
+      "name": "ads_onchain_flow_replacing_key",
+      "success": true,
+      "dryRun": true,
+      "expectedValue": "EXCHANGE_OUTFLOW:0.9200",
+      "actualValue": "<dry-run>"
+    }
+  ]
+}

@@ -25,6 +25,12 @@ jobs:
       - name: Backend full test suite
         run: mvn -pl crypto-api-service -am test
 
+      - name: Collector unit tests
+        run: mvn -pl crypto-collector test
+
+      - name: Flink job unit tests
+        run: mvn -pl crypto-flink-jobs test
+
       - name: Release gate contract subset
         run: >
           mvn -pl crypto-api-service -am
@@ -73,7 +79,8 @@ jobs:
             "deploy/scripts/Run-LocalRuntimeGate.ps1",
             "deploy/scripts/Run-FaultInjectionDrill.ps1",
             "deploy/scripts/Run-DqAutonomyDrill.ps1",
-            "deploy/scripts/Run-ReplayIdempotenceDrill.ps1"
+            "deploy/scripts/Run-ReplayIdempotenceDrill.ps1",
+            "deploy/scripts/Run-ModelTrainingPipeline.ps1"
           )
           foreach ($script in $scripts) {
             [scriptblock]::Create((Get-Content -Raw -LiteralPath $script)) | Out-Null
@@ -82,6 +89,10 @@ jobs:
       - name: Replay idempotence dry run
         shell: pwsh
         run: ./deploy/scripts/Run-ReplayIdempotenceDrill.ps1 -DryRun -OutputDir document/other
+
+      - name: Model training pipeline dry run
+        shell: pwsh
+        run: ./deploy/scripts/Run-ModelTrainingPipeline.ps1 -DryRun -ReportPath document/other/model-training-dry-run.json
 
       - name: Training script syntax
         run: python -m py_compile tools/model/train_signal_model.py

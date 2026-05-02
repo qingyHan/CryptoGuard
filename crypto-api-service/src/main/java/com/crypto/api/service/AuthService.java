@@ -175,9 +175,6 @@ public class AuthService {
         String refreshTokenHash = hashRefreshToken(refreshToken);
         RefreshToken dbToken = selectActiveRefreshToken(refreshTokenHash);
         if (dbToken == null) {
-            dbToken = selectActiveRefreshToken(refreshToken);
-        }
-        if (dbToken == null) {
             throw new BadCredentialsException("Refresh token revoked or expired");
         }
 
@@ -213,9 +210,7 @@ public class AuthService {
         if (refreshToken != null && !refreshToken.isBlank()) {
             String refreshTokenHash = hashRefreshToken(refreshToken);
             LambdaUpdateWrapper<RefreshToken> wrapper = new LambdaUpdateWrapper<>();
-            wrapper.and(token -> token.eq(RefreshToken::getToken, refreshTokenHash)
-                            .or()
-                            .eq(RefreshToken::getToken, refreshToken))
+            wrapper.eq(RefreshToken::getToken, refreshTokenHash)
                     .set(RefreshToken::getRevoked, 1)
                     .set(RefreshToken::getUpdatedAt, DateTimeUtil.nowUtc());
             refreshTokenMapper.update(null, wrapper);

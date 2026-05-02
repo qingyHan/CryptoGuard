@@ -143,6 +143,12 @@ collector:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
     refresh-interval-ms: ${COLLECTOR_FUSION_REFRESH_INTERVAL_MS:1000}
     initial-delay-ms: ${COLLECTOR_FUSION_INITIAL_DELAY_MS:1000}
+    clickhouse:
+      enabled: ${COLLECTOR_FUSION_CLICKHOUSE_ENABLED:true}
+      url: ${CLICKHOUSE_JDBC_URL:jdbc:clickhouse://localhost:8123/crypto_analysis}
+      username: ${CLICKHOUSE_USER:default}
+      password: ${CLICKHOUSE_PASSWORD:}
+      error-log-interval-ms: ${COLLECTOR_FUSION_CLICKHOUSE_ERROR_LOG_INTERVAL_MS:60000}
   source-health:
     # 覆盖率低于该阈值将判定为降级
     min-healthy-coverage: ${SOURCE_HEALTH_MIN_COVERAGE:0.666}

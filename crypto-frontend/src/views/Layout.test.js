@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import Layout from './Layout.vue'
+import Layout from '@/features/layout/AppLayout.vue'
 
 const routerMocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -154,6 +154,23 @@ describe('Layout view', () => {
     expect(wrapper.text()).toContain('数据血缘')
     expect(wrapper.text()).toContain('交易对管理')
     expect(wrapper.text()).toContain('存储治理')
+
+    wrapper.unmount()
+  })
+
+  it('should mount global realtime banner in the workspace shell', async () => {
+    authApi.getUserProfile.mockReturnValue({
+      username: 'user-a',
+      roles: ['ROLE_USER']
+    })
+    authApi.fetchMe.mockResolvedValue({
+      username: 'user-a',
+      roles: ['ROLE_USER']
+    })
+
+    const wrapper = await mountLayout()
+
+    expect(wrapper.findComponent({ name: 'GlobalRealtimeBanner' }).exists()).toBe(true)
 
     wrapper.unmount()
   })

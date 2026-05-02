@@ -189,6 +189,61 @@ class DqIncidentMonitorServiceTest {
 
     @SuppressWarnings("unchecked")
     @Test
+    void buildRemediationPlanShouldSuppressLowDqScoreBeforeBurstThreshold() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
+        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 2L,
+                "affected_symbols", 1L,
+                "affected_sources", 1L,
+                "avg_rejected_dq_score", 0.21d,
+                "min_rejected_dq_score", 0.08d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "LOW_DQ_SCORE", "rejected_count", 2L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "OKX", "rejected_count", 2L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 2L)));
+        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+                "globalCoverage", 0.96d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 10,
+                "degradedSymbols", 0,
+                "activeSymbols", 10,
+                "status", "HEALTHY"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationScoreSuppressionThreshold", 0.35d);
+        ReflectionTestUtils.setField(service, "dqRemediationRecoveryCooldownMs", 120_000L);
+
+        service.refreshInternal();
+        DqIncidentMonitorService.DqIncidentSnapshot snapshot = service.getCurrentSnapshot();
+        DqIncidentMonitorService.DqRemediationPlan plan = service.getCurrentRemediationPlan();
+        Map<String, Object> gapReport = service.getCurrentGapReport();
+
+        assertEquals("PASS", snapshot.status());
+        assertTrue(plan.active());
+        assertEquals("SUPPRESS_SYMBOLS", plan.action());
+        assertEquals(List.of("BTC-USDT"), plan.suppressedSymbols());
+        assertTrue(plan.reason().contains("lowDqScore=0.08"));
+        assertEquals(true, gapReport.get("replayRecommended"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
     void manualOverrideShouldTakePrecedenceOverAutoPlan() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
         RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);

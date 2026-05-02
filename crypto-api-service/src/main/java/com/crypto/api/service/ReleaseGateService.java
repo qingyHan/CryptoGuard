@@ -34,6 +34,8 @@ public class ReleaseGateService {
     static final long MAX_CHECKPOINT_AGE_MS = 10 * 60 * 1000L;
 
     private static final Map<String, List<String>> REQUIRED_SCHEMA = Map.of(
+            "dws_fused_ticker_1s", List.of(
+                    "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts"),
             "dws_kline_1m", List.of(
                     "std_symbol", "open_time", "close_time", "open", "high",
                     "low", "close", "volume", "quote_volume", "trades"),
@@ -79,6 +81,7 @@ public class ReleaseGateService {
             "dwd_trade_norm",
             "kline_data",
             "dws_kline_1m",
+            "dws_fused_ticker_1s",
             "ads_feature_snapshot_1m"
     );
     private static final List<String> REQUIRED_IDEMPOTENT_TABLES = List.of(
@@ -539,6 +542,10 @@ public class ReleaseGateService {
             if (contract.lifecycle() == KafkaTopics.TopicLifecycle.RESERVED) {
                 reservedTopics.add(contract.topic());
             }
+            List<String> displayReasons = new ArrayList<>(topicReasons);
+            if (contract.lifecycle() == KafkaTopics.TopicLifecycle.EXTERNAL_ACCEPTANCE) {
+                displayReasons.add("runtimeFlowNotEnforced=externalAcceptance");
+            }
             boolean ready = topicReasons.isEmpty();
             if (!ready) {
                 incompleteTopics.add(contract.topic());
@@ -553,7 +560,7 @@ public class ReleaseGateService {
                     contract.consumers() == null ? List.of() : List.copyOf(contract.consumers()),
                     contract.lifecycle().name(),
                     ready,
-                    topicReasons));
+                    displayReasons));
         }
 
         boolean ready = incompleteTopics.isEmpty();

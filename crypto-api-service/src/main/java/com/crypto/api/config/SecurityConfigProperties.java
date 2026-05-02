@@ -28,7 +28,8 @@ public class SecurityConfigProperties {
                     + "Generate one with: openssl rand -base64 48");
         }
         if (jwt.getSecret().length() < 32) {
-            log.warn("JWT secret is shorter than 32 characters — consider using a stronger key");
+            throw new IllegalStateException(
+                    "JWT secret must be at least 32 characters. Generate one with: openssl rand -base64 48");
         }
     }
 

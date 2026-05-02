@@ -281,6 +281,43 @@ CREATE TABLE IF NOT EXISTS alert_notification_deliveries (
     INDEX idx_alert_notification_status (delivery_status, created_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '预警通知送达记录';
 
+CREATE TABLE IF NOT EXISTS alert_notification_rules (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT COMMENT '用户ID；为空表示租户级规则',
+    name VARCHAR(128) NOT NULL COMMENT '规则名称',
+    symbol_pattern VARCHAR(64) DEFAULT '*' COMMENT '交易对匹配，支持*通配',
+    severity_min VARCHAR(16) DEFAULT 'HIGH' COMMENT '最低触发严重度',
+    channel VARCHAR(32) NOT NULL COMMENT '通知渠道',
+    enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+    quiet_hours_muted TINYINT(1) DEFAULT 1 COMMENT '是否遵循静默时段',
+    max_per_hour INT DEFAULT 60 COMMENT '每小时最大路由次数',
+    routing_reason VARCHAR(64) DEFAULT 'RULE_MATCHED' COMMENT '路由原因',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_alert_rule_scope_name (tenant_id, user_id, name),
+    INDEX idx_alert_rule_scope (tenant_id, user_id, enabled),
+    INDEX idx_alert_rule_channel (channel, enabled)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '预警通知路由规则';
+
+CREATE TABLE IF NOT EXISTS risk_execution_configs (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT COMMENT '用户ID；为空表示租户级默认',
+    symbol VARCHAR(32) DEFAULT '*' COMMENT '交易对；*表示默认',
+    risk_pct DECIMAL(8, 4) DEFAULT 1.0000 COMMENT '单笔风险比例%',
+    account_equity DECIMAL(20, 8) DEFAULT 10000.00000000 COMMENT '默认账户权益',
+    exposure_warn_pct DECIMAL(8, 4) DEFAULT 50.0000 COMMENT '组合风险告警比例%',
+    exposure_limit_pct DECIMAL(8, 4) DEFAULT 65.0000 COMMENT '组合风险阻断比例%',
+    account_provider VARCHAR(64) DEFAULT 'CONFIG_FALLBACK' COMMENT '账户适配器名称',
+    config_version VARCHAR(64) DEFAULT 'risk-default-v1' COMMENT '配置版本',
+    enabled TINYINT(1) DEFAULT 1 COMMENT '是否启用',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_risk_execution_scope (tenant_id, user_id, symbol),
+    INDEX idx_risk_execution_enabled (tenant_id, user_id, enabled)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '实时风控执行配置';
+
 -- ========================================
 -- 6. 回测与审计模型
 -- ========================================

@@ -84,6 +84,27 @@
       </div>
     </div>
 
+    <div class="config-row">
+      <div>
+        <span>配置版本</span>
+        <strong>{{ riskConfig.configVersion || 'risk-default-v1' }}</strong>
+      </div>
+      <div>
+        <span>配置来源</span>
+        <strong>{{ riskConfig.source || 'DEFAULTS' }}</strong>
+      </div>
+      <div>
+        <span>账户适配器</span>
+        <strong>{{ accountSnapshot.provider || riskConfig.accountProvider || 'CONFIG_FALLBACK' }}</strong>
+      </div>
+      <div>
+        <span>账户快照</span>
+        <el-tag :type="accountSnapshot.available ? 'success' : 'info'" size="small">
+          {{ accountSnapshot.available ? '已接入' : '未接入' }}
+        </el-tag>
+      </div>
+    </div>
+
     <div class="portfolio-row">
       <div class="portfolio-metric gate">
         <span>预交易门禁</span>
@@ -127,6 +148,8 @@ const orderIntent = computed(() => props.data?.orderIntent || {})
 const profile = computed(() => props.data?.riskProfile || {})
 const portfolioRisk = computed(() => props.data?.portfolioRisk || {})
 const preTradeGate = computed(() => props.data?.preTradeGate || {})
+const riskConfig = computed(() => props.data?.riskConfig || {})
+const accountSnapshot = computed(() => props.data?.accountSnapshot || {})
 const reasons = computed(() => Array.isArray(props.data?.reasons) ? props.data.reasons : [])
 const confidence = computed(() => Math.max(0, Math.min(Number(props.data?.confidence || 0), 100)))
 
@@ -397,17 +420,32 @@ const formatRatio = (value) => {
   gap: 10px;
 }
 
-.profile-row div {
+.profile-row div,
+.config-row div {
   min-width: 0;
   padding-top: 8px;
   border-top: 1px solid #eef2f7;
 }
 
-.profile-row strong {
+.profile-row strong,
+.config-row strong {
   display: block;
   margin-top: 4px;
   font-size: 13px;
   color: #111827;
+  word-break: break-word;
+}
+
+.config-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.config-row span {
+  font-size: 12px;
+  color: #6b7280;
 }
 
 .portfolio-row {

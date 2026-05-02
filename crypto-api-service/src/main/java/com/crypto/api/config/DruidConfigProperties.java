@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import jakarta.annotation.PostConstruct;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
@@ -29,12 +30,22 @@ public class DruidConfigProperties {
     private StatViewServlet statViewServlet = new StatViewServlet();
     private Filter filter = new Filter();
 
+    @PostConstruct
+    public void validate() {
+        if (statViewServlet != null
+                && statViewServlet.isEnabled()
+                && (statViewServlet.getLoginPassword() == null || statViewServlet.getLoginPassword().isBlank())) {
+            throw new IllegalStateException(
+                    "Druid monitor password must be configured when spring.datasource.druid.stat-view-servlet.enabled=true");
+        }
+    }
+
     /**
      * 监控配置
      */
     @Data
     public static class StatViewServlet {
-        private boolean enabled = true;  // 是否启用监控
+        private boolean enabled = false;  // 是否启用监控
         private String urlPattern = "/druid/*"; // 监控页面路径
         private String loginUsername = "admin"; // 监控用户名（通过YAML或环境变量覆盖）
         private String loginPassword = ""; // 监控密码（必须通过YAML或环境变量配置）

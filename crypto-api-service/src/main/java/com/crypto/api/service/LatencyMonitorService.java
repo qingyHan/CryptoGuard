@@ -59,6 +59,7 @@ public class LatencyMonitorService {
         measureTableFreshness("dwd_trade_norm", "event_time");
         measureTableFreshness("kline_data", "close_time");
         measureTableFreshness("dws_kline_1m", "close_time");
+        measureTableFreshness("dws_fused_ticker_1s", "ts");
         measureTableFreshness("ads_feature_snapshot_1m", "ts");
         measureTableFreshness("ads_model_signal_active_1m", "ts");
     }

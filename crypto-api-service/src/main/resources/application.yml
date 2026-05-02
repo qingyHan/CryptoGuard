@@ -182,6 +182,8 @@ crypto:
     dqRemediationEnabled: ${DQ_REMEDIATION_ENABLED:true}
     dqRemediationHoldMs: ${DQ_REMEDIATION_HOLD_MS:300000}
     dqRemediationSymbolLimit: ${DQ_REMEDIATION_SYMBOL_LIMIT:3}
+    dqRemediationScoreSuppressionThreshold: ${DQ_REMEDIATION_SCORE_SUPPRESSION_THRESHOLD:0.35}
+    dqRemediationRecoveryCooldownMs: ${DQ_REMEDIATION_RECOVERY_COOLDOWN_MS:120000}
     dqRemediationAuditLimit: ${DQ_REMEDIATION_AUDIT_LIMIT:50}
     dqManualOverrideAuditLimit: ${DQ_MANUAL_OVERRIDE_AUDIT_LIMIT:50}
     dqManualOverrideMaxHoldMs: ${DQ_MANUAL_OVERRIDE_MAX_HOLD_MS:21600000}
@@ -252,6 +254,11 @@ crypto:
       url: ${ALERT_EMAIL_PROVIDER_URL:}
       secret: ${ALERT_EMAIL_PROVIDER_SECRET:}
       timeoutMs: ${ALERT_EMAIL_TIMEOUT_MS:3000}
+    telegram:
+      enabled: ${ALERT_TELEGRAM_ENABLED:false}
+      url: ${ALERT_TELEGRAM_PROVIDER_URL:}
+      secret: ${ALERT_TELEGRAM_PROVIDER_SECRET:}
+      timeoutMs: ${ALERT_TELEGRAM_TIMEOUT_MS:3000}
   scheduler:
     coordinator:
       mode: ${SCHEDULED_JOB_COORDINATOR_MODE:redis}

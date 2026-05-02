@@ -12,6 +12,7 @@ param(
     [string]$RedisPassword = "",
     [string]$CorsAllowedOrigins = "",
     [string]$CollectorCorsAllowedOrigins = "",
+    [string]$MysqlUseSsl = "",
     [switch]$EnableClientDryRun
 )
 
@@ -135,6 +136,7 @@ $resolved = [ordered]@{
     RedisPassword = Resolve-ReadinessValue -Primary $RedisPassword -EnvName "REDIS_PASSWORD"
     CorsAllowedOrigins = Resolve-ReadinessValue -Primary $CorsAllowedOrigins -EnvName "CORS_ALLOWED_ORIGINS"
     CollectorCorsAllowedOrigins = Resolve-ReadinessValue -Primary $CollectorCorsAllowedOrigins -EnvName "COLLECTOR_CORS_ALLOWED_ORIGINS"
+    MysqlUseSsl = Resolve-ReadinessValue -Primary $MysqlUseSsl -EnvName "MYSQL_USE_SSL"
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -169,6 +171,9 @@ Test-SecretValue -Name "CLICKHOUSE_PASSWORD" -Value $resolved.ClickHousePassword
 Test-SecretValue -Name "REDIS_PASSWORD" -Value $resolved.RedisPassword -MinLength 8 -Failures $failures
 Test-CorsOrigins -Name "CORS_ALLOWED_ORIGINS" -Value $resolved.CorsAllowedOrigins -Failures $failures
 Test-CorsOrigins -Name "COLLECTOR_CORS_ALLOWED_ORIGINS" -Value $resolved.CollectorCorsAllowedOrigins -Failures $failures
+if ($resolved.MysqlUseSsl -ne "true") {
+    Add-Failure -Failures $failures -Message "MYSQL_USE_SSL must be true for production readiness"
+}
 
 $rendered = ""
 $gitopsRendered = ""
@@ -276,6 +281,7 @@ $masked = [ordered]@{
     RedisPassword = if ([string]::IsNullOrWhiteSpace($resolved.RedisPassword)) { "" } else { "***" }
     CorsAllowedOrigins = $resolved.CorsAllowedOrigins
     CollectorCorsAllowedOrigins = $resolved.CollectorCorsAllowedOrigins
+    MysqlUseSsl = $resolved.MysqlUseSsl
 }
 
 $result = [ordered]@{

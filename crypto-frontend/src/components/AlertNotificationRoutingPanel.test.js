@@ -24,6 +24,10 @@ describe('AlertNotificationRoutingPanel', () => {
           ],
           quietHours: { active: false, startHourUtc: 22, endHourUtc: 7 },
           fatigue: { fatiguedSymbols: [] },
+          rules: [
+            { name: 'critical-webhook', enabled: true },
+            { name: 'quiet-email', enabled: false }
+          ],
           deliveries: []
         }
       },
@@ -41,6 +45,8 @@ describe('AlertNotificationRoutingPanel', () => {
     })
 
     expect(wrapper.text()).toContain('重试失败')
+    expect(wrapper.text()).toContain('路由规则')
+    expect(wrapper.text()).toContain('1 启用')
     await wrapper.find('button').trigger('click')
     expect(wrapper.emitted('retry')?.length).toBeGreaterThanOrEqual(1)
   })

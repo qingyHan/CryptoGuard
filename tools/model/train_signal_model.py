@@ -162,6 +162,24 @@ def load_clickhouse_training_data(args: argparse.Namespace) -> TrainingDataset:
     lookback_days = max(1, min(int(args.lookback_days), 180))
     limit = max(100, min(int(args.limit), 500_000))
     neutral_bps = max(0.0, float(args.neutral_bps))
+    regime_vol_threshold = max(0.0, float(args.regime_vol_threshold))
+    regime_trend_threshold = max(0.0, float(args.regime_trend_threshold))
+    if args.regime_aware_labels:
+        regime_expr = (
+            "multiIf("
+            f"vol >= {regime_vol_threshold}, 'HIGH_VOL', "
+            f"abs(macd) >= {regime_trend_threshold}, 'TRENDING', "
+            "'NORMAL')"
+        )
+        threshold_expr = (
+            "multiIf("
+            f"vol >= {regime_vol_threshold}, {neutral_bps * 2.0}, "
+            f"abs(macd) >= {regime_trend_threshold}, {max(neutral_bps * 0.75, 0.0)}, "
+            f"{neutral_bps})"
+        )
+    else:
+        regime_expr = "'STATIC'"
+        threshold_expr = str(neutral_bps)
 
     kline_table = {
         "1m": "dws_kline_1m",
@@ -186,7 +204,9 @@ FROM (
         toFloat64(entry.close) AS entryClose,
         toFloat64(exit.close) AS exitClose,
         ((toFloat64(exit.close) - toFloat64(entry.close)) / toFloat64(entry.close)) * 10000.0 AS returnBps,
-        if(returnBps > {neutral_bps}, 1, if(returnBps < -{neutral_bps}, 0, -1)) AS label
+        {regime_expr} AS marketRegime,
+        {threshold_expr} AS labelNeutralBps,
+        if(returnBps > labelNeutralBps, 1, if(returnBps < -labelNeutralBps, 0, -1)) AS label
     FROM ads_feature_snapshot_1m f
     INNER JOIN {kline_table} entry
         ON f.std_symbol = entry.std_symbol
@@ -223,6 +243,10 @@ FORMAT JSONEachRow
     labels = np.asarray([int(row["label"]) for row in rows], dtype=int)
     features = normalize_features(rsi, macd, vol, trend)
     feature_versions = sorted({str(row.get("featureVersion") or "") for row in rows if row.get("featureVersion")})
+    regime_distribution: dict[str, int] = {}
+    for row in rows:
+        regime = str(row.get("marketRegime") or "UNKNOWN")
+        regime_distribution[regime] = regime_distribution.get(regime, 0) + 1
     first_ts = rows[-1].get("featureTs")
     last_ts = rows[0].get("featureTs")
 
@@ -243,7 +267,11 @@ FORMAT JSONEachRow
             "horizonMinutes": horizon,
             "lookbackDays": lookback_days,
             "neutralBps": neutral_bps,
-            "labelRule": "future-return-bps",
+            "regimeAwareLabels": bool(args.regime_aware_labels),
+            "regimeVolThreshold": regime_vol_threshold,
+            "regimeTrendThreshold": regime_trend_threshold,
+            "regimeDistribution": regime_distribution,
+            "labelRule": "regime-aware-future-return-bps" if args.regime_aware_labels else "future-return-bps",
         },
     )
 
@@ -441,6 +469,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lookback-days", type=int, default=int(os.getenv("MODEL_TRAIN_LOOKBACK_DAYS", "30")))
     parser.add_argument("--horizon-minutes", type=int, default=int(os.getenv("MODEL_TRAIN_HORIZON_MINUTES", "15")))
     parser.add_argument("--neutral-bps", type=float, default=float(os.getenv("MODEL_TRAIN_NEUTRAL_BPS", "5")))
+    parser.add_argument("--regime-aware-labels", action=argparse.BooleanOptionalAction,
+                        default=os.getenv("MODEL_TRAIN_REGIME_AWARE_LABELS", "true").lower() != "false")
+    parser.add_argument("--regime-vol-threshold", type=float,
+                        default=float(os.getenv("MODEL_TRAIN_REGIME_VOL_THRESHOLD", "0.04")))
+    parser.add_argument("--regime-trend-threshold", type=float,
+                        default=float(os.getenv("MODEL_TRAIN_REGIME_TREND_THRESHOLD", "0.002")))
     parser.add_argument("--limit", type=int, default=int(os.getenv("MODEL_TRAIN_LIMIT", "50000")))
     parser.add_argument("--min-samples", type=int, default=int(os.getenv("MODEL_TRAIN_MIN_SAMPLES", "1000")))
     parser.add_argument("--samples", type=int, default=10000, help="Synthetic sample count.")

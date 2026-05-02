@@ -135,3 +135,34 @@ export const retryFailedAlertNotifications = (limit = 20) => {
     params: { limit }
   })
 }
+
+/**
+ * 获取预警通知路由规则
+ */
+export const listAlertNotificationRules = () => {
+  return request({
+    url: '/alerts/notifications/rules',
+    method: 'get'
+  })
+}
+
+/**
+ * 保存预警通知路由规则
+ */
+export const saveAlertNotificationRule = (payload = {}) => {
+  return request({
+    url: '/alerts/notifications/rules',
+    method: 'post',
+    data: payload
+  })
+}
+
+/**
+ * 删除预警通知路由规则
+ */
+export const deleteAlertNotificationRule = (id) => {
+  return request({
+    url: `/alerts/notifications/rules/${id}`,
+    method: 'delete'
+  })
+}

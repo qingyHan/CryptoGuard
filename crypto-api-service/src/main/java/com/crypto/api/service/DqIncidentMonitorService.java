@@ -41,6 +41,7 @@ public class DqIncidentMonitorService {
     private static final String INCIDENT_ACK_REDIS_KEY = "monitor:dq:incident:ack:current";
     private static final String INCIDENT_ACK_AUDIT_REDIS_KEY = "monitor:dq:incident:ack:audit";
     private static final String INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY = "monitor:dq:incident:lifecycle:audit";
+    private static final String GAP_REPORT_REDIS_KEY = "monitor:dq:gap-report:current";
 
     private final ClickHouseRepository clickHouseRepository;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -78,6 +79,12 @@ public class DqIncidentMonitorService {
 
     @Value("${crypto.monitor.dqRemediationSymbolLimit:3}")
     private int dqRemediationSymbolLimit = 3;
+
+    @Value("${crypto.monitor.dqRemediationScoreSuppressionThreshold:0.35}")
+    private double dqRemediationScoreSuppressionThreshold = 0.35d;
+
+    @Value("${crypto.monitor.dqRemediationRecoveryCooldownMs:120000}")
+    private long dqRemediationRecoveryCooldownMs = 120_000L;
 
     @Value("${crypto.monitor.dqRemediationAuditLimit:50}")
     private int dqRemediationAuditLimit = 50;
@@ -159,6 +166,10 @@ public class DqIncidentMonitorService {
 
     public List<Map<String, Object>> getRecentIncidentLifecycleAudits(int limit) {
         return readAuditHistory(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, limit, dqIncidentLifecycleAuditLimit, "incident lifecycle");
+    }
+
+    public Map<String, Object> getCurrentGapReport() {
+        return buildGapReport(getCurrentSnapshot(), getCurrentRemediationPlan());
     }
 
     public DqManualOverrideSnapshot applyManualOverride(DqManualOverrideCommand command) {
@@ -366,6 +377,7 @@ public class DqIncidentMonitorService {
                 remediationPayload(snapshot, remediationPlan),
                 remediationPlan.ttlMs(),
                 TimeUnit.MILLISECONDS);
+        redisTemplate.opsForValue().set(GAP_REPORT_REDIS_KEY, buildGapReport(snapshot, remediationPlan), 10, TimeUnit.MINUTES);
         persistRemediationAuditIfNeeded(previousPlan, remediationPlan);
 
         if (shouldBroadcast(snapshot)) {
@@ -398,6 +410,7 @@ public class DqIncidentMonitorService {
                 remediationPayload(snapshot, effectivePlan),
                 effectivePlan.ttlMs(),
                 TimeUnit.MILLISECONDS);
+        redisTemplate.opsForValue().set(GAP_REPORT_REDIS_KEY, buildGapReport(snapshot, effectivePlan), 10, TimeUnit.MINUTES);
         persistRemediationAuditIfNeeded(previousPlan, effectivePlan);
         Map<String, Object> payload = buildRealtimePayload(snapshot, effectivePlan, manualOverride, acknowledgement);
         payload.put("triggerType", triggerType);
@@ -429,8 +442,9 @@ public class DqIncidentMonitorService {
                 .toList();
 
         boolean hasQuarantinePressure = snapshot.recentQuarantinedEvents() >= snapshot.warningThreshold();
-        boolean active = !"PASS".equalsIgnoreCase(snapshot.status())
-                && hasQuarantinePressure
+        boolean lowDqScore = snapshot.minRejectedDqScore() > 0d
+                && snapshot.minRejectedDqScore() <= Math.max(0.01d, dqRemediationScoreSuppressionThreshold);
+        boolean active = (hasQuarantinePressure || lowDqScore)
                 && !exchange.isBlank();
         boolean forceLoadShedding = active && "ALERT".equalsIgnoreCase(snapshot.status());
         boolean pauseExchange = forceLoadShedding && suppressedSymbols.size() >= safeSymbolLimit;
@@ -445,7 +459,8 @@ public class DqIncidentMonitorService {
                 : "SUPPRESS_SYMBOLS");
         String reason = "dqIncident=" + snapshot.status()
                 + ",exchange=" + exchange
-                + ",topReason=" + (snapshot.topReasonCode().isBlank() ? "UNKNOWN" : snapshot.topReasonCode());
+                + ",topReason=" + (snapshot.topReasonCode().isBlank() ? "UNKNOWN" : snapshot.topReasonCode())
+                + (lowDqScore ? ",lowDqScore=" + snapshot.minRejectedDqScore() : "");
         return new DqRemediationPlan(
                 true,
                 action,
@@ -745,8 +760,53 @@ public class DqIncidentMonitorService {
             payload.put("incidentLifecycleStatus", snapshot.lifecycleStatus());
             payload.put("incidentLifecycleReason", snapshot.lifecycleReason());
             payload.put("operatorActionRequired", snapshot.operatorActionRequired());
+            payload.put("autoSuppression", buildAutoSuppressionState(snapshot, remediationPlan));
+            payload.put("gapReport", buildGapReport(snapshot, remediationPlan));
         }
         return payload;
+    }
+
+    private Map<String, Object> buildAutoSuppressionState(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        double threshold = Math.max(0.01d, dqRemediationScoreSuppressionThreshold);
+        boolean scoreTriggered = snapshot != null
+                && snapshot.minRejectedDqScore() > 0d
+                && snapshot.minRejectedDqScore() <= threshold;
+        payload.put("enabled", dqRemediationEnabled);
+        payload.put("active", remediationPlan != null && remediationPlan.active());
+        payload.put("scoreTriggered", scoreTriggered);
+        payload.put("scoreThreshold", threshold);
+        payload.put("minRejectedDqScore", snapshot == null ? 0d : snapshot.minRejectedDqScore());
+        payload.put("cooldownMs", Math.max(60_000L, dqRemediationRecoveryCooldownMs));
+        payload.put("expireAt", remediationPlan == null ? 0L : remediationPlan.expireAt());
+        return payload;
+    }
+
+    private Map<String, Object> buildGapReport(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", snapshot == null ? "UNKNOWN" : snapshot.status());
+        payload.put("windowMinutes", snapshot == null ? 0 : snapshot.windowMinutes());
+        payload.put("recentQuarantinedEvents", snapshot == null ? 0L : snapshot.recentQuarantinedEvents());
+        payload.put("affectedSymbols", snapshot == null ? 0L : snapshot.affectedSymbols());
+        payload.put("affectedSources", snapshot == null ? 0L : snapshot.affectedSources());
+        payload.put("topExchange", snapshot == null ? "" : snapshot.topExchange());
+        payload.put("topReasonCode", snapshot == null ? "" : snapshot.topReasonCode());
+        payload.put("latestQuarantinedAt", snapshot == null ? null : snapshot.latestQuarantinedAt());
+        payload.put("impactedSymbols", remediationPlan == null ? List.of() : remediationPlan.impactedSymbols());
+        payload.put("suppressedSymbols", remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
+        payload.put("replayRecommended", snapshot != null && snapshot.recentQuarantinedEvents() > 0);
+        payload.put("recommendedReplayScope", recommendedReplayScope(snapshot, remediationPlan));
+        payload.put("generatedAt", System.currentTimeMillis());
+        return payload;
+    }
+
+    private Map<String, Object> recommendedReplayScope(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
+        Map<String, Object> scope = new LinkedHashMap<>();
+        scope.put("exchange", remediationPlan == null ? (snapshot == null ? "" : snapshot.topExchange()) : remediationPlan.exchange());
+        scope.put("symbols", remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
+        scope.put("windowMinutes", snapshot == null ? 0 : snapshot.windowMinutes());
+        scope.put("reasonCode", snapshot == null ? "" : snapshot.topReasonCode());
+        return scope;
     }
 
     private record DqIncidentLifecycle(

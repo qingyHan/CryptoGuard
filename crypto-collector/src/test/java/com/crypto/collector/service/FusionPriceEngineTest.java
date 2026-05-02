@@ -30,6 +30,8 @@ class FusionPriceEngineTest {
     private RedisTemplate<String, Object> redisTemplate;
     @Mock
     private SourceHealthService sourceHealthService;
+    @Mock
+    private FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
 
     @SuppressWarnings("unchecked")
     @Test
@@ -50,7 +52,7 @@ class FusionPriceEngineTest {
         when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
         when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
 
-        FusionPriceEngine engine = new FusionPriceEngine(redisTemplate, sourceHealthService);
+        FusionPriceEngine engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter);
 
         int firstSources = engine.updateFusedMarketState("BTC-USDT");
         int secondSources = engine.updateFusedMarketState("BTC-USDT");
@@ -59,6 +61,11 @@ class FusionPriceEngineTest {
         assertEquals(2, secondSources);
 
         verify(sourceHealthService, times(2)).updateSourceCoverageMetrics(eq("BTC-USDT"), org.mockito.ArgumentMatchers.anyList());
+        verify(fusedTickerClickHouseWriter, times(2)).write(org.mockito.ArgumentMatchers.argThat(snapshot ->
+                "BTC-USDT".equals(snapshot.stdSymbol())
+                        && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0
+                        && snapshot.sourcePrices().size() == 2
+                        && snapshot.sourceWeights().size() == 2));
         verify(valueOperations, times(2))
                 .set(eq("market:price:fused:BTC-USDT"), eq(new BigDecimal("100")), eq(2L), eq(java.util.concurrent.TimeUnit.MINUTES));
         verify(valueOperations, times(2))

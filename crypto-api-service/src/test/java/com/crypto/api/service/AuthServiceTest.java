@@ -242,6 +242,17 @@ class AuthServiceTest {
         assertEquals(64, tokenCaptor.getValue().getToken().length());
     }
 
+    @Test
+    void refresh_missingHashedToken_doesNotFallbackToPlaintextToken() {
+        String oldToken = "old-refresh-token";
+        when(jwtTokenProvider.validateToken(oldToken)).thenReturn(true);
+        when(jwtTokenProvider.getTokenType(oldToken)).thenReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH);
+        when(refreshTokenMapper.selectOne(any())).thenReturn(null);
+
+        assertThrows(BadCredentialsException.class, () -> authService.refresh(oldToken));
+        verify(refreshTokenMapper, times(1)).selectOne(any());
+    }
+
     // =========== logout() ===========
     // Note: logout() uses LambdaUpdateWrapper which requires MyBatis-Plus entity cache.
     // This cannot be tested in a pure unit test environment.

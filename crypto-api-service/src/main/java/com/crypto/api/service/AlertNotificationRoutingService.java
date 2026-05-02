@@ -3,9 +3,11 @@ package com.crypto.api.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.AlertNotificationRule;
 import com.crypto.api.entity.User;
 import com.crypto.api.entity.UserSymbolPreference;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertNotificationRuleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.websocket.WebSocketPushService;
@@ -36,15 +38,18 @@ public class AlertNotificationRoutingService {
     public static final String CHANNEL_IN_APP_WEBSOCKET = "IN_APP_WEBSOCKET";
     public static final String CHANNEL_WEBHOOK = "WEBHOOK";
     public static final String CHANNEL_EMAIL = "EMAIL";
+    public static final String CHANNEL_TELEGRAM = "TELEGRAM";
     public static final String STATUS_DELIVERED = "DELIVERED";
     public static final String STATUS_FAILED = "FAILED";
     public static final String STATUS_SKIPPED = "SKIPPED";
     public static final String STATUS_READ = "READ";
+    private static final List<String> EXTERNAL_CHANNELS = List.of(CHANNEL_WEBHOOK, CHANNEL_EMAIL, CHANNEL_TELEGRAM);
     private static final int QUIET_HOUR_START_UTC = 22;
     private static final int QUIET_HOUR_END_UTC = 7;
     private static final int FATIGUE_THRESHOLD = 3;
 
     private final AlertNotificationDeliveryMapper deliveryMapper;
+    private final AlertNotificationRuleMapper ruleMapper;
     private final UserSymbolPreferenceMapper symbolPreferenceMapper;
     private final UserMapper userMapper;
     private final WebSocketPushService webSocketPushService;
@@ -53,11 +58,22 @@ public class AlertNotificationRoutingService {
 
     public AlertNotificationRoutingService(
             AlertNotificationDeliveryMapper deliveryMapper,
+            AlertNotificationRuleMapper ruleMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
             WebSocketPushService webSocketPushService,
             AlertNotificationChannelClient externalChannelClient) {
-        this(deliveryMapper, symbolPreferenceMapper, userMapper, webSocketPushService,
+        this(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper, webSocketPushService,
+                externalChannelClient, DateTimeUtil::nowUtc);
+    }
+
+    AlertNotificationRoutingService(
+            AlertNotificationDeliveryMapper deliveryMapper,
+            UserSymbolPreferenceMapper symbolPreferenceMapper,
+            UserMapper userMapper,
+            WebSocketPushService webSocketPushService,
+            AlertNotificationChannelClient externalChannelClient) {
+        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
                 externalChannelClient, DateTimeUtil::nowUtc);
     }
 
@@ -68,7 +84,20 @@ public class AlertNotificationRoutingService {
             WebSocketPushService webSocketPushService,
             AlertNotificationChannelClient externalChannelClient,
             Supplier<LocalDateTime> utcClock) {
+        this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
+                externalChannelClient, utcClock);
+    }
+
+    AlertNotificationRoutingService(
+            AlertNotificationDeliveryMapper deliveryMapper,
+            AlertNotificationRuleMapper ruleMapper,
+            UserSymbolPreferenceMapper symbolPreferenceMapper,
+            UserMapper userMapper,
+            WebSocketPushService webSocketPushService,
+            AlertNotificationChannelClient externalChannelClient,
+            Supplier<LocalDateTime> utcClock) {
         this.deliveryMapper = deliveryMapper;
+        this.ruleMapper = ruleMapper;
         this.symbolPreferenceMapper = symbolPreferenceMapper;
         this.userMapper = userMapper;
         this.webSocketPushService = webSocketPushService;
@@ -148,8 +177,12 @@ public class AlertNotificationRoutingService {
                         externalChannelStatus(CHANNEL_WEBHOOK)),
                 buildChannelStatus(CHANNEL_EMAIL,
                         externalChannelClient.isConfigured(CHANNEL_EMAIL),
-                        externalChannelStatus(CHANNEL_EMAIL))));
+                        externalChannelStatus(CHANNEL_EMAIL)),
+                buildChannelStatus(CHANNEL_TELEGRAM,
+                        externalChannelClient.isConfigured(CHANNEL_TELEGRAM),
+                        externalChannelStatus(CHANNEL_TELEGRAM))));
         payload.put("summary", summary);
+        payload.put("rules", listNotificationRules(tenantId, userId));
         payload.put("quietHours", buildQuietHoursState());
         payload.put("fatigue", buildFatigueSummary(deliveries));
         payload.put("deliveries", deliveries);
@@ -192,7 +225,7 @@ public class AlertNotificationRoutingService {
         int safeLimit = Math.max(1, Math.min(limit, 100));
         QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
         wrapper.eq("delivery_status", STATUS_FAILED)
-                .in("channel", List.of(CHANNEL_WEBHOOK, CHANNEL_EMAIL))
+                .in("channel", EXTERNAL_CHANNELS)
                 .orderByAsc("created_at", "id")
                 .last("LIMIT " + safeLimit);
         if (tenantId != null) {
@@ -224,6 +257,68 @@ public class AlertNotificationRoutingService {
         result.put("skipped", skipped);
         result.put("retriedAt", nowUtc());
         return result;
+    }
+
+    public List<AlertNotificationRule> listNotificationRules(Long tenantId, Long userId) {
+        if (ruleMapper == null) {
+            return List.of();
+        }
+        QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
+        if (tenantId != null) {
+            wrapper.eq("tenant_id", tenantId);
+        }
+        if (userId != null) {
+            wrapper.and(qw -> qw.isNull("user_id").or().eq("user_id", userId));
+        }
+        wrapper.orderByAsc("user_id", "id");
+        return ruleMapper.selectList(wrapper);
+    }
+
+    @Transactional
+    public AlertNotificationRule saveNotificationRule(Long tenantId, Long userId, Map<String, Object> request) {
+        if (ruleMapper == null) {
+            throw new IllegalStateException("alert notification rule mapper is unavailable");
+        }
+        Map<String, Object> safeRequest = request == null ? Map.of() : request;
+        LocalDateTime now = nowUtc();
+        Long id = parseLong(safeRequest.get("id"));
+        AlertNotificationRule rule = AlertNotificationRule.builder()
+                .id(id)
+                .tenantId(tenantId == null ? 1L : tenantId)
+                .userId(userId)
+                .name(safeString(safeRequest.get("name"), "default-" + safeString(safeRequest.get("channel"), CHANNEL_WEBHOOK)))
+                .symbolPattern(safeString(safeRequest.get("symbolPattern"), "*"))
+                .severityMin(normalizeSeverity(safeString(safeRequest.get("severityMin"), AlertSeverity.HIGH.name())))
+                .channel(normalizeExternalChannel(safeString(safeRequest.get("channel"), CHANNEL_WEBHOOK)))
+                .enabled(parseBoolean(safeRequest.get("enabled"), true))
+                .quietHoursMuted(parseBoolean(safeRequest.get("quietHoursMuted"), true))
+                .maxPerHour(Math.max(1, Math.min(parseInt(safeRequest.get("maxPerHour"), 60), 1000)))
+                .routingReason(safeString(safeRequest.get("routingReason"), "RULE_MATCHED"))
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        if (rule.getId() == null) {
+            ruleMapper.insert(rule);
+        } else {
+            ruleMapper.updateById(rule);
+        }
+        return rule;
+    }
+
+    @Transactional
+    public boolean deleteNotificationRule(Long tenantId, Long userId, Long ruleId) {
+        if (ruleMapper == null || ruleId == null || ruleId <= 0) {
+            return false;
+        }
+        QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
+        wrapper.eq("id", ruleId);
+        if (tenantId != null) {
+            wrapper.eq("tenant_id", tenantId);
+        }
+        if (userId != null) {
+            wrapper.eq("user_id", userId);
+        }
+        return ruleMapper.delete(wrapper) > 0;
     }
 
     private List<UserRouteTarget> resolveTargets(AlertRecord alertRecord) {
@@ -320,8 +415,11 @@ public class AlertNotificationRoutingService {
     }
 
     private ChannelRouteCounts routeExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {
-        return persistExternalChannel(alertRecord, target, CHANNEL_WEBHOOK)
-                .plus(persistExternalChannel(alertRecord, target, CHANNEL_EMAIL));
+        ChannelRouteCounts counts = new ChannelRouteCounts(0, 0, 0);
+        for (String channel : resolveExternalChannels(alertRecord, target)) {
+            counts = counts.plus(persistExternalChannel(alertRecord, target, channel));
+        }
+        return counts;
     }
 
     private ChannelRouteCounts persistExternalChannel(AlertRecord alertRecord, UserRouteTarget target, String channel) {
@@ -343,6 +441,61 @@ public class AlertNotificationRoutingService {
         return attempt == null
                 ? AlertNotificationChannelClient.DeliveryAttempt.skipped("CHANNEL_PENDING_CONFIGURATION")
                 : attempt;
+    }
+
+    private List<String> resolveExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {
+        if (ruleMapper == null || alertRecord == null || target == null) {
+            return EXTERNAL_CHANNELS;
+        }
+        Long tenantId = alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId();
+        QueryWrapper<AlertNotificationRule> wrapper = new QueryWrapper<>();
+        wrapper.eq("tenant_id", tenantId)
+                .eq("enabled", true)
+                .and(qw -> qw.isNull("user_id").or().eq("user_id", target.userId()))
+                .orderByDesc("user_id")
+                .orderByAsc("id");
+        List<AlertNotificationRule> rules = ruleMapper.selectList(wrapper);
+        if (rules == null || rules.isEmpty()) {
+            return EXTERNAL_CHANNELS;
+        }
+        LinkedHashSet<String> channels = new LinkedHashSet<>();
+        for (AlertNotificationRule rule : rules) {
+            if (matchesRule(alertRecord, rule)) {
+                channels.add(normalizeExternalChannel(rule.getChannel()));
+            }
+        }
+        return channels.stream().toList();
+    }
+
+    private boolean matchesRule(AlertRecord alertRecord, AlertNotificationRule rule) {
+        if (rule == null || !Boolean.TRUE.equals(rule.getEnabled())) {
+            return false;
+        }
+        String channel = normalizeExternalChannel(rule.getChannel());
+        if (!EXTERNAL_CHANNELS.contains(channel)) {
+            return false;
+        }
+        if (!matchesSymbol(rule.getSymbolPattern(), alertRecord.getSymbol())) {
+            return false;
+        }
+        AlertSeverity alertSeverity = alertRecord.getSeverity() == null ? AlertSeverity.HIGH : alertRecord.getSeverity();
+        AlertSeverity minimumSeverity = parseSeverity(rule.getSeverityMin());
+        return alertSeverity.getLevel() >= minimumSeverity.getLevel();
+    }
+
+    private boolean matchesSymbol(String pattern, String symbol) {
+        String normalizedPattern = safeString(pattern, "*").trim().toUpperCase();
+        String normalizedSymbol = safeString(symbol, "").trim().toUpperCase();
+        if ("*".equals(normalizedPattern)) {
+            return true;
+        }
+        if (normalizedPattern.endsWith("*")) {
+            return normalizedSymbol.startsWith(normalizedPattern.substring(0, normalizedPattern.length() - 1));
+        }
+        if (normalizedPattern.startsWith("*")) {
+            return normalizedSymbol.endsWith(normalizedPattern.substring(1));
+        }
+        return normalizedPattern.equals(normalizedSymbol);
     }
 
     private Map<String, Object> buildChannelStatus(String channel, boolean enabled, String status) {
@@ -411,14 +564,14 @@ public class AlertNotificationRoutingService {
     private long countExternalAuditSkipped(List<AlertNotificationDelivery> deliveries) {
         return deliveries.stream()
                 .filter(delivery -> STATUS_SKIPPED.equals(delivery.getDeliveryStatus()))
-                .filter(delivery -> CHANNEL_WEBHOOK.equals(delivery.getChannel()) || CHANNEL_EMAIL.equals(delivery.getChannel()))
+                .filter(delivery -> EXTERNAL_CHANNELS.contains(delivery.getChannel()))
                 .count();
     }
 
     private long countRetryableExternalFailures(List<AlertNotificationDelivery> deliveries) {
         return deliveries.stream()
                 .filter(delivery -> STATUS_FAILED.equals(delivery.getDeliveryStatus()))
-                .filter(delivery -> CHANNEL_WEBHOOK.equals(delivery.getChannel()) || CHANNEL_EMAIL.equals(delivery.getChannel()))
+                .filter(delivery -> EXTERNAL_CHANNELS.contains(delivery.getChannel()))
                 .count();
     }
 
@@ -455,6 +608,47 @@ public class AlertNotificationRoutingService {
         } catch (Exception ex) {
             return AlertSeverity.HIGH;
         }
+    }
+
+    private String normalizeSeverity(String severity) {
+        return parseSeverity(severity).name();
+    }
+
+    private String normalizeExternalChannel(String channel) {
+        String normalized = safeString(channel, CHANNEL_WEBHOOK).trim().toUpperCase();
+        return EXTERNAL_CHANNELS.contains(normalized) ? normalized : CHANNEL_WEBHOOK;
+    }
+
+    private Long parseLong(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private int parseInt(Object value, int fallback) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return fallback;
+        }
+    }
+
+    private boolean parseBoolean(Object value, boolean fallback) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        if (value instanceof Boolean boolValue) {
+            return boolValue;
+        }
+        return Boolean.parseBoolean(String.valueOf(value));
     }
 
     private void persistDelivery(

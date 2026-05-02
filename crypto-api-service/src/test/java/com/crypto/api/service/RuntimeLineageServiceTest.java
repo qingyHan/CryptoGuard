@@ -48,7 +48,9 @@ class RuntimeLineageServiceTest {
         when(storageStatsRepository.queryTableStorageStats(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(
                 Map.of("table", "ads_signal_outcome_eval_1m", "rows", 12L, "last_write_time", LocalDateTime.now().minusMinutes(10)),
                 Map.of("table", "ads_model_drift_1h", "rows", 3L, "last_write_time", LocalDateTime.now().minusHours(1)),
-                Map.of("table", "ads_dq_event_quarantine", "rows", 7L, "last_write_time", LocalDateTime.now().minusMinutes(2))
+                Map.of("table", "ads_dq_event_quarantine", "rows", 7L, "last_write_time", LocalDateTime.now().minusMinutes(2)),
+                Map.of("table", "ods_onchain_transfer_raw", "rows", 4L, "last_write_time", LocalDateTime.now().minusHours(2)),
+                Map.of("table", "ads_onchain_exchange_flow_1h", "rows", 2L, "last_write_time", LocalDateTime.now().minusHours(2))
         ));
 
         RuntimeLineageService.RuntimeLineageGraph graph = service.describe();
@@ -71,6 +73,9 @@ class RuntimeLineageServiceTest {
         assertEquals("RUNNING", nodes.get("crypto-liquidity (Kafka)").get("status"));
         assertEquals("RUNNING", nodes.get("Liquidity Fusion Job").get("status"));
         assertEquals("RUNNING", nodes.get("dws_liquidity_1m").get("status"));
+        assertEquals("RUNNING", nodes.get("dws_fused_ticker_1s").get("status"));
+        assertEquals("UNOBSERVED", nodes.get("crypto-onchain-transfers (external)").get("status"));
+        assertEquals("RUNNING", nodes.get("ads_onchain_exchange_flow_1h").get("status"));
 
         Map<String, Map<String, Object>> links = graph.links().stream()
                 .collect(java.util.stream.Collectors.toMap(
@@ -83,6 +88,8 @@ class RuntimeLineageServiceTest {
         assertEquals("DEGRADED", links.get("KlineAggregationJob->dws_kline_1m").get("status"));
         assertEquals("STALE", links.get("crypto-alerts (Kafka)->WebSocket Push").get("status"));
         assertEquals("RUNNING", links.get("Liquidity Fusion Job->crypto-liquidity (Kafka)").get("status"));
+        assertEquals("RUNNING", links.get("dws_fused_ticker_1s->REST API").get("status"));
+        assertEquals("IDLE", links.get("crypto-onchain-transfers (external)->ods_onchain_transfer_raw").get("status"));
         assertTrue(((Number) graph.summary().get("riskCount")).longValue() >= 2L);
         assertTrue(((Map<?, ?>) graph.summary().get("statusCounts")).containsKey("DEGRADED"));
     }
@@ -147,6 +154,7 @@ class RuntimeLineageServiceTest {
                 "dwd_trade_norm", new LatencyMonitorService.LatencySnapshot("dwd_trade_norm", "event_time", now.minusSeconds(7), 7L, "HEALTHY"),
                 "kline_data", new LatencyMonitorService.LatencySnapshot("kline_data", "close_time", now.minusSeconds(20), 20L, "HEALTHY"),
                 "dws_kline_1m", new LatencyMonitorService.LatencySnapshot("dws_kline_1m", "close_time", now.minusSeconds(180), 180L, "DEGRADED"),
+                "dws_fused_ticker_1s", new LatencyMonitorService.LatencySnapshot("dws_fused_ticker_1s", "ts", now.minusSeconds(4), 4L, "HEALTHY"),
                 "dws_liquidity_1m", new LatencyMonitorService.LatencySnapshot("dws_liquidity_1m", "ts", now.minusSeconds(15), 15L, "HEALTHY"),
                 "ads_feature_snapshot_1m", new LatencyMonitorService.LatencySnapshot("ads_feature_snapshot_1m", "ts", now.minusSeconds(45), 45L, "HEALTHY"),
                 "ads_model_signal_1m", new LatencyMonitorService.LatencySnapshot("ads_model_signal_1m", "signal_ts", now.minusSeconds(80), 80L, "HEALTHY"),

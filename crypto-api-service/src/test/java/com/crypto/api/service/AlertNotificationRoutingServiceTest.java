@@ -3,9 +3,11 @@ package com.crypto.api.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.AlertNotificationRule;
 import com.crypto.api.entity.User;
 import com.crypto.api.entity.UserSymbolPreference;
 import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertNotificationRuleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
 import com.crypto.api.websocket.WebSocketPushService;
@@ -42,6 +44,9 @@ class AlertNotificationRoutingServiceTest {
 
     @Mock
     private AlertNotificationDeliveryMapper deliveryMapper;
+
+    @Mock
+    private AlertNotificationRuleMapper ruleMapper;
 
     @Mock
     private UserSymbolPreferenceMapper symbolPreferenceMapper;
@@ -116,15 +121,15 @@ class AlertNotificationRoutingServiceTest {
 
         assertEquals(1, result.deliveredCount());
         assertEquals(0, result.failedCount());
-        assertEquals(2, result.skippedCount());
+        assertEquals(3, result.skippedCount());
         ArgumentCaptor<AlertNotificationDelivery> deliveryCaptor =
                 ArgumentCaptor.forClass(AlertNotificationDelivery.class);
-        verify(deliveryMapper, times(3)).insert(deliveryCaptor.capture());
+        verify(deliveryMapper, times(4)).insert(deliveryCaptor.capture());
 
         List<AlertNotificationDelivery> deliveries = deliveryCaptor.getAllValues();
-        assertEquals(List.of("IN_APP_WEBSOCKET", "WEBHOOK", "EMAIL"),
+        assertEquals(List.of("IN_APP_WEBSOCKET", "WEBHOOK", "EMAIL", "TELEGRAM"),
                 deliveries.stream().map(AlertNotificationDelivery::getChannel).toList());
-        assertEquals(List.of("DELIVERED", "SKIPPED", "SKIPPED"),
+        assertEquals(List.of("DELIVERED", "SKIPPED", "SKIPPED", "SKIPPED"),
                 deliveries.stream().map(AlertNotificationDelivery::getDeliveryStatus).toList());
         assertTrue(List.of("QUIET_HOURS", "CHANNEL_PENDING_CONFIGURATION")
                 .contains(deliveries.get(1).getRoutingReason()));
@@ -298,6 +303,31 @@ class AlertNotificationRoutingServiceTest {
                 "retryFailedDeliveries", Long.class, Long.class, int.class);
 
         assertFalse(method.isAnnotationPresent(Transactional.class));
+    }
+
+    @Test
+    void saveNotificationRuleShouldPersistTelegramRuleForCurrentUser() {
+        AlertNotificationRoutingService service = new AlertNotificationRoutingService(
+                deliveryMapper,
+                ruleMapper,
+                symbolPreferenceMapper,
+                userMapper,
+                webSocketPushService,
+                externalChannelClient,
+                () -> LocalDateTime.of(2026, 4, 30, 12, 0));
+
+        AlertNotificationRule rule = service.saveNotificationRule(1L, 42L, Map.of(
+                "name", "critical-telegram",
+                "symbolPattern", "BTC-*",
+                "severityMin", "CRITICAL",
+                "channel", "TELEGRAM",
+                "enabled", true));
+
+        assertEquals(1L, rule.getTenantId());
+        assertEquals(42L, rule.getUserId());
+        assertEquals("TELEGRAM", rule.getChannel());
+        assertEquals("CRITICAL", rule.getSeverityMin());
+        verify(ruleMapper).insert(any(AlertNotificationRule.class));
     }
 
     private AlertNotificationRoutingService service() {

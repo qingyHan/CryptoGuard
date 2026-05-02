@@ -1,0 +1,121 @@
+package com.crypto.api.service.risk;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.crypto.api.entity.RiskExecutionConfig;
+import com.crypto.api.repository.RiskExecutionConfigMapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.security.access.AccessDeniedException;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class RiskConfigServiceTest {
+
+    @Test
+    void resolveShouldPreferRequestRiskAndExternalAccountSnapshot() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        when(mapper.selectOne(any(QueryWrapper.class))).thenReturn(RiskExecutionConfig.builder()
+                .tenantId(1L)
+                .userId(42L)
+                .symbol("BTC-USDT")
+                .riskPct(new BigDecimal("1.5"))
+                .accountEquity(new BigDecimal("8000"))
+                .accountProvider("TEST_EXCHANGE")
+                .configVersion("risk-v2")
+                .enabled(true)
+                .build());
+        AccountPositionProvider provider = new AccountPositionProvider() {
+            @Override
+            public String providerType() {
+                return "TEST_EXCHANGE";
+            }
+
+            @Override
+            public AccountSnapshot getSnapshot(Long tenantId, Long userId, String symbol) {
+                return new AccountSnapshot(
+                        true,
+                        providerType(),
+                        new BigDecimal("25000"),
+                        new BigDecimal("5000"),
+                        Map.of("accountId", "paper-1"));
+            }
+        };
+
+        RiskConfigService service = new RiskConfigService(mapper, List.of(provider));
+        RiskConfigService.ResolvedRiskContext context =
+                service.resolve(1L, 42L, "BTC-USDT", null, 2.0d);
+
+        assertEquals(new BigDecimal("25000"), context.accountEquity());
+        assertEquals(2.0d, context.riskPct());
+        assertEquals(new BigDecimal("5000"), context.currentExposure());
+        assertEquals("risk-v2", context.configVersion());
+        assertTrue((Boolean) context.accountPayload().get("available"));
+    }
+
+    @Test
+    void saveConfigShouldClampRiskPctAndUseUserScopeByDefault() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        when(mapper.insert(any(RiskExecutionConfig.class))).thenReturn(1);
+        RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
+
+        RiskExecutionConfig saved = service.saveConfig(1L, 42L, Map.of(
+                "symbol", "eth-usdt",
+                "riskPct", "99",
+                "accountEquity", "12000"));
+
+        assertEquals(42L, saved.getUserId());
+        assertEquals("ETH-USDT", saved.getSymbol());
+        assertEquals(new BigDecimal("5.0000"), saved.getRiskPct());
+        assertEquals(new BigDecimal("12000"), saved.getAccountEquity());
+    }
+
+    @Test
+    void saveConfigShouldRejectTenantScopeForRegularUser() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
+
+        assertThrows(AccessDeniedException.class, () -> service.saveConfig(1L, 42L, Map.of(
+                "tenantScope", true,
+                "symbol", "*"), false));
+    }
+
+    @Test
+    void saveConfigShouldAllowTenantScopeForAdminOrOps() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        when(mapper.insert(any(RiskExecutionConfig.class))).thenReturn(1);
+        RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
+
+        RiskExecutionConfig saved = service.saveConfig(1L, 42L, Map.of(
+                "tenantScope", true,
+                "symbol", "*"), true);
+
+        assertEquals(null, saved.getUserId());
+        assertEquals("*", saved.getSymbol());
+    }
+
+    @Test
+    void deleteConfigShouldNotDeleteTenantScopeForRegularUser() {
+        RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
+        when(mapper.delete(any(QueryWrapper.class))).thenReturn(1);
+        RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
+
+        assertTrue(service.deleteConfig(1L, 42L, 7L, false));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<QueryWrapper<RiskExecutionConfig>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(mapper).delete(captor.capture());
+        String sqlSegment = captor.getValue().getSqlSegment().toLowerCase();
+        assertTrue(sqlSegment.contains("user_id"));
+        assertTrue(!sqlSegment.contains("is null"));
+    }
+}

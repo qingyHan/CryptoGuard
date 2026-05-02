@@ -14,6 +14,7 @@ public class NotificationProperties {
 
     private ExternalChannel webhook = new ExternalChannel();
     private ExternalChannel email = new ExternalChannel();
+    private ExternalChannel telegram = new ExternalChannel();
     private boolean retryEnabled = false;
     private long retryIntervalMs = 300000;
     private int retryBatchLimit = 50;
@@ -22,7 +23,13 @@ public class NotificationProperties {
         if ("EMAIL".equalsIgnoreCase(name)) {
             return email;
         }
-        return webhook;
+        if ("WEBHOOK".equalsIgnoreCase(name)) {
+            return webhook;
+        }
+        if ("TELEGRAM".equalsIgnoreCase(name)) {
+            return telegram;
+        }
+        return null;
     }
 
     @Data

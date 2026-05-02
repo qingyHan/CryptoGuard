@@ -2,6 +2,9 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.security.CurrentUserContext;
+import com.crypto.api.service.risk.AccountPositionProvider;
+import com.crypto.api.service.risk.RiskConfigService;
 import com.crypto.api.service.support.RealtimeRiskDecisionEngine;
 import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.utils.SymbolUtils;
@@ -40,13 +43,22 @@ public class AnalysisService {
     private final ClickHouseRepository clickHouseRepository;
     private final FeatureModelRepository featureModelRepository;
     private final AlertService alertService;
+    private final RiskConfigService riskConfigService;
 
     public AnalysisService(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
-            AlertService alertService) {
+            AlertService alertService,
+            RiskConfigService riskConfigService) {
         this.clickHouseRepository = clickHouseRepository;
         this.featureModelRepository = featureModelRepository;
         this.alertService = alertService;
+        this.riskConfigService = riskConfigService;
+    }
+
+    AnalysisService(ClickHouseRepository clickHouseRepository,
+            FeatureModelRepository featureModelRepository,
+            AlertService alertService) {
+        this(clickHouseRepository, featureModelRepository, alertService, null);
     }
 
     /**
@@ -438,12 +450,59 @@ public class AnalysisService {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
         List<KlineData> latestFirst = queryLatestKlines(dbSymbol, 1);
         BigDecimal currentPrice = latestFirst.isEmpty() ? BigDecimal.ZERO : latestFirst.get(0).getClose();
-        return RealtimeRiskDecisionEngine.decide(
+        RiskConfigService.ResolvedRiskContext riskContext = resolveRiskContext(dbSymbol, accountEquity, riskPct);
+        Map<String, Object> confluence = new LinkedHashMap<>(getMultiTimeframeConfluence(dbSymbol));
+        enrichConfluenceWithAccountExposure(confluence, riskContext);
+        Map<String, Object> decision = RealtimeRiskDecisionEngine.decide(
                 dbSymbol,
                 currentPrice,
-                getMultiTimeframeConfluence(dbSymbol),
-                accountEquity,
-                riskPct);
+                confluence,
+                riskContext.accountEquity(),
+                riskContext.riskPct());
+        decision.put("riskConfig", riskContext.configPayload());
+        decision.put("accountSnapshot", riskContext.accountPayload());
+        return decision;
+    }
+
+    private RiskConfigService.ResolvedRiskContext resolveRiskContext(
+            String symbol,
+            BigDecimal accountEquity,
+            Double riskPct) {
+        if (riskConfigService != null) {
+            return riskConfigService.resolve(
+                    CurrentUserContext.tenantIdOrDefault(),
+                    CurrentUserContext.userIdOrNull(),
+                    symbol,
+                    accountEquity,
+                    riskPct);
+        }
+        AccountPositionProvider.AccountSnapshot unavailable =
+                AccountPositionProvider.AccountSnapshot.unavailable("CONFIG_FALLBACK", "risk-config-service-not-wired");
+        BigDecimal effectiveEquity = accountEquity == null || accountEquity.compareTo(BigDecimal.ZERO) <= 0
+                ? new BigDecimal("10000")
+                : accountEquity;
+        Double effectiveRiskPct = riskPct == null ? 1.0d : Math.max(0.1d, Math.min(5.0d, riskPct));
+        return new RiskConfigService.ResolvedRiskContext(
+                effectiveEquity,
+                effectiveRiskPct,
+                unavailable,
+                null,
+                "risk-default-v1");
+    }
+
+    private void enrichConfluenceWithAccountExposure(
+            Map<String, Object> confluence,
+            RiskConfigService.ResolvedRiskContext riskContext) {
+        if (riskContext == null
+                || riskContext.currentExposure() == null
+                || riskContext.accountEquity() == null
+                || riskContext.accountEquity().compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        BigDecimal exposurePct = riskContext.currentExposure()
+                .divide(riskContext.accountEquity(), 8, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100.0d));
+        confluence.put("portfolioExposurePct", exposurePct.doubleValue());
     }
 
     /**

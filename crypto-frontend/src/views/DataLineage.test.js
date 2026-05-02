@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import DataLineage from './DataLineage.vue'
+import DataLineage from '@/features/data-lineage/DataLineagePage.vue'
 
 const request = vi.hoisted(() => ({
   get: vi.fn()

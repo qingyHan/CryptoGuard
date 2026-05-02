@@ -42,6 +42,14 @@ describe('RiskDecisionPanel', () => {
           preTradeGate: {
             status: 'PASS',
             allowed: true
+          },
+          riskConfig: {
+            configVersion: 'risk-v2',
+            source: 'MYSQL'
+          },
+          accountSnapshot: {
+            available: true,
+            provider: 'TEST_EXCHANGE'
           }
         }
       },
@@ -60,5 +68,7 @@ describe('RiskDecisionPanel', () => {
     expect(wrapper.text()).toContain('50.00%')
     expect(wrapper.text()).toContain('VaR 95')
     expect(wrapper.text()).toContain('$66.00')
+    expect(wrapper.text()).toContain('risk-v2')
+    expect(wrapper.text()).toContain('TEST_EXCHANGE')
   })
 })

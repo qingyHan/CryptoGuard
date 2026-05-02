@@ -468,12 +468,16 @@ class ReleaseGateServiceTest {
                         "kline_data", "close_time", now, 30L, "HEALTHY"),
                 "dws_kline_1m", new LatencyMonitorService.LatencySnapshot(
                         "dws_kline_1m", "close_time", now, 30L, "HEALTHY"),
+                "dws_fused_ticker_1s", new LatencyMonitorService.LatencySnapshot(
+                        "dws_fused_ticker_1s", "ts", now, 30L, "HEALTHY"),
                 "ads_feature_snapshot_1m", new LatencyMonitorService.LatencySnapshot(
                         "ads_feature_snapshot_1m", "ts", now, 30L, "HEALTHY")
         );
     }
 
     private void stubCanonicalSchema(StorageStatsRepository repository) {
+        when(repository.queryTableColumns("dws_fused_ticker_1s")).thenReturn(List.of(
+                "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts"));
         when(repository.queryTableColumns("dws_kline_1m")).thenReturn(List.of(
                 "std_symbol", "open_time", "close_time", "open", "high",
                 "low", "close", "volume", "quote_volume", "trades"));

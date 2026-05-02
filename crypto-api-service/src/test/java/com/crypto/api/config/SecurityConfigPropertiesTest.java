@@ -41,12 +41,12 @@ class SecurityConfigPropertiesTest {
     }
 
     @Test
-    void validate_shortSecret_passesButWarnsInternally() {
+    void validate_shortSecret_throwsIllegalState() {
         SecurityConfigProperties props = new SecurityConfigProperties();
-        props.getJwt().setSecret("short-key"); // < 32 chars but valid
+        props.getJwt().setSecret("short-key");
 
-        // Should not throw — just warns
-        assertDoesNotThrow(props::validate);
+        IllegalStateException ex = assertThrows(IllegalStateException.class, props::validate);
+        assertTrue(ex.getMessage().contains("at least 32 characters"));
     }
 
     @Test

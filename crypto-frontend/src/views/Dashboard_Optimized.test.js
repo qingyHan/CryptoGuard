@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
-import DashboardOptimized from './Dashboard_Optimized.vue'
+import DashboardOptimized from '@/features/dashboard/DashboardPage.vue'
 import { useAppStore } from '@/stores'
 
 const marketApi = vi.hoisted(() => ({

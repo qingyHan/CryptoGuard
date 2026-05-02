@@ -15,6 +15,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * API 速率限制拦截器（Redis 分布式版）
@@ -40,6 +42,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
+    private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
      * Lua 脚本：原子 INCR + TTL 设置（仅首次设置过期时间）。
@@ -81,9 +84,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                     List.of(redisKey), String.valueOf(WINDOW_SECONDS));
             count = result != null ? result : 0L;
         } catch (Exception e) {
-            // Redis 不可用时放行，避免限流组件成为单点故障
-            log.warn("Redis rate-limit unavailable, allowing request: {}", e.getMessage());
-            return true;
+            count = incrementLocalFallback(redisKey);
+            log.warn("Redis rate-limit unavailable, using local fallback: key={}, count={}, reason={}",
+                    redisKey, count, e.getMessage());
         }
 
         if (count > tier.limit) {
@@ -152,6 +155,26 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 || uri.startsWith("/error");
     }
 
+    private long incrementLocalFallback(String key) {
+        long now = System.currentTimeMillis();
+        LocalWindowCounter counter = localFallbackCounters.compute(key, (ignored, existing) -> {
+            if (existing == null || now >= existing.windowExpiresAtMs()) {
+                return new LocalWindowCounter(now + WINDOW_SECONDS * 1000L, new AtomicLong(1L));
+            }
+            existing.count().incrementAndGet();
+            return existing;
+        });
+        cleanupExpiredLocalFallbackCounters(now);
+        return counter == null ? 1L : counter.count().get();
+    }
+
+    private void cleanupExpiredLocalFallbackCounters(long now) {
+        if (localFallbackCounters.size() < 1024) {
+            return;
+        }
+        localFallbackCounters.entrySet().removeIf(entry -> now >= entry.getValue().windowExpiresAtMs());
+    }
+
     private void writeRateLimitResponse(HttpServletResponse response, Tier tier) throws Exception {
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
@@ -162,5 +185,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 "tier", tier.name()
         );
         objectMapper.writeValue(response.getOutputStream(), body);
+    }
+
+    private record LocalWindowCounter(long windowExpiresAtMs, AtomicLong count) {
     }
 }

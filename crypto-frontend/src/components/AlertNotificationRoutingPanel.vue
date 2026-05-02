@@ -102,6 +102,11 @@
         </div>
         <strong v-else>无</strong>
       </div>
+      <div class="governance-item">
+        <span>路由规则</span>
+        <strong>{{ rules.length }}</strong>
+        <small>{{ enabledRuleCount }} 启用</small>
+      </div>
     </div>
 
     <el-table
@@ -167,9 +172,11 @@ const channels = computed(() => Array.isArray(props.data?.channels) ? props.data
 const deliveries = computed(() => Array.isArray(props.data?.deliveries) ? props.data.deliveries : [])
 const quietHours = computed(() => props.data?.quietHours || {})
 const fatigue = computed(() => props.data?.fatigue || {})
+const rules = computed(() => Array.isArray(props.data?.rules) ? props.data.rules : [])
 const fatiguedSymbols = computed(() => (
   Array.isArray(fatigue.value?.fatiguedSymbols) ? fatigue.value.fatiguedSymbols : []
 ))
+const enabledRuleCount = computed(() => rules.value.filter(rule => rule.enabled !== false).length)
 const quietWindowText = computed(() => {
   const start = quietHours.value?.startHourUtc ?? 22
   const end = quietHours.value?.endHourUtc ?? 7
@@ -331,6 +338,11 @@ const formatTime = (value) => formatDateTime(value, { showDate: false, showSecon
 .governance-item strong {
   font-size: 12px;
   color: #111827;
+}
+
+.governance-item small {
+  font-size: 11px;
+  color: #64748b;
 }
 
 .channel-item {

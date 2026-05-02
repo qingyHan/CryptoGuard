@@ -99,7 +99,7 @@ class RateLimitInterceptorTest {
 
     @SuppressWarnings({"unchecked", "null"})
     @Test
-    void shouldAllowWhenRedisDown() throws Exception {
+    void shouldAllowFirstGeneralRequestWhenRedisDown() throws Exception {
         // Simulate Redis failure
         when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
                 .thenThrow(new RuntimeException("Redis connection refused"));
@@ -108,9 +108,26 @@ class RateLimitInterceptorTest {
         request.setRemoteAddr("127.0.0.1");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        // Should allow request when Redis is down (fail-open)
+        // Should allow the first request but keep local protection active.
         boolean allowed = interceptor.preHandle(request, response, new Object());
         assertTrue(allowed);
+    }
+
+    @SuppressWarnings({"unchecked", "null"})
+    @Test
+    void shouldUseLocalFallbackLimitWhenRedisDown() throws Exception {
+        when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
+                .thenThrow(new RuntimeException("Redis connection refused"));
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        request.setRemoteAddr("203.0.113.10");
+
+        for (int i = 0; i < 10; i++) {
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        }
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(429, response.getStatus());
     }
 
     @Test

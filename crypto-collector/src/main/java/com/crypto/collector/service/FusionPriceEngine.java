@@ -38,12 +38,20 @@ public class FusionPriceEngine {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final SourceHealthService sourceHealthService;
+    private final FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
     private final Map<String, BigDecimal> lastPublishedPrices = new ConcurrentHashMap<>();
 
     public FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
-                             SourceHealthService sourceHealthService) {
+                             SourceHealthService sourceHealthService,
+                             FusedTickerClickHouseWriter fusedTickerClickHouseWriter) {
         this.redisTemplate = redisTemplate;
         this.sourceHealthService = sourceHealthService;
+        this.fusedTickerClickHouseWriter = fusedTickerClickHouseWriter;
+    }
+
+    FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
+                      SourceHealthService sourceHealthService) {
+        this(redisTemplate, sourceHealthService, new NoopFusedTickerClickHouseWriter());
     }
 
     /**
@@ -77,24 +85,27 @@ public class FusionPriceEngine {
         BigDecimal coverage  = sourceHealthService.coverageRatio(quotes.size(), expectedSources);
         BigDecimal confidence = avgDq.multiply(coverage).setScale(4, RoundingMode.HALF_UP);
 
-        Map<String, Object> sourcePrices  = new ConcurrentHashMap<>();
-        Map<String, Object> sourceWeights = new ConcurrentHashMap<>();
+        Map<String, BigDecimal> sourcePrices  = new ConcurrentHashMap<>();
+        Map<String, BigDecimal> sourceWeights = new ConcurrentHashMap<>();
         for (SourceHealthService.SourceQuote q : quotes) {
             sourcePrices.put(q.source(), q.price());
             sourceWeights.put(q.source(), q.weight());
         }
 
+        Instant timestamp = Instant.now();
         Map<String, Object> fusedPayload = new ConcurrentHashMap<>();
         fusedPayload.put("stdSymbol",     symbol);
         fusedPayload.put("fusedPrice",    fusedPrice);
         fusedPayload.put("sourcePrices",  sourcePrices);
         fusedPayload.put("sourceWeights", sourceWeights);
         fusedPayload.put("confidence",    confidence);
-        fusedPayload.put("timestamp",     Instant.now().toString());
+        fusedPayload.put("timestamp",     timestamp.toString());
 
         redisTemplate.opsForValue().set("market:price:fused:" + symbol, fusedPrice,     2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set("market:fused:"       + symbol, fusedPayload,   2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set("monitor:dq:avg_score",          avgDq);
+        fusedTickerClickHouseWriter.write(new FusedTickerClickHouseWriter.FusedTickerSnapshot(
+                symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp));
         publishPriceUpdateIfNeeded(symbol, fusedPrice, confidence, fusedPayload.get("timestamp"));
         return quotes.size();
     }
