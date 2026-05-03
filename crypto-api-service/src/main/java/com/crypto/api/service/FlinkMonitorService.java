@@ -30,7 +30,7 @@ public class FlinkMonitorService {
     private static final String FLINK_JOB_CONFIG_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/config";
     private static final String FLINK_CHECKPOINT_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/checkpoints";
     private static final String DEFAULT_REQUIRED_JOBS =
-            "Kline Aggregation Job,Trade Ingest Job,DWD ETL Job";
+            "Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job";
     private static final String ARBITRAGE_JOB_NAME = "Cross-Exchange Arbitrage Job";
 
     private final RestTemplate flinkRestTemplate;

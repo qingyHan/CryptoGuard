@@ -32,6 +32,7 @@ public class RuntimeLineageService {
     private static final String RAW_TRADE_TOPIC_NODE = KafkaTopics.CRYPTO_TRADES + " (raw)";
     private static final String CLEANED_TRADE_TOPIC_NODE = KafkaTopics.CRYPTO_TRADES_DWD + " (cleaned)";
     private static final String DQ_QUARANTINE_TOPIC_NODE = KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE + " (quarantine)";
+    private static final String KLINE_TOPIC_NODE = KafkaTopics.CRYPTO_KLINE + " (Kafka)";
     private static final String ALERT_TOPIC_NODE = KafkaTopics.CRYPTO_ALERTS + " (Kafka)";
     private static final String ARBITRAGE_TOPIC_NODE = KafkaTopics.CRYPTO_ARBITRAGE + " (Kafka)";
     private static final String ONCHAIN_TOPIC_NODE = KafkaTopics.CRYPTO_ONCHAIN_TRANSFERS + " (external)";
@@ -43,9 +44,11 @@ public class RuntimeLineageService {
             topicNode(RAW_TRADE_TOPIC_NODE, "ods", 1, KafkaTopics.CRYPTO_TRADES, true, "原始成交 topic"),
             topicNode(CLEANED_TRADE_TOPIC_NODE, "dwd", 1, KafkaTopics.CRYPTO_TRADES_DWD, true, "DWD 清洗后的统一成交 topic"),
             topicNode(DQ_QUARANTINE_TOPIC_NODE, "ads", 1, KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE, false, "低质/异常成交隔离 topic"),
+            topicNode(KLINE_TOPIC_NODE, "dws", 1, KafkaTopics.CRYPTO_KLINE, true, "实时 K 线 topic"),
             jobNode("TradeIngestJob", "Trade Ingest Job", true, "原始成交入湖与落库作业"),
             jobNode("DwdEtlJob", "DWD ETL Job", true, "DWD 过滤、去重与隔离作业"),
             jobNode("KlineAggregationJob", "Kline Aggregation Job", true, "主链 K 线聚合与实时预警作业"),
+            jobNode("FeatureSnapshotJob", "Feature Snapshot Job", true, "实时 ADS 特征快照写入作业"),
             jobNode("CrossExchangeArbitrageJob", "Cross-Exchange Arbitrage Job", false, "独立套利增强作业"),
             tableNode("trade_details (CH)", "dws", 3, "trade_details", "insert_time", true, true,
                     "交易级明细事实表"),
@@ -105,10 +108,13 @@ public class RuntimeLineageService {
             link(CLEANED_TRADE_TOPIC_NODE, "CrossExchangeArbitrageJob", "Kafka", "独立套利消费 cleaned stream"),
             link("KlineAggregationJob", "kline_data (CH)", "ClickHouse", "兼容 K 线落库"),
             link("KlineAggregationJob", "dws_kline_1m", "ClickHouse", "canonical K 线落库"),
+            link("KlineAggregationJob", KLINE_TOPIC_NODE, "Kafka", "广播实时 K 线"),
+            link(KLINE_TOPIC_NODE, "FeatureSnapshotJob", "Kafka", "实时特征快照输入"),
+            link("FeatureSnapshotJob", "ads_feature_snapshot_1m", "ClickHouse", "实时特征快照写入"),
             link("Binance WS", "dws_fused_ticker_1s", "ClickHouse", "融合行情采集写入"),
             link("OKX WS", "dws_fused_ticker_1s", "ClickHouse", "融合行情采集写入"),
             link("Bybit WS", "dws_fused_ticker_1s", "ClickHouse", "融合行情采集写入"),
-            link("dws_kline_1m", "ads_feature_snapshot_1m", "ClickHouse", "特征快照生成"),
+            link("dws_kline_1m", "ads_feature_snapshot_1m", "Scheduler", "特征快照补偿生成"),
             link("ads_feature_snapshot_1m", "ads_model_signal_1m", "Scheduler", "规则/模型信号评估"),
             link("ads_model_signal_1m", "ads_model_signal_active_1m", "Scheduler", "gate 选中的 active signal 写路径"),
             link("ads_feature_snapshot_1m", "ads_model_drift_1h", "Scheduler", "模型漂移评估"),

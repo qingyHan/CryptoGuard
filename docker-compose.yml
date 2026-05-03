@@ -294,6 +294,11 @@ services:
       FLINK_JOBMANAGER: flink-jobmanager:8081
       FLINK_JAR_PATH: /opt/flink/usrlib/crypto-flink-jobs-1.0.0-shaded.jar
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      FEATURE_KLINE_TOPIC: ${FEATURE_KLINE_TOPIC:-crypto-kline}
+      FEATURE_TIMEFRAMES: ${FEATURE_TIMEFRAMES:-1m}
+      FEATURE_LOOKBACK_BARS: ${FEATURE_LOOKBACK_BARS:-120}
+      FEATURE_VERSION: ${FEATURE_VERSION:-technical-1m-v1}
+      FEATURE_SNAPSHOT_PARALLELISM: ${FEATURE_SNAPSHOT_PARALLELISM:-2}
       CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       REDIS_HOST: redis

@@ -64,7 +64,9 @@ class RuntimeLineageServiceTest {
                 ));
 
         assertEquals("RUNNING", nodes.get("crypto-trades-dwd (cleaned)").get("status"));
+        assertEquals("RUNNING", nodes.get("crypto-kline (Kafka)").get("status"));
         assertEquals("DEGRADED", nodes.get("dws_kline_1m").get("status"));
+        assertEquals("RUNNING", nodes.get("FeatureSnapshotJob").get("status"));
         assertEquals("STOPPED", nodes.get("CrossExchangeArbitrageJob").get("status"));
         assertEquals("STALE", nodes.get("WebSocket Push").get("status"));
         assertEquals("IDLE", nodes.get("ads_arbitrage_alerts").get("status"));
@@ -86,6 +88,9 @@ class RuntimeLineageServiceTest {
                 ));
 
         assertEquals("DEGRADED", links.get("KlineAggregationJob->dws_kline_1m").get("status"));
+        assertEquals("RUNNING", links.get("KlineAggregationJob->crypto-kline (Kafka)").get("status"));
+        assertEquals("RUNNING", links.get("crypto-kline (Kafka)->FeatureSnapshotJob").get("status"));
+        assertEquals("RUNNING", links.get("FeatureSnapshotJob->ads_feature_snapshot_1m").get("status"));
         assertEquals("STALE", links.get("crypto-alerts (Kafka)->WebSocket Push").get("status"));
         assertEquals("RUNNING", links.get("Liquidity Fusion Job->crypto-liquidity (Kafka)").get("status"));
         assertEquals("RUNNING", links.get("dws_fused_ticker_1s->REST API").get("status"));
@@ -107,6 +112,9 @@ class RuntimeLineageServiceTest {
                         KafkaTopics.CRYPTO_TRADES_DWD,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_TRADES_DWD, true, true, true,
                                 9_800L, 120.0d, System.currentTimeMillis() - 1_200L, 1_200L, "RUNNING", "DwdEtlJob"),
+                        KafkaTopics.CRYPTO_KLINE,
+                        new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_KLINE, true, true, true,
+                                1_200L, 20.0d, System.currentTimeMillis() - 2_000L, 2_000L, "RUNNING", "KlineAggregationJob"),
                         KafkaTopics.CRYPTO_ALERTS,
                         new KafkaTopicMonitorService.TopicSnapshot(KafkaTopics.CRYPTO_ALERTS, false, true, false,
                                 5_000L, 0.5d, System.currentTimeMillis() - 500_000L, 500_000L, "STALE", "KlineAggregationJob"),
@@ -129,19 +137,22 @@ class RuntimeLineageServiceTest {
                         Map.of("name", "Trade Ingest Job", "status", "RUNNING", "recordsPerSecond", 120.0d),
                         Map.of("name", "DWD ETL Job", "status", "RUNNING", "recordsPerSecond", 120.0d),
                         Map.of("name", "Kline Aggregation Job", "status", "RUNNING", "recordsPerSecond", 110.0d),
+                        Map.of("name", "Feature Snapshot Job", "status", "RUNNING", "recordsPerSecond", 20.0d),
                         Map.of("name", "Liquidity Fusion Job", "status", "RUNNING", "recordsPerSecond", 22.0d)
                 ),
-                "requiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job"),
-                "runningRequiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job"),
+                "requiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job", "Feature Snapshot Job"),
+                "runningRequiredJobs", List.of("Trade Ingest Job", "DWD ETL Job", "Kline Aggregation Job", "Feature Snapshot Job"),
                 "requiredJobCheckpointCounts", Map.of(
                         "Trade Ingest Job", 3L,
                         "DWD ETL Job", 3L,
-                        "Kline Aggregation Job", 3L
+                        "Kline Aggregation Job", 3L,
+                        "Feature Snapshot Job", 3L
                 ),
                 "requiredJobLastCheckpointTimes", Map.of(
                         "Trade Ingest Job", checkpointTs,
                         "DWD ETL Job", checkpointTs,
-                        "Kline Aggregation Job", checkpointTs
+                        "Kline Aggregation Job", checkpointTs,
+                        "Feature Snapshot Job", checkpointTs
                 )
         );
     }

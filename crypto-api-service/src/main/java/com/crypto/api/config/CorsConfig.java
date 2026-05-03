@@ -3,12 +3,15 @@ package com.crypto.api.config;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * CORS跨域配置
@@ -23,6 +26,17 @@ public class CorsConfig {
 
     private static final String DEFAULT_ALLOWED_ORIGINS =
             "http://localhost:5173,http://localhost:3000,http://localhost:80,http://localhost:38000";
+    private static final Set<String> PRODUCTION_PROFILES = Set.of("prod", "production");
+
+    private final Environment environment;
+
+    public CorsConfig(Environment environment) {
+        this.environment = environment;
+    }
+
+    CorsConfig() {
+        this.environment = null;
+    }
 
     /**
      * 配置CORS过滤器
@@ -43,13 +57,10 @@ public class CorsConfig {
         // 允许的来源（从环境变量读取，默认允许本地开发端口）
         // 生产环境应设置 CORS_ALLOWED_ORIGINS=https://your-domain.com
         List<String> allowedOrigins = resolveAllowedOrigins(System.getenv("CORS_ALLOWED_ORIGINS"));
+        validateAllowedOrigins(allowedOrigins, isProductionProfileActive());
         for (String origin : allowedOrigins) {
             config.addAllowedOriginPattern(origin);
         }
-        if (allowedOrigins.contains("*")) {
-            log.warn("API CORS allows wildcard origin. Configure CORS_ALLOWED_ORIGINS for production.");
-        }
-
         // 允许所有请求头
         config.addAllowedHeader("*");
 
@@ -80,5 +91,44 @@ public class CorsConfig {
                 .distinct()
                 .toList();
         return origins.isEmpty() ? List.of(DEFAULT_ALLOWED_ORIGINS.split(",")) : origins;
+    }
+
+    void validateAllowedOrigins(List<String> allowedOrigins, boolean productionProfile) {
+        List<String> unsafeOrigins = allowedOrigins.stream()
+                .filter(origin -> isUnsafeProductionOrigin(origin, productionProfile))
+                .toList();
+        if (unsafeOrigins.isEmpty()) {
+            return;
+        }
+        if (productionProfile) {
+            throw new IllegalStateException(
+                    "Unsafe CORS origins are not allowed in production profiles: " + unsafeOrigins);
+        }
+        if (unsafeOrigins.contains("*")) {
+            log.warn("API CORS allows wildcard origin. Configure CORS_ALLOWED_ORIGINS for production.");
+        }
+    }
+
+    boolean isProductionProfileActive() {
+        if (environment == null) {
+            return false;
+        }
+        return Arrays.stream(environment.getActiveProfiles())
+                .map(profile -> profile.toLowerCase(Locale.ROOT))
+                .anyMatch(PRODUCTION_PROFILES::contains);
+    }
+
+    private boolean isUnsafeProductionOrigin(String origin, boolean productionProfile) {
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        String normalized = origin.trim().toLowerCase(Locale.ROOT);
+        if ("*".equals(normalized)) {
+            return true;
+        }
+        return productionProfile
+                && (normalized.contains("localhost")
+                || normalized.contains("127.0.0.1")
+                || normalized.contains("example.com"));
     }
 }

@@ -24,6 +24,13 @@ import java.util.List;
 
 /**
  * 从 1m K 线生成技术特征快照，落库 ads_feature_snapshot_1m。
+ *
+ * <p>
+ * 这是 ADS 特征快照的轻量级补偿入口：由 Spring 调度协调器触发，读取 ClickHouse
+ * DWS K 线并使用批量 INSERT 写入 ADS 表。主实时链路由 Flink streaming
+ * {@code FeatureSnapshotJob} 消费 {@code crypto-kline} 并写入同一 ADS 表；
+ * 历史回填由 {@code HistoryBackfillJob} 覆盖。
+ * </p>
  */
 @Slf4j
 @Service

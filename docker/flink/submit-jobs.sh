@@ -10,6 +10,11 @@ RAW_TRADE_TOPIC="${RAW_TRADE_TOPIC:-crypto-trades}"
 DWD_TRADE_TOPIC="${DWD_TRADE_TOPIC:-crypto-trades-dwd}"
 DQ_QUARANTINE_TOPIC="${DQ_QUARANTINE_TOPIC:-crypto-trades-dq-quarantine}"
 KLINE_SOURCE_TOPIC="${KLINE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
+FEATURE_KLINE_TOPIC="${FEATURE_KLINE_TOPIC:-crypto-kline}"
+FEATURE_TIMEFRAMES="${FEATURE_TIMEFRAMES:-1m}"
+FEATURE_LOOKBACK_BARS="${FEATURE_LOOKBACK_BARS:-120}"
+FEATURE_VERSION="${FEATURE_VERSION:-technical-1m-v1}"
+FEATURE_SNAPSHOT_PARALLELISM="${FEATURE_SNAPSHOT_PARALLELISM:-2}"
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
@@ -143,7 +148,7 @@ main() {
 
   wait_for_jobmanager
   wait_for_taskmanager
-  log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}"
+  log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, feature-kline=${FEATURE_KLINE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}"
   log "Checkpoint routing: backend=${FLINK_STATE_BACKEND}, checkpoints=${FLINK_CHECKPOINTS_DIR}, savepoints=${FLINK_SAVEPOINTS_DIR}"
 
   # ===================================================================
@@ -173,7 +178,29 @@ main() {
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
 
-  # 2. 原始交易数据落盘 ODS（回测和离线分析的唯一数据来源）
+  # 2. Realtime ADS feature snapshots. Consumes the Kline topic emitted by
+  #    KlineAggregationJob and writes ads_feature_snapshot_1m.
+  submit_job_if_needed "Feature Snapshot Job" \
+    --class com.crypto.flink.job.FeatureSnapshotJob \
+    "${FLINK_JAR_PATH}" \
+    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --kline.source.topic "${FEATURE_KLINE_TOPIC}" \
+    --clickhouse.url "${CLICKHOUSE_URL}" \
+    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --parallelism "${FEATURE_SNAPSHOT_PARALLELISM}" \
+    --feature.timeframes "${FEATURE_TIMEFRAMES}" \
+    --feature.lookback.bars "${FEATURE_LOOKBACK_BARS}" \
+    --feature.version "${FEATURE_VERSION}" \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+
+  # 3. 原始交易数据落盘 ODS（回测和离线分析的唯一数据来源）
   submit_job_if_needed "Trade Ingest Job" \
     --class com.crypto.flink.job.TradeIngestJob \
     "${FLINK_JAR_PATH}" \
@@ -191,7 +218,7 @@ main() {
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
-  # 3. ODS→DWD 清洗去重（数据仓库分层的关键环节）
+  # 4. ODS→DWD 清洗去重（数据仓库分层的关键环节）
   submit_job_if_needed "DWD ETL Job" \
     --class com.crypto.flink.job.DwdEtlJob \
     "${FLINK_JAR_PATH}" \
@@ -217,7 +244,7 @@ main() {
   # 可选作业（按需取消注释启用）
   # ===================================================================
 
-  # 4. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
+  # 5. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
   #    通过单一开关控制是否进入 steady-state，避免提交脚本/门禁/监控口径分裂。
   if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
     submit_job_if_needed "Cross-Exchange Arbitrage Job" \
@@ -258,7 +285,7 @@ main() {
   #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
   # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
 
-  log "Submit workflow completed. (3 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
+  log "Submit workflow completed. (4 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
 }

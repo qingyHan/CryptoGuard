@@ -26,10 +26,10 @@ jobs:
         run: mvn -pl crypto-api-service -am test
 
       - name: Collector unit tests
-        run: mvn -pl crypto-collector test
+        run: mvn -pl crypto-collector -am test
 
       - name: Flink job unit tests
-        run: mvn -pl crypto-flink-jobs test
+        run: mvn -pl crypto-flink-jobs -am test
 
       - name: Release gate contract subset
         run: >
@@ -59,6 +59,16 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
+      - name: Unit test file count gate
+        run: |
+          TEST_FILE_COUNT=$(find src tests/unit -type f \( -name '*.test.js' -o -name '*.spec.js' \) | wc -l | tr -d ' ')
+          MIN_TEST_FILES=29
+          if [ "$TEST_FILE_COUNT" -lt "$MIN_TEST_FILES" ]; then
+            echo "::error::Unit test file count dropped below ${MIN_TEST_FILES}: ${TEST_FILE_COUNT}"
+            exit 1
+          fi
+          echo "Unit test file count: ${TEST_FILE_COUNT}"
+
       - name: Production build
         run: npm run build
 
@@ -80,7 +90,9 @@ jobs:
             "deploy/scripts/Run-FaultInjectionDrill.ps1",
             "deploy/scripts/Run-DqAutonomyDrill.ps1",
             "deploy/scripts/Run-ReplayIdempotenceDrill.ps1",
-            "deploy/scripts/Run-ModelTrainingPipeline.ps1"
+            "deploy/scripts/Run-ModelTrainingPipeline.ps1",
+            "deploy/scripts/Run-ModelRollbackDrill.ps1",
+            "deploy/scripts/Test-K8sProductionReadiness.ps1"
           )
           foreach ($script in $scripts) {
             [scriptblock]::Create((Get-Content -Raw -LiteralPath $script)) | Out-Null
@@ -95,4 +107,4 @@ jobs:
         run: ./deploy/scripts/Run-ModelTrainingPipeline.ps1 -DryRun -ReportPath document/other/model-training-dry-run.json
 
       - name: Training script syntax
-        run: python -m py_compile tools/model/train_signal_model.py
+        run: python -m py_compile tools/model/train_signal_model.py tools/model/generate_signal_model.py

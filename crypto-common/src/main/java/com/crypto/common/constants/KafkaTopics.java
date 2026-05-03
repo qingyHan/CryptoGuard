@@ -53,7 +53,9 @@ public final class KafkaTopics {
     /**
      * K线数据主题
      * <p>
-     * 预留用于 K 线数据的流转。目前主要直接写入 ClickHouse。
+     * <strong>Payload:</strong> {@link com.crypto.common.entity.KlineData} JSON<br>
+     * <strong>Producer:</strong> Flink KlineAggregationJob<br>
+     * <strong>Consumer:</strong> Flink FeatureSnapshotJob / optional alert jobs<br>
      * </p>
      */
     public static final String CRYPTO_KLINE = "crypto-kline";

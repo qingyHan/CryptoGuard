@@ -28,7 +28,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
- * DWD → DWS 批量 K 线聚合作业
+ * DWD → DWS 批量 K 线聚合作业。
+ *
+ * <p>
+ * 本作业用于历史修复和批量补偿，不属于主实时链路。主实时 K 线链路仍由
+ * {@code KlineAggregationJob} 消费 Kafka 流并写入 DWS/告警 topic；本作业的
+ * {@code NoOpSink} 仅用于驱动 Flink BATCH 执行图，让真正的 ClickHouse 写入在
+ * {@code processElement} 中按批次完成。
+ * </p>
  *
  * <p>
  * 修复架构问题 A2：当前 {@code KlineAggregationJob} 直接从原始 Kafka 流写入 {@code dws_kline_1m}，

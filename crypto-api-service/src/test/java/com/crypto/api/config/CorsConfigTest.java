@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CorsConfigTest {
 
@@ -26,5 +27,28 @@ class CorsConfigTest {
                         "http://localhost:80",
                         "http://localhost:38000"),
                 config.resolveAllowedOrigins(" "));
+    }
+
+    @Test
+    void shouldRejectWildcardOriginInProductionProfile() {
+        CorsConfig config = new CorsConfig();
+
+        assertThrows(IllegalStateException.class,
+                () -> config.validateAllowedOrigins(List.of("https://app.example.org", "*"), true));
+    }
+
+    @Test
+    void shouldRejectLocalDevelopmentOriginsInProductionProfile() {
+        CorsConfig config = new CorsConfig();
+
+        assertThrows(IllegalStateException.class,
+                () -> config.validateAllowedOrigins(List.of("https://app.example.org", "http://localhost:5173"), true));
+    }
+
+    @Test
+    void shouldAllowWildcardOriginOutsideProductionProfile() {
+        CorsConfig config = new CorsConfig();
+
+        config.validateAllowedOrigins(List.of("*"), false);
     }
 }

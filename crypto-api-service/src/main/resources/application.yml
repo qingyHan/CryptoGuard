@@ -190,13 +190,13 @@ crypto:
     dqIncidentAckAuditLimit: ${DQ_INCIDENT_ACK_AUDIT_LIMIT:50}
     dqIncidentAckTtlMs: ${DQ_INCIDENT_ACK_TTL_MS:14400000}
     kafka:
-      required-topics: ${KAFKA_REQUIRED_TOPICS:crypto-trades,crypto-trades-dwd}
-      observed-topics: ${KAFKA_OBSERVED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-trades-dq-quarantine,crypto-alerts,crypto-arbitrage}
+      required-topics: ${KAFKA_REQUIRED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-kline}
+      observed-topics: ${KAFKA_OBSERVED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-kline,crypto-trades-dq-quarantine,crypto-alerts,crypto-arbitrage}
       current-trade-source-topic: ${KLINE_SOURCE_TOPIC:${DWD_TRADE_TOPIC:crypto-trades-dwd}}
       include-arbitrage-topic: ${KAFKA_INCLUDE_ARBITRAGE_TOPIC:${FLINK_INCLUDE_ARBITRAGE_JOB:false}}
       topic-freshness-threshold-ms: ${KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS:120000}
     flink:
-      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Trade Ingest Job,DWD ETL Job}
+      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job}
       include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}
   arbitrage:
     mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}

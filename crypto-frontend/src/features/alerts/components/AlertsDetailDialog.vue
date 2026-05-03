@@ -1,0 +1,323 @@
+<template>
+  <el-dialog v-model="visible" title="预警详情" width="600px">
+    <el-descriptions :column="2" border v-if="alert">
+      <el-descriptions-item label="交易对">{{ alert.symbol }}</el-descriptions-item>
+      <el-descriptions-item label="预警类型">
+        <el-tag :type="getAlertTypeTag(alert.alertType)">
+          {{ getAlertTypeName(alert.alertType) }}
+        </el-tag>
+      </el-descriptions-item>
+      <el-descriptions-item label="严重程度">
+        <el-tag :type="getSeverityType(alert.severity)" effect="dark">
+          {{ getSeverityName(alert.severity) }}
+        </el-tag>
+      </el-descriptions-item>
+      <el-descriptions-item label="当前价格">${{ formatPrice(alert.currentPrice) }}</el-descriptions-item>
+      <el-descriptions-item label="涨跌幅">
+        <span v-if="alert.changePercent != null" :class="alert.changePercent >= 0 ? 'price-up' : 'price-down'">
+          {{ alert.changePercent >= 0 ? '+' : '' }}{{ alert.changePercent }}%
+        </span>
+        <span v-else class="no-data">-</span>
+      </el-descriptions-item>
+      <el-descriptions-item label="触发时间">{{ formatTime(alert.triggerTime) }}</el-descriptions-item>
+      <el-descriptions-item label="生命周期">
+        <el-tag :type="getLifecycleTag(alert.lifecycleStatus)">
+          {{ getLifecycleName(alert.lifecycleStatus || 'OPEN') }}
+        </el-tag>
+      </el-descriptions-item>
+      <el-descriptions-item label="聚合次数">{{ alert.dedupCount || 1 }}</el-descriptions-item>
+      <el-descriptions-item label="首次出现">{{ formatTime(alert.firstSeenAt) }}</el-descriptions-item>
+      <el-descriptions-item label="最近出现">{{ formatTime(alert.lastSeenAt) }}</el-descriptions-item>
+      <el-descriptions-item label="降噪截止">{{ formatTime(alert.suppressedUntil) }}</el-descriptions-item>
+      <el-descriptions-item label="路由通道">{{ alert.routingChannel || 'realtime' }}</el-descriptions-item>
+      <el-descriptions-item label="预警信息" :span="2">{{ alert.message }}</el-descriptions-item>
+      <el-descriptions-item label="元数据" :span="2" v-if="alert.metadata">
+        <div v-if="alert.alertType === 'PRICE_SPIKE' || alert.alertType === 'PRICE_DROP'" class="meta-card">
+          <div class="meta-row">
+            <span class="meta-label">变动幅度</span>
+            <span class="meta-value" :class="alert.alertType === 'PRICE_SPIKE' ? 'price-up' : 'price-down'">
+              {{ alert.alertType === 'PRICE_SPIKE' ? '+' : '' }}{{ alert.changePercent || alert.metadata?.changePercent || '-' }}%
+            </span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.threshold">
+            <span class="meta-label">触发阈值</span>
+            <span class="meta-value">{{ alert.metadata.threshold }}%</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.windowMinutes">
+            <span class="meta-label">检测窗口</span>
+            <span class="meta-value">{{ alert.metadata.windowMinutes }} 分钟</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.previousPrice">
+            <span class="meta-label">变动前价格</span>
+            <span class="meta-value">${{ formatPrice(alert.metadata.previousPrice) }}</span>
+          </div>
+        </div>
+
+        <div v-else-if="alert.alertType === 'ARBITRAGE_OPPORTUNITY'" class="meta-card arbitrage-card">
+          <div class="arb-route">
+            <div class="arb-exchange">
+              <span class="arb-label">低价所</span>
+              <span class="arb-name">{{ alert.metadata?.minExchange || '-' }}</span>
+              <span class="arb-price">${{ formatPrice(alert.metadata?.minPrice) }}</span>
+            </div>
+            <div class="arb-arrow">
+              <span class="arb-spread" :class="(alert.metadata?.spreadPct || 0) >= 0.5 ? 'high-spread' : ''">
+                {{ alert.metadata?.spreadPct || alert.changePercent || '-' }}%
+              </span>
+              →
+            </div>
+            <div class="arb-exchange">
+              <span class="arb-label">高价所</span>
+              <span class="arb-name">{{ alert.metadata?.maxExchange || '-' }}</span>
+              <span class="arb-price">${{ formatPrice(alert.metadata?.maxPrice) }}</span>
+            </div>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.durationMs">
+            <span class="meta-label">持续时间</span>
+            <span class="meta-value">{{ (alert.metadata.durationMs / 1000).toFixed(1) }}s</span>
+          </div>
+        </div>
+
+        <div v-else-if="alert.alertType === 'VOLUME_ANOMALY'" class="meta-card">
+          <div class="meta-row" v-if="alert.metadata?.currentVolume">
+            <span class="meta-label">当前成交量</span>
+            <span class="meta-value highlight">{{ formatLargeNumber(alert.metadata.currentVolume) }}</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.avgVolume">
+            <span class="meta-label">均值成交量</span>
+            <span class="meta-value">{{ formatLargeNumber(alert.metadata.avgVolume) }}</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.volumeMultiplier">
+            <span class="meta-label">放大倍数</span>
+            <span class="meta-value highlight">{{ Number(alert.metadata.volumeMultiplier).toFixed(1) }}x</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.statisticsWindowMinutes">
+            <span class="meta-label">统计窗口</span>
+            <span class="meta-value">{{ alert.metadata.statisticsWindowMinutes }} 分钟</span>
+          </div>
+        </div>
+
+        <div v-else-if="alert.alertType === 'WHALE_TRADE'" class="meta-card">
+          <div class="meta-row" v-if="alert.metadata?.tradeAmount">
+            <span class="meta-label">交易金额</span>
+            <span class="meta-value highlight">${{ formatLargeNumber(alert.metadata.tradeAmount) }}</span>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.tradeDirection">
+            <span class="meta-label">交易方向</span>
+            <el-tag :type="alert.metadata.tradeDirection === 'BUY' ? 'success' : 'danger'" size="small">
+              {{ alert.metadata.tradeDirection === 'BUY' ? '买入' : '卖出' }}
+            </el-tag>
+          </div>
+          <div class="meta-row" v-if="alert.metadata?.tradeCount">
+            <span class="meta-label">交易笔数</span>
+            <span class="meta-value">{{ alert.metadata.tradeCount }}</span>
+          </div>
+        </div>
+
+        <div v-else class="meta-card">
+          <pre class="meta-json">{{ JSON.stringify(alert.metadata, null, 2) }}</pre>
+        </div>
+      </el-descriptions-item>
+
+      <el-descriptions-item label="智能归因" :span="2" v-if="alert.metadata?.explanation">
+        <div class="explanation-card">
+          <div class="explanation-badge">
+            <span class="badge-icon">🤖</span>
+            <span class="badge-text">AI 归因分析</span>
+          </div>
+          <div class="explanation-content" v-html="formatExplanation(alert.metadata.explanation)" />
+        </div>
+      </el-descriptions-item>
+    </el-descriptions>
+  </el-dialog>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { useAlertPresentation } from '@/composables/useAlertPresentation'
+
+const props = defineProps({
+  modelValue: {
+    type: Boolean,
+    default: false
+  },
+  alert: {
+    type: Object,
+    default: null
+  }
+})
+
+const emit = defineEmits(['update:modelValue'])
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: value => emit('update:modelValue', value)
+})
+
+const {
+  getAlertTypeName,
+  getAlertTypeTag,
+  getSeverityName,
+  getSeverityType,
+  getLifecycleName,
+  getLifecycleTag,
+  formatPrice,
+  formatLargeNumber,
+  formatTime,
+  formatExplanation
+} = useAlertPresentation()
+</script>
+
+<style scoped lang="scss">
+.price-up {
+  color: #52c41a;
+  font-weight: 500;
+}
+
+.price-down {
+  color: #f5222d;
+  font-weight: 500;
+}
+
+.no-data {
+  color: #999;
+  font-weight: 400;
+}
+
+.meta-card {
+  padding: 12px;
+  background: #fafbfc;
+  border-radius: 8px;
+  border: 1px solid #e8ecf1;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px dashed #eef0f4;
+}
+
+.meta-row:last-child {
+  border-bottom: none;
+}
+
+.meta-label {
+  font-size: 13px;
+  color: #8a94a6;
+  font-weight: 500;
+}
+
+.meta-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2d3a4a;
+  font-family: 'Menlo', 'Consolas', monospace;
+}
+
+.meta-value.highlight {
+  color: #3182ce;
+}
+
+.meta-json {
+  margin: 0;
+  background: #f5f5f5;
+  padding: 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.arbitrage-card .arb-route {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed #eef0f4;
+}
+
+.arb-exchange {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 90px;
+}
+
+.arb-label {
+  font-size: 11px;
+  color: #8a94a6;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.arb-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #2d3a4a;
+}
+
+.arb-price {
+  font-size: 13px;
+  font-family: 'Menlo', 'Consolas', monospace;
+  color: #4a5568;
+}
+
+.arb-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 20px;
+  color: #cbd5e1;
+}
+
+.arb-spread {
+  font-size: 14px;
+  font-weight: 700;
+  color: #10b981;
+}
+
+.arb-spread.high-spread {
+  color: #f59e0b;
+}
+
+.explanation-card {
+  padding: 12px;
+  background: linear-gradient(135deg, #eef2ff, #f0f9ff);
+  border-radius: 10px;
+  border: 1px solid #c7d2fe;
+}
+
+.explanation-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.badge-icon {
+  font-size: 16px;
+}
+
+.badge-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6366f1;
+}
+
+.explanation-content {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #334155;
+}
+
+:deep(.explanation-heading) {
+  color: #4338ca;
+  font-weight: 700;
+}
+</style>

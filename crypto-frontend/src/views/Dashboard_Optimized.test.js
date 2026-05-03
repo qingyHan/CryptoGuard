@@ -56,6 +56,16 @@ const stubs = {
   LoadErrorPlaceholder: {
     template: '<section><slot /></section>'
   },
+  DashboardOverviewStrip: {
+    props: ['coreData', 'dataFlow'],
+    template: `
+      <section>
+        <span>{{ Number(coreData.btcPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</span>
+        <span>{{ coreData.btcChange >= 0 ? '+' : '' }}{{ Number(coreData.btcChange || 0).toFixed(2) }}%</span>
+        <span>{{ Number(dataFlow.totalProcessed).toLocaleString() }}</span>
+      </section>
+    `
+  },
   DataPipelineBar: makeStaticComponent('DataPipelineBar'),
   DataQualityPanel: makeStaticComponent('DataQualityPanel'),
   VChart: makeStaticComponent('VChart'),

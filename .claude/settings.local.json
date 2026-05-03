@@ -7,7 +7,11 @@
       "Bash(npm run *)",
       "Bash(python -m py_compile /e/desktop/crypto/tools/model/train_signal_model.py)",
       "Bash(mvn -pl crypto-common test)",
-      "Bash(mvn -pl crypto-collector -am test)"
+      "Bash(mvn -pl crypto-collector -am test)",
+      "Bash(python -m py_compile /e/desktop/crypto/tools/model/generate_signal_model.py)",
+      "Bash(python3 -c ' *)",
+      "Bash(python -c ' *)",
+      "Bash(git add *)"
     ]
   }
 }

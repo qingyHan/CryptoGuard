@@ -83,6 +83,21 @@ const stubs = {
     props: ['symbol', 'interval'],
     template: '<section>kline {{ symbol }} {{ interval }}</section>'
   },
+  MarketRealtimeToolbar: {
+    name: 'MarketRealtimeToolbar',
+    props: ['refreshPlanLabel', 'refreshCountdown'],
+    template: '<section>{{ refreshPlanLabel }} {{ refreshCountdown }}</section>'
+  },
+  MarketSourceCompareCard: {
+    name: 'MarketSourceCompareCard',
+    props: ['symbol', 'symbolOptions', 'stats', 'rows'],
+    template: '<section>compare {{ symbol }}</section>'
+  },
+  MarketSummaryStrip: {
+    name: 'MarketSummaryStrip',
+    props: ['marketCount', 'upCount', 'downCount', 'totalVolume'],
+    template: '<section>summary {{ marketCount }}</section>'
+  },
   TimeRangeSelector: makeComponent('TimeRangeSelector')
 }
 

@@ -75,14 +75,15 @@ class FlinkMonitorServiceTest {
         Map<String, Object> body = Map.of("jobs", List.of(
                 job("Kline Aggregation Job",           "RUNNING", "job-001"),
                 job("Trade Ingest Job",                "RUNNING", "job-002"),
-                job("DWD ETL Job",                     "RUNNING", "job-003")
+                job("DWD ETL Job",                     "RUNNING", "job-003"),
+                job("Feature Snapshot Job",            "RUNNING", "job-004")
         ));
         mockFlinkResponse(body);
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
         assertThat(stats.get("status")).isEqualTo("RUNNING");
-        assertThat(stats.get("runningJobCount")).isEqualTo(3);
+        assertThat(stats.get("runningJobCount")).isEqualTo(4);
     }
 
     @Test
@@ -93,7 +94,8 @@ class FlinkMonitorServiceTest {
                 job("Kline Aggregation Job", "RUNNING", "job-001"),
                 job("Trade Ingest Job", "RUNNING", "job-002"),
                 job("DWD ETL Job", "RUNNING", "job-003"),
-                job("Cross-Exchange Arbitrage Job", "RUNNING", "job-004")
+                job("Feature Snapshot Job", "RUNNING", "job-004"),
+                job("Cross-Exchange Arbitrage Job", "RUNNING", "job-005")
         ));
         mockFlinkResponse(body);
 
@@ -110,7 +112,8 @@ class FlinkMonitorServiceTest {
         ResponseEntity<Map> overviewResp = new ResponseEntity<>(Map.of("jobs", List.of(
                 job("Kline Aggregation Job", "RUNNING", "job-001"),
                 job("Trade Ingest Job", "RUNNING", "job-002"),
-                job("DWD ETL Job — ODS→DWD Trade Normalization", "RUNNING", "job-003")
+                job("DWD ETL Job — ODS→DWD Trade Normalization", "RUNNING", "job-003"),
+                job("Feature Snapshot Job", "RUNNING", "job-004")
         )), HttpStatus.OK);
 
         long now = System.currentTimeMillis();
@@ -129,6 +132,9 @@ class FlinkMonitorServiceTest {
                     if (url.endsWith("/job-003/checkpoints")) {
                         return checkpointResponse(2L, now - 20_000L);
                     }
+                    if (url.endsWith("/job-004/checkpoints")) {
+                        return checkpointResponse(4L, now - 30_000L);
+                    }
                     throw new RestClientException("not mocked: " + url);
                 });
 
@@ -140,7 +146,8 @@ class FlinkMonitorServiceTest {
         assertThat((Map<String, Long>) stats.get("requiredJobCheckpointCounts"))
                 .containsEntry("Kline Aggregation Job", 3L)
                 .containsEntry("Trade Ingest Job", 1L)
-                .containsEntry("DWD ETL Job", 2L);
+                .containsEntry("DWD ETL Job", 2L)
+                .containsEntry("Feature Snapshot Job", 4L);
     }
 
     @Test
