@@ -103,10 +103,22 @@ public class TradeEvent implements Serializable {
     private Boolean isBuyerMaker;
 
     /**
-     * 数据链路延迟(毫秒)
+     * 数据链路延迟(毫秒)，>=0；交易所时钟领先本机时（now < tradeTime）此字段为 0
+     * 并由 {@link #clockSkewMs} 记录负向漂移。
      */
     @JsonProperty("L")
     private Long latencyMs;
+
+    /**
+     * 交易所时钟与本机时钟的有符号漂移（毫秒）：
+     * <ul>
+     *   <li>正值：本机晚于交易所（常规链路延迟）</li>
+     *   <li>负值：交易所时钟领先本机（NTP 漂移、时区错配等），需告警</li>
+     * </ul>
+     * [H-C5] 引入该字段避免 latencyMs=max(0,..) 把领先时钟夹为 0 反向掩盖问题。
+     */
+    @JsonProperty("cs")
+    private Long clockSkewMs;
 
     /**
      * 数据质量评分(0-1)
@@ -115,14 +127,25 @@ public class TradeEvent implements Serializable {
     private BigDecimal dqScore;
 
     /**
-     * 计算成交金额
-     * 
-     * @return 成交金额(价格 * 数量)
+     * 计算成交金额（价格 × 数量）。
+     * <p>
+     * [L-X2] 调用方应当先用 {@link #isValid()} 过滤无效事件；保留 null-safe 兜底是
+     * 为了不让历史调用突然抛 NPE，但返回 {@code BigDecimal.ZERO} 极易让"金额为 0
+     * 的真实事件"与"price/quantity 缺失"在下游聚合中无法区分。
+     * 推荐改用 {@link #calculateAmountStrict()}。
+     * </p>
      */
     public BigDecimal calculateAmount() {
         if (price == null || quantity == null) {
-            return BigDecimal.ZERO;// 防止空指针异常
+            return BigDecimal.ZERO;// 历史兼容：返回 0 而非抛 NPE
         }
+        return price.multiply(quantity);
+    }
+
+    /** [L-X2] 严格版：要求 price/quantity 非空，否则抛 IllegalStateException。 */
+    public BigDecimal calculateAmountStrict() {
+        java.util.Objects.requireNonNull(price, "TradeEvent.price is null");
+        java.util.Objects.requireNonNull(quantity, "TradeEvent.quantity is null");
         return price.multiply(quantity);
     }
 

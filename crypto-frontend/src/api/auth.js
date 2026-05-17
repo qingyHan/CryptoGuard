@@ -1,4 +1,4 @@
-import request, { setAuthTokens, clearAuthTokens } from '@/utils/request'
+import request, { setAuthTokens, clearAuthTokens, getRefreshToken } from '@/utils/request'
 
 const USER_PROFILE_KEY = 'user_profile'
 
@@ -62,7 +62,7 @@ export const fetchMe = async () => {
  * 登出
  */
 export const logout = async () => {
-  const refreshToken = localStorage.getItem('refresh_token')
+  const refreshToken = getRefreshToken()
   try {
     await request({
       url: '/v2/auth/logout',
@@ -79,7 +79,7 @@ export const logout = async () => {
  * 刷新令牌
  */
 export const refreshToken = async () => {
-  const currentRefreshToken = localStorage.getItem('refresh_token')
+  const currentRefreshToken = getRefreshToken()
   if (!currentRefreshToken) {
     throw new Error('No refresh token available')
   }

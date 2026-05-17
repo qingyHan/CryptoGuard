@@ -23,9 +23,12 @@ import java.util.List;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final JwtRevocationService revocationService;
 
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
+    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
+                                   JwtRevocationService revocationService) {
         this.jwtTokenProvider = jwtTokenProvider;
+        this.revocationService = revocationService;
     }
 
     @Override
@@ -34,8 +37,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             @NonNull FilterChain filterChain) throws ServletException, IOException {
 
         String token = extractBearerToken(request);
+        // [M-A6] 校验签名 + 类型后再查 jti 黑名单；命中即拒绝认证
         if (token != null && jwtTokenProvider.validateToken(token)
                 && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
+                && !revocationService.isRevoked(jwtTokenProvider.getJti(token))
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
 
             Claims claims = jwtTokenProvider.parseClaims(token);

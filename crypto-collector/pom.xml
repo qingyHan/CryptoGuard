@@ -110,11 +110,7 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
 
-        <!-- FastJSON -->
-        <dependency>
-            <groupId>com.alibaba.fastjson2</groupId>
-            <artifactId>fastjson2</artifactId>
-        </dependency>
+        <!-- [H-X5] FastJSON dependency removed (无 Java 代码引用) -->
 
         <!-- Hutool -->
         <dependency>

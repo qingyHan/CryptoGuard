@@ -6,13 +6,28 @@
  * @since 1.0.0
  */
 
-const ACCESS_TOKEN_KEY = 'access_token'
+// [C-08 修复] accessToken 不再从 localStorage 读取，统一通过 request.js 的内存 getter 获取
+import { getAccessToken as getAccessTokenFromAuth } from './request'
+
 const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT || '/ws'
+// [M-W2] @stomp/stompjs 的 reconnectDelay 是固定值；后端宕机时会形成 3s 高频重连风暴。
+// 我们这里只能配它支持的常数；指数回退在外层用 attempt 计数做（onWebSocketClose 时 backoff）。
 const RECONNECT_DELAY = 3000
+const RECONNECT_MAX_DELAY = 30_000
+let reconnectAttempt = 0
+function nextBackoffDelay() {
+  const base = Math.min(RECONNECT_MAX_DELAY, RECONNECT_DELAY * Math.pow(2, reconnectAttempt))
+  const jitter = base * 0.3 * Math.random()
+  return base + jitter
+}
 
 // WebSocket 连接状态
 let stompClient = null
 let isConnected = false
+
+// [H-W7] connect/disconnect 改为 ref-count，避免任一 Workspace 卸载触发 closeWebSocket()
+// 清空全员 callbacks 造成串货。只有当 connectRefCount 归零时才真正断开。
+let connectRefCount = 0
 
 // 订阅回调存储
 const subscriptions = new Map()
@@ -72,7 +87,7 @@ function emitEvent(event, payload) {
 
 function getAccessToken() {
   try {
-    return localStorage.getItem(ACCESS_TOKEN_KEY)
+    return getAccessTokenFromAuth()
   } catch {
     return null
   }
@@ -89,6 +104,8 @@ function buildSockJsUrl() {
  * @returns {Promise<boolean>} 连接是否成功
  */
 export async function initWebSocket() {
+  // [H-W7] 引用计数 ++，复用既有连接
+  connectRefCount = Math.max(0, connectRefCount) + 1
   return new Promise((resolve) => {
     // 如果已经连接，直接返回
     if (isConnected && stompClient) {
@@ -108,143 +125,134 @@ export async function initWebSocket() {
     const finish = (value) => {
       if (!settled) {
         settled = true
+        clearTimeout(safetyTimer)
         resolve(value)
       }
     }
 
-    try {
-      // 动态导入 SockJS 和 STOMP (如果已安装)
-      // 注意：需要先 npm install sockjs-client @stomp/stompjs
-      import('sockjs-client').then((SockJS) => {
-        import('@stomp/stompjs').then(({ Client }) => {
-          const wsUrl = buildSockJsUrl()
-          
-          stompClient = new Client({
-            webSocketFactory: () => new SockJS.default(wsUrl),
-            connectHeaders: {
-              Authorization: `Bearer ${token}`
-            },
-            reconnectDelay: RECONNECT_DELAY,
-            connectionTimeout: 10000,
-            heartbeatIncoming: 4000,
-            heartbeatOutgoing: 4000,
-            
-            onConnect: () => {
-              console.log('[WebSocket] Connected successfully')
-              isConnected = true
-              
-              // 订阅默认主题
-              subscribeToTopics()
-              
-              // 触发连接回调
-              emitEvent('connect')
-              finish(true)
-            },
-            
-            onDisconnect: () => {
-              console.log('[WebSocket] Disconnected')
-              isConnected = false
-              emitEvent('disconnect')
-            },
-            
-            onStompError: (frame) => {
-              console.error('[WebSocket] STOMP error:', frame.headers['message'])
-              isConnected = false
-              emitEvent('error', frame)
+    // [H-W8] 外层兜底超时：即使 import / activate 卡死，也保证 Promise 必定 settle
+    const safetyTimer = setTimeout(() => {
+      if (!settled) {
+        console.warn('[WebSocket] init safety timeout fired')
+        finish(false)
+      }
+    }, 15000)
+
+    // [H-W8] Promise.all 并行加载 SockJS + STOMP，避免嵌套 then 任一悬挂导致外层永不 settle
+    Promise.all([import('sockjs-client'), import('@stomp/stompjs')])
+      .then(([SockJS, { Client }]) => {
+        const wsUrl = buildSockJsUrl()
+        stompClient = new Client({
+          webSocketFactory: () => new SockJS.default(wsUrl),
+          connectHeaders: { Authorization: `Bearer ${token}` },
+          // [M-W2] 用动态 backoff 替代固定 reconnectDelay；连接成功时 attempt 清零
+          reconnectDelay: nextBackoffDelay(),
+          connectionTimeout: 10000,
+          heartbeatIncoming: 4000,
+          heartbeatOutgoing: 4000,
+
+          onConnect: () => {
+            isConnected = true
+            reconnectAttempt = 0
+            subscribeToTopics()
+            emitEvent('connect')
+            finish(true)
+          },
+          onDisconnect: () => {
+            isConnected = false
+            emitEvent('disconnect')
+          },
+          onStompError: (frame) => {
+            console.error('[WebSocket] STOMP error:', frame.headers && frame.headers['message'])
+            isConnected = false
+            emitEvent('error', frame)
+            if (stompClient) {
+              stompClient.deactivate()
+              stompClient = null
+            }
+            finish(false)
+          },
+          onWebSocketError: (event) => {
+            console.error('[WebSocket] WebSocket error:', event)
+            emitEvent('error', event)
+            if (!isConnected) {
               if (stompClient) {
                 stompClient.deactivate()
                 stompClient = null
               }
               finish(false)
-            },
-            
-            onWebSocketError: (event) => {
-              console.error('[WebSocket] WebSocket error:', event)
-              emitEvent('error', event)
-              if (!isConnected) {
-                if (stompClient) {
-                  stompClient.deactivate()
-                  stompClient = null
-                }
-                finish(false)
-              }
-            },
-
-            onWebSocketClose: () => {
-              if (isConnected) {
-                isConnected = false
-                emitEvent('disconnect')
-                return
-              }
-              if (stompClient) {
-                stompClient = null
-              }
-              finish(false)
             }
-          })
-          
-          stompClient.activate()
-        }).catch(() => {
-          console.warn('[WebSocket] @stomp/stompjs not installed, using polling fallback')
-          finish(false)
+          },
+          onWebSocketClose: () => {
+            // [M-W2] 每次关闭累加 attempt，下次 activate 时 nextBackoffDelay() 会读到更大的延迟
+            reconnectAttempt = Math.min(8, reconnectAttempt + 1)
+            if (isConnected) {
+              isConnected = false
+              emitEvent('disconnect')
+              return
+            }
+            stompClient = null
+            finish(false)
+          }
         })
-      }).catch(() => {
-        console.warn('[WebSocket] sockjs-client not installed, using polling fallback')
+        stompClient.activate()
+      })
+      .catch((err) => {
+        console.warn('[WebSocket] dynamic import failed, polling fallback:', err && err.message)
         finish(false)
       })
-    } catch (error) {
-      console.error('[WebSocket] Failed to initialize:', error)
-      finish(false)
-    }
   })
 }
 
 /**
  * 订阅默认主题
  */
+// [M-W3] 拆分为"核心主题（连接即订阅）"+"feature 主题（按需懒订阅）"。
+// 核心：alerts + 个人 notifications + system —— 任何已登录用户都需要。
+// 按需：arbitrage / dq-quarantine / dq-incident / market-stats —— 仅相关 Workspace 打开时订阅。
+const FEATURE_TOPIC_DESCRIPTORS = {
+  arbitrage: {
+    destination: '/topic/arbitrage',
+    callbackKey: 'onArbitrage',
+    parseLabel: 'arbitrage'
+  },
+  'dq-quarantine': {
+    destination: '/topic/dq-quarantine',
+    callbackKey: 'onDqQuarantine',
+    parseLabel: 'dq quarantine'
+  },
+  'dq-quarantine-incident': {
+    destination: '/topic/dq-quarantine/incident',
+    callbackKey: 'onDqIncident',
+    parseLabel: 'dq incident'
+  },
+  'market-stats': {
+    destination: '/topic/market-stats',
+    callbackKey: 'onMarketStats',
+    parseLabel: 'market stats'
+  }
+}
+
+const featureRefCount = new Map()
+
+function safeSubscribe(key, destination, parseLabel, dispatchKey) {
+  if (subscriptions.has(key)) return
+  const sub = stompClient.subscribe(destination, (message) => {
+    try {
+      const payload = JSON.parse(message.body)
+      callbacks[dispatchKey].forEach(cb => cb(payload))
+    } catch (e) {
+      console.error(`[WebSocket] Failed to parse ${parseLabel} message:`, e)
+    }
+  })
+  subscriptions.set(key, sub)
+}
+
 function subscribeToTopics() {
   if (!stompClient || !isConnected) return
-  
-  // 订阅预警主题
-  const alertSub = stompClient.subscribe('/topic/alerts', (message) => {
-    try {
-      const alert = JSON.parse(message.body)
-      callbacks.onAlert.forEach(cb => cb(alert))
-    } catch (e) {
-      console.error('[WebSocket] Failed to parse alert message:', e)
-    }
-  })
-  subscriptions.set('alerts', alertSub)
 
-  const arbitrageSub = stompClient.subscribe('/topic/arbitrage', (message) => {
-    try {
-      const arbitrage = JSON.parse(message.body)
-      callbacks.onArbitrage.forEach(cb => cb(arbitrage))
-    } catch (e) {
-      console.error('[WebSocket] Failed to parse arbitrage message:', e)
-    }
-  })
-  subscriptions.set('arbitrage', arbitrageSub)
-
-  const dqSub = stompClient.subscribe('/topic/dq-quarantine', (message) => {
-    try {
-      const dqEvent = JSON.parse(message.body)
-      callbacks.onDqQuarantine.forEach(cb => cb(dqEvent))
-    } catch (e) {
-      console.error('[WebSocket] Failed to parse dq quarantine message:', e)
-    }
-  })
-  subscriptions.set('dq-quarantine', dqSub)
-
-  const dqIncidentSub = stompClient.subscribe('/topic/dq-quarantine/incident', (message) => {
-    try {
-      const incident = JSON.parse(message.body)
-      callbacks.onDqIncident.forEach(cb => cb(incident))
-    } catch (e) {
-      console.error('[WebSocket] Failed to parse dq incident message:', e)
-    }
-  })
-  subscriptions.set('dq-quarantine-incident', dqIncidentSub)
+  // ── 核心主题（始终订阅）─────────────────────────────────────────
+  safeSubscribe('alerts', '/topic/alerts', 'alert', 'onAlert')
 
   const notificationSub = stompClient.subscribe('/user/queue/notifications', (message) => {
     try {
@@ -255,28 +263,57 @@ function subscribeToTopics() {
     }
   })
   subscriptions.set('user-notifications', notificationSub)
-  
-  // 订阅市场统计主题
-  const statsSub = stompClient.subscribe('/topic/market-stats', (message) => {
-    try {
-      const stats = JSON.parse(message.body)
-      callbacks.onMarketStats.forEach(cb => cb(stats))
-    } catch (e) {
-      console.error('[WebSocket] Failed to parse market stats:', e)
-    }
-  })
-  subscriptions.set('market-stats', statsSub)
-  
-  // 订阅系统消息
+
   const systemSub = stompClient.subscribe('/topic/system', (message) => {
     try {
       const systemMsg = JSON.parse(message.body)
-      console.log('[WebSocket] System message:', systemMsg)
+      if (import.meta.env.DEV) {
+        console.log('[WebSocket] System message:', systemMsg)
+      }
     } catch (e) {
       console.error('[WebSocket] Failed to parse system message:', e)
     }
   })
   subscriptions.set('system', systemSub)
+
+  // ── 重连场景：之前 ref-count > 0 的 feature 自动重新订阅 ─────
+  for (const [name, count] of featureRefCount.entries()) {
+    if (count > 0) {
+      const desc = FEATURE_TOPIC_DESCRIPTORS[name]
+      if (desc) {
+        safeSubscribe(name, desc.destination, desc.parseLabel, desc.callbackKey)
+      }
+    }
+  }
+}
+
+/**
+ * [M-W3] 按 feature 懒订阅，引用计数 +1。Workspace 卸载时务必 release。
+ * @param {keyof typeof FEATURE_TOPIC_DESCRIPTORS} feature
+ */
+export function subscribeFeatureTopic(feature) {
+  const desc = FEATURE_TOPIC_DESCRIPTORS[feature]
+  if (!desc) return
+  const next = (featureRefCount.get(feature) || 0) + 1
+  featureRefCount.set(feature, next)
+  if (stompClient && isConnected) {
+    safeSubscribe(feature, desc.destination, desc.parseLabel, desc.callbackKey)
+  }
+}
+
+/** 与 subscribeFeatureTopic 配对调用；归零时真正退订。 */
+export function releaseFeatureTopic(feature) {
+  const desc = FEATURE_TOPIC_DESCRIPTORS[feature]
+  if (!desc) return
+  const next = Math.max(0, (featureRefCount.get(feature) || 0) - 1)
+  featureRefCount.set(feature, next)
+  if (next === 0) {
+    const sub = subscriptions.get(feature)
+    if (sub) {
+      try { sub.unsubscribe() } catch (_) { /* ignore */ }
+      subscriptions.delete(feature)
+    }
+  }
 }
 
 /**
@@ -349,10 +386,21 @@ export function offWebSocketEvent(event, callback) {
 
 /**
  * 关闭 WebSocket 连接
+ * [H-W7] 引用计数 --；只有归零时才真正断开并清空 callbacks，
+ * 解决"任一 Workspace 卸载致全员哑火"的回归。
+ * 强制断开请用 forceCloseWebSocket()。
  */
 export function closeWebSocket() {
+  connectRefCount = Math.max(0, connectRefCount - 1)
+  if (connectRefCount > 0) {
+    return
+  }
+  forceCloseWebSocket()
+}
+
+export function forceCloseWebSocket() {
+  connectRefCount = 0
   if (stompClient) {
-    // 取消所有订阅
     subscriptions.forEach(sub => {
       try {
         sub.unsubscribe()
@@ -361,13 +409,9 @@ export function closeWebSocket() {
       }
     })
     subscriptions.clear()
-    
-    // 关闭连接
     stompClient.deactivate()
     stompClient = null
     isConnected = false
-
-    // 清空所有事件回调，防止组件卸载后回调累积
     Object.keys(callbacks).forEach(key => {
       callbacks[key].clear()
     })
@@ -413,5 +457,7 @@ export default {
   send: sendMessage,
   subscribeToPriceUpdate,
   unsubscribeFromPriceUpdate,
+  subscribeFeatureTopic,
+  releaseFeatureTopic,
   isConnected: getConnectionStatus
 }

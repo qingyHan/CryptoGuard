@@ -20,6 +20,9 @@ import java.util.Map;
  *
  * Usage:
  *   java ReplayValidationTool --symbol BTC-USDT --windowMinutes 120
+ *
+ * [L-A1] 说明：本类是独立 CLI 工具入口，{@code System.out.println} 直接输出到运维终端
+ * 是预期行为，不通过 slf4j 走 logback 框架，避免 main 方法启动时无 logback 配置时丢失输出。
  */
 public class ReplayValidationTool {
 
@@ -258,7 +261,7 @@ public class ReplayValidationTool {
             }
             LocalDateTime end = triggerTime.plusMinutes(windowMinutes);
             String sql = "SELECT max(high) AS max_high, min(low) AS min_low " +
-                    "FROM kline_data WHERE symbol = ? AND interval = '1m' AND open_time >= ? AND open_time < ?";
+                    "FROM kline_data WHERE symbol = ? AND `interval` = '1m' AND open_time >= ? AND open_time < ?";
             try (PreparedStatement ps = clickhouse.prepareStatement(sql)) {
                 ps.setString(1, symbol);
                 ps.setTimestamp(2, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(triggerTime)));

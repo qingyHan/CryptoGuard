@@ -24,6 +24,17 @@ import java.util.Properties;
  * 两个方法即可完成完整的 Sink 实现，消除重复的 ~120 行样板代码。
  * </p>
  *
+ * <h3>[M-F1] 语义保证：At-Least-Once</h3>
+ * <p>本类未实现 {@code TwoPhaseCommittingSink} / {@code StatefulSink}。
+ * Flink checkpoint 与 ClickHouse INSERT 之间存在以下边界：
+ * <ul>
+ *   <li>checkpoint 之前 flush 异常 → 抛 IOException 触发 Flink 恢复（保留未 ack 数据）</li>
+ *   <li>已 flush 但 broker ack 失败的 batch，重启后会**重复写入**</li>
+ * </ul>
+ * 因此所有目标表必须使用 {@code ReplacingMergeTree} / {@code AggregatingMergeTree}
+ * 并以业务键（事件 id / symbol+ts）做主键去重，否则会出现重复行。
+ * 新建 Sink 表时务必校对该约束。</p>
+ *
  * <h3>使用方式</h3>
  * <pre>{@code
  * class MyWriter extends AbstractClickHouseSinkWriter<MyRecord> {
@@ -117,16 +128,29 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (buffer.isEmpty()) {
             return;
         }
+        // [L-F5] 内存压力重试时改为"分批降级"：first attempt 全量；后续 attempt 减半批写入，
+        // 避免重复发送同一巨型 batch 触发同一次 memory_limit_exceeded。
         SQLException lastFailure = null;
         for (int attempt = 1; attempt <= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS; attempt++) {
+            int chunkSize = (attempt == 1)
+                    ? buffer.size()
+                    : Math.max(1, buffer.size() / (1 << (attempt - 1)));
             try {
                 ensureConnection();
-                for (T row : buffer) {
-                    bindRow(stmt, row);
-                    stmt.addBatch();
+                int writtenSoFar = 0;
+                int total = buffer.size();
+                while (writtenSoFar < total) {
+                    int end = Math.min(total, writtenSoFar + chunkSize);
+                    List<T> slice = buffer.subList(writtenSoFar, end);
+                    for (T row : slice) {
+                        bindRow(stmt, row);
+                        stmt.addBatch();
+                    }
+                    stmt.executeBatch();
+                    writtenSoFar = end;
                 }
-                stmt.executeBatch();
-                log.debug("[{}] Flushed {} records", getTableName(), buffer.size());
+                log.debug("[{}] Flushed {} records (attempt={}, chunkSize={})",
+                        getTableName(), total, attempt, chunkSize);
                 buffer.clear();
                 return;
             } catch (SQLException e) {
@@ -135,11 +159,13 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                 if (!isRetriableMemoryPressure(e) || attempt >= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS) {
                     break;
                 }
-                log.warn("[{}] ClickHouse memory pressure while flushing {} records; retry {}/{} after {}ms: {}",
+                log.warn("[{}] ClickHouse memory pressure while flushing {} records (chunkSize={}); retry {}/{} (next chunkSize={}, backoff={}ms): {}",
                         getTableName(),
                         buffer.size(),
+                        chunkSize,
                         attempt,
                         MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS - 1,
+                        Math.max(1, buffer.size() / (1 << attempt)),
                         MEMORY_PRESSURE_RETRY_BACKOFF_MS * attempt,
                         e.getMessage());
                 sleepBeforeRetry(attempt);

@@ -85,15 +85,10 @@ public class BacktestV2Controller {
     public ApiResponse<Map<String, Object>> createRun(@Valid @RequestBody BacktestParams params) {
         Timer.Sample timerSample = Timer.start();
         try {
-            if (params == null) {
-                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "params is required");
-            }
-            if (params.getSymbol() == null || params.getSymbol().isBlank()) {
-                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "symbol is required");
-            }
-            if (params.getStartTime() <= 0 || params.getEndTime() <= 0
-                    || params.getStartTime() >= params.getEndTime()) {
-                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range");
+            // [M-A1] 单字段校验交给 BacktestParams 上的 jakarta.validation 注解 + @Valid 处理；
+            // 这里只保留跨字段约束（start < end），避免与 DTO 声明重复。
+            if (params.getStartTime() >= params.getEndTime()) {
+                throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range: start must be < end");
             }
             if (params.getInitialCash() == null) {
                 params.setInitialCash(BigDecimal.valueOf(10000));

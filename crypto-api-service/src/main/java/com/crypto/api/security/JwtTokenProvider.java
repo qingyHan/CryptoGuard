@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * JWT 令牌提供者
@@ -38,7 +39,9 @@ public class JwtTokenProvider {
         long expiration = properties.getJwt().getExpiration();
         Date expiry = new Date(now.getTime() + expiration);
 
+        // [M-A6] 为每个 token 生成 jti（uuid），配合 JwtRevocationService 支持主动吊销
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(user.getUsername())
                 .issuedAt(now)
                 .expiration(expiry)
@@ -56,6 +59,7 @@ public class JwtTokenProvider {
         Date expiry = new Date(now.getTime() + refreshExpiration);
 
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(user.getUsername())
                 .issuedAt(now)
                 .expiration(expiry)
@@ -65,6 +69,11 @@ public class JwtTokenProvider {
                 .claim(CLAIM_ROLES, user.getRoles())
                 .signWith(getSigningKey())
                 .compact();
+    }
+
+    /** [M-A6] 获取 jti（JWT 唯一 id），用于黑名单查询；老 token（无 jti）返回 null。 */
+    public String getJti(String token) {
+        return parseClaims(token).getId();
     }
 
     public boolean validateToken(String token) {

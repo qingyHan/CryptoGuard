@@ -11,6 +11,8 @@ import java.util.Properties;
 
 /**
  * Lakehouse 回放工具（从ODS文件回放到Kafka）
+ *
+ * [L-A1] CLI 入口；System.out.println 是预期行为，详见 ReplayValidationTool 的说明。
  */
 public class LakehouseReplayTool {
 

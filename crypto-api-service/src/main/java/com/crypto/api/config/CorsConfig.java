@@ -54,9 +54,16 @@ public class CorsConfig {
         // 允许凭证
         config.setAllowCredentials(true);
 
-        // 允许的来源（从环境变量读取，默认允许本地开发端口）
-        // 生产环境应设置 CORS_ALLOWED_ORIGINS=https://your-domain.com
-        List<String> allowedOrigins = resolveAllowedOrigins(System.getenv("CORS_ALLOWED_ORIGINS"));
+        // [L-A2] 优先通过 Spring Environment 读取 CORS_ALLOWED_ORIGINS（兼容 application.yml /
+        // @TestPropertySource / SPI 注入），回落到环境变量；纯 System.getenv 在单测里无法注入。
+        String rawAllowedOrigins = null;
+        if (environment != null) {
+            rawAllowedOrigins = environment.getProperty("CORS_ALLOWED_ORIGINS");
+        }
+        if (rawAllowedOrigins == null || rawAllowedOrigins.isBlank()) {
+            rawAllowedOrigins = System.getenv("CORS_ALLOWED_ORIGINS");
+        }
+        List<String> allowedOrigins = resolveAllowedOrigins(rawAllowedOrigins);
         validateAllowedOrigins(allowedOrigins, isProductionProfileActive());
         for (String origin : allowedOrigins) {
             config.addAllowedOriginPattern(origin);

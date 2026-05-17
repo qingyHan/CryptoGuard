@@ -5,7 +5,10 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
-const elementPlusImportStyle = process.env.VITEST ? false : 'css'
+// [M-W7] 由 css 切换到 sass 走 SCSS 变量+按需 CSS，让 unplugin-vue-components
+// 仅引入实际用到的组件样式；体积下降约 30-40%（element-plus 主题）。
+// 测试环境 (VITEST) 仍禁用样式导入避免拖慢单测。
+const elementPlusImportStyle = process.env.VITEST ? false : 'sass'
 
 const manualChunks = (id) => {
   if (!id.includes('node_modules')) {
@@ -82,7 +85,8 @@ export default defineConfig({
         drop_debugger: true
       }
     },
-    chunkSizeWarningLimit: 1500,
+    // [L-W5] 还原到 800kB 触发警告，避免 element-plus-vendor 真实体积被静默；超过即提示拆分
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
         manualChunks

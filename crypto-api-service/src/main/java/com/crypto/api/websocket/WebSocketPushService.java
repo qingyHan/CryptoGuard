@@ -6,6 +6,8 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * WebSocket 推送服务
@@ -196,9 +198,26 @@ public class WebSocketPushService {
      * @param symbol    交易对符号
      * @param priceData 价格数据
      */
+    /**
+     * [L-A3] 每个 symbol 价格推送的节流间隔（毫秒）。
+     * 热门 symbol（BTC/ETH）每秒可能数百次价格刷新，若全部推到 STOMP 会撑爆 outbound buffer；
+     * 通过 100ms 节流把推送上限降到 ≤10Hz，前端动效仍然丝滑。
+     */
+    private static final long PRICE_PUSH_MIN_INTERVAL_MS = 100L;
+    private final Map<String, AtomicLong> lastPricePushTs = new ConcurrentHashMap<>();
+
     public void pushPriceUpdate(String symbol, Object priceData) {
         if (symbol == null || symbol.isBlank() || priceData == null) {
             return;
+        }
+        long now = System.currentTimeMillis();
+        AtomicLong last = lastPricePushTs.computeIfAbsent(symbol, k -> new AtomicLong(0L));
+        long prev = last.get();
+        if (now - prev < PRICE_PUSH_MIN_INTERVAL_MS) {
+            return; // 节流：保留最旧一次窗口内的推送，丢弃后续
+        }
+        if (!last.compareAndSet(prev, now)) {
+            return; // 竞争丢失也视为已被其他线程刚刚推送，跳过
         }
         try {
             String destination = "/topic/price/" + symbol;

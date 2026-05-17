@@ -1,0 +1,50 @@
+# ========================================================================
+# Crypto API Service — Production Profile Overrides
+# ------------------------------------------------------------------------
+# 生产环境关闭一切非必要可视化/调试端点，收紧日志与暴露面。
+# 激活方式：SPRING_PROFILES_ACTIVE=prod
+# 注意：所有敏感配置（密码、JWT、API Key）必须由环境变量注入；
+#       JWT_SECRET 在 SecurityConfigProperties 中会做 fail-fast 校验。
+# ========================================================================
+
+logging:
+  level:
+    root: WARN
+    com.crypto: INFO
+    org.springframework: WARN
+
+# 关闭 Druid 监控页面，避免凭据暴露
+spring:
+  datasource:
+    druid:
+      stat-view-servlet:
+        enabled: false
+
+# 关闭 Swagger / OpenAPI 文档暴露
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false
+
+# Actuator 仅暴露健康检查（其他端点按需通过 ENV 显式打开）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+# 生产严格限流
+crypto:
+  rate-limit:
+    enabled: true
+
+# 服务器调优（生产可按机型调整）
+server:
+  tomcat:
+    threads:
+      max: ${SERVER_TOMCAT_THREADS_MAX:400}
+      min-spare: ${SERVER_TOMCAT_THREADS_MIN_SPARE:20}

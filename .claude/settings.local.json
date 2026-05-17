@@ -15,7 +15,14 @@
       "Bash(git diff *)",
       "Bash(git config *)",
       "Bash(git rm *)",
-      "Bash(git reset *)"
+      "Bash(git reset *)",
+      "Bash(git commit *)",
+      "Bash(grep -v \"^.*://\\\\|spec\\\\.interval\\\\|String interval\\\\|this\\\\.interval\\\\|getString.\\\\\"interval\\\\\"\\\\|\\\\\\\\.interval\\\\\\\\b\\\\|private.*interval\\\\|//\\\\|\\\\\"\\\\`interval\\\\`\\\\\"\")",
+      "Bash(mvn -q -T 4 -DskipTests compile)",
+      "Bash(java -version)",
+      "Bash(grep -c \"\\\\`interval\\\\`\" /Users/hanqingyang.3/Desktop/project/crypto/crypto-api-service/src/main/java/com/crypto/api/repository/ClickHouseRepository.java)",
+      "Bash(mkdir -p /Users/hanqingyang.3/Desktop/project/crypto/crypto-frontend/.husky && echo done)",
+      "Bash(chmod +x /Users/hanqingyang.3/Desktop/project/crypto/crypto-frontend/.husky/pre-commit)"
     ]
   }
 }

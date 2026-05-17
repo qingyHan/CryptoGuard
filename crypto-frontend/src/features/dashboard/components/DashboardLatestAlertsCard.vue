@@ -24,10 +24,13 @@
             </el-button>
           </div>
         </template>
+        <!-- [L-W3] aria-label 帮助屏幕阅读器识别表格用途 -->
         <el-table
           :data="alerts"
           stripe
           :row-class-name="getAlertRowClass"
+          aria-label="最新预警列表"
+          role="table"
         >
           <el-table-column
             prop="symbol"

@@ -1,5 +1,6 @@
 package com.crypto.api.websocket;
 
+import com.crypto.api.dto.AlertRecordView;
 import com.crypto.api.service.AlertService;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.utils.DateTimeUtil;
@@ -42,11 +43,11 @@ public class AlertWebSocketController {
      * @return 最近的预警列表
      */
     @SubscribeMapping("/alerts")
-    public List<AlertRecord> onSubscribeAlerts() {
+    public List<AlertRecordView> onSubscribeAlerts() {
         log.info("客户端订阅预警主题：/topic/alerts");
-
-        // 返回最近10条预警
-        return alertService.getRecentAlertsBySymbol("", 10);
+        // [M-A4] 返回 View DTO，避免实体 metadata Map 与 MyBatis 注解外泄
+        return alertService.getRecentAlertsBySymbol("", 10).stream()
+                .map(AlertRecordView::from).toList();
     }
 
     /**
@@ -59,11 +60,10 @@ public class AlertWebSocketController {
      * @return 最近的预警列表
      */
     @SubscribeMapping("/alerts/{symbol}")
-    public List<AlertRecord> onSubscribeSymbolAlerts(@DestinationVariable String symbol) {
+    public List<AlertRecordView> onSubscribeSymbolAlerts(@DestinationVariable String symbol) {
         log.info("客户端订阅交易对预警主题：/topic/alerts/{}", symbol);
-
-        // 返回该交易对最近10条预警
-        return alertService.getRecentAlertsBySymbol(symbol, 10);
+        return alertService.getRecentAlertsBySymbol(symbol, 10).stream()
+                .map(AlertRecordView::from).toList();
     }
 
     /**

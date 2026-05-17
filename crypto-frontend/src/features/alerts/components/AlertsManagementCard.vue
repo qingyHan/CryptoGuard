@@ -111,12 +111,15 @@
       <el-button size="small" type="text" @click="$emit('reset-query')">清空所有筛选</el-button>
     </div>
 
+    <!-- [L-W3] 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
     <el-table
       :data="alertList"
       stripe
       style="width: 100%"
       v-loading="loading"
       :row-class-name="getRowClassName"
+      aria-label="预警记录列表"
+      role="table"
       @selection-change="$emit('selection-change', $event)"
     >
       <el-table-column type="selection" width="55" />

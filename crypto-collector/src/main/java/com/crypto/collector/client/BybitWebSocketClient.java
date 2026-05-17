@@ -13,8 +13,6 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -31,7 +29,7 @@ public class BybitWebSocketClient extends WebSocketClient {
 
     private final List<String> symbols;
     private final Consumer<TradeEvent> messageHandler;
-    private final ScheduledExecutorService heartbeatExecutor;
+    // [H-C6] 使用全局共享心跳调度器
     private volatile ScheduledFuture<?> heartbeatTask;
 
     public BybitWebSocketClient(URI serverUri, List<String> symbols, Consumer<TradeEvent> messageHandler) {
@@ -39,11 +37,6 @@ public class BybitWebSocketClient extends WebSocketClient {
         this.symbols = new ArrayList<>(symbols);
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);
-        this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "bybit-heartbeat");
-            t.setDaemon(true);
-            return t;
-        });
     }
 
     @Override
@@ -95,6 +88,23 @@ public class BybitWebSocketClient extends WebSocketClient {
     public void onClose(int code, String reason, boolean remote) {
         log.warn("Bybit WebSocket closed: code={}, reason={}, remote={}", code, reason, remote);
         stopHeartbeat();
+        // [H-C7] 通过状态钩子主动通知监控线程立即触发重连（避免 monitor 2 分钟阈值）。
+        // 若 onCloseHandler 未注入则保持现状由 monitor 周期检查。
+        Runnable handler = this.onCloseHandler;
+        if (remote && handler != null) {
+            try {
+                handler.run();
+            } catch (Exception e) {
+                log.debug("Bybit onCloseHandler invocation failed: {}", e.getMessage());
+            }
+        }
+    }
+
+    /** [H-C7] 由 DataCollectorService 注入，用于在远端断连时立即触发 fast-reconnect。 */
+    private volatile Runnable onCloseHandler;
+
+    public void setOnCloseHandler(Runnable handler) {
+        this.onCloseHandler = handler;
     }
 
     @Override
@@ -104,7 +114,7 @@ public class BybitWebSocketClient extends WebSocketClient {
 
     private void startHeartbeat() {
         cancelHeartbeatTask();
-        heartbeatTask = heartbeatExecutor.scheduleAtFixedRate(() -> {
+        heartbeatTask = WebSocketHeartbeatExecutor.shared().scheduleAtFixedRate(() -> {
             if (!isOpen()) return;
             try {
                 send("{\"op\":\"ping\"}");
@@ -123,8 +133,8 @@ public class BybitWebSocketClient extends WebSocketClient {
     }
 
     private void stopHeartbeat() {
+        // [H-C6] 仅 cancel 本实例任务
         cancelHeartbeatTask();
-        heartbeatExecutor.shutdownNow();
     }
 
     private TradeEvent convert(JsonNode item) {
@@ -150,11 +160,14 @@ public class BybitWebSocketClient extends WebSocketClient {
             event.setQuantity(qty);
             event.setIsBuyerMaker("Sell".equalsIgnoreCase(side));
             if (eventTime != null) {
-                event.setLatencyMs(Math.max(0L, now - eventTime));
+                // [H-C5] 同时记录有符号时钟漂移，避免领先时钟被夹为 0
+                long skew = now - eventTime;
+                event.setLatencyMs(Math.max(0L, skew));
+                event.setClockSkewMs(skew);
             } else {
                 event.setLatencyMs(0L);
             }
-            // dqScore由DataCollectorService.computeDqScore()根据延迟等指标动态计算
+            // dqScore 由 TradeEventEnricher.computeDqScore 根据延迟等指标动态计算
             return event;
         } catch (Exception ex) {
             log.warn("Failed to convert Bybit trade item: {}", ex.getMessage());
@@ -170,23 +183,22 @@ public class BybitWebSocketClient extends WebSocketClient {
     }
 
     /**
-     * 解析 Bybit tradeId 字符串为 long。
-     * 优先使用 Long.parseLong；若格式非纯数字，则用 64-bit Murmur 风格散列以降低碰撞率。
+     * 解析 Bybit tradeId 字符串为 long（仅当原值为纯数字时）。
+     * <p>
+     * [L-C1] 原实现在非数字 tradeId 时返回 64-bit FNV hash 并放入同一字段，
+     * 与下游"真实 tradeId 长整型"共用命名空间，存在低概率 hash 碰撞造成误去重。
+     * 修复为：非数字直接返回 null（由 DWD/Collector 走 synthetic-key 路径），
+     * 真正需要原始 id 时由调用方读取 {@code sourceTradeId} 字符串字段。
+     * </p>
      */
-    private static long parseTradeId(String tradeId) {
+    private static Long parseTradeId(String tradeId) {
         if (tradeId == null || tradeId.isEmpty()) {
-            return 0L;
+            return null;
         }
         try {
             return Long.parseLong(tradeId);
         } catch (NumberFormatException e) {
-            // 64-bit hash: combine upper/lower 32-bit halves with a large prime
-            long h = 0xcbf29ce484222325L;
-            for (int i = 0; i < tradeId.length(); i++) {
-                h ^= tradeId.charAt(i);
-                h *= 0x100000001b3L;
-            }
-            return h;
+            return null;
         }
     }
 }

@@ -58,7 +58,9 @@
 
         <!-- JSON -->
         <jackson.version>2.18.2</jackson.version>
-        <fastjson.version>2.0.53</fastjson.version>
+        <!-- [H-X5] 已移除 fastjson；保留版本号占位以避免历史子 pom 的 ${fastjson.version} 解析失败 -->
+        <!-- <fastjson.version>2.0.53</fastjson.version> -->
+
 
         <!-- Utilities -->
         <lombok.version>1.18.36</lombok.version>
@@ -197,12 +199,7 @@
                 <version>${jackson.version}</version>
             </dependency>
 
-            <!-- FastJSON -->
-            <dependency>
-                <groupId>com.alibaba.fastjson2</groupId>
-                <artifactId>fastjson2</artifactId>
-                <version>${fastjson.version}</version>
-            </dependency>
+            <!-- [H-X5] FastJSON 已移除：双 JSON 栈扩大攻击面，无任何代码引用 -->
 
             <!-- Lombok -->
             <dependency>
@@ -367,8 +364,79 @@
                     </execution>
                 </executions>
             </plugin>
+
+            <!-- [H-X6] JaCoCo 覆盖率采集；prepare-agent 在 test 阶段挂载 -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.12</version>
+                <executions>
+                    <execution>
+                        <id>jacoco-prepare</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>jacoco-report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- [H-X6] SpotBugs 静态分析；effort/threshold 暂宽松，逐步收紧 -->
+            <plugin>
+                <groupId>com.github.spotbugs</groupId>
+                <artifactId>spotbugs-maven-plugin</artifactId>
+                <version>4.8.6.6</version>
+                <configuration>
+                    <effort>Default</effort>
+                    <threshold>Medium</threshold>
+                    <xmlOutput>true</xmlOutput>
+                    <failOnError>false</failOnError>
+                </configuration>
+            </plugin>
+
+            <!-- [H-X6] OWASP 依赖 CVE 扫描；CI 上独立 profile 跑 (mvn -Pdep-check verify) -->
+            <plugin>
+                <groupId>org.owasp</groupId>
+                <artifactId>dependency-check-maven</artifactId>
+                <version>10.0.4</version>
+                <configuration>
+                    <failBuildOnCVSS>9</failBuildOnCVSS>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- [H-X6] mvn -Pdep-check verify 才执行 OWASP，避免每次本地构建拉 NVD 库 -->
+        <profile>
+            <id>dep-check</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.owasp</groupId>
+                        <artifactId>dependency-check-maven</artifactId>
+                        <configuration>
+                            <skip>false</skip>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>check</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
     <!-- 仓库 - Maven Central优先（用于Flink 2.0等新版本）-->
     <repositories>
         <repository>
@@ -383,7 +451,7 @@
             </snapshots>
         </repository>
         <repository>
-            <id>aliyah</id>
+            <id>aliyun</id>
             <url>https://maven.aliyun.com/repository/public</url>
             <layout>default</layout>
             <releases>

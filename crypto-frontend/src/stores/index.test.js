@@ -53,20 +53,22 @@ describe('useAppStore', () => {
   })
 
   describe('updatePrice', () => {
+    // [H-W5] realtimePrices 已改为 shallowRef(Map)；API 改用 .get()
     it('should update price for a symbol', () => {
       const priceData = { price: 50000, change24h: 2.5 }
       store.updatePrice('BTC-USDT', priceData)
-      expect(store.realtimePrices['BTC-USDT']).toBeDefined()
-      expect(store.realtimePrices['BTC-USDT'].price).toBe(50000)
-      expect(store.realtimePrices['BTC-USDT'].change24h).toBe(2.5)
-      expect(store.realtimePrices['BTC-USDT'].updatedAt).toBeDefined()
+      const entry = store.realtimePrices.get('BTC-USDT')
+      expect(entry).toBeDefined()
+      expect(entry.price).toBe(50000)
+      expect(entry.change24h).toBe(2.5)
+      expect(entry.updatedAt).toBeDefined()
       expect(store.lastDataUpdate).toBeInstanceOf(Date)
     })
 
     it('should overwrite previous price', () => {
       store.updatePrice('ETH-USDT', { price: 3000 })
       store.updatePrice('ETH-USDT', { price: 3100 })
-      expect(store.realtimePrices['ETH-USDT'].price).toBe(3100)
+      expect(store.realtimePrices.get('ETH-USDT').price).toBe(3100)
     })
   })
 

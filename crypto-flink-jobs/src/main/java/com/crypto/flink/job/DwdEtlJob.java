@@ -107,9 +107,11 @@ public class DwdEtlJob {
         }
 
         // ========== 环境 ==========
+        // [L-F4] 默认 parallelism 与下游 KlineAggregationJob 对齐为 4，避免单 task 成为
+        // 整个 DWD 链路瓶颈；可通过 --parallelism 覆盖。
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
-        env.setParallelism(params.getInt("parallelism", 1));
+        env.setParallelism(params.getInt("parallelism", 4));
         FlinkCheckpointUtils.configure(env, params);
 
         // ========== Kafka Source ==========
@@ -156,9 +158,14 @@ public class DwdEtlJob {
 
         DataStream<TradeEvent> dwdStream = routedStream
                 // Step 2: 按 symbol + tradeId 去重（KeyedProcessFunction + ValueState TTL）
+                // [H-F6] tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
+                // 避免 1.0 与 1.00 的 hashCode 不同导致同一笔被认为不重复。
                 .keyBy(event -> event.getSymbol() + "|" +
                         (event.getTradeId() == null
-                                ? "syn-" + event.getEventTime() + "-" + event.getPrice().hashCode()
+                                ? "syn-" + event.getEventTime() + "-"
+                                        + (event.getPrice() == null
+                                                ? "0"
+                                                : event.getPrice().stripTrailingZeros().toPlainString())
                                 : event.getTradeId()))
                 .process(new TradeDeduplicator())
                 .name("Trade Deduplicator");

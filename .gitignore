@@ -19,6 +19,9 @@ buildNumber.properties
 .agent/
 .vscode/
 .metals/
+.claude/
+.joycode/
+.kiro/
 *.iml
 *.ipr
 *.iws

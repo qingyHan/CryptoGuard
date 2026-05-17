@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: crypto-collector
+  # [C-10 修复] 默认 dev profile；生产通过 SPRING_PROFILES_ACTIVE=prod 切换
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
     producer:
@@ -159,11 +162,8 @@ collector:
     # Redis 不可用时的错误日志窗口（ms），避免逐条事件刷屏
     redis-error-log-interval-ms: ${SOURCE_REDIS_ERROR_LOG_INTERVAL_MS:30000}
 
-# Kafka自定义主题配置
-kafka-topics:
-  trades: crypto-trades
-  kline: crypto-kline
-  alerts: crypto-alerts
+# [M-X3] Kafka 主题以 com.crypto.common.constants.KafkaTopics 常量为 SSOT，
+# 不再在 yml 中重复定义（旧 kafka-topics.* 配置已被无引用，删除避免双源不一致）。
 
 # Lakehouse 落地配置（ODS/DWD 文件归档）
 lakehouse:

@@ -1,0 +1,10 @@
+{
+  "_comment": "[L-W7] 仅对暂存区文件运行 prettier+eslint，提交速度与质量兼顾",
+  "*.{vue,js,jsx,ts,tsx}": [
+    "prettier --write",
+    "eslint --fix --max-warnings 0"
+  ],
+  "*.{json,md,yml,yaml}": [
+    "prettier --write"
+  ]
+}

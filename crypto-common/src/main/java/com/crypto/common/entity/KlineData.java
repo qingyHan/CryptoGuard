@@ -51,13 +51,13 @@ public class KlineData implements Serializable {
     /**
      * 开盘时间
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "UTC")
     private LocalDateTime openTime;
 
     /**
      * 收盘时间
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "UTC")
     private LocalDateTime closeTime;
 
     /**
@@ -98,7 +98,7 @@ public class KlineData implements Serializable {
     /**
      * 插入时间
      */
-    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "UTC")
     private LocalDateTime insertTime;
 
     /**

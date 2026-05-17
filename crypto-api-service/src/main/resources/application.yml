@@ -17,6 +17,9 @@ server:
 spring:
   application:
     name: crypto-api-service
+  # [C-10 修复] 默认激活 dev profile；CI/生产通过 SPRING_PROFILES_ACTIVE=prod 显式切换
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
 
   # JSON配置 - 确保JSON序列化使用UTF-8
   jackson:
@@ -168,7 +171,9 @@ security-config:
     expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
     refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000} # 7天(毫秒)
 
-# 监控与DQ持久化配置
+# [M-X4] 监控与DQ持久化配置（建议后续迁移到 application-monitor.yml + spring.config.import）。
+# 当前配置项以 camelCase + kebab-case 混用，逐项 ENV 注入；扩展超过 100 项时
+# 应改用 kebab-case + 配套 @ConfigurationProperties 分组，避免阅读成本爆炸。
 crypto:
   monitor:
     dqPersistIntervalMs: ${DQ_PERSIST_INTERVAL_MS:60000}

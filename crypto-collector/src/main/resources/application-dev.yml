@@ -1,0 +1,5 @@
+# Crypto Collector — Development Profile
+logging:
+  level:
+    root: INFO
+    com.crypto: DEBUG

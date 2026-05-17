@@ -287,12 +287,20 @@ public class CrossExchangeArbitrageJob {
             timestampsByExchange.put(exchange, nowMs);
 
             // 2. Compute spread across all known exchanges
+            // [H-F4] 同步剔除 stale entry，避免下线交易所的价格永驻 MapState 增大 checkpoint
             Map<String, Double> prices = new HashMap<>();
+            java.util.List<String> staleExchanges = new java.util.ArrayList<>();
             for (Map.Entry<String, Double> entry : pricesByExchange.entries()) {
                 Long updateTs = timestampsByExchange.get(entry.getKey());
                 if (updateTs != null && (nowMs - updateTs) <= MAX_STALE_PRICE_MS) {
                     prices.put(entry.getKey(), entry.getValue());
+                } else {
+                    staleExchanges.add(entry.getKey());
                 }
+            }
+            for (String stale : staleExchanges) {
+                pricesByExchange.remove(stale);
+                timestampsByExchange.remove(stale);
             }
 
             if (prices.size() < 2) {

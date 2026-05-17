@@ -1,0 +1,5 @@
+# Crypto Collector — Test Profile
+logging:
+  level:
+    root: INFO
+    com.crypto: DEBUG

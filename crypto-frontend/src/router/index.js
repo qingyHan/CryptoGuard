@@ -1,5 +1,27 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getUserProfile } from '@/api/auth'
+import { getUserProfile, fetchMe } from '@/api/auth'
+import { getAccessToken, getRefreshToken } from '@/utils/request'
+
+// [M-W4] 冷启动 profile 缓存预热标记：首次访问受保护页前 fetchMe 一次。
+// 后续路由切换若仍有 access token 则跳过；token 失效由 request.js 401 单飞处理。
+let coldStartProfileWarmed = false
+async function warmProfileIfNeeded() {
+  if (coldStartProfileWarmed) return
+  if (getUserProfile() != null) {
+    coldStartProfileWarmed = true
+    return
+  }
+  if (!getAccessToken() && !getRefreshToken()) {
+    return
+  }
+  try {
+    await fetchMe()
+  } catch (_) {
+    // 失败留给 401 拦截器处理
+  } finally {
+    coldStartProfileWarmed = true
+  }
+}
 
 const routes = [
   {
@@ -23,7 +45,7 @@ const routes = [
       {
         path: '/dashboard',
         name: 'Dashboard',
-        component: () => import('@/views/Dashboard_Optimized.vue'),
+        component: () => import('@/views/Dashboard.vue'),
         meta: { title: '仪表盘', icon: 'DataAnalysis' }
       },
       {
@@ -101,8 +123,13 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, from, next) => {
-  const token = localStorage.getItem('access_token') || localStorage.getItem('token')
+router.beforeEach(async (to, from, next) => {
+  // [C-08 修复] 不再读 localStorage('access_token')，统一通过内存 accessToken；
+  // 兼容期：若内存 access 不存在但 refresh 存在，仍视为"待续签"放行受保护页，
+  // 由 request 拦截器的 401 处理触发刷新（H-W1 修复后生效）。
+  const access = getAccessToken()
+  const refresh = getRefreshToken()
+  const token = access || refresh
   if (to.meta?.public) {
     if (to.path === '/login' && token) {
       next('/dashboard')
@@ -115,7 +142,11 @@ router.beforeEach((to, from, next) => {
     next({ path: '/login', query: { redirect: to.fullPath } })
     return
   }
+  // [M-W4] 首次进入受保护页时预热 profile，避免角色守卫读到空 profile 误跳转
+  await warmProfileIfNeeded()
 
+  // [H-W4] 以下基于 localStorage profile 的角色判断仅作 UX gating（提前给出更友好的跳转），
+  //        真实权限校验必须由后端接口在每次受保护操作上重新校验，否则可被本地篡改绕过。
   if (to.path === '/symbol-management') {
     const profile = getUserProfile()
     const roles = Array.isArray(profile?.roles) ? profile.roles : []

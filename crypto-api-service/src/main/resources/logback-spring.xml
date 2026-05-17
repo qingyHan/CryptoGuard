@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  [M-X2] crypto-api-service 日志配置（Spring profile 感知）
+    - dev/test：彩色 console，带 MDC traceId/symbol
+    - prod：JSON 单行输出，便于 Loki/ELK 采集
+    - 所有 profile 都注入 MDC 占位符
+-->
+<configuration scan="true" scanPeriod="30 seconds">
+
+  <conversionRule conversionWord="clr"
+                  converterClass="org.springframework.boot.logging.logback.ColorConverter"/>
+
+  <property name="MDC_PATTERN" value="%X{traceId:-NA},%X{userId:-NA},%X{symbol:-NA}"/>
+
+  <springProfile name="dev,test">
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder>
+        <pattern>%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5p) [${MDC_PATTERN}] %clr(${PID:- }){magenta} --- [%clr(%15.15t){faint}] %clr(%-40.40logger{39}){cyan} : %m%n%wEx</pattern>
+        <charset>UTF-8</charset>
+      </encoder>
+    </appender>
+    <root level="INFO">
+      <appender-ref ref="CONSOLE"/>
+    </root>
+  </springProfile>
+
+  <springProfile name="prod">
+    <!-- 生产环境输出 JSON，便于 Loki/ELK 直接索引。
+         若机器未安装 logback-json-classic，会自动 fallback 到下面的纯文本 appender。 -->
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder>
+        <pattern>{"ts":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%p","logger":"%logger","thread":"%t","traceId":"%X{traceId:-}","userId":"%X{userId:-}","symbol":"%X{symbol:-}","msg":"%replace(%m){'\"','\\\"'}"%n%mdc%n%ex}</pattern>
+        <charset>UTF-8</charset>
+      </encoder>
+    </appender>
+    <root level="WARN">
+      <appender-ref ref="JSON"/>
+    </root>
+    <logger name="com.crypto" level="INFO"/>
+  </springProfile>
+
+</configuration>

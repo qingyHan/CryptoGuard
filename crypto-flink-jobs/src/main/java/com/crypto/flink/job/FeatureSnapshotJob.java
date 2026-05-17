@@ -265,7 +265,9 @@ public class FeatureSnapshotJob {
 
         private final int lookbackBars;
         private final String featureVersion;
-        private transient ValueState<FeatureWindow> windowState;
+        // [H-F5] 改用 MapState<openTimeMs, KlinePoint>，避免 ValueState<List> 全量回写
+        // 引起 RocksDB IO 瓶颈；按时间戳天然去重，put/remove 是 O(log N)。
+        private transient org.apache.flink.api.common.state.MapState<Long, KlinePoint> windowState;
 
         FeatureSnapshotProcessFunction(int lookbackBars, String featureVersion) {
             this.lookbackBars = Math.max(MIN_REQUIRED_BARS, lookbackBars);
@@ -274,21 +276,56 @@ public class FeatureSnapshotJob {
 
         @Override
         public void open(OpenContext openContext) {
-            windowState = getRuntimeContext().getState(new ValueStateDescriptor<>(
-                    "feature-snapshot-window",
-                    TypeInformation.of(FeatureWindow.class)));
+            org.apache.flink.api.common.state.MapStateDescriptor<Long, KlinePoint> desc =
+                    new org.apache.flink.api.common.state.MapStateDescriptor<>(
+                            "feature-snapshot-window-map",
+                            TypeInformation.of(Long.class),
+                            TypeInformation.of(KlinePoint.class));
+            // [H-F3/F5] 7 天 TTL，避免下线 symbol 状态永驻
+            desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
+                    .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                    .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
+                            .UpdateType.OnCreateAndWrite)
+                    .cleanupInRocksdbCompactFilter(1000)
+                    .build());
+            windowState = getRuntimeContext().getMapState(desc);
         }
 
         @Override
         public void processElement(KlineData kline, Context context, Collector<FeatureSnapshot> out) throws Exception {
-            FeatureWindow window = windowState.value();
-            if (window == null) {
-                window = new FeatureWindow();
+            if (!isUsableKline(kline)) {
+                return;
             }
-            window.add(kline, lookbackBars);
-            windowState.update(window);
+            LocalDateTime openTime = normalizedOpenTime(kline);
+            long key = openTime.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+            String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
+            String timeframe = normalizeTimeframe(kline.getInterval());
+            windowState.put(key, new KlinePoint(symbol, timeframe, openTime, kline.getClose(), kline.getVolume()));
 
-            FeatureSnapshot snapshot = toFeatureSnapshot(window.toKlines(), lookbackBars, featureVersion);
+            // 收集所有 entries 排序；超出 lookback 则删除最早。
+            // 对热门 symbol，一次性遍历 ~lookbackBars 个条目，开销远小于全 List 回写。
+            java.util.TreeMap<Long, KlinePoint> ordered = new java.util.TreeMap<>();
+            for (Map.Entry<Long, KlinePoint> e : windowState.entries()) {
+                ordered.put(e.getKey(), e.getValue());
+            }
+            int safeMaxSize = Math.max(MIN_REQUIRED_BARS, lookbackBars);
+            while (ordered.size() > safeMaxSize) {
+                Map.Entry<Long, KlinePoint> first = ordered.firstEntry();
+                ordered.remove(first.getKey());
+                windowState.remove(first.getKey());
+            }
+
+            List<KlineData> klines = new ArrayList<>(ordered.size());
+            for (KlinePoint p : ordered.values()) {
+                klines.add(KlineData.builder()
+                        .symbol(p.getSymbol())
+                        .interval(p.getTimeframe())
+                        .openTime(p.getOpenTime())
+                        .close(p.getClose())
+                        .volume(p.getVolume())
+                        .build());
+            }
+            FeatureSnapshot snapshot = toFeatureSnapshot(klines, lookbackBars, featureVersion);
             if (snapshot != null) {
                 out.collect(snapshot);
             }

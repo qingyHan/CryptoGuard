@@ -80,9 +80,13 @@
     <MarketKlineChart
       v-model:symbol="currentSymbol"
       v-model:interval="klineInterval"
+      v-model:show-signals="klineShowSignals"
+      v-model:show-levels="klineShowLevels"
       :symbol-options="marketData.map(i => i.symbol)"
       :loading="klineLoading"
       :chart-option="klineChartOption"
+      :signal-count="klineSignalCount"
+      :has-levels="klineHasLevels"
     />
 
     <el-dialog v-model="preferenceDialogVisible" title="自选交易对" width="520px">
@@ -186,7 +190,11 @@ const {
   editingSelectedSymbols,
   availableSymbolOptions,
   preferenceSaving,
-  savePreferenceSymbols
+  savePreferenceSymbols,
+  klineShowSignals,
+  klineShowLevels,
+  klineSignalCount,
+  klineHasLevels
 } = useMarketWorkspace()
 </script>
 

@@ -85,17 +85,28 @@ public class PriceAnomalyDetectionJob {
                 DataStream<KlineData> klineStream = env
                                 .fromSource(source, WatermarkStrategy
                                                 .<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                                                .withTimestampAssigner((kline, timestamp) -> DateTimeUtil
-                                                                .utcDateTimeToTimestamp(kline.getCloseTime()))
+                                                // [M-F6] closeTime 可能为 null（反序列化容错），fallback 到 openTime 再到当前时间
+                                                .withTimestampAssigner((kline, timestamp) -> {
+                                                        if (kline == null) return System.currentTimeMillis();
+                                                        if (kline.getCloseTime() != null) {
+                                                                return DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime());
+                                                        }
+                                                        if (kline.getOpenTime() != null) {
+                                                                return DateTimeUtil.utcDateTimeToTimestamp(kline.getOpenTime());
+                                                        }
+                                                        return System.currentTimeMillis();
+                                                })
                                                 .withIdleness(Duration.ofMinutes(1)),
                                                 "Kafka Kline Source");
 
                 // 按交易对分组,使用5分钟滑动窗口计算价格变化
+                // [H-F2] 加 allowedLateness(1min) 避免上游 backpressure > 5s 时窗口直接静默丢弃
                 DataStream<Tuple3<String, KlineData, KlineData>> priceChangeStream = klineStream
                                 .filter(Objects::nonNull)
                                 .filter(KlineData::isValid)
                                 .keyBy(KlineData::getSymbol)
                                 .window(SlidingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ofMinutes(1))) // 窗口大小和滑动步长
+                                .allowedLateness(Duration.ofMinutes(1))
                                 .aggregate(new PriceChangeCalculator());
                                 // 返回：(交易对, 窗口第一条K线, 窗口最后一条K线)
 
@@ -152,19 +163,25 @@ public class PriceAnomalyDetectionJob {
                                         metadata.put("startTime", DateTimeUtil.format(firstKline.getOpenTime()));
                                         metadata.put("endTime", DateTimeUtil.format(lastKline.getCloseTime()));
 
-                                        // 创建预警记录
+                                        // [H-F1] triggerTime 用最后一根 K 线收盘时间（事件时间），
+                                        // alertId 用业务确定性 hash 替代随机 UUID，保证重放/回溯幂等。
+                                        java.time.LocalDateTime triggerTime = lastKline.getCloseTime() != null
+                                                        ? lastKline.getCloseTime()
+                                                        : DateTimeUtil.nowUtc();
+                                        String deterministicId = buildDeterministicAlertId(
+                                                        symbol, alertType, "5m", triggerTime);
                                         return AlertRecord.builder()
-                                                        .alertId(AlertRecord.generateAlertId())
+                                                        .alertId(deterministicId)
                                                         .alertType(alertType)
                                                         .symbol(symbol)
                                                         .severity(severity)
-                                                        .triggerTime(DateTimeUtil.nowUtc())
+                                                        .triggerTime(triggerTime)
                                                         .currentPrice(lastKline.getClose())
                                                         .changePercent(changePercent)
                                                         .message(message)
                                                         .metadata(metadata)
                                                         .isRead(false)
-                                                        .createdAt(DateTimeUtil.nowUtc())
+                                                        .createdAt(triggerTime)
                                                         .build();
                                 });
 
@@ -193,6 +210,21 @@ public class PriceAnomalyDetectionJob {
 
                 // 执行作业
                 env.execute("Price Anomaly Detection Job");
+        }
+
+        /**
+         * [H-F1] 构造业务确定性 alertId，使 Kafka 重放/回溯 idempotent。
+         * 同一 (symbol, alertType, window, triggerTime) 必产生同一 id；
+         * 下游 ReplacingMergeTree(insert_time) 据此去重。
+         */
+        public static String buildDeterministicAlertId(String symbol,
+                                                       com.crypto.common.enums.AlertType alertType,
+                                                       String window,
+                                                       java.time.LocalDateTime triggerTime) {
+                String key = symbol + "|" + alertType.name() + "|" + window + "|"
+                                + (triggerTime == null ? "0" : triggerTime.toString());
+                return "alert-" + Long.toHexString(0x100000000L | (key.hashCode() & 0xFFFFFFFFL)) + "-"
+                                + Integer.toHexString(key.length());
         }
 
 }

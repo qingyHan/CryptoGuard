@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.io.InputStream;
 import java.nio.FloatBuffer;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * ONNX Runtime 推断服务（Canary 模型）
@@ -43,6 +44,15 @@ public class OnnxInferenceService implements SignalInferencePort {
     private OrtEnvironment ortEnv;
     private OrtSession ortSession;
 
+    /**
+     * 保护 ortSession 的生命周期与并发推理：
+     * - read lock：并发 infer 调用持有，允许多线程并发但禁止与 shutdown 交错
+     * - write lock：init / shutdown 持有，独占
+     * OrtSession.run 本身在 ONNX Runtime 中是线程安全的，但 session/env 的
+     * close 必须独占；用 RW 锁同时满足吞吐与生命周期安全。
+     */
+    private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
+
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     @PostConstruct
@@ -53,6 +63,7 @@ public class OnnxInferenceService implements SignalInferencePort {
             return;
         }
 
+        lifecycleLock.writeLock().lock();
         try (InputStream is = resource.getInputStream()) {
             byte[] modelBytes = is.readAllBytes();
 
@@ -65,40 +76,54 @@ public class OnnxInferenceService implements SignalInferencePort {
             log.info("ONNX model loaded from {} — canary inference enabled.", MODEL_PATH);
         } catch (Exception e) {
             log.warn("Failed to load ONNX model, falling back to rule score: {}", e.getMessage(), e);
+        } finally {
+            lifecycleLock.writeLock().unlock();
         }
     }
 
     @PreDestroy
     public void shutdown() {
+        lifecycleLock.writeLock().lock();
         try {
+            ready = false;
             if (ortSession != null) {
-                ortSession.close();
+                try {
+                    ortSession.close();
+                } catch (Exception e) {
+                    log.warn("Error closing ORT session: {}", e.getMessage());
+                }
             }
-        } catch (Exception e) {
-            log.warn("Error closing ORT session: {}", e.getMessage());
+            ortSession = null;
+            // OrtEnvironment 是 ONNX Runtime 的全局单例，不应在此关闭；
+            // 仅释放本服务的引用，避免误关导致其他组件不可用。
+            ortEnv = null;
+            log.info("ONNX inference service shut down.");
+        } finally {
+            lifecycleLock.writeLock().unlock();
         }
-        ready = false;
-        ortSession = null;
-        ortEnv = null;
-        log.info("ONNX inference service shut down.");
     }
 
     // ── SignalInferencePort ───────────────────────────────────────────────────
 
     @Override
     public float infer(float[] features) throws InferenceException {
-        if (!ready) {
-            throw new InferenceException("ONNX session not ready", null);
-        }
         if (features == null || features.length != 4) {
             throw new InferenceException("Feature vector must have exactly 4 elements", null);
         }
+        // 用 read lock 保护整个调用，避免与 shutdown 交错触发 NPE / use-after-close。
+        // OrtSession.run 自身线程安全，read lock 允许多线程并发推理。
+        lifecycleLock.readLock().lock();
         try {
+            if (!ready || ortSession == null || ortEnv == null) {
+                throw new InferenceException("ONNX session not ready", null);
+            }
             return invokeOnnxInference(features);
         } catch (InferenceException ie) {
             throw ie;
         } catch (Exception e) {
             throw new InferenceException("ONNX inference failed: " + e.getMessage(), e);
+        } finally {
+            lifecycleLock.readLock().unlock();
         }
     }
 
@@ -110,6 +135,7 @@ public class OnnxInferenceService implements SignalInferencePort {
     // ── Direct ONNX Runtime API ───────────────────────────────────────────────
 
     private float invokeOnnxInference(float[] features) throws Exception {
+        // 调用方已持有 lifecycleLock.readLock()，此处不再重复加锁。
         try (OnnxTensor inputTensor = OnnxTensor.createTensor(
                 ortEnv, FloatBuffer.wrap(features), INPUT_SHAPE)) {
 

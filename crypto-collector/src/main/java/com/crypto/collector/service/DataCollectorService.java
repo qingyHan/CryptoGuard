@@ -256,6 +256,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     @PostConstruct
     public void init() {
         log.info("Initializing Data Collector Service...");
+        // [H-C3] 向 TradeEventProcessor 注入 fencing supplier；
+        // 旧 leader 在 GC 唤醒后 leadershipActive=false，Kafka 写入路径将自动短路。
+        tradeEventProcessor.setLeadershipGate(
+                () -> leadershipActive.get() && collectorRuntimeActive.get(),
+                () -> leadershipRunId);
         initializeSymbolPlan(false);
         startLeadershipCoordinator();
     }
@@ -737,6 +742,15 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         BybitWebSocketClient client = bybitClientFactory.create(
                 new URI(baseUrl), targetSymbols, tradeEventProcessor::process);
+        // [H-C7] 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
+        client.setOnCloseHandler(() -> {
+            log.info("Bybit fast-reconnect triggered by remote close, symbols={}", targetSymbols.size());
+            try {
+                connectToBybit(targetSymbols, true);
+            } catch (Exception ex) {
+                log.warn("Bybit fast-reconnect failed: {}", ex.getMessage());
+            }
+        });
         try {
             client.connectBlocking();
             if (!WebSocketConnectionStability.remainsOpen(client)) {
@@ -750,6 +764,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             Thread.currentThread().interrupt();
             closeBybitClientQuietly(client, existing);
             log.error("Interrupted while connecting Bybit");
+            throw new IllegalStateException("Interrupted connecting Bybit", e);
         } catch (RuntimeException e) {
             closeBybitClientQuietly(client, existing);
             throw e;
@@ -796,8 +811,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             replaceSharedMappings(clientMap, groupSymbols, groupSymbols, client);
             log.info("OKX WebSocket connected for group: {}", groupSymbols);
         } catch (InterruptedException e) {
+            // [C-06 修复] 与 Binance 分支对齐：中断时关闭悬挂 client 并抛出异常，
+            // 避免 monitor 误判为"连接已恢复"而错过下一轮重连。
             Thread.currentThread().interrupt();
             log.error("Interrupted while connecting OKX group {}", groupSymbols);
+            try {
+                client.close();
+            } catch (Exception closeErr) {
+                log.debug("Closing dangling OKX client after interrupt failed: {}", closeErr.getMessage());
+            }
+            throw new IllegalStateException("Interrupted connecting OKX group " + groupSymbols, e);
+        } catch (RuntimeException re) {
+            // 连接稳定性校验失败等场景，同样关闭 client 防止线程/连接泄漏
+            try {
+                client.close();
+            } catch (Exception closeErr) {
+                log.debug("Closing dangling OKX client after error failed: {}", closeErr.getMessage());
+            }
+            throw re;
         }
     }
 

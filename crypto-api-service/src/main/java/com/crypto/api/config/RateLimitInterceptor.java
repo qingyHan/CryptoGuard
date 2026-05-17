@@ -111,12 +111,23 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         Tier(int limit) { this.limit = limit; }
     }
 
+    /** [H-A6] 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
+     *  /api/backtest/strategies 等只读端点；将来新增 @RateTier 注解可在此扩展。 */
+    private static final org.springframework.util.AntPathMatcher PATH_MATCHER =
+            new org.springframework.util.AntPathMatcher();
+    private static final java.util.List<String> AUTH_PATTERNS = java.util.List.of(
+            "/api/v2/auth/login", "/api/v2/auth/register", "/api/auth/login", "/api/auth/register");
+    private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
+            "/api/v2/backtests/runs", "/api/v2/backtests/runs/**",
+            "/api/backtest/runs", "/api/backtest/runs/**",
+            "/api/v2/replay/**");
+
     private Tier classifyTier(String uri) {
-        if (uri.contains("/auth/login") || uri.contains("/auth/register")) {
-            return Tier.AUTH;
+        for (String p : AUTH_PATTERNS) {
+            if (PATH_MATCHER.match(p, uri)) return Tier.AUTH;
         }
-        if (uri.contains("/backtest")) {
-            return Tier.HEAVY;
+        for (String p : HEAVY_PATTERNS) {
+            if (PATH_MATCHER.match(p, uri)) return Tier.HEAVY;
         }
         return Tier.GENERAL;
     }

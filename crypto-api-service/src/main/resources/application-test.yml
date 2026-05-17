@@ -1,0 +1,27 @@
+# ========================================================================
+# Crypto API Service — Test Profile Overrides
+# ------------------------------------------------------------------------
+# 用于 CI/集成测试：高 verbosity 但禁用对外暴露面；监控/限流根据测试需要切换。
+# 激活方式：SPRING_PROFILES_ACTIVE=test 或 @ActiveProfiles("test")
+# ========================================================================
+
+logging:
+  level:
+    root: INFO
+    com.crypto: DEBUG
+
+spring:
+  datasource:
+    druid:
+      stat-view-servlet:
+        enabled: false
+
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false
+
+crypto:
+  rate-limit:
+    enabled: false   # 测试用例并发触发限流会污染断言

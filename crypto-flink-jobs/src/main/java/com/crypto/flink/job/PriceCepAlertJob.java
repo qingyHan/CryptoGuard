@@ -48,12 +48,15 @@ import java.util.Map;
 @Slf4j
 public class PriceCepAlertJob {
 
-    /** 连续涨跌触发阈值 (%) */
-    private static final double BREAKOUT_THRESHOLD = 2.0;
-    /** 单根 K 线振幅触发阈值 (%) */
-    private static final double VOLATILITY_THRESHOLD = 3.0;
-    /** 放量倍数阈值 */
-    private static final double VOLUME_MULTIPLIER = 3.0;
+    /** [L-F2] 默认值；运行时通过 --cep.breakout.threshold / --cep.volatility.threshold / --cep.volume.multiplier 覆盖。 */
+    private static final double DEFAULT_BREAKOUT_THRESHOLD = 2.0;
+    private static final double DEFAULT_VOLATILITY_THRESHOLD = 3.0;
+    private static final double DEFAULT_VOLUME_MULTIPLIER = 3.0;
+
+    // 运行时实际阈值（由 main 注入；effectively final，闭包内可直接捕获）
+    private static double BREAKOUT_THRESHOLD = DEFAULT_BREAKOUT_THRESHOLD;
+    private static double VOLATILITY_THRESHOLD = DEFAULT_VOLATILITY_THRESHOLD;
+    private static double VOLUME_MULTIPLIER = DEFAULT_VOLUME_MULTIPLIER;
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -64,6 +67,13 @@ public class PriceCepAlertJob {
                 System.getProperty("kafka.group.id", "flink-cep-alert"));
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
+
+        // [L-F2] 从 ParameterTool 注入阈值，便于不同环境/symbol bucket 灵活调整
+        BREAKOUT_THRESHOLD = params.getDouble("cep.breakout.threshold", DEFAULT_BREAKOUT_THRESHOLD);
+        VOLATILITY_THRESHOLD = params.getDouble("cep.volatility.threshold", DEFAULT_VOLATILITY_THRESHOLD);
+        VOLUME_MULTIPLIER = params.getDouble("cep.volume.multiplier", DEFAULT_VOLUME_MULTIPLIER);
+        log.info("PriceCepAlertJob thresholds: breakout={}%, volatility={}%, volumeMultiplier={}",
+                BREAKOUT_THRESHOLD, VOLATILITY_THRESHOLD, VOLUME_MULTIPLIER);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -81,8 +91,17 @@ public class PriceCepAlertJob {
 
         DataStream<KlineData> klineStream = env.fromSource(source,
                 WatermarkStrategy.<KlineData>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-                        .withTimestampAssigner((kline, ts) ->
-                                DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime()))
+                        // [M-F6] closeTime null 时 fallback openTime → 当前时间，防止 NPE 触发 task failover
+                        .withTimestampAssigner((kline, ts) -> {
+                            if (kline == null) return System.currentTimeMillis();
+                            if (kline.getCloseTime() != null) {
+                                return DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime());
+                            }
+                            if (kline.getOpenTime() != null) {
+                                return DateTimeUtil.utcDateTimeToTimestamp(kline.getOpenTime());
+                            }
+                            return System.currentTimeMillis();
+                        })
                         .withIdleness(Duration.ofMinutes(1)),
                 "Kafka Kline Source")
                 .filter(k -> k != null && k.isValid());
@@ -91,37 +110,50 @@ public class PriceCepAlertJob {
 
         // ══════════════════════════════════════════════════════════
         // Rule 1: Breakout — 连续3根K线单调上涨或下跌，累计涨跌超阈值
+        // [M-F4] 改用 times(3).consecutive() + IterativeCondition 让单调性判断
+        // 在 NFA 状态机内完成，避免 next() 三段链路下 NFA 同时维护多个候选导致状态膨胀。
         // ══════════════════════════════════════════════════════════
-        Pattern<KlineData, ?> breakoutPattern = Pattern.<KlineData>begin("first")
-                .where(new SimpleCondition<>() {
+        Pattern<KlineData, ?> breakoutPattern = Pattern.<KlineData>begin("seq")
+                .where(new org.apache.flink.cep.pattern.conditions.IterativeCondition<KlineData>() {
                     @Override
-                    public boolean filter(KlineData k) {
-                        return k.getClose() != null && k.getOpen() != null;
+                    public boolean filter(KlineData k,
+                                          org.apache.flink.cep.pattern.conditions.IterativeCondition.Context<KlineData> ctx)
+                            throws Exception {
+                        if (k == null || k.getClose() == null || k.getOpen() == null) {
+                            return false;
+                        }
+                        Iterable<KlineData> prev = ctx.getEventsForPattern("seq");
+                        KlineData last = null;
+                        int count = 0;
+                        for (KlineData prior : prev) {
+                            last = prior;
+                            count++;
+                        }
+                        if (last == null) {
+                            return true; // 第一根：放行
+                        }
+                        int cmp = k.getClose().compareTo(last.getClose());
+                        if (cmp == 0) return false; // 持平不算单调
+                        if (count == 1) {
+                            return true; // 第二根：建立方向
+                        }
+                        // 第三根：方向必须与前两根一致
+                        KlineData first = prev.iterator().next();
+                        int prevDir = last.getClose().compareTo(first.getClose());
+                        return Integer.signum(cmp) == Integer.signum(prevDir);
                     }
                 })
-                .next("second")
-                .where(new SimpleCondition<>() {
-                    @Override
-                    public boolean filter(KlineData k) {
-                        // 第二根存在即可，条件在 select 中判断
-                        return k.getClose() != null;
-                    }
-                })
-                .next("third")
-                .where(new SimpleCondition<>() {
-                    @Override
-                    public boolean filter(KlineData k) {
-                        return k.getClose() != null;
-                    }
-                })
+                .times(3).consecutive()
                 .within(Duration.ofMinutes(10));
 
         PatternStream<KlineData> breakoutStream = CEP.pattern(keyedStream, breakoutPattern);
         DataStream<AlertRecord> breakoutAlerts = breakoutStream.select(
                 (PatternSelectFunction<KlineData, AlertRecord>) pattern -> {
-                    KlineData first = pattern.get("first").get(0);
-                    KlineData second = pattern.get("second").get(0);
-                    KlineData third = pattern.get("third").get(0);
+                    java.util.List<KlineData> seq = pattern.get("seq");
+                    if (seq == null || seq.size() < 3) return null;
+                    KlineData first = seq.get(0);
+                    KlineData second = seq.get(1);
+                    KlineData third = seq.get(2);
 
                     boolean allRising = second.getClose().compareTo(first.getClose()) > 0
                             && third.getClose().compareTo(second.getClose()) > 0;
@@ -143,12 +175,17 @@ public class PriceCepAlertJob {
                     metadata.put("endPrice", third.getClose());
                     metadata.put("klineCount", 3);
 
+                    // [H-F1] triggerTime/alertId 用事件时间 + 确定性 hash 保证重放幂等
+                    java.time.LocalDateTime triggerTime = third.getCloseTime() != null
+                            ? third.getCloseTime() : DateTimeUtil.nowUtc();
+                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                            first.getSymbol(), alertType, "cep-breakout-3k", triggerTime);
                     return AlertRecord.builder()
-                            .alertId(AlertRecord.generateAlertId())
+                            .alertId(aid)
                             .alertType(alertType)
                             .symbol(first.getSymbol())
                             .severity(AlertSeverity.fromChangePercent(changePct))
-                            .triggerTime(DateTimeUtil.nowUtc())
+                            .triggerTime(triggerTime)
                             .currentPrice(third.getClose())
                             .changePercent(BigDecimal.valueOf(changePct).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Breakout] %s 连续3K线%s %.2f%%",
@@ -156,7 +193,7 @@ public class PriceCepAlertJob {
                                     Math.abs(changePct)))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.nowUtc())
+                            .createdAt(triggerTime)
                             .build();
                 }).filter(a -> a != null);
 
@@ -190,19 +227,23 @@ public class PriceCepAlertJob {
                     metadata.put("low", k.getLow());
                     metadata.put("amplitude", amplitude);
 
+                    java.time.LocalDateTime triggerTime = k.getCloseTime() != null
+                            ? k.getCloseTime() : DateTimeUtil.nowUtc();
+                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                            k.getSymbol(), AlertType.VOLATILITY_ANOMALY, "cep-vol-1k", triggerTime);
                     return AlertRecord.builder()
-                            .alertId(AlertRecord.generateAlertId())
+                            .alertId(aid)
                             .alertType(AlertType.VOLATILITY_ANOMALY)
                             .symbol(k.getSymbol())
                             .severity(amplitude >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(DateTimeUtil.nowUtc())
+                            .triggerTime(triggerTime)
                             .currentPrice(k.getClose())
                             .changePercent(BigDecimal.valueOf(amplitude).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Volatility] %s 单K线振幅 %.2f%%",
                                     k.getSymbol(), amplitude))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.nowUtc())
+                            .createdAt(triggerTime)
                             .build();
                 });
 
@@ -243,19 +284,23 @@ public class PriceCepAlertJob {
                     metadata.put("currentVolume", current.getVolume());
                     metadata.put("ratio", ratio);
 
+                    java.time.LocalDateTime triggerTime = current.getCloseTime() != null
+                            ? current.getCloseTime() : DateTimeUtil.nowUtc();
+                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                            current.getSymbol(), AlertType.VOLUME_ANOMALY, "cep-vol-breakout", triggerTime);
                     return AlertRecord.builder()
-                            .alertId(AlertRecord.generateAlertId())
+                            .alertId(aid)
                             .alertType(AlertType.VOLUME_ANOMALY)
                             .symbol(current.getSymbol())
                             .severity(ratio >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(DateTimeUtil.nowUtc())
+                            .triggerTime(triggerTime)
                             .currentPrice(current.getClose())
                             .changePercent(BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP))
                             .message(String.format("[CEP-Volume] %s 成交量突增 %.1f 倍",
                                     current.getSymbol(), ratio))
                             .metadata(metadata)
                             .isRead(false)
-                            .createdAt(DateTimeUtil.nowUtc())
+                            .createdAt(triggerTime)
                             .build();
                 }).filter(a -> a != null);
 

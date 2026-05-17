@@ -28,17 +28,28 @@ public final class JsonUtil {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     // 静态代码块，初始化ObjectMapper
+    // [H-X1] 配置必须与 crypto-api-service/application.yml 的 spring.jackson 段保持一致：
+    //   - default-property-inclusion: non_null
+    //   - write-bigdecimal-as-plain: true（强制 BigDecimal 平铺，避免科学计数法）
+    //   - time-zone: UTC
+    //   - write-dates-as-timestamps: false
+    // 否则同一 TradeEvent/AlertRecord 经 API 与 JsonUtil 序列化结果不一致。
     static {
         // 注册Java 8时间模块（支持 LocalDateTime 等新时间类）
         OBJECT_MAPPER.registerModule(new JavaTimeModule());
 
-        // 配置序列化特性
-        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS); // 禁用日期时间序列化为时间戳
-        OBJECT_MAPPER.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS); // 禁用空Bean序列化，遇到空对象不报错
+        // 时区与 Spring 配置一致
+        OBJECT_MAPPER.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
 
-        // 配置反序列化特性
-        OBJECT_MAPPER.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES); // 禁用未知属性反序列化，遇到未知字段不报错
-        OBJECT_MAPPER.enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT); // 空字符串反序列化为空对象
+        // 序列化：与 Spring 配置一致
+        OBJECT_MAPPER.setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
+        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        OBJECT_MAPPER.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
+        OBJECT_MAPPER.enable(com.fasterxml.jackson.core.JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+
+        // 反序列化
+        OBJECT_MAPPER.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        OBJECT_MAPPER.enable(DeserializationFeature.ACCEPT_EMPTY_STRING_AS_NULL_OBJECT);
     }
 
     private JsonUtil() {
@@ -98,6 +109,34 @@ public final class JsonUtil {
         } catch (JsonProcessingException e) {
             log.error("JSON to Object failed: {}", e.getMessage(), e);
             return null;
+        }
+    }
+
+    /**
+     * [M-X1] 严格版反序列化：失败抛 {@link IllegalArgumentException}，让调用方显式处理。
+     * 用于"必须有合法 JSON"的关键路径，避免 fromJson 静默返回 null 引发下游 NPE。
+     */
+    public static <T> T fromJsonOrThrow(String json, Class<T> clazz) {
+        if (json == null || json.isEmpty()) {
+            throw new IllegalArgumentException("JSON payload is null or empty (target=" + clazz.getName() + ")");
+        }
+        try {
+            return OBJECT_MAPPER.readValue(json, clazz);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException(
+                    "Failed to deserialize JSON to " + clazz.getName() + ": " + e.getOriginalMessage(), e);
+        }
+    }
+
+    public static <T> T fromJsonOrThrow(String json, TypeReference<T> typeRef) {
+        if (json == null || json.isEmpty()) {
+            throw new IllegalArgumentException("JSON payload is null or empty (type=" + typeRef.getType() + ")");
+        }
+        try {
+            return OBJECT_MAPPER.readValue(json, typeRef);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException(
+                    "Failed to deserialize JSON to " + typeRef.getType() + ": " + e.getOriginalMessage(), e);
         }
     }
 
@@ -177,11 +216,24 @@ public final class JsonUtil {
     }
 
     /**
-     * 获取ObjectMapper实例的不可变副本（仅在确实需要直接访问时使用，优先用 toJson/fromJson）
+     * 获取ObjectMapper实例的不可变副本（仅在确实需要直接访问时使用，优先用 toJson/fromJson）。
      *
-     * @return ObjectMapper 副本
+     * <p>[M-X5] 已弃用：每次 copy() 都有不小开销（克隆所有 module/config），
+     * 且调用方一旦修改副本仍会让人误以为是单例，造成隐性配置漂移。
+     * 推荐改用更小切面 API：{@link #getReader(Class)} / {@link #getWriter()}。</p>
      */
+    @Deprecated(since = "2026-05-17")
     public static ObjectMapper getObjectMapper() {
         return OBJECT_MAPPER.copy();
+    }
+
+    /** [M-X5] 返回针对指定类型的 ObjectReader（不可变，可安全共享）。 */
+    public static <T> com.fasterxml.jackson.databind.ObjectReader getReader(Class<T> clazz) {
+        return OBJECT_MAPPER.readerFor(clazz);
+    }
+
+    /** [M-X5] 返回不可变 ObjectWriter。 */
+    public static com.fasterxml.jackson.databind.ObjectWriter getWriter() {
+        return OBJECT_MAPPER.writer();
     }
 }

@@ -1,5 +1,6 @@
 package com.crypto.api.repository;
 
+import com.crypto.api.exception.ClickHouseQueryException;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
@@ -53,6 +54,15 @@ public class ClickHouseRepository {
     private static final String CANONICAL_KLINE_1H_TABLE = "dws_kline_1h";
     private static final DateTimeFormatter CLICKHOUSE_DATETIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** [H-A3] 大查询硬上限：调用方未传或 0 时默认 10k，最大 50k，杜绝全表扫描 OOM。 */
+    private static final int DEFAULT_QUERY_LIMIT = 10_000;
+    private static final int MAX_QUERY_LIMIT = 50_000;
+
+    private static int safeLimit(Integer limit) {
+        int v = (limit == null || limit <= 0) ? DEFAULT_QUERY_LIMIT : limit;
+        return Math.min(v, MAX_QUERY_LIMIT);
+    }
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
@@ -117,10 +127,10 @@ public class ClickHouseRepository {
             LocalDateTime startTime, LocalDateTime endTime, Integer limit) {
         String dbSymbol = normalizeSymbol(symbol);
         StringBuilder sql = new StringBuilder();
-        sql.append("SELECT symbol, interval, open_time, close_time, open, high, low, close, ")
+        sql.append("SELECT symbol, `interval`, open_time, close_time, open, high, low, close, ")
                 .append("volume, quote_volume, trades, insert_time ")
                 .append("FROM kline_data ")
-                .append("WHERE symbol = ? AND interval = ? ");
+                .append("WHERE symbol = ? AND `interval` = ? ");
 
         if (startTime != null) {
             sql.append("AND open_time >= ? ");
@@ -131,28 +141,28 @@ public class ClickHouseRepository {
 
         sql.append("ORDER BY open_time DESC ");
 
-        if (limit != null && limit > 0) {
-            sql.append("LIMIT ?");
-        }
+        // [H-A3] 始终带 LIMIT 兜底，避免调用方传 null 时全表 ORDER BY 触发 OOM
+        int effectiveLimit = safeLimit(limit);
+        sql.append("LIMIT ?");
 
         try {
-            // [P1-5 FIX] 动态构建参数列表，覆盖所有 startTime/endTime/limit 组合
             List<Object> paramList = new ArrayList<>();
             paramList.add(dbSymbol);
             paramList.add(interval);
             if (startTime != null) paramList.add(startTime);
             if (endTime != null) paramList.add(endTime);
-            if (limit != null && limit > 0) paramList.add(limit);
+            paramList.add(effectiveLimit);
             Object[] params = paramList.toArray();
 
             @SuppressWarnings("null")
             List<KlineData> result = clickHouseJdbcTemplate.query(sql.toString(), new KlineDataRowMapper(), params);
-            log.debug("查询K线数据：交易对={}，周期={}，返回{}条", dbSymbol, interval, result.size());
+            log.debug("查询K线数据：交易对={}，周期={}，返回{}条 (effectiveLimit={})",
+                    dbSymbol, interval, result.size(), effectiveLimit);
             return result;
 
         } catch (Exception e) {
-            log.error("从ClickHouse查询K线数据失败：{}", e.getMessage(), e);
-            throw new RuntimeException("Failed to query kline data", e);
+            // [H-A4] 保留 sqlKey 与原始堆栈，便于上层 handler 按异常类型分发
+            throw new ClickHouseQueryException("queryKlineData", e);
         }
     }
 
@@ -218,10 +228,10 @@ public class ClickHouseRepository {
      */
     public KlineData queryLatestKline(String symbol, String interval) {
         String dbSymbol = normalizeSymbol(symbol);
-        String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
+        String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
-                "WHERE symbol = ? AND interval = ? " +
+                "WHERE symbol = ? AND `interval` = ? " +
                 "ORDER BY open_time DESC LIMIT 1";
 
         try {
@@ -289,7 +299,7 @@ public class ClickHouseRepository {
                 "argMax(insert_time, open_time) as insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND interval = ? " +
+                "AND `interval` = ? " +
                 "GROUP BY symbol";
 
         try {
@@ -382,10 +392,10 @@ public class ClickHouseRepository {
     public KlineData queryKlineByTimeOffset(String symbol, String interval, int minutesOffset) {
         String dbSymbol = normalizeSymbol(symbol);
         LocalDateTime cutoff = utcMinutesAgo(minutesOffset);
-        String sql = "SELECT symbol, interval, open_time, close_time, open, high, low, close, " +
+        String sql = "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
-                "WHERE symbol = ? AND interval = ? " +
+                "WHERE symbol = ? AND `interval` = ? " +
                 "AND open_time <= ? " +
                 "ORDER BY open_time DESC LIMIT 1";
 
@@ -411,7 +421,7 @@ public class ClickHouseRepository {
         LocalDateTime cutoff = utcMinutesAgo(minutes);
         String sql = "SELECT argMin(open, open_time) as open_price " +
                 "FROM kline_data " +
-                "WHERE symbol = ? AND interval = '1m' " +
+                "WHERE symbol = ? AND `interval` = '1m' " +
                 "AND open_time >= ?";
 
         try {
@@ -445,7 +455,7 @@ public class ClickHouseRepository {
                 "argMin(open, open_time) as open_24h, " +
                 "count(*) as kline_count " +
                 "FROM kline_data " +
-                "WHERE symbol = ? AND interval = '1m' " +
+                "WHERE symbol = ? AND `interval` = '1m' " +
                 "AND open_time >= ?";
 
         try {
@@ -479,7 +489,7 @@ public class ClickHouseRepository {
                 "count(*) as kline_count " +
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND interval = '1m' " +
+                "AND `interval` = '1m' " +
                 "AND open_time >= ? " +
                 "GROUP BY symbol";
 
@@ -568,7 +578,7 @@ public class ClickHouseRepository {
                 "argMin(open, open_time) as open_price " +
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND interval = '1m' " +
+                "AND `interval` = '1m' " +
                 "AND open_time >= ? " +
                 "GROUP BY symbol";
 

@@ -1,0 +1,31 @@
+# ========================================================================
+# Crypto API Service — Development Profile Overrides
+# ------------------------------------------------------------------------
+# 仅覆盖与开发环境强相关的配置。基础配置请见 application.yml。
+# 激活方式：SPRING_PROFILES_ACTIVE=dev （默认）
+# ========================================================================
+
+logging:
+  level:
+    root: INFO
+    com.crypto: DEBUG
+    org.springframework.web: INFO
+    org.springframework.security: INFO
+
+# 开发期允许打开 Druid 监控、Swagger 等可视化辅助
+spring:
+  datasource:
+    druid:
+      stat-view-servlet:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    enabled: true
+  api-docs:
+    enabled: true
+
+# 放宽限流便于本地联调
+crypto:
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}

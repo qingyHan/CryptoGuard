@@ -124,8 +124,39 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                 "WebSocket connection requires JWT authentication");
                     }
                 }
+                // [H-A5] SUBSCRIBE destination ACL
+                if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
+                    String dest = accessor.getDestination();
+                    if (dest != null && !isDestinationAllowed(dest, accessor.getUser())) {
+                        log.warn("Reject STOMP SUBSCRIBE: user={} dest={}",
+                                accessor.getUser() == null ? "anon" : accessor.getUser().getName(), dest);
+                        throw new org.springframework.messaging.MessageDeliveryException(
+                                "Subscription not permitted: " + dest);
+                    }
+                }
                 return message;
             }
         });
+    }
+
+    /** [H-A5] STOMP destination ACL\uff1badmin \u4ec5 ROLE_ADMIN\uff0c\u5176\u4ed6\u4e1a\u52a1 topic \u653e\u884c\u5df2\u8ba4\u8bc1\u7528\u6237\u3002 */
+    private boolean isDestinationAllowed(String dest, java.security.Principal user) {
+        if (dest.startsWith("/topic/admin/")) {
+            return user instanceof org.springframework.security.core.Authentication a
+                    && a.getAuthorities().stream().anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()));
+        }
+        if (dest.startsWith("/user/")) {
+            return user != null;
+        }
+        if (dest.startsWith("/topic/")) {
+            return dest.startsWith("/topic/alerts")
+                    || dest.startsWith("/topic/price")
+                    || dest.startsWith("/topic/market")
+                    || dest.startsWith("/topic/arbitrage")
+                    || dest.startsWith("/topic/dq")
+                    || dest.startsWith("/topic/notification")
+                    || dest.startsWith("/topic/public/");
+        }
+        return false;
     }
 }

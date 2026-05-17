@@ -213,7 +213,7 @@ public class KafkaConsumerService {
      * @param message 统计数据JSON
      */
     @KafkaListener(topics = KafkaTopics.CRYPTO_MARKET_STATS, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeMarketStats(String message) {
+    public void consumeMarketStats(String message, Acknowledgment ack) {
         try {
             log.debug("收到市场统计数据消息：{}", message);
 
@@ -222,13 +222,19 @@ public class KafkaConsumerService {
             java.util.Map<String, Object> stats = objectMapper.readValue(message, java.util.Map.class);
 
             if (stats != null && !stats.isEmpty()) {
-                // 通过WebSocket广播市场统计
                 webSocketPushService.pushMarketStats(stats);
                 log.debug("推送市场统计数据到WebSocket客户端");
             }
-
+            // [H-A2] 必须显式 ack，否则 MANUAL_IMMEDIATE 模式下 offset 永不推进
+            ack.acknowledge();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException jpe) {
+            // 反序列化失败属不可恢复，ack 跳过本条；DefaultErrorHandler 也会把其归到 notRetryable
+            log.warn("市场统计数据反序列化失败，跳过：{}", jpe.getMessage());
+            ack.acknowledge();
         } catch (Exception e) {
             log.error("处理市场统计数据消息错误：{}", e.getMessage(), e);
+            // 抛出异常交由 DefaultErrorHandler 决定重试或 DLT；切勿吞 + 默默 ack
+            throw new RuntimeException(e);
         }
     }
 

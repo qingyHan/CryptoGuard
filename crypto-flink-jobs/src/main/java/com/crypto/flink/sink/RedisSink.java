@@ -66,22 +66,37 @@ public class RedisSink implements Sink<KlineData> {
 
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
-        return new RedisSinkWriter(redisHost, redisPort);
+        int subtaskIndex = context.getTaskInfo().getIndexOfThisSubtask();
+        return new RedisSinkWriter(redisHost, redisPort, subtaskIndex);
     }
 
     /**
      * Redis SinkWriter
+     *
+     * <p>[C-05 修复] 取消独立心跳线程，改为在 write/flush 路径内基于时间戳触发心跳，
+     * 避免 Task Failover 时新旧 Writer 同时存活导致线程泄漏与 Redis Key 互覆。
+     * 每实例 key 加 subtask 后缀做分桶；累计计数器仍用 INCRBY 保证多并行一致。</p>
      */
     private static class RedisSinkWriter implements SinkWriter<KlineData> {
+
+        private final int subtaskIndex;
+        private final String perInstanceLastUpdateKey;
+        private final String perInstanceRpsKey;
+        private final String perInstanceStatusKey;
 
         private JedisPool jedisPool;
         private List<KlineData> buffer;
         private long lastFlushTime;
+        private long lastHeartbeatTime;
         private volatile long totalProcessed = 0;
         private volatile long lastStatsUpdateTime = 0;
-        private Thread heartbeatThread;
 
-        public RedisSinkWriter(String redisHost, int redisPort) {
+        public RedisSinkWriter(String redisHost, int redisPort, int subtaskIndex) {
+            this.subtaskIndex = subtaskIndex;
+            this.perInstanceLastUpdateKey = "monitor:flink:subtask:" + subtaskIndex + ":last_update";
+            this.perInstanceRpsKey = "monitor:flink:subtask:" + subtaskIndex + ":records_per_second";
+            this.perInstanceStatusKey = "monitor:flink:subtask:" + subtaskIndex + ":status";
+
             JedisPoolConfig poolConfig = new JedisPoolConfig();
             poolConfig.setMaxTotal(POOL_MAX_TOTAL);
             poolConfig.setMaxIdle(POOL_MAX_IDLE);
@@ -94,57 +109,47 @@ public class RedisSink implements Sink<KlineData> {
             jedisPool = new JedisPool(poolConfig, redisHost, redisPort, JEDIS_CONNECT_TIMEOUT_MS);
 
             buffer = new ArrayList<>(BATCH_SIZE);
-            lastFlushTime = System.currentTimeMillis();
-            lastStatsUpdateTime = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            lastFlushTime = now;
+            lastStatsUpdateTime = now;
+            lastHeartbeatTime = now;
 
-            log.info("Redis连接池已建立，管道模式 (批次大小={}, 间隔={}ms): {}:{}",
-                    BATCH_SIZE, BATCH_INTERVAL_MS, redisHost, redisPort);
+            log.info("Redis连接池已建立 (subtask={}, 批次大小={}, 间隔={}ms): {}:{}",
+                    subtaskIndex, BATCH_SIZE, BATCH_INTERVAL_MS, redisHost, redisPort);
 
-            // 初始化监控统计
+            // 初始化本实例监控统计；聚合统计走 INCRBY，不在此处重置
             try (Jedis jedis = jedisPool.getResource()) {
-                long now = System.currentTimeMillis();
-                jedis.set("monitor:flink:last_update", String.valueOf(now));
-                // 不重置累计计数器，使用 INCRBY 保持多并行实例一致性
-                jedis.set("monitor:flink:records_per_second", "0.0");
-                jedis.set("monitor:flink:status", "RUNNING");
-                jedis.set("monitor:throughput:latest", "0.0");
-                jedis.set("monitor:throughput:last_update", String.valueOf(now));
-                log.info("Flink监控统计已在Redis中初始化");
+                jedis.set(perInstanceLastUpdateKey, String.valueOf(now));
+                jedis.set(perInstanceRpsKey, "0.0");
+                jedis.set(perInstanceStatusKey, "RUNNING");
+                log.info("Flink subtask={} 监控统计已初始化", subtaskIndex);
             } catch (Exception e) {
-                log.warn("初始化监控统计失败: {}", e.getMessage());
+                log.warn("初始化监控统计失败 (subtask={}): {}", subtaskIndex, e.getMessage());
             }
+        }
 
-            // 启动心跳线程，定期更新监控状态（即使没有数据）
-            heartbeatThread = new Thread(() -> {
-                while (!Thread.currentThread().isInterrupted()) {
-                    try {
-                        Thread.sleep(HEARTBEAT_INTERVAL_MS);
-                        try (Jedis jedis = jedisPool.getResource()) {
-                            long now = System.currentTimeMillis();
-                            jedis.set("monitor:flink:last_update", String.valueOf(now));
-
-                            // 如果长时间没有数据，更新状态为等待数据
-                            long timeSinceLastData = now - lastStatsUpdateTime;
-                            if (timeSinceLastData > IDLE_DATA_TIMEOUT_MS && totalProcessed == 0) {
-                                jedis.set("monitor:flink:status", "WAITING_FOR_DATA");
-                                jedis.set("monitor:flink:records_per_second", "0.0");
-                            } else if (totalProcessed > 0) {
-                                jedis.set("monitor:flink:status", "RUNNING");
-                            }
-                        } catch (Exception e) {
-                            log.warn("心跳更新失败: {}", e.getMessage());
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    } catch (Exception e) {
-                        log.error("心跳线程错误: {}", e.getMessage());
-                    }
+        /**
+         * 在 flush 路径内触发心跳，避免独立线程的生命周期管理风险。
+         * 即使无数据流入，Flink 仍会按 BATCH_INTERVAL_MS 周期调用 flush(false)，
+         * 因此 heartbeat 实际触发频率不会低于 HEARTBEAT_INTERVAL_MS。
+         */
+        private void maybeHeartbeat(long now) {
+            if (now - lastHeartbeatTime < HEARTBEAT_INTERVAL_MS) {
+                return;
+            }
+            try (Jedis jedis = jedisPool.getResource()) {
+                jedis.set(perInstanceLastUpdateKey, String.valueOf(now));
+                long timeSinceLastData = now - lastStatsUpdateTime;
+                if (timeSinceLastData > IDLE_DATA_TIMEOUT_MS && totalProcessed == 0) {
+                    jedis.set(perInstanceStatusKey, "WAITING_FOR_DATA");
+                    jedis.set(perInstanceRpsKey, "0.0");
+                } else if (totalProcessed > 0) {
+                    jedis.set(perInstanceStatusKey, "RUNNING");
                 }
-            }, "Flink-Monitor-Heartbeat");
-            heartbeatThread.setDaemon(true);
-            heartbeatThread.start();
-            log.info("Flink监控心跳线程已启动");
+            } catch (Exception e) {
+                log.warn("心跳更新失败 (subtask={}): {}", subtaskIndex, e.getMessage());
+            }
+            lastHeartbeatTime = now;
         }
 
         @Override
@@ -164,11 +169,13 @@ public class RedisSink implements Sink<KlineData> {
                 flush();
                 lastFlushTime = currentTime;
             }
+            maybeHeartbeat(currentTime);
         }
 
         @Override
         public void flush(boolean endOfInput) throws IOException {
             flush();
+            maybeHeartbeat(System.currentTimeMillis());
         }
 
         /**
@@ -211,13 +218,17 @@ public class RedisSink implements Sink<KlineData> {
                 }
 
                 // 更新Redis监控统计
-                pipeline.set("monitor:flink:last_update", String.valueOf(currentTime));
+                // 聚合 key 用 INCRBY 保持多并行实例一致；速率与状态分桶到 subtask 后缀，
+                // 由消费方（API/Grafana）做 SUM/AVG 聚合。
+                String rpsStr = String.format("%.2f", recordsPerSecond);
+                pipeline.set(perInstanceLastUpdateKey, String.valueOf(currentTime));
                 pipeline.incrBy("monitor:flink:records_processed", count);
-                pipeline.set("monitor:flink:records_per_second", String.format("%.2f", recordsPerSecond));
-                pipeline.set("monitor:flink:status", "RUNNING");
-                pipeline.set("monitor:throughput:latest", String.format("%.2f", recordsPerSecond));
-                pipeline.set("monitor:throughput:last_update", String.valueOf(currentTime));
-                pipeline.setex("monitor:throughput:" + (currentTime / 1000), THROUGHPUT_TTL_SECONDS, String.format("%.2f", recordsPerSecond));
+                pipeline.set(perInstanceRpsKey, rpsStr);
+                pipeline.set(perInstanceStatusKey, "RUNNING");
+                pipeline.set("monitor:throughput:subtask:" + subtaskIndex + ":latest", rpsStr);
+                pipeline.set("monitor:throughput:subtask:" + subtaskIndex + ":last_update", String.valueOf(currentTime));
+                pipeline.setex("monitor:throughput:subtask:" + subtaskIndex + ":" + (currentTime / 1000),
+                        THROUGHPUT_TTL_SECONDS, rpsStr);
 
                 pipeline.sync();
 
@@ -237,30 +248,24 @@ public class RedisSink implements Sink<KlineData> {
 
         @Override
         public void close() throws Exception {
-            // 停止心跳线程
-            if (heartbeatThread != null && heartbeatThread.isAlive()) {
-                heartbeatThread.interrupt();
-                try {
-                    heartbeatThread.join(2000);
-                } catch (InterruptedException e) {
-                    log.warn("等待心跳线程停止时被中断");
-                }
-            }
-
-            // 最后更新一次监控状态
+            // 最后更新本实例监控状态
             try (Jedis jedis = jedisPool.getResource()) {
-                jedis.set("monitor:flink:status", "STOPPED");
-                jedis.set("monitor:flink:last_update", String.valueOf(System.currentTimeMillis()));
+                jedis.set(perInstanceStatusKey, "STOPPED");
+                jedis.set(perInstanceLastUpdateKey, String.valueOf(System.currentTimeMillis()));
             } catch (Exception e) {
-                log.warn("更新最终状态失败: {}", e.getMessage());
+                log.warn("更新最终状态失败 (subtask={}): {}", subtaskIndex, e.getMessage());
             }
 
-            flush();
+            try {
+                flush();
+            } catch (Exception flushErr) {
+                log.warn("close 阶段 flush 失败 (subtask={}): {}", subtaskIndex, flushErr.getMessage());
+            }
 
             if (jedisPool != null && !jedisPool.isClosed()) {
                 jedisPool.close();
             }
-            log.info("Redis连接池已关闭");
+            log.info("Redis连接池已关闭 (subtask={})", subtaskIndex);
         }
     }
 }

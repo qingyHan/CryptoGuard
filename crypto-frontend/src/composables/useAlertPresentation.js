@@ -85,9 +85,22 @@ export function useAlertPresentation() {
     })
   }
 
+  // [C-09 修复] v-html 渲染前先做 HTML escape，防止后端透传字符串形成 XSS
+  const escapeHtml = (raw) => {
+    return String(raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
   const formatExplanation = (text) => {
     if (!text) return ''
-    return text
+    // 先 escape 任何用户/后端可控内容，再做受控的样式替换。
+    // 注意：替换后的 【】 已是 escape 后的安全文本，不会触发新的注入面。
+    const safe = escapeHtml(text)
+    return safe
       .replace(/【(.+?)】/g, '<strong class="explanation-heading">【$1】</strong>')
       .replace(/\n/g, '<br/>')
   }

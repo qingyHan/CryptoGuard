@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, shallowRef, triggerRef } from 'vue'
 
 /**
  * 全局应用状态管理
@@ -21,8 +21,8 @@ export const useAppStore = defineStore('app', () => {
     clickhouse: 'unknown'
   })
   
-  // 实时数据
-  const realtimePrices = ref({})
+  // [H-W5] 高频更新的 realtimePrices 改 shallowRef + Map，避免深度响应在每个 tick 都走全树 diff
+  const realtimePrices = shallowRef(new Map())
   const latestAlerts = ref([])
   const latestNotifications = ref([])
   const unreadAlertCount = ref(0)
@@ -48,18 +48,19 @@ export const useAppStore = defineStore('app', () => {
   }
   
   const updatePrice = (symbol, priceData) => {
-    realtimePrices.value[symbol] = {
+    // [H-W5] Map.set 是 O(1)，外加 triggerRef 显式触发，比深响应 ref({}) 高效得多
+    realtimePrices.value.set(symbol, {
       ...priceData,
       updatedAt: Date.now()
-    }
+    })
+    triggerRef(realtimePrices)
     lastDataUpdate.value = new Date()
   }
-  
+
   const addAlert = (alert) => {
-    latestAlerts.value.unshift(alert)
-    if (latestAlerts.value.length > 50) {
-      latestAlerts.value = latestAlerts.value.slice(0, 50)
-    }
+    // [H-W6] 单次赋值代替 unshift+条件 slice，避免两次触发响应
+    const next = [alert, ...latestAlerts.value]
+    latestAlerts.value = next.length > 50 ? next.slice(0, 50) : next
     if (!alert.isRead) {
       unreadAlertCount.value++
     }
@@ -122,30 +123,51 @@ export const useMarketStore = defineStore('market', () => {
   const klineInterval = ref('1h')
   
   // 市场数据缓存
+  // [M-W1] 简易 LRU：每种 cache 容量上限 200，超出删除最早条目，
+  // 避免长时间停留在 Market 页时无界增长。
   const marketDataCache = ref({})
   const klineDataCache = ref({})
-  
+  const MARKET_CACHE_LIMIT = 200
+  const KLINE_CACHE_LIMIT = 200
+
+  function evictOldest(cacheObj, limit) {
+    const keys = Object.keys(cacheObj)
+    if (keys.length <= limit) return
+    let oldestKey = null
+    let oldestTs = Infinity
+    for (const k of keys) {
+      const ts = cacheObj[k] && cacheObj[k].timestamp
+      if (ts !== undefined && ts < oldestTs) {
+        oldestTs = ts
+        oldestKey = k
+      }
+    }
+    if (oldestKey) delete cacheObj[oldestKey]
+  }
+
   const setSelectedSymbol = (symbol) => {
     selectedSymbol.value = symbol
   }
-  
+
   const setKlineInterval = (interval) => {
     klineInterval.value = interval
   }
-  
+
   const cacheMarketData = (symbol, data) => {
     marketDataCache.value[symbol] = {
       data,
       timestamp: Date.now()
     }
+    evictOldest(marketDataCache.value, MARKET_CACHE_LIMIT)
   }
-  
+
   const cacheKlineData = (symbol, interval, data) => {
     const key = `${symbol}_${interval}`
     klineDataCache.value[key] = {
       data,
       timestamp: Date.now()
     }
+    evictOldest(klineDataCache.value, KLINE_CACHE_LIMIT)
   }
   
   const getCachedKlineData = (symbol, interval, maxAge = 60000) => {

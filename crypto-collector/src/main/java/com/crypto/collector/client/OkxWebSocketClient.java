@@ -15,8 +15,6 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -39,9 +37,9 @@ public class OkxWebSocketClient extends WebSocketClient {
     private final List<String> symbols;                // 交易对列表，如 BTC-USDT/ETH-USDT
     private final String connectionLabel;
     private final Consumer<TradeEvent> messageHandler;  // 消息处理回调
-    private final ScheduledExecutorService heartbeatExecutor;
+    // [H-C6] 使用全局共享心跳调度器，停止时只 cancel task，不再 shutdown executor。
     private volatile ScheduledFuture<?> heartbeatTask;
-    
+
     public OkxWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
         this(serverUri, List.of(symbol), messageHandler);
     }
@@ -52,11 +50,6 @@ public class OkxWebSocketClient extends WebSocketClient {
         this.connectionLabel = this.symbols.isEmpty() ? "okx-stream" : String.join(",", this.symbols);
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);  // 60秒超时
-        this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "okx-heartbeat-" + connectionLabel.replace(",", "_"));
-            thread.setDaemon(true);
-            return thread;
-        });
     }
 
     @Override
@@ -184,8 +177,11 @@ public class OkxWebSocketClient extends WebSocketClient {
             event.setQuantity(new BigDecimal(trade.get("sz").asText()));
             event.setTradeTime(tradeTs);
             event.setEventTime(tradeTs);
-            event.setLatencyMs(Math.max(0L, now - tradeTs));
-            // dqScore由DataCollectorService.computeDqScore()根据延迟等指标动态计算
+            // [H-C5] 同时记录链路延迟与有符号时钟漂移
+            long skew = now - tradeTs;
+            event.setLatencyMs(Math.max(0L, skew));
+            event.setClockSkewMs(skew);
+            // dqScore 由 TradeEventEnricher.computeDqScore 根据延迟等指标动态计算
             event.setEventType("trade");
 
             // OKX的side: buy/sell → isBuyerMaker
@@ -217,7 +213,7 @@ public class OkxWebSocketClient extends WebSocketClient {
 
     private void startHeartbeat() {
         cancelHeartbeatTask();
-        heartbeatTask = heartbeatExecutor.scheduleAtFixedRate(() -> {
+        heartbeatTask = WebSocketHeartbeatExecutor.shared().scheduleAtFixedRate(() -> {
             if (!isOpen()) {
                 return;
             }
@@ -238,8 +234,8 @@ public class OkxWebSocketClient extends WebSocketClient {
     }
 
     private void stopHeartbeat() {
+        // [H-C6] 共享 executor，仅 cancel 本实例任务，不再 shutdown 全局池
         cancelHeartbeatTask();
-        heartbeatExecutor.shutdownNow();
     }
 
     public String getSymbol() {

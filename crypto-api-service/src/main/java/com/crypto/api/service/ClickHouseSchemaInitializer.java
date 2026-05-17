@@ -221,8 +221,10 @@ public class ClickHouseSchemaInitializer {
         return result;
     }
 
+    /** [H-A7] 表/列标识符白名单 + 长度上限，杜绝拼 DDL 时的注入面。 */
     private static String quoteIdentifier(String identifier) {
-        if (identifier == null || !identifier.matches("[A-Za-z0-9_]+")) {
+        if (identifier == null || identifier.isBlank() || identifier.length() > 96
+                || !identifier.matches("[A-Za-z_][A-Za-z0-9_]*")) {
             throw new IllegalArgumentException("Unsafe ClickHouse identifier: " + identifier);
         }
         return "`" + identifier + "`";

@@ -33,7 +33,11 @@ public class KafkaProducerConfig {
         configProps.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         configProps.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         configProps.put(ProducerConfig.ACKS_CONFIG, "all");
-        configProps.put(ProducerConfig.RETRIES_CONFIG, 3);
+        // [H-C1 修复] 不显式设置 RETRIES_CONFIG，沿用幂等模式默认值 Integer.MAX_VALUE，
+        // 否则会把幂等的"无限重试至超时"降级为最多 3 次，长抖动期间真丢消息。
+        // 真正的重试上限由 delivery.timeout.ms 控制。
+        configProps.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120_000);
+        configProps.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 30_000);
         configProps.put(ProducerConfig.BATCH_SIZE_CONFIG, 16384);
         configProps.put(ProducerConfig.LINGER_MS_CONFIG, 10);
         configProps.put(ProducerConfig.BUFFER_MEMORY_CONFIG, 33554432);

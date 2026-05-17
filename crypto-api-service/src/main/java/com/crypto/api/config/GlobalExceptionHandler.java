@@ -165,6 +165,57 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * [H-A4] ClickHouse 查询异常按底层原因映射 HTTP 状态：
+     * - 超时 → 504 Gateway Timeout
+     * - 通信失败 → 503 Service Unavailable
+     * - 其他 → 500
+     */
+    @ExceptionHandler(com.crypto.api.exception.ClickHouseQueryException.class)
+    public ResponseEntity<ApiResponse<Void>> handleClickHouseQuery(
+            com.crypto.api.exception.ClickHouseQueryException e) {
+        Throwable cause = e.getCause();
+        boolean timeout = cause instanceof java.util.concurrent.TimeoutException
+                || (cause != null && cause.getClass().getSimpleName().toLowerCase().contains("timeout"));
+        boolean unavailable = cause instanceof org.springframework.dao.DataAccessResourceFailureException;
+        log.error("ClickHouse 查询失败 sqlKey={} cause={}", e.getSqlKey(),
+                cause == null ? null : cause.getClass().getSimpleName(), e);
+        if (timeout) {
+            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                    .body(ApiResponse.error(504, "查询超时，请缩小时间范围后重试"));
+        }
+        if (unavailable) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error(503, "数据服务暂不可用，请稍后重试"));
+        }
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResponse.error(500, "查询执行失败"));
+    }
+
+    /**
+     * [M-A2] 数据访问层资源失败（数据库 / 第三方依赖宕机）→ 503 Service Unavailable
+     */
+    @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDataAccessUnavailable(
+            org.springframework.dao.DataAccessResourceFailureException e) {
+        log.error("依赖服务暂不可用: {}", e.getMessage(), e);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiResponse.error(503, "依赖服务暂不可用，请稍后重试"));
+    }
+
+    /**
+     * [M-A2] 超时类异常（JDBC / HTTP client） → 504 Gateway Timeout
+     */
+    @ExceptionHandler({
+            java.util.concurrent.TimeoutException.class,
+            org.springframework.dao.QueryTimeoutException.class
+    })
+    public ResponseEntity<ApiResponse<Void>> handleTimeout(Exception e) {
+        log.error("请求超时: {}", e.getMessage(), e);
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                .body(ApiResponse.error(504, "请求超时，请稍后重试或缩小查询范围"));
+    }
+
+    /**
      * 兜底处理所有未捕获的异常 — 隐藏内部细节，仅写日志
      */
     @ExceptionHandler(Exception.class)

@@ -12,8 +12,6 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -34,7 +32,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
     private final List<String> symbols;
     private final String connectionLabel;
     private final Consumer<TradeEvent> messageHandler;
-    private final ScheduledExecutorService heartbeatExecutor;
+    // [H-C6] 使用全局共享心跳调度器
     private volatile ScheduledFuture<?> heartbeatTask;
 
     public BinanceWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
@@ -47,11 +45,6 @@ public class BinanceWebSocketClient extends WebSocketClient {
         this.connectionLabel = this.symbols.isEmpty() ? "binance-stream" : String.join(",", this.symbols);
         this.messageHandler = messageHandler;
         this.setConnectionLostTimeout(60);
-        this.heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "binance-heartbeat-" + connectionLabel.replace(",", "_"));
-            t.setDaemon(true);
-            return t;
-        });
     }
 
     @Override
@@ -104,7 +97,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     private void startHeartbeat() {
         cancelHeartbeatTask();
-        heartbeatTask = heartbeatExecutor.scheduleAtFixedRate(() -> {
+        heartbeatTask = WebSocketHeartbeatExecutor.shared().scheduleAtFixedRate(() -> {
             if (!isOpen()) return;
             try {
                 sendPing();
@@ -123,8 +116,8 @@ public class BinanceWebSocketClient extends WebSocketClient {
     }
 
     private void stopHeartbeat() {
+        // [H-C6] 仅 cancel 本实例任务
         cancelHeartbeatTask();
-        heartbeatExecutor.shutdownNow();
     }
 
     public String getSymbol() {
@@ -158,7 +151,10 @@ public class BinanceWebSocketClient extends WebSocketClient {
         tradeEvent.setSellerOrderId(longValue(payload, "a"));
         tradeEvent.setIsBuyerMaker(booleanValue(payload, "m"));
         if (tradeEvent.getTradeTime() != null) {
-            tradeEvent.setLatencyMs(Math.max(0L, now - tradeEvent.getTradeTime()));
+            // [H-C5] 同时记录链路延迟（latencyMs >= 0）与有符号时钟漂移（clockSkewMs）。
+            long skew = now - tradeEvent.getTradeTime();
+            tradeEvent.setLatencyMs(Math.max(0L, skew));
+            tradeEvent.setClockSkewMs(skew);
         }
         return tradeEvent;
     }

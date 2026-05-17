@@ -292,9 +292,8 @@ const handleLogout = async () => {
     return // 用户取消
   }
   try { await logout() } catch (e) { /* 忽略服务端登出错误 */ }
-  // 确保清除所有客户端认证状态，防止 stale token 绕过登录
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('token')
+  // [C-08 修复] logout() 内部已通过 clearAuthTokens 清空内存 access + storage refresh；
+  // 这里仅清理 user_profile / 历史残留 key（access_token / token 已在 clearAuthTokens 内清除）。
   localStorage.removeItem('user_profile')
   router.replace('/login')
 }

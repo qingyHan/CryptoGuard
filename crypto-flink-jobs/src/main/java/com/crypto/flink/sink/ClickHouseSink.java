@@ -32,6 +32,18 @@ import java.util.Properties;
  * 4. 事务控制
  * 5. 异常降级策略
  *
+ * <p><b>[M-F2 已知架构债]</b> 本类与 {@link AbstractClickHouseSinkWriter} 存在 ~200 行
+ * JDBC 生命周期代码重复（连接管理、批量缓冲、内存压力重试）。差异点仅在于本类
+ * 额外维护 Redis 监控写入与 subtask 分桶（见 C-07 修复）。后续应当：
+ * <ol>
+ *   <li>把 Redis 监控提取为 {@code AbstractClickHouseSinkWriter} 的可覆盖钩子方法
+ *       {@code onPostFlush(int written, long elapsedMs)}；</li>
+ *   <li>本 Sink 改为继承基类，仅保留 INSERT SQL 与 bindRow 逻辑；</li>
+ *   <li>把 BATCH_INTERVAL_MS 定时 flush 改用 Flink ProcessingTimeService 注入，
+ *       而不是 sleep-style 时间戳比较。</li>
+ * </ol>
+ * 该迁移涉及 KlineAggregationJob 的主路径，需要带回测验收，先以本注释标记。</p>
+ *
  * @author Qingyang Han
  * @since 1.0.0
  */
@@ -62,7 +74,8 @@ public class ClickHouseSink implements Sink<KlineData> {
 
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
-        return new ClickHouseSinkWriter(clickhouseUrl, password, redisHost, redisPort);
+        int subtaskIndex = context.getTaskInfo().getIndexOfThisSubtask();
+        return new ClickHouseSinkWriter(clickhouseUrl, password, redisHost, redisPort, subtaskIndex);
     }
 
     /**
@@ -91,6 +104,9 @@ public class ClickHouseSink implements Sink<KlineData> {
         private final String password;
         private final String redisHost;
         private final int redisPort;
+        private final int subtaskIndex;
+        private final String perInstanceRpsKey;
+        private final String perInstanceLastWriteKey;
         private Connection connection;
         private PreparedStatement preparedStatement;
         private JedisPool jedisPool;
@@ -99,19 +115,25 @@ public class ClickHouseSink implements Sink<KlineData> {
         private long totalWritten = 0L;
         private long lastStatsUpdateTime = System.currentTimeMillis();
 
-        public ClickHouseSinkWriter(String clickhouseUrl, String password, String redisHost, int redisPort) {
+        public ClickHouseSinkWriter(String clickhouseUrl, String password,
+                                     String redisHost, int redisPort, int subtaskIndex) {
             this.clickhouseUrl = clickhouseUrl;
             this.password = password;
             this.redisHost = redisHost;
             this.redisPort = redisPort;
+            this.subtaskIndex = subtaskIndex;
+            // [C-07 修复] 速率类 key 必须按 subtask 分桶，否则多并行实例互相覆盖；
+            // 累计计数器仍走 INCRBY，由消费方做 SUM/AVG 聚合。
+            this.perInstanceRpsKey = "monitor:clickhouse:subtask:" + subtaskIndex + ":writes_per_second";
+            this.perInstanceLastWriteKey = "monitor:clickhouse:subtask:" + subtaskIndex + ":last_write_time";
             this.buffer = new ArrayList<>(BATCH_SIZE);
             this.lastFlushTime = System.currentTimeMillis();
 
             // Lazy init: ClickHouse 连接延迟到首次 flush 时建立（establishConnection 内部有状态检查）
             // 避免构造函数 throw RuntimeException 导致 Flink Task 永久 RESTARTING
             initRedisMonitoring();
-            log.info("ClickHouseSinkWriter 初始化完成，批量模式 (批次大小={}, 间隔={}ms): {}",
-                    BATCH_SIZE, BATCH_INTERVAL_MS, clickhouseUrl);
+            log.info("ClickHouseSinkWriter 初始化完成 (subtask={}, 批次大小={}, 间隔={}ms): {}",
+                    subtaskIndex, BATCH_SIZE, BATCH_INTERVAL_MS, clickhouseUrl);
         }
 
         private void initRedisMonitoring() {
@@ -124,11 +146,10 @@ public class ClickHouseSink implements Sink<KlineData> {
             jedisPool = new JedisPool(poolConfig, redisHost, redisPort, 5000);
             try (Jedis jedis = jedisPool.getResource()) {
                 long now = System.currentTimeMillis();
-                // 不重置累计计数器，使用 INCRBY 保持多并行实例一致性
-                jedis.set("monitor:clickhouse:writes_per_second", "0.0");
-                jedis.set("monitor:clickhouse:last_write_time", String.valueOf(now));
+                jedis.set(perInstanceRpsKey, "0.0");
+                jedis.set(perInstanceLastWriteKey, String.valueOf(now));
             } catch (Exception e) {
-                log.warn("初始化ClickHouse监控失败: {}", e.getMessage());
+                log.warn("初始化ClickHouse监控失败 (subtask={}): {}", subtaskIndex, e.getMessage());
             }
         }
 
@@ -251,10 +272,10 @@ public class ClickHouseSink implements Sink<KlineData> {
             lastStatsUpdateTime = now;
             try (Jedis jedis = jedisPool.getResource()) {
                 jedis.incrBy("monitor:clickhouse:records_written", written);
-                jedis.set("monitor:clickhouse:writes_per_second", String.format("%.2f", rps));
-                jedis.set("monitor:clickhouse:last_write_time", String.valueOf(now));
+                jedis.set(perInstanceRpsKey, String.format("%.2f", rps));
+                jedis.set(perInstanceLastWriteKey, String.valueOf(now));
             } catch (Exception e) {
-                log.warn("更新ClickHouse监控失败: {}", e.getMessage());
+                log.warn("更新ClickHouse监控失败 (subtask={}): {}", subtaskIndex, e.getMessage());
             }
         }
 

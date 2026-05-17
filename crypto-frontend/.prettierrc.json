@@ -1,0 +1,11 @@
+{
+  "_comment": "[L-W7] 项目级 Prettier 配置；与 eslint-plugin-vue 默认风格兼容",
+  "semi": false,
+  "singleQuote": true,
+  "trailingComma": "none",
+  "printWidth": 100,
+  "tabWidth": 2,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "vueIndentScriptAndStyle": false
+}

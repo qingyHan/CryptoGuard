@@ -42,6 +42,7 @@ import {
   addCustomUserSymbolPreference,
   getUserSupportedQuoteCurrencies
 } from '@/api/userPreference'
+import { useKlineOverlays } from './useKlineOverlays'
 
 
 export function useMarketWorkspace() {
@@ -863,6 +864,14 @@ export function useMarketWorkspace() {
         klineChartOption.value.series[1].data = volumeData
         klineChartOption.value.title.text = `${currentSymbol.value} K线图`
 
+        // [F-K1] 同步快照供 overlay 使用，并重新计算 markPoint/markLine
+        klineSnapshot.value = {
+          times,
+          openTimes: sortedData.map(item => parseDateTime(item.openTime)?.getTime() || 0),
+          candlesticks: candlestickData
+        }
+        klineOverlays.applyAndForward()
+
         if (import.meta.env.DEV) console.log(`K线图更新成功: ${candlestickData.length}根K线`)
       } else {
         console.warn(`${currentSymbol.value} 暂无K线数据，等待Flink作业生成数据...`)
@@ -872,6 +881,8 @@ export function useMarketWorkspace() {
         klineChartOption.value.series[0].data = []
         klineChartOption.value.series[1].data = []
         klineChartOption.value.title.text = `${currentSymbol.value} K线图 (等待数据中...)`
+        klineSnapshot.value = { times: [], openTimes: [], candlesticks: [] }
+        klineOverlays.applyAndForward()
       }
     } catch (error) {
       console.error('Failed to fetch kline data:', error)
@@ -881,6 +892,8 @@ export function useMarketWorkspace() {
       klineChartOption.value.series[0].data = []
       klineChartOption.value.series[1].data = []
       klineChartOption.value.title.text = `${currentSymbol.value} K线图 (加载失败)`
+      klineSnapshot.value = { times: [], openTimes: [], candlesticks: [] }
+      klineOverlays.applyAndForward()
     } finally {
       klineLoading.value = false
     }
@@ -890,20 +903,47 @@ export function useMarketWorkspace() {
     currentSymbol.value = symbol
   }
 
+  // [F-K1] K线信号 / 支撑压力位叠加
+  // 维护当前 K 线的"原始"快照，供 overlay 计算坐标使用
+  const klineSnapshot = ref({ times: [], openTimes: [], candlesticks: [] })
+
+  const klineOverlays = useKlineOverlays({
+    symbol: currentSymbol,
+    timeframe: klineInterval,
+    getKlineSnapshot: () => klineSnapshot.value,
+    applyOverlays: (overlay) => {
+      // 把 overlay 注入 candlestick series 的 markPoint / markLine
+      const series = klineChartOption.value?.series
+      if (!Array.isArray(series) || series.length === 0) return
+      const candlestickSeries = series[0]
+      if (!candlestickSeries) return
+      candlestickSeries.markPoint = overlay.markPoint
+      candlestickSeries.markLine  = overlay.markLine
+      // 触发 vue-echarts 重新渲染（直接替换 series 数组引用）
+      klineChartOption.value = {
+        ...klineChartOption.value,
+        series: [...series]
+      }
+    }
+  })
+
   watch([currentSymbol, klineInterval], () => {
     fetchKlineData()
+    // [F-K1] 切换 symbol/周期时也重新拉信号 + 支撑压力位
+    klineOverlays.fetchOverlays()
   })
 
   watch(compareSymbol, () => {
     loadCompareData()
   })
 
-  watch(userSelectedSymbols, () => {
+  // [H-W10] 只监听数组身份变化（add/remove/replace），避免对每个元素属性都做深度 diff
+  watch(() => userSelectedSymbols.value && userSelectedSymbols.value.length, () => {
     syncRealtimeSubscriptions()
     if (autoRefresh.value) {
       startAutoRefresh()
     }
-  }, { deep: true })
+  })
 
   onMounted(async () => {
     try {
@@ -914,6 +954,8 @@ export function useMarketWorkspace() {
       await refreshData()
       fetchKlineData()
       loadCompareData()
+      // [F-K1] 初始挂载时同步拉一次 overlay 数据
+      klineOverlays.fetchOverlays()
       syncRealtimeSubscriptions()
       startAutoRefresh()
     } catch (e) {
@@ -977,6 +1019,11 @@ export function useMarketWorkspace() {
     editingSelectedSymbols,
     availableSymbolOptions,
     preferenceSaving,
-    savePreferenceSymbols
+    savePreferenceSymbols,
+    // [F-K1] K线信号叠加状态与切换
+    klineShowSignals: klineOverlays.showSignals,
+    klineShowLevels: klineOverlays.showLevels,
+    klineSignalCount: klineOverlays.signalCount,
+    klineHasLevels: klineOverlays.hasLevels
   }
 }

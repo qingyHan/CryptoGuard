@@ -172,7 +172,7 @@ async function mountDashboard({
   return { wrapper, appStore }
 }
 
-describe('Dashboard_Optimized view', () => {
+describe('Dashboard view', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()

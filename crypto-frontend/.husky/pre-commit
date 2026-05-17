@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# [L-W7] pre-commit hook: run lint-staged on staged files only
+# 启用方式：在 crypto-frontend 目录执行 npm install && npx husky install
+. "$(dirname -- "$0")/_/husky.sh" 2>/dev/null || true
+npx --no-install lint-staged

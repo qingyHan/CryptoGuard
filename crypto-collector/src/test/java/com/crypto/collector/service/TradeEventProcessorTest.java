@@ -46,6 +46,19 @@ class TradeEventProcessorTest {
     private LakehouseArchiveService lakehouseArchiveService;
     @Mock
     private LakehouseParquetArchiveService lakehouseParquetArchiveService;
+    // [H-C4] 新增的依赖；测试用真实实例以保留 normalizeSource / DQ 行为
+    private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(null) {
+        @Override
+        public boolean enrich(TradeEvent event) {
+            if (event.getSourceExchange() != null) {
+                event.setSourceExchange(normalizeSource(event.getSourceExchange()));
+            }
+            if (event.getDqScore() == null) {
+                event.setDqScore(computeDqScore(event));
+            }
+            return event.getSymbol() != null && !event.getSymbol().isEmpty();
+        }
+    };
 
     private TradeEventProcessor processor;
 
@@ -170,7 +183,8 @@ class TradeEventProcessorTest {
                 redisTemplate,
                 symbolMappingClient,
                 lakehouseArchiveService,
-                lakehouseParquetArchiveService);
+                lakehouseParquetArchiveService,
+                tradeEventEnricher);
 
         ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);

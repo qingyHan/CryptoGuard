@@ -147,8 +147,18 @@ public class KlineAggregationJob {
 
                     @Override
                     public void open(OpenContext ctx) {
-                        state = getRuntimeContext().getState(
-                                new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class));
+                        ValueStateDescriptor<RealTimeAnalyzer> desc =
+                                new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class);
+                        // [H-F3] 7 天 TTL，避免下线 symbol 的状态永驻
+                        desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
+                                .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                                .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
+                                        .UpdateType.OnCreateAndWrite)
+                                .setStateVisibility(org.apache.flink.api.common.state.StateTtlConfig
+                                        .StateVisibility.NeverReturnExpired)
+                                .cleanupInRocksdbCompactFilter(1000)
+                                .build());
+                        state = getRuntimeContext().getState(desc);
                     }
 
                     @Override
@@ -176,15 +186,29 @@ public class KlineAggregationJob {
                     @Override
                     public void open(OpenContext ctx) {
                         engine = new EnhancedAlertEngine();
-                        recentAlertsState = getRuntimeContext().getMapState(
-                                new MapStateDescriptor<>(
-                                        "enhanced-alert-recent-alerts",
-                                        Types.STRING,
-                                        Types.LOCAL_DATE_TIME));
-                        thresholdState = getRuntimeContext().getState(
+                        // [H-F3] 7 天 TTL，覆盖 MapState/ValueState；EnhancedAlertEngine
+                        // 自身的 removeRecentAlertsBefore 仅作业务窗口清理，TTL 是兜底
+                        org.apache.flink.api.common.state.StateTtlConfig ttl =
+                                org.apache.flink.api.common.state.StateTtlConfig
+                                        .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                                        .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
+                                                .UpdateType.OnCreateAndWrite)
+                                        .cleanupInRocksdbCompactFilter(1000)
+                                        .build();
+                        MapStateDescriptor<String, LocalDateTime> mapDesc = new MapStateDescriptor<>(
+                                "enhanced-alert-recent-alerts",
+                                Types.STRING,
+                                Types.LOCAL_DATE_TIME);
+                        mapDesc.enableTimeToLive(ttl);
+                        recentAlertsState = getRuntimeContext().getMapState(mapDesc);
+
+                        ValueStateDescriptor<EnhancedAlertEngine.ThresholdConfig> thrDesc =
                                 new ValueStateDescriptor<>(
                                         "enhanced-alert-threshold-config",
-                                        TypeInformation.of(EnhancedAlertEngine.ThresholdConfig.class)));
+                                        TypeInformation.of(EnhancedAlertEngine.ThresholdConfig.class));
+                        thrDesc.enableTimeToLive(ttl);
+                        thresholdState = getRuntimeContext().getState(thrDesc);
+
                         stateStore = new FlinkAlertStateStore(recentAlertsState, thresholdState);
                     }
 
@@ -260,11 +284,18 @@ public class KlineAggregationJob {
                 .name("Redis Sink");
 
         // ── 7. 多周期聚合（5m / 15m / 1h）───────────────────────────────────────
+        // [M-F3] 级联聚合：从 1m KlineData 流再次降采样，避免对 raw TradeEvent 重复 shuffle。
+        // 注意：上游 enrichedKlineStream 已带 1m interval 标签，下游窗口直接合并 K 线，
+        // 网络/算力成本约为原方案的 1/N（N=1m 流条数 vs trade 流条数）。
+        // 时间戳沿用 1m K 线的 closeTime（事件时间）；watermark 通过上游 keyBy 自然传递。
+        DataStream<KlineData> sourceKlineForCascade = enrichedKlineStream
+                .filter(k -> k != null && k.isValid());
         for (TimeframeSpec tf : TimeframeSpec.EXTRA_TIMEFRAMES) {
-            processedStream
-                    .keyBy(TradeEvent::getSymbol)
+            sourceKlineForCascade
+                    .keyBy(KlineData::getSymbol)
                     .window(TumblingEventTimeWindows.of(tf.duration))
-                    .aggregate(new TradeToKlineAggregateFunction())
+                    .allowedLateness(Duration.ofSeconds(30))
+                    .aggregate(new com.crypto.flink.function.KlineToKlineAggregateFunction())
                     .returns(TypeInformation.of(KlineData.class))
                     .map(kline -> {
                         kline.setInterval(tf.label);
@@ -273,7 +304,7 @@ public class KlineAggregationJob {
                     })
                     .returns(TypeInformation.of(KlineData.class))
                     .sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword, tf.dwsTable))
-                    .name("DWS " + tf.label + " Sink");
+                    .name("DWS " + tf.label + " Sink (cascaded from 1m)");
         }
 
         if (debugPrintEnabled) {
