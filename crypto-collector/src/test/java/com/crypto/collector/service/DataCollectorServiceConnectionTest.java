@@ -340,7 +340,7 @@ class DataCollectorServiceConnectionTest {
         clientMap.put("ETH-USDT", oldClient);
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
 
-        service.reconnectOkx("BTC-USDT");
+        Assertions.assertThrows(IllegalStateException.class, () -> service.reconnectOkx("BTC-USDT"));
 
         Assertions.assertSame(oldClient, clientMap.get("BTC-USDT"));
         Assertions.assertSame(oldClient, clientMap.get("ETH-USDT"));

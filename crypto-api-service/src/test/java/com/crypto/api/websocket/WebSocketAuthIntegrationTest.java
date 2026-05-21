@@ -46,6 +46,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import com.crypto.api.security.JwtRevocationService;
+import org.springframework.boot.test.mock.mockito.MockBean;
+
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         classes = WebSocketAuthIntegrationTest.TestApplication.class)
@@ -64,6 +67,9 @@ class WebSocketAuthIntegrationTest {
 
     @Autowired
     private WebSocketPushService webSocketPushService;
+
+    @MockBean
+    private JwtRevocationService jwtRevocationService;
 
     private WebSocketStompClient stompClient;
 

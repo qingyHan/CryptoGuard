@@ -30,6 +30,7 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -113,7 +114,52 @@ public class PriceCepAlertJob {
         // [M-F4] 改用 times(3).consecutive() + IterativeCondition 让单调性判断
         // 在 NFA 状态机内完成，避免 next() 三段链路下 NFA 同时维护多个候选导致状态膨胀。
         // ══════════════════════════════════════════════════════════
-        Pattern<KlineData, ?> breakoutPattern = Pattern.<KlineData>begin("seq")
+        Pattern<KlineData, ?> breakoutPattern = buildBreakoutPattern();
+        PatternStream<KlineData> breakoutStream = CEP.pattern(keyedStream, breakoutPattern);
+        DataStream<AlertRecord> breakoutAlerts = breakoutStream.select(buildBreakoutSelectFunction(BREAKOUT_THRESHOLD)).filter(a -> a != null);
+
+        // ══════════════════════════════════════════════════════════
+        // Rule 2: Volatility Spike — 单根K线振幅超阈值
+        // ══════════════════════════════════════════════════════════
+        Pattern<KlineData, ?> volatilityPattern = buildVolatilityPattern(VOLATILITY_THRESHOLD);
+        PatternStream<KlineData> volatilityStream = CEP.pattern(keyedStream, volatilityPattern);
+        DataStream<AlertRecord> volatilityAlerts = volatilityStream.select(buildVolatilitySelectFunction());
+
+        // ══════════════════════════════════════════════════════════
+        // Rule 3: Volume Breakout — 成交量突增（当前≥前一根的N倍）
+        // ══════════════════════════════════════════════════════════
+        Pattern<KlineData, ?> volumePattern = buildVolumePattern();
+        PatternStream<KlineData> volumeStream = CEP.pattern(keyedStream, volumePattern);
+        DataStream<AlertRecord> volumeAlerts = volumeStream.select(buildVolumeSelectFunction(VOLUME_MULTIPLIER)).filter(a -> a != null);
+
+        // Union all alert streams and sink to Kafka
+        DataStream<AlertRecord> allAlerts = breakoutAlerts
+                .union(volatilityAlerts)
+                .union(volumeAlerts);
+
+        KafkaSink<AlertRecord> kafkaSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<AlertRecord>builder()
+                                .setBootstrapServers(kafkaServers),
+                        "price-cep-alert-sink")
+                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                        .setTopic(KafkaTopics.CRYPTO_ALERTS)
+                        .setValueSerializationSchema(
+                            new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
+                                @Override
+                                public byte[] serialize(AlertRecord element) {
+                                    return JsonUtil.toJson(element).getBytes(StandardCharsets.UTF_8);
+                                }
+                            })
+                        .build())
+                .build();
+
+        allAlerts.sinkTo(kafkaSink);
+
+        env.execute("Price CEP Alert Job");
+    }
+
+    public static Pattern<KlineData, ?> buildBreakoutPattern() {
+        return Pattern.<KlineData>begin("seq")
                 .where(new org.apache.flink.cep.pattern.conditions.IterativeCondition<KlineData>() {
                     @Override
                     public boolean filter(KlineData k,
@@ -145,62 +191,60 @@ public class PriceCepAlertJob {
                 })
                 .times(3).consecutive()
                 .within(Duration.ofMinutes(10));
+    }
 
-        PatternStream<KlineData> breakoutStream = CEP.pattern(keyedStream, breakoutPattern);
-        DataStream<AlertRecord> breakoutAlerts = breakoutStream.select(
-                (PatternSelectFunction<KlineData, AlertRecord>) pattern -> {
-                    java.util.List<KlineData> seq = pattern.get("seq");
-                    if (seq == null || seq.size() < 3) return null;
-                    KlineData first = seq.get(0);
-                    KlineData second = seq.get(1);
-                    KlineData third = seq.get(2);
+    public static PatternSelectFunction<KlineData, AlertRecord> buildBreakoutSelectFunction(double breakoutThreshold) {
+        return pattern -> {
+            java.util.List<KlineData> seq = pattern.get("seq");
+            if (seq == null || seq.size() < 3) return null;
+            KlineData first = seq.get(0);
+            KlineData second = seq.get(1);
+            KlineData third = seq.get(2);
 
-                    boolean allRising = second.getClose().compareTo(first.getClose()) > 0
-                            && third.getClose().compareTo(second.getClose()) > 0;
-                    boolean allFalling = second.getClose().compareTo(first.getClose()) < 0
-                            && third.getClose().compareTo(second.getClose()) < 0;
+            boolean allRising = second.getClose().compareTo(first.getClose()) > 0
+                    && third.getClose().compareTo(second.getClose()) > 0;
+            boolean allFalling = second.getClose().compareTo(first.getClose()) < 0
+                    && third.getClose().compareTo(second.getClose()) < 0;
 
-                    if (!allRising && !allFalling) return null;
+            if (!allRising && !allFalling) return null;
 
-                    double changePct = third.getClose().subtract(first.getOpen())
-                            .divide(first.getOpen(), 6, RoundingMode.HALF_UP)
-                            .multiply(BigDecimal.valueOf(100)).doubleValue();
+            double changePct = third.getClose().subtract(first.getOpen())
+                    .divide(first.getOpen(), 6, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100)).doubleValue();
 
-                    if (Math.abs(changePct) < BREAKOUT_THRESHOLD) return null;
+            if (Math.abs(changePct) < breakoutThreshold) return null;
 
-                    AlertType alertType = changePct > 0 ? AlertType.PRICE_SPIKE : AlertType.PRICE_DROP;
-                    Map<String, Object> metadata = new HashMap<>();
-                    metadata.put("pattern", "breakout");
-                    metadata.put("startPrice", first.getOpen());
-                    metadata.put("endPrice", third.getClose());
-                    metadata.put("klineCount", 3);
+            AlertType alertType = changePct > 0 ? AlertType.PRICE_SPIKE : AlertType.PRICE_DROP;
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("pattern", "breakout");
+            metadata.put("startPrice", first.getOpen());
+            metadata.put("endPrice", third.getClose());
+            metadata.put("klineCount", 3);
 
-                    // [H-F1] triggerTime/alertId 用事件时间 + 确定性 hash 保证重放幂等
-                    java.time.LocalDateTime triggerTime = third.getCloseTime() != null
-                            ? third.getCloseTime() : DateTimeUtil.nowUtc();
-                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
-                            first.getSymbol(), alertType, "cep-breakout-3k", triggerTime);
-                    return AlertRecord.builder()
-                            .alertId(aid)
-                            .alertType(alertType)
-                            .symbol(first.getSymbol())
-                            .severity(AlertSeverity.fromChangePercent(changePct))
-                            .triggerTime(triggerTime)
-                            .currentPrice(third.getClose())
-                            .changePercent(BigDecimal.valueOf(changePct).setScale(2, RoundingMode.HALF_UP))
-                            .message(String.format("[CEP-Breakout] %s 连续3K线%s %.2f%%",
-                                    first.getSymbol(), changePct > 0 ? "突破上涨" : "持续下跌",
-                                    Math.abs(changePct)))
-                            .metadata(metadata)
-                            .isRead(false)
-                            .createdAt(triggerTime)
-                            .build();
-                }).filter(a -> a != null);
+            java.time.LocalDateTime triggerTime = third.getCloseTime() != null
+                    ? third.getCloseTime() : DateTimeUtil.nowUtc();
+            String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                    first.getSymbol(), alertType, "cep-breakout-3k", triggerTime);
+            return AlertRecord.builder()
+                    .alertId(aid)
+                    .alertType(alertType)
+                    .symbol(first.getSymbol())
+                    .severity(AlertSeverity.fromChangePercent(changePct))
+                    .triggerTime(triggerTime)
+                    .currentPrice(third.getClose())
+                    .changePercent(BigDecimal.valueOf(changePct).setScale(2, RoundingMode.HALF_UP))
+                    .message(String.format("[CEP-Breakout] %s 连续3K线%s %.2f%%",
+                            first.getSymbol(), changePct > 0 ? "突破上涨" : "持续下跌",
+                            Math.abs(changePct)))
+                    .metadata(metadata)
+                    .isRead(false)
+                    .createdAt(triggerTime)
+                    .build();
+        };
+    }
 
-        // ══════════════════════════════════════════════════════════
-        // Rule 2: Volatility Spike — 单根K线振幅超阈值
-        // ══════════════════════════════════════════════════════════
-        Pattern<KlineData, ?> volatilityPattern = Pattern.<KlineData>begin("spike")
+    public static Pattern<KlineData, ?> buildVolatilityPattern(double volatilityThreshold) {
+        return Pattern.<KlineData>begin("spike")
                 .where(new SimpleCondition<>() {
                     @Override
                     public boolean filter(KlineData k) {
@@ -209,48 +253,47 @@ public class PriceCepAlertJob {
                         double amplitude = k.getHigh().subtract(k.getLow())
                                 .divide(k.getOpen(), 6, RoundingMode.HALF_UP)
                                 .multiply(BigDecimal.valueOf(100)).doubleValue();
-                        return amplitude >= VOLATILITY_THRESHOLD;
+                        return amplitude >= volatilityThreshold;
                     }
                 });
+    }
 
-        PatternStream<KlineData> volatilityStream = CEP.pattern(keyedStream, volatilityPattern);
-        DataStream<AlertRecord> volatilityAlerts = volatilityStream.select(
-                (PatternSelectFunction<KlineData, AlertRecord>) pattern -> {
-                    KlineData k = pattern.get("spike").get(0);
-                    double amplitude = k.getHigh().subtract(k.getLow())
-                            .divide(k.getOpen(), 4, RoundingMode.HALF_UP)
-                            .multiply(BigDecimal.valueOf(100)).doubleValue();
+    public static PatternSelectFunction<KlineData, AlertRecord> buildVolatilitySelectFunction() {
+        return pattern -> {
+            KlineData k = pattern.get("spike").get(0);
+            double amplitude = k.getHigh().subtract(k.getLow())
+                    .divide(k.getOpen(), 4, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100)).doubleValue();
 
-                    Map<String, Object> metadata = new HashMap<>();
-                    metadata.put("pattern", "volatility_spike");
-                    metadata.put("high", k.getHigh());
-                    metadata.put("low", k.getLow());
-                    metadata.put("amplitude", amplitude);
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("pattern", "volatility_spike");
+            metadata.put("high", k.getHigh());
+            metadata.put("low", k.getLow());
+            metadata.put("amplitude", amplitude);
 
-                    java.time.LocalDateTime triggerTime = k.getCloseTime() != null
-                            ? k.getCloseTime() : DateTimeUtil.nowUtc();
-                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
-                            k.getSymbol(), AlertType.VOLATILITY_ANOMALY, "cep-vol-1k", triggerTime);
-                    return AlertRecord.builder()
-                            .alertId(aid)
-                            .alertType(AlertType.VOLATILITY_ANOMALY)
-                            .symbol(k.getSymbol())
-                            .severity(amplitude >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(triggerTime)
-                            .currentPrice(k.getClose())
-                            .changePercent(BigDecimal.valueOf(amplitude).setScale(2, RoundingMode.HALF_UP))
-                            .message(String.format("[CEP-Volatility] %s 单K线振幅 %.2f%%",
-                                    k.getSymbol(), amplitude))
-                            .metadata(metadata)
-                            .isRead(false)
-                            .createdAt(triggerTime)
-                            .build();
-                });
+            java.time.LocalDateTime triggerTime = k.getCloseTime() != null
+                    ? k.getCloseTime() : DateTimeUtil.nowUtc();
+            String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                    k.getSymbol(), AlertType.VOLATILITY_ANOMALY, "cep-vol-1k", triggerTime);
+            return AlertRecord.builder()
+                    .alertId(aid)
+                    .alertType(AlertType.VOLATILITY_ANOMALY)
+                    .symbol(k.getSymbol())
+                    .severity(amplitude >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
+                    .triggerTime(triggerTime)
+                    .currentPrice(k.getClose())
+                    .changePercent(BigDecimal.valueOf(amplitude).setScale(2, RoundingMode.HALF_UP))
+                    .message(String.format("[CEP-Volatility] %s 单K线振幅 %.2f%%",
+                            k.getSymbol(), amplitude))
+                    .metadata(metadata)
+                    .isRead(false)
+                    .createdAt(triggerTime)
+                    .build();
+        };
+    }
 
-        // ══════════════════════════════════════════════════════════
-        // Rule 3: Volume Breakout — 成交量突增（当前≥前一根的N倍）
-        // ══════════════════════════════════════════════════════════
-        Pattern<KlineData, ?> volumePattern = Pattern.<KlineData>begin("prev")
+    public static Pattern<KlineData, ?> buildVolumePattern() {
+        return Pattern.<KlineData>begin("prev")
                 .where(new SimpleCondition<>() {
                     @Override
                     public boolean filter(KlineData k) {
@@ -265,69 +308,43 @@ public class PriceCepAlertJob {
                     }
                 })
                 .within(Duration.ofMinutes(5));
-
-        PatternStream<KlineData> volumeStream = CEP.pattern(keyedStream, volumePattern);
-        DataStream<AlertRecord> volumeAlerts = volumeStream.select(
-                (PatternSelectFunction<KlineData, AlertRecord>) pattern -> {
-                    KlineData prev = pattern.get("prev").get(0);
-                    KlineData current = pattern.get("current").get(0);
-
-                    if (prev.getVolume().compareTo(BigDecimal.ZERO) == 0) return null;
-
-                    double ratio = current.getVolume()
-                            .divide(prev.getVolume(), 4, RoundingMode.HALF_UP).doubleValue();
-                    if (ratio < VOLUME_MULTIPLIER) return null;
-
-                    Map<String, Object> metadata = new HashMap<>();
-                    metadata.put("pattern", "volume_breakout");
-                    metadata.put("prevVolume", prev.getVolume());
-                    metadata.put("currentVolume", current.getVolume());
-                    metadata.put("ratio", ratio);
-
-                    java.time.LocalDateTime triggerTime = current.getCloseTime() != null
-                            ? current.getCloseTime() : DateTimeUtil.nowUtc();
-                    String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
-                            current.getSymbol(), AlertType.VOLUME_ANOMALY, "cep-vol-breakout", triggerTime);
-                    return AlertRecord.builder()
-                            .alertId(aid)
-                            .alertType(AlertType.VOLUME_ANOMALY)
-                            .symbol(current.getSymbol())
-                            .severity(ratio >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
-                            .triggerTime(triggerTime)
-                            .currentPrice(current.getClose())
-                            .changePercent(BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP))
-                            .message(String.format("[CEP-Volume] %s 成交量突增 %.1f 倍",
-                                    current.getSymbol(), ratio))
-                            .metadata(metadata)
-                            .isRead(false)
-                            .createdAt(triggerTime)
-                            .build();
-                }).filter(a -> a != null);
-
-        // Union all alert streams and sink to Kafka
-        DataStream<AlertRecord> allAlerts = breakoutAlerts
-                .union(volatilityAlerts)
-                .union(volumeAlerts);
-
-        KafkaSink<AlertRecord> kafkaSink = KafkaSinkUtils.withExactlyOnce(
-                        KafkaSink.<AlertRecord>builder()
-                                .setBootstrapServers(kafkaServers),
-                        "price-cep-alert-sink")
-                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
-                        .setTopic(KafkaTopics.CRYPTO_ALERTS)
-                        .setValueSerializationSchema(
-                            new org.apache.flink.api.common.serialization.SerializationSchema<AlertRecord>() {
-                                @Override
-                                public byte[] serialize(AlertRecord element) {
-                                    return JsonUtil.toJson(element).getBytes(StandardCharsets.UTF_8);
-                                }
-                            })
-                        .build())
-                .build();
-
-        allAlerts.sinkTo(kafkaSink);
-
-        env.execute("Price CEP Alert Job");
     }
 
+    public static PatternSelectFunction<KlineData, AlertRecord> buildVolumeSelectFunction(double volumeMultiplier) {
+        return pattern -> {
+            KlineData prev = pattern.get("prev").get(0);
+            KlineData current = pattern.get("current").get(0);
+
+            if (prev.getVolume().compareTo(BigDecimal.ZERO) == 0) return null;
+
+            double ratio = current.getVolume()
+                    .divide(prev.getVolume(), 4, RoundingMode.HALF_UP).doubleValue();
+            if (ratio < volumeMultiplier) return null;
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("pattern", "volume_breakout");
+            metadata.put("prevVolume", prev.getVolume());
+            metadata.put("currentVolume", current.getVolume());
+            metadata.put("ratio", ratio);
+
+            java.time.LocalDateTime triggerTime = current.getCloseTime() != null
+                    ? current.getCloseTime() : DateTimeUtil.nowUtc();
+            String aid = PriceAnomalyDetectionJob.buildDeterministicAlertId(
+                    current.getSymbol(), AlertType.VOLUME_ANOMALY, "cep-vol-breakout", triggerTime);
+            return AlertRecord.builder()
+                    .alertId(aid)
+                    .alertType(AlertType.VOLUME_ANOMALY)
+                    .symbol(current.getSymbol())
+                    .severity(ratio >= 5.0 ? AlertSeverity.CRITICAL : AlertSeverity.HIGH)
+                    .triggerTime(triggerTime)
+                    .currentPrice(current.getClose())
+                    .changePercent(BigDecimal.valueOf(ratio).setScale(2, RoundingMode.HALF_UP))
+                    .message(String.format("[CEP-Volume] %s 成交量突增 %.1f 倍",
+                            current.getSymbol(), ratio))
+                    .metadata(metadata)
+                    .isRead(false)
+                    .createdAt(triggerTime)
+                    .build();
+        };
+    }
 }

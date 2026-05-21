@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
+import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertIngestionResult;
 import com.crypto.api.service.AlertService;
@@ -65,8 +66,8 @@ public class AlertServiceImpl implements AlertService {
      * 支持多条件组合查询，包括交易对符号、预警类型、严重程度、时间范围等。
      * 使用MyBatis Plus的LambdaQueryWrapper构建动态查询条件。
      *
-     * @param queryDTO 查询条件对象，包含所有查询参数和分页信息
-     * @return 分页结果，包含预警列表和分页信息
+     * @param queryDTO 查询条件对象，包含所有查询参数 and 分页信息
+     * @return 分页结果，包含预警列表 and 分页信息
      * @throws IllegalArgumentException 如果时间范围无效
      */
     @Override
@@ -80,49 +81,49 @@ public class AlertServiceImpl implements AlertService {
         }
 
         // 构建MyBatis Plus查询条件
-        LambdaQueryWrapper<AlertRecord> queryWrapper = new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<AlertRecordPO> queryWrapper = new LambdaQueryWrapper<>();
 
         // 交易对符号模糊查询
         if (queryDTO.getSymbol() != null && !queryDTO.getSymbol().isEmpty()) {
-            queryWrapper.like(AlertRecord::getSymbol, queryDTO.getSymbol());
+            queryWrapper.like(AlertRecordPO::getSymbol, queryDTO.getSymbol());
         }
 
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         if (tenantId != null) {
-            queryWrapper.eq(AlertRecord::getTenantId, tenantId);
+            queryWrapper.eq(AlertRecordPO::getTenantId, tenantId);
         }
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
-            queryWrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
+            queryWrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
         }
 
         // 预警类型
         if (queryDTO.getAlertType() != null) {
-            queryWrapper.eq(AlertRecord::getAlertType, queryDTO.getAlertType());
+            queryWrapper.eq(AlertRecordPO::getAlertType, queryDTO.getAlertType());
         }
 
         // 严重程度
         if (queryDTO.getSeverity() != null) {
-            queryWrapper.eq(AlertRecord::getSeverity, queryDTO.getSeverity());
+            queryWrapper.eq(AlertRecordPO::getSeverity, queryDTO.getSeverity());
         }
 
         // 是否已读
         if (queryDTO.getIsRead() != null) {
-            queryWrapper.eq(AlertRecord::getIsRead, queryDTO.getIsRead());
+            queryWrapper.eq(AlertRecordPO::getIsRead, queryDTO.getIsRead());
         }
 
         if (queryDTO.getLifecycleStatus() != null) {
-            queryWrapper.eq(AlertRecord::getLifecycleStatus, queryDTO.getLifecycleStatus());
+            queryWrapper.eq(AlertRecordPO::getLifecycleStatus, queryDTO.getLifecycleStatus());
         }
 
         // 时间范围
         LocalDateTime parsedStartTime = queryDTO.getParsedStartTime();
         LocalDateTime parsedEndTime = queryDTO.getParsedEndTime();
         if (parsedStartTime != null) {
-            queryWrapper.ge(AlertRecord::getTriggerTime, parsedStartTime);
+            queryWrapper.ge(AlertRecordPO::getTriggerTime, parsedStartTime);
         }
         if (parsedEndTime != null) {
-            queryWrapper.le(AlertRecord::getTriggerTime, parsedEndTime);
+            queryWrapper.le(AlertRecordPO::getTriggerTime, parsedEndTime);
         }
 
         // 排序
@@ -131,25 +132,29 @@ public class AlertServiceImpl implements AlertService {
 
         switch (orderBy) {
             case "trigger_time":
-                queryWrapper.orderBy(true, !isDesc, AlertRecord::getTriggerTime);
+                queryWrapper.orderBy(true, !isDesc, AlertRecordPO::getTriggerTime);
                 break;
             case "created_at":
-                queryWrapper.orderBy(true, !isDesc, AlertRecord::getCreatedAt);
+                queryWrapper.orderBy(true, !isDesc, AlertRecordPO::getCreatedAt);
                 break;
             case "severity":
-                queryWrapper.orderBy(true, !isDesc, AlertRecord::getSeverity);
+                queryWrapper.orderBy(true, !isDesc, AlertRecordPO::getSeverity);
                 break;
             default:
-                queryWrapper.orderByDesc(AlertRecord::getTriggerTime);
+                queryWrapper.orderByDesc(AlertRecordPO::getTriggerTime);
         }
 
         // 分页查询
-        Page<AlertRecord> page = new Page<>(queryDTO.getCurrent(), queryDTO.getSize());
-        Page<AlertRecord> resultPage = alertRecordMapper.selectPage(page, queryWrapper);
+        Page<AlertRecordPO> page = new Page<>(queryDTO.getCurrent(), queryDTO.getSize());
+        Page<AlertRecordPO> resultPage = alertRecordMapper.selectPage(page, queryWrapper);
 
         log.debug("查询预警列表：返回{}条，总计{}条", resultPage.getRecords().size(), resultPage.getTotal());
 
-        return PageResult.of(resultPage);
+        List<AlertRecord> dtoList = resultPage.getRecords().stream()
+                .map(AlertRecordPO::toDTO)
+                .toList();
+
+        return PageResult.of(resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal(), dtoList);
     }
 
     /**
@@ -160,11 +165,13 @@ public class AlertServiceImpl implements AlertService {
      */
     @Override
     public AlertRecord getAlertById(Long id) {
-        AlertRecord alert = alertRecordMapper.selectById(id);
-        if (alert == null) {
+        AlertRecordPO po = alertRecordMapper.selectById(id);
+        if (po == null) {
             log.warn("预警记录不存在：id={}", id);
+            return null;
         }
-        if (alert != null && !isAuthorized(alert)) {
+        AlertRecord alert = po.toDTO();
+        if (!isAuthorized(alert)) {
             return null;
         }
         return alert;
@@ -181,17 +188,17 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean markAsRead(Long id) {
-        AlertRecord existing = alertRecordMapper.selectById(id);
-        if (existing == null || !isAuthorized(existing)) {
+        AlertRecordPO existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing.toDTO())) {
             return false;
         }
         AlertLifecycleStatus nextLifecycle = existing.getLifecycleStatus() == AlertLifecycleStatus.RESOLVED
                 ? AlertLifecycleStatus.RESOLVED : AlertLifecycleStatus.ACKED;
-        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.eq(AlertRecord::getId, id)
-                .set(AlertRecord::getIsRead, true)
-                .set(AlertRecord::getLifecycleStatus, nextLifecycle)
-                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
+        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecordPO::getId, id)
+                .set(AlertRecordPO::getIsRead, true)
+                .set(AlertRecordPO::getLifecycleStatus, nextLifecycle)
+                .set(AlertRecordPO::getUpdatedAt, DateTimeUtil.nowUtc());
 
         int updated = alertRecordMapper.update(null, updateWrapper);
         log.debug("标记预警为已读：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
@@ -213,11 +220,11 @@ public class AlertServiceImpl implements AlertService {
             return 0;
         }
 
-        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.in(AlertRecord::getId, ids)
-                .set(AlertRecord::getIsRead, true)
+        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.in(AlertRecordPO::getId, ids)
+                .set(AlertRecordPO::getIsRead, true)
                 .setSql("lifecycle_status = CASE WHEN lifecycle_status = 'RESOLVED' THEN lifecycle_status ELSE 'ACKED' END")
-                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
+                .set(AlertRecordPO::getUpdatedAt, DateTimeUtil.nowUtc());
         applyTenantFilter(updateWrapper);
 
         int count = alertRecordMapper.update(null, updateWrapper);
@@ -236,8 +243,8 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean deleteAlert(Long id) {
-        AlertRecord existing = alertRecordMapper.selectById(id);
-        if (existing == null || !isAuthorized(existing)) {
+        AlertRecordPO existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing.toDTO())) {
             return false;
         }
         int deleted = alertRecordMapper.deleteById(id);
@@ -260,14 +267,13 @@ public class AlertServiceImpl implements AlertService {
             return 0;
         }
 
-        // [E6 FIX] 与 deleteAlert() 保持一致的用户级权限校验
-        // 先查询所有候选记录，过滤掉无权限的
-        LambdaQueryWrapper<AlertRecord> queryWrapper = new LambdaQueryWrapper<>();
-        queryWrapper.in(AlertRecord::getId, ids);
+        LambdaQueryWrapper<AlertRecordPO> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.in(AlertRecordPO::getId, ids);
         applyTenantFilter(queryWrapper);
-        List<AlertRecord> candidates = alertRecordMapper.selectList(queryWrapper);
+        List<AlertRecordPO> candidates = alertRecordMapper.selectList(queryWrapper);
 
         List<Long> authorizedIds = candidates.stream()
+                .map(AlertRecordPO::toDTO)
                 .filter(this::isAuthorized)
                 .map(AlertRecord::getId)
                 .toList();
@@ -276,8 +282,8 @@ public class AlertServiceImpl implements AlertService {
             return 0;
         }
 
-        LambdaQueryWrapper<AlertRecord> deleteWrapper = new LambdaQueryWrapper<>();
-        deleteWrapper.in(AlertRecord::getId, authorizedIds);
+        LambdaQueryWrapper<AlertRecordPO> deleteWrapper = new LambdaQueryWrapper<>();
+        deleteWrapper.in(AlertRecordPO::getId, authorizedIds);
         int count = alertRecordMapper.delete(deleteWrapper);
         log.info("批量删除预警：请求{}条，授权{}条，成功删除{}条", ids.size(), authorizedIds.size(), count);
         return count;
@@ -326,7 +332,7 @@ public class AlertServiceImpl implements AlertService {
      */
     @Override
     public Long countUnread() {
-        QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
+        QueryWrapper<AlertRecordPO> wrapper = new QueryWrapper<>();
         wrapper.eq("is_read", 0);
         applyTenantFilter(wrapper);
         return alertRecordMapper.selectCount(wrapper);
@@ -343,7 +349,6 @@ public class AlertServiceImpl implements AlertService {
      */
     @Override
     public List<AlertRecord> getRecentAlertsBySymbol(String symbol, int limit) {
-        // 限制数量范围：1-100，默认10
         if (limit <= 0) {
             limit = 10;
         }
@@ -351,13 +356,15 @@ public class AlertServiceImpl implements AlertService {
             limit = 100;
         }
         String normalizedSymbol = symbol == null ? null : symbol.trim();
-        QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
+        QueryWrapper<AlertRecordPO> wrapper = new QueryWrapper<>();
         if (normalizedSymbol != null && !normalizedSymbol.isEmpty()) {
             wrapper.eq("symbol", normalizedSymbol);
         }
         wrapper.orderByDesc("trigger_time").last("LIMIT " + limit);
         applyTenantFilter(wrapper);
-        return alertRecordMapper.selectList(wrapper);
+        return alertRecordMapper.selectList(wrapper).stream()
+                .map(AlertRecordPO::toDTO)
+                .toList();
     }
 
     @Override
@@ -366,7 +373,7 @@ public class AlertServiceImpl implements AlertService {
         int safeLimit = Math.max(10, Math.min(limit, 500));
         int fetchLimit = Math.max(safeLimit * 5, 1000);
 
-        QueryWrapper<AlertRecord> wrapper = new QueryWrapper<>();
+        QueryWrapper<AlertRecordPO> wrapper = new QueryWrapper<>();
         wrapper.eq("alert_type", AlertType.ARBITRAGE_OPPORTUNITY.name())
                 .ge("trigger_time", DateTimeUtil.nowUtc().minusHours(safeHours))
                 .orderByDesc("trigger_time")
@@ -376,7 +383,7 @@ public class AlertServiceImpl implements AlertService {
         }
         applyTenantFilter(wrapper);
 
-        List<AlertRecord> rows = alertRecordMapper.selectList(wrapper);
+        List<AlertRecordPO> rows = alertRecordMapper.selectList(wrapper);
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
@@ -385,8 +392,8 @@ public class AlertServiceImpl implements AlertService {
         double safeMinSpreadPct = minSpreadPct == null ? 0.0d : Math.max(minSpreadPct, 0.0d);
 
         List<Map<String, Object>> items = new ArrayList<>();
-        for (AlertRecord row : rows) {
-            Map<String, Object> item = toArbitrageWorkbenchItem(row);
+        for (AlertRecordPO row : rows) {
+            Map<String, Object> item = toArbitrageWorkbenchItem(row.toDTO());
             if (item.isEmpty()) {
                 continue;
             }
@@ -442,7 +449,7 @@ public class AlertServiceImpl implements AlertService {
 
         LocalDateTime now = DateTimeUtil.nowUtc();
         normalizeIncomingAlert(alertRecord, now);
-        AlertRecord active = findActiveAlert(alertRecord);
+        AlertRecordPO active = findActiveAlert(alertRecord);
         if (active != null) {
             boolean escalated = isSeverityEscalated(alertRecord.getSeverity(), active.getSeverity());
             mergeIntoActiveAlert(active, alertRecord, escalated, now);
@@ -455,7 +462,9 @@ public class AlertServiceImpl implements AlertService {
         }
 
         try {
-            int inserted = alertRecordMapper.insert(alertRecord);
+            AlertRecordPO po = AlertRecordPO.fromDTO(alertRecord);
+            int inserted = alertRecordMapper.insert(po);
+            alertRecord.setId(po.getId());
             log.debug("保存预警记录：id={}，交易对={}，类型={}",
                     alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
             return inserted > 0
@@ -470,17 +479,17 @@ public class AlertServiceImpl implements AlertService {
     @Override
     @Transactional
     public boolean resolveAlert(Long id) {
-        AlertRecord existing = alertRecordMapper.selectById(id);
-        if (existing == null || !isAuthorized(existing)) {
+        AlertRecordPO existing = alertRecordMapper.selectById(id);
+        if (existing == null || !isAuthorized(existing.toDTO())) {
             return false;
         }
         LocalDateTime now = DateTimeUtil.nowUtc();
-        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.eq(AlertRecord::getId, id)
-                .set(AlertRecord::getLifecycleStatus, AlertLifecycleStatus.RESOLVED)
-                .set(AlertRecord::getResolvedAt, now)
-                .set(AlertRecord::getIsRead, true)
-                .set(AlertRecord::getUpdatedAt, now);
+        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecordPO::getId, id)
+                .set(AlertRecordPO::getLifecycleStatus, AlertLifecycleStatus.RESOLVED)
+                .set(AlertRecordPO::getResolvedAt, now)
+                .set(AlertRecordPO::getIsRead, true)
+                .set(AlertRecordPO::getUpdatedAt, now);
         int updated = alertRecordMapper.update(null, updateWrapper);
         log.info("解除预警：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
         return updated > 0;
@@ -492,7 +501,7 @@ public class AlertServiceImpl implements AlertService {
         if (alertId == null || explanation == null || explanation.isBlank()) {
             return;
         }
-        AlertRecord existing = alertRecordMapper.selectById(alertId);
+        AlertRecordPO existing = alertRecordMapper.selectById(alertId);
         if (existing == null) {
             return;
         }
@@ -500,10 +509,10 @@ public class AlertServiceImpl implements AlertService {
                 ? new HashMap<>()
                 : new HashMap<>(existing.getMetadata());
         metadata.put("explanation", explanation);
-        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.eq(AlertRecord::getId, alertId)
-                .set(AlertRecord::getMetadata, metadata, JSON_TYPE_HANDLER_MAPPING)
-                .set(AlertRecord::getUpdatedAt, DateTimeUtil.nowUtc());
+        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecordPO::getId, alertId)
+                .set(AlertRecordPO::getMetadata, metadata, JSON_TYPE_HANDLER_MAPPING)
+                .set(AlertRecordPO::getUpdatedAt, DateTimeUtil.nowUtc());
         alertRecordMapper.update(null, updateWrapper);
     }
 
@@ -552,48 +561,48 @@ public class AlertServiceImpl implements AlertService {
         }
     }
 
-    private AlertRecord findActiveAlert(AlertRecord alertRecord) {
+    private AlertRecordPO findActiveAlert(AlertRecord alertRecord) {
         if (alertRecord.getFingerprint() == null || alertRecord.getFingerprint().isBlank()) {
             return null;
         }
-        LambdaQueryWrapper<AlertRecord> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(AlertRecord::getFingerprint, alertRecord.getFingerprint())
-                .eq(AlertRecord::getTenantId, alertRecord.getTenantId())
-                .in(AlertRecord::getLifecycleStatus, AlertLifecycleStatus.OPEN, AlertLifecycleStatus.ACKED)
-                .orderByDesc(AlertRecord::getLastSeenAt)
+        LambdaQueryWrapper<AlertRecordPO> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(AlertRecordPO::getFingerprint, alertRecord.getFingerprint())
+                .eq(AlertRecordPO::getTenantId, alertRecord.getTenantId())
+                .in(AlertRecordPO::getLifecycleStatus, AlertLifecycleStatus.OPEN, AlertLifecycleStatus.ACKED)
+                .orderByDesc(AlertRecordPO::getLastSeenAt)
                 .last("LIMIT 1");
         if (alertRecord.getUserId() == null) {
-            wrapper.isNull(AlertRecord::getUserId);
+            wrapper.isNull(AlertRecordPO::getUserId);
         } else {
-            wrapper.eq(AlertRecord::getUserId, alertRecord.getUserId());
+            wrapper.eq(AlertRecordPO::getUserId, alertRecord.getUserId());
         }
         return alertRecordMapper.selectOne(wrapper);
     }
 
-    private void mergeIntoActiveAlert(AlertRecord active, AlertRecord incoming, boolean escalated, LocalDateTime now) {
+    private void mergeIntoActiveAlert(AlertRecordPO active, AlertRecord incoming, boolean escalated, LocalDateTime now) {
         int dedupCount = Math.max(1, active.getDedupCount() == null ? 1 : active.getDedupCount()) + 1;
         AlertSeverity nextSeverity = escalated ? incoming.getSeverity() : active.getSeverity();
         AlertLifecycleStatus nextLifecycle = active.getLifecycleStatus() == AlertLifecycleStatus.RESOLVED
                 ? AlertLifecycleStatus.RESOLVED : AlertLifecycleStatus.OPEN;
         LocalDateTime latestSeenAt = incoming.getTriggerTime() == null ? now : incoming.getTriggerTime();
-        Map<String, Object> mergedMetadata = mergeAlertMetadata(active, incoming, dedupCount);
+        Map<String, Object> mergedMetadata = mergeAlertMetadata(active.toDTO(), incoming, dedupCount);
 
-        LambdaUpdateWrapper<AlertRecord> updateWrapper = new LambdaUpdateWrapper<>();
-        updateWrapper.eq(AlertRecord::getId, active.getId())
-                .set(AlertRecord::getAlertType, incoming.getAlertType())
-                .set(AlertRecord::getSeverity, nextSeverity)
-                .set(AlertRecord::getTriggerTime, latestSeenAt)
-                .set(AlertRecord::getCurrentPrice, incoming.getCurrentPrice())
-                .set(AlertRecord::getChangePercent, incoming.getChangePercent())
-                .set(AlertRecord::getMessage, incoming.getMessage())
-                .set(AlertRecord::getMetadata, mergedMetadata, JSON_TYPE_HANDLER_MAPPING)
-                .set(AlertRecord::getDqScore, incoming.getDqScore())
-                .set(AlertRecord::getLifecycleStatus, nextLifecycle)
-                .set(AlertRecord::getDedupCount, dedupCount)
-                .set(AlertRecord::getLastSeenAt, latestSeenAt)
-                .set(AlertRecord::getSuppressedUntil, now.plusMinutes(Math.max(1, dedupSuppressionMinutes)))
-                .set(AlertRecord::getRoutingChannel, escalated ? resolveRoutingChannel(nextSeverity) : "suppressed")
-                .set(AlertRecord::getUpdatedAt, now);
+        LambdaUpdateWrapper<AlertRecordPO> updateWrapper = new LambdaUpdateWrapper<>();
+        updateWrapper.eq(AlertRecordPO::getId, active.getId())
+                .set(AlertRecordPO::getAlertType, incoming.getAlertType())
+                .set(AlertRecordPO::getSeverity, nextSeverity)
+                .set(AlertRecordPO::getTriggerTime, latestSeenAt)
+                .set(AlertRecordPO::getCurrentPrice, incoming.getCurrentPrice())
+                .set(AlertRecordPO::getChangePercent, incoming.getChangePercent())
+                .set(AlertRecordPO::getMessage, incoming.getMessage())
+                .set(AlertRecordPO::getMetadata, mergedMetadata, JSON_TYPE_HANDLER_MAPPING)
+                .set(AlertRecordPO::getDqScore, incoming.getDqScore())
+                .set(AlertRecordPO::getLifecycleStatus, nextLifecycle)
+                .set(AlertRecordPO::getDedupCount, dedupCount)
+                .set(AlertRecordPO::getLastSeenAt, latestSeenAt)
+                .set(AlertRecordPO::getSuppressedUntil, now.plusMinutes(Math.max(1, dedupSuppressionMinutes)))
+                .set(AlertRecordPO::getRoutingChannel, escalated ? resolveRoutingChannel(nextSeverity) : "suppressed")
+                .set(AlertRecordPO::getUpdatedAt, now);
         alertRecordMapper.update(null, updateWrapper);
 
         active.setAlertType(incoming.getAlertType());
@@ -627,7 +636,7 @@ public class AlertServiceImpl implements AlertService {
         return merged;
     }
 
-    private void copyPersistedFields(AlertRecord persisted, AlertRecord incoming) {
+    private void copyPersistedFields(AlertRecordPO persisted, AlertRecord incoming) {
         incoming.setId(persisted.getId());
         incoming.setAlertId(persisted.getAlertId());
         incoming.setLifecycleStatus(persisted.getLifecycleStatus());
@@ -709,7 +718,7 @@ public class AlertServiceImpl implements AlertService {
         return count;
     }
 
-    private void applyTenantFilter(QueryWrapper<AlertRecord> wrapper) {
+    private void applyTenantFilter(QueryWrapper<AlertRecordPO> wrapper) {
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         if (tenantId != null) {
             wrapper.eq("tenant_id", tenantId);
@@ -720,14 +729,25 @@ public class AlertServiceImpl implements AlertService {
         }
     }
 
-    private void applyTenantFilter(LambdaQueryWrapper<AlertRecord> wrapper) {
+    private void applyTenantFilter(LambdaQueryWrapper<AlertRecordPO> wrapper) {
         Long tenantId = CurrentUserContext.tenantIdOrDefault();
         if (tenantId != null) {
-            wrapper.eq(AlertRecord::getTenantId, tenantId);
+            wrapper.eq(AlertRecordPO::getTenantId, tenantId);
         }
         if (!CurrentUserContext.isAdmin()) {
             Long userId = CurrentUserContext.userIdOrNull();
-            wrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
+            wrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
+        }
+    }
+
+    private void applyTenantFilter(LambdaUpdateWrapper<AlertRecordPO> wrapper) {
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        if (tenantId != null) {
+            wrapper.eq(AlertRecordPO::getTenantId, tenantId);
+        }
+        if (!CurrentUserContext.isAdmin()) {
+            Long userId = CurrentUserContext.userIdOrNull();
+            wrapper.and(qw -> qw.isNull(AlertRecordPO::getUserId).or().eq(AlertRecordPO::getUserId, userId));
         }
     }
 
@@ -828,17 +848,6 @@ public class AlertServiceImpl implements AlertService {
             return new BigDecimal(String.valueOf(value));
         } catch (Exception ex) {
             return BigDecimal.ZERO;
-        }
-    }
-
-    private void applyTenantFilter(LambdaUpdateWrapper<AlertRecord> wrapper) {
-        Long tenantId = CurrentUserContext.tenantIdOrDefault();
-        if (tenantId != null) {
-            wrapper.eq(AlertRecord::getTenantId, tenantId);
-        }
-        if (!CurrentUserContext.isAdmin()) {
-            Long userId = CurrentUserContext.userIdOrNull();
-            wrapper.and(qw -> qw.isNull(AlertRecord::getUserId).or().eq(AlertRecord::getUserId, userId));
         }
     }
 

@@ -1,0 +1,32 @@
+# [M-X4] 监控与DQ持久化配置（由 application.yml 迁移拆分）
+# 当前配置项以 camelCase + kebab-case 混用，逐项 ENV 注入；扩展超过 100 项时
+# 应改用 kebab-case + 配套 @ConfigurationProperties 分组，避免阅读成本爆炸。
+crypto:
+  monitor:
+    dqPersistIntervalMs: ${DQ_PERSIST_INTERVAL_MS:60000}
+    sourcePersistIntervalMs: ${SOURCE_PERSIST_INTERVAL_MS:60000}
+    dqIncidentIntervalMs: ${DQ_INCIDENT_INTERVAL_MS:60000}
+    dqIncidentWindowMinutes: ${DQ_INCIDENT_WINDOW_MINUTES:15}
+    dqIncidentWarningCount: ${DQ_INCIDENT_WARNING_COUNT:5}
+    dqIncidentAlertCount: ${DQ_INCIDENT_ALERT_COUNT:20}
+    dqIncidentBroadcastCooldownMs: ${DQ_INCIDENT_BROADCAST_COOLDOWN_MS:300000}
+    dqIncidentSourceCoverageWarning: ${DQ_INCIDENT_SOURCE_COVERAGE_WARNING:0.80}
+    dqRemediationEnabled: ${DQ_REMEDIATION_ENABLED:true}
+    dqRemediationHoldMs: ${DQ_REMEDIATION_HOLD_MS:300000}
+    dqRemediationSymbolLimit: ${DQ_REMEDIATION_SYMBOL_LIMIT:3}
+    dqRemediationScoreSuppressionThreshold: ${DQ_REMEDIATION_SCORE_SUPPRESSION_THRESHOLD:0.35}
+    dqRemediationRecoveryCooldownMs: ${DQ_REMEDIATION_RECOVERY_COOLDOWN_MS:120000}
+    dqRemediationAuditLimit: ${DQ_REMEDIATION_AUDIT_LIMIT:50}
+    dqManualOverrideAuditLimit: ${DQ_MANUAL_OVERRIDE_AUDIT_LIMIT:50}
+    dqManualOverrideMaxHoldMs: ${DQ_MANUAL_OVERRIDE_MAX_HOLD_MS:21600000}
+    dqIncidentAckAuditLimit: ${DQ_INCIDENT_ACK_AUDIT_LIMIT:50}
+    dqIncidentAckTtlMs: ${DQ_INCIDENT_ACK_TTL_MS:14400000}
+    kafka:
+      required-topics: ${KAFKA_REQUIRED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-kline}
+      observed-topics: ${KAFKA_OBSERVED_TOPICS:crypto-trades,crypto-trades-dwd,crypto-kline,crypto-trades-dq-quarantine,crypto-alerts,crypto-arbitrage}
+      current-trade-source-topic: ${KLINE_SOURCE_TOPIC:${DWD_TRADE_TOPIC:crypto-trades-dwd}}
+      include-arbitrage-topic: ${KAFKA_INCLUDE_ARBITRAGE_TOPIC:${FLINK_INCLUDE_ARBITRAGE_JOB:false}}
+      topic-freshness-threshold-ms: ${KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS:120000}
+    flink:
+      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job}
+      include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}

@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -73,8 +74,7 @@ class TradeEventProcessorTest {
     @Test
     void processShouldDropOldestQueuedEventWhenIngressQueueIsFull() throws Exception {
         processor = newProcessor();
-        when(symbolMappingClient.mapStdSymbol(anyString(), anyString())).thenReturn("BTC-USDT");
-        when(kafkaTemplate.send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString()))
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 1);
@@ -103,14 +103,13 @@ class TradeEventProcessorTest {
 
         releaseFirst.countDown();
         verify(kafkaTemplate, timeout(1000).times(2))
-                .send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString());
+                .send(any(org.springframework.messaging.Message.class));
     }
 
     @Test
     void processShouldCoalesceQueuedHotKeyEventsWhenPressureModeActive() throws Exception {
         processor = newProcessor();
-        when(symbolMappingClient.mapStdSymbol(anyString(), anyString())).thenReturn("BTC-USDT");
-        when(kafkaTemplate.send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString()))
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 1);
@@ -147,15 +146,14 @@ class TradeEventProcessorTest {
         releaseFirst.countDown();
         assertTrue(archivedTwoEvents.await(1, TimeUnit.SECONDS));
         verify(kafkaTemplate, timeout(1000).times(2))
-                .send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString());
+                .send(any(org.springframework.messaging.Message.class));
         assertEquals(List.of(1L, 3L), archivedTradeIds);
     }
 
     @Test
     void processShouldThrottleHotKeyWhenPressureSpacingIsViolated() {
         processor = newProcessor();
-        when(symbolMappingClient.mapStdSymbol(anyString(), anyString())).thenReturn("BTC-USDT");
-        when(kafkaTemplate.send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString()))
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 4);
@@ -168,7 +166,7 @@ class TradeEventProcessorTest {
 
         assertEquals(1L, processor.getThrottledEventCount());
         verify(kafkaTemplate, timeout(1000).times(1))
-                .send(eq(KafkaTopics.CRYPTO_TRADES), eq("BTC-USDT"), anyString());
+                .send(any(org.springframework.messaging.Message.class));
 
         List<Map<String, Object>> hotKeys = processor.getIngressHotKeySnapshot(1);
         assertEquals(1, hotKeys.size());
@@ -187,7 +185,7 @@ class TradeEventProcessorTest {
                 tradeEventEnricher);
 
         ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressDropLogIntervalMs", 1L);
         ReflectionTestUtils.setField(tradeEventProcessor, "redisErrorLogIntervalMs", 30_000L);

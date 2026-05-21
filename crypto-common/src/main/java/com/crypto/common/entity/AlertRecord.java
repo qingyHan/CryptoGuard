@@ -1,10 +1,5 @@
 package com.crypto.common.entity;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableField;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertLifecycleStatus;
 import com.crypto.common.enums.AlertType;
@@ -31,16 +26,10 @@ import java.util.Map;
  * Flink预警引擎 / 策略监控服务 &rarr; 生成 {@code AlertRecord} &rarr; Kafka (crypto-alerts) &rarr; API服务 &rarr; 持久化MySQL / WebSocket推送前端
  * </p>
  *
- * <p><b>[H-X3 已知架构债]</b> 本类同时承担"事件 DTO"与"MyBatis 持久化对象"双重角色，
- * 通过 {@code @TableField} / {@code @TableName} / {@code JacksonTypeHandler} 将 mybatis-plus
- * 依赖泄漏到 crypto-common；下游 Flink/Collector 模块被迫间接引入持久层依赖。
- * 后续应拆分为：
- * <ul>
- *   <li>{@code AlertRecord}（本类，纯 DTO，移除所有 MyBatis 注解）</li>
- *   <li>{@code AlertRecordPO extends AlertRecord}（仅在 crypto-api-service 内，承载 MyBatis 元信息）</li>
- *   <li>mapper 接口改用 {@code AlertRecordPO}</li>
- * </ul>
- * 由于该改动需要同步更新所有 mapper.xml 与 service 层引用，先以本注释标记债务。</p>
+ * <p><b>[H-X3 架构债已清偿]</b> 历史遗留的 "事件 DTO" 与 "MyBatis 持久化对象" 双重角色已完成彻底拆分。
+ * {@code AlertRecord} 已完全解耦为纯净的 DTO 实体，不再持有任何 MyBatis-Plus 数据库注解，
+ * 从而使 Flink 与 Data Collector 模块完全免受持久层依赖侵入。持久化及持久化注解已完全下沉至
+ * {@code crypto-api-service} 模块中的 {@code com.crypto.api.entity.AlertRecordPO} 实现。</p>
  *
  * @author Qingyang Han
  * @since 1.0.0
@@ -51,7 +40,6 @@ import java.util.Map;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-@TableName(value = "alert_records", autoResultMap = true)
 public class AlertRecord implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -59,7 +47,6 @@ public class AlertRecord implements Serializable {
     /**
      * 主键ID
      */
-    @TableId(type = IdType.AUTO)
     private Long id;
 
     /**
@@ -108,7 +95,6 @@ public class AlertRecord implements Serializable {
      * <p>[H-X2] 为防止外部直接修改内部 Map，setter 做防御性拷贝；
      * Lombok 生成的 setMetadata 会被本类显式方法覆盖。</p>
      */
-    @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> metadata;// 在Java中是Map<String, Object>类型，在数据库中是JSON字符串
 
     /** [H-X2] 显式 setter：传入 Map 做不可变拷贝，避免被外部 mutate 影响实体内部状态。 */

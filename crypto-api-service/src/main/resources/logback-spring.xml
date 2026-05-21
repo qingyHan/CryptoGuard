@@ -9,6 +9,13 @@
 
   <conversionRule conversionWord="clr"
                   converterClass="org.springframework.boot.logging.logback.ColorConverter"/>
+  <!-- [M-X2 hotfix] Spring Boot 默认通过 DefaultLogbackConfiguration 注册 wEx/wex 等 throwable converter；
+       一旦使用自定义 logback-spring.xml 替换默认 base.xml，必须显式声明，否则 LoggingApplicationListener
+       会在测试 ApplicationContext 启动时直接抛 IllegalStateException 导致 Spring 集成测试全部失败。 -->
+  <conversionRule conversionWord="wex"
+                  converterClass="org.springframework.boot.logging.logback.WhitespaceThrowableProxyConverter"/>
+  <conversionRule conversionWord="wEx"
+                  converterClass="org.springframework.boot.logging.logback.ExtendedWhitespaceThrowableProxyConverter"/>
 
   <property name="MDC_PATTERN" value="%X{traceId:-NA},%X{userId:-NA},%X{symbol:-NA}"/>
 

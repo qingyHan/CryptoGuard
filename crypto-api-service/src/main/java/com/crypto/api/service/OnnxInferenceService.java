@@ -39,8 +39,12 @@ public class OnnxInferenceService implements SignalInferencePort {
     private static final String INPUT_NAME  = "features";
     private static final String OUTPUT_NAME = "score";
     private static final long[] INPUT_SHAPE = {1L, 4L};
+    /** [F-K2] 模型 metadata 中预期的特征预处理版本，用于训练-推断契约校验。 */
+    private static final String EXPECTED_SCHEMA_VERSION_KEY = "featurePreprocessingVersion";
 
     private volatile boolean ready = false;
+    private volatile String loadedSchemaVersion = "";
+    private volatile String loadedModelVersion = "";
     private OrtEnvironment ortEnv;
     private OrtSession ortSession;
 
@@ -71,14 +75,71 @@ public class OnnxInferenceService implements SignalInferencePort {
             OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
 
-            ortSession = ortEnv.createSession(modelBytes, opts);
+            OrtSession candidateSession = ortEnv.createSession(modelBytes, opts);
+
+            // [F-K2] 训练-推断契约校验：拒绝 schema 不匹配的产物，防止线上特征
+            // 预处理与训练侧错位（例如训练用 v2 但 ONNX 元数据写成 v1）。
+            String validationError = validateModelContract(candidateSession);
+            if (validationError != null) {
+                try { candidateSession.close(); } catch (Exception ignore) { /* close best-effort */ }
+                log.error("ONNX model contract validation failed: {} — fallback to rule score.", validationError);
+                ortEnv = null;
+                return;
+            }
+
+            ortSession = candidateSession;
             ready = true;
-            log.info("ONNX model loaded from {} — canary inference enabled.", MODEL_PATH);
+            log.info("ONNX model loaded from {} (schema={}, modelVersion={}) — canary inference enabled.",
+                    MODEL_PATH, loadedSchemaVersion, loadedModelVersion);
         } catch (Exception e) {
             log.warn("Failed to load ONNX model, falling back to rule score: {}", e.getMessage(), e);
         } finally {
             lifecycleLock.writeLock().unlock();
         }
+    }
+
+    /**
+     * [F-K2] 校验 ONNX 模型元数据中的契约字段是否与运行时一致。
+     *
+     * <p>当前严格校验:
+     * <ul>
+     *   <li>{@code featurePreprocessingVersion} 必须等于 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}</li>
+     * </ul>
+     * 输入/输出 shape 不在此校验（依赖 ONNX runtime 推断时报错），但记录到日志。
+     *
+     * @return 错误描述；通过返回 {@code null}
+     */
+    String validateModelContract(OrtSession session) {
+        String schemaVersion = "";
+        String modelVersion = "";
+        try {
+            Map<String, String> metadata = session.getMetadata().getCustomMetadata();
+            if (metadata != null) {
+                schemaVersion = metadata.getOrDefault(EXPECTED_SCHEMA_VERSION_KEY, "");
+                modelVersion = metadata.getOrDefault("modelVersion", "");
+            }
+        } catch (Exception e) {
+            // 元数据读取失败不阻塞，仅记录
+            log.debug("Failed to read ONNX custom metadata: {}", e.getMessage());
+        }
+        loadedSchemaVersion = schemaVersion;
+        loadedModelVersion = modelVersion;
+
+        if (schemaVersion == null || schemaVersion.isBlank()) {
+            // 缺失 metadata 时降级为 WARN（兼容旧 bootstrap 模型，不阻断启动）
+            log.warn("ONNX model missing '{}' metadata; loading anyway. " +
+                    "Future training artifacts must populate this field.",
+                    EXPECTED_SCHEMA_VERSION_KEY);
+            return null;
+        }
+        if (!SignalFeaturePreprocessor.SCHEMA_VERSION.equals(schemaVersion)) {
+            return String.format(
+                    "expected %s=%s, actual=%s",
+                    EXPECTED_SCHEMA_VERSION_KEY,
+                    SignalFeaturePreprocessor.SCHEMA_VERSION,
+                    schemaVersion);
+        }
+        return null;
     }
 
     @PreDestroy
@@ -130,6 +191,24 @@ public class OnnxInferenceService implements SignalInferencePort {
     @Override
     public boolean isReady() {
         return ready;
+    }
+
+    /**
+     * [F-K2] 暴露已加载模型的契约信息，供 ReleaseGate / 监控接口审计。
+     *
+     * @return featurePreprocessingVersion 元数据值；未加载或无元数据时返回空串
+     */
+    public String getLoadedSchemaVersion() {
+        return loadedSchemaVersion == null ? "" : loadedSchemaVersion;
+    }
+
+    /**
+     * [F-K2] 暴露已加载模型的版本号，供运维定位"线上跑的是哪个 ONNX 产物"。
+     *
+     * @return modelVersion 元数据值；未加载或无元数据时返回空串
+     */
+    public String getLoadedModelVersion() {
+        return loadedModelVersion == null ? "" : loadedModelVersion;
     }
 
     // ── Direct ONNX Runtime API ───────────────────────────────────────────────

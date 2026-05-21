@@ -1,7 +1,7 @@
 package com.crypto.api.repository;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.crypto.common.entity.AlertRecord;
+import com.crypto.api.entity.AlertRecordPO;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
 
@@ -18,7 +18,7 @@ import java.util.Map;
  * @since 1.0.0
  */
 @Repository
-public interface AlertRecordMapper extends BaseMapper<AlertRecord> {
+public interface AlertRecordMapper extends BaseMapper<AlertRecordPO> {
 
     /**
      * 查询预警统计信息

@@ -44,14 +44,13 @@ import java.util.function.Function;
  * 数据源健康度由 {@link SourceHealthService} 负责。
  * </p>
  *
- * <h3>重构说明（A3）</h3>
- * 原 DataCollectorService（1153 行）按 SRP 拆分为四个专项类：
- * TradeEventProcessor / CollectorMonitorDaemon /
- * BinanceEndpointManager / SourceHealthService，
- * 本类仅保留 WebSocket 连接编排和生命周期方法（~270 行）。
+ * <h3>重构说明（A3 & L-C3 二次拆分）</h3>
+ * Flink 流状态与分布式锁拆分重构：
+ * 分布式锁主备协调逻辑被提取至 {@link CollectorLeadershipCoordinator}，
+ * 本类只保留 WebSocket 行情物理连接生命周期管理和状态同步镜像，遵循 SRP 原则。
  *
  * @author Qingyang Han
- * @since 2.1.0
+ * @since 2.2.0
  */
 @Slf4j
 @Service
@@ -75,6 +74,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final BybitClientFactory        bybitClientFactory;
     private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
+    private CollectorLeadershipCoordinator leadershipCoordinator;
 
     @Value("${collector.source-health.reconnect-stale-ms:120000}")
     private long sourceReconnectStaleMs;
@@ -128,9 +128,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final AtomicReference<String> observedLeaderInstanceId = new AtomicReference<>("");
     private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
     private volatile DqRemediationCommand currentDqRemediation = DqRemediationCommand.inactive("not-loaded");
-    private final String leadershipRunId = UUID.randomUUID().toString();
-    private volatile String leadershipLockToken = "";
-    private volatile Thread leadershipCoordinatorThread;
 
     /** 非 Spring 管理的守护线程，在 @PostConstruct 中构造并启动。*/
     private CollectorMonitorDaemon monitorDaemon;
@@ -246,6 +243,76 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         this.okxClientFactory = okxClientFactory == null ? OkxWebSocketClient::new : okxClientFactory;
         this.binanceClientFactory = binanceClientFactory == null ? BinanceWebSocketClient::new : binanceClientFactory;
         this.bybitClientFactory = bybitClientFactory == null ? BybitWebSocketClient::new : bybitClientFactory;
+        this.leadershipCoordinator = new CollectorLeadershipCoordinator(stringRedisTemplate);
+
+        // 核心：在构造函数中立即注册监听器！
+        // 保证即使在单元测试中不调用 init()，协调器的状态机回调也能安全通知并同步状态至 service。
+        this.leadershipCoordinator.registerListener(new LeadershipListener() {
+            @Override
+            public void onLeadershipAcquired(String reason) {
+                startCollectorRuntime(reason);
+            }
+
+            @Override
+            public void onLeadershipLost(String reason) {
+                stopCollectorRuntime(reason);
+            }
+
+            @Override
+            public void onLeadershipStatusChanged(
+                    String status,
+                    String reason,
+                    boolean active,
+                    String observedLeaderInstanceIdVal,
+                    String observedLeaderRunIdVal,
+                    long lastRenewAtMs,
+                    long lastTransitionAtMs) {
+                leadershipActive.set(active);
+                leadershipStatus.set(status);
+                leadershipReason.set(reason);
+                observedLeaderInstanceId.set(observedLeaderInstanceIdVal);
+                observedLeaderRunId.set(observedLeaderRunIdVal);
+                leadershipLastRenewAtMs.set(lastRenewAtMs);
+                leadershipLastTransitionAtMs.set(lastTransitionAtMs);
+            }
+        });
+    }
+
+    @Autowired(required = false)
+    public void setLeadershipCoordinator(CollectorLeadershipCoordinator leadershipCoordinator) {
+        if (leadershipCoordinator != null) {
+            // 如果 Spring 容器注入了新的 Coordinator 实例，我们需要将原本的 listener 重新注册给它。
+            this.leadershipCoordinator = leadershipCoordinator;
+            this.leadershipCoordinator.registerListener(new LeadershipListener() {
+                @Override
+                public void onLeadershipAcquired(String reason) {
+                    startCollectorRuntime(reason);
+                }
+
+                @Override
+                public void onLeadershipLost(String reason) {
+                    stopCollectorRuntime(reason);
+                }
+
+                @Override
+                public void onLeadershipStatusChanged(
+                        String status,
+                        String reason,
+                        boolean active,
+                        String observedLeaderInstanceIdVal,
+                        String observedLeaderRunIdVal,
+                        long lastRenewAtMs,
+                        long lastTransitionAtMs) {
+                    leadershipActive.set(active);
+                    leadershipStatus.set(status);
+                    leadershipReason.set(reason);
+                    observedLeaderInstanceId.set(observedLeaderInstanceIdVal);
+                    observedLeaderRunId.set(observedLeaderRunIdVal);
+                    leadershipLastRenewAtMs.set(lastRenewAtMs);
+                    leadershipLastTransitionAtMs.set(lastTransitionAtMs);
+                }
+            });
+        }
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -260,19 +327,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         // 旧 leader 在 GC 唤醒后 leadershipActive=false，Kafka 写入路径将自动短路。
         tradeEventProcessor.setLeadershipGate(
                 () -> leadershipActive.get() && collectorRuntimeActive.get(),
-                () -> leadershipRunId);
+                () -> leadershipCoordinator.getLeadershipRunId());
         initializeSymbolPlan(false);
-        startLeadershipCoordinator();
+
+        // 配置同步并启动协调器
+        syncLeadershipConfig();
+        leadershipCoordinator.start();
     }
 
     @PreDestroy
     public void shutdown() {
         log.info("Shutting down Data Collector Service...");
         shutdownRequested.set(true);
-        stopLeadershipCoordinator();
+        leadershipCoordinator.stop("shutdown");
         stopCollectorRuntime("shutdown");
-        releaseLeadershipLeaseIfOwned("shutdown");
-        updateLeadershipStatus("SHUTDOWN", "shutdown");
         log.info("Shutdown complete. Total messages: {}", tradeEventProcessor.getMessageCount().get());
     }
 
@@ -368,212 +436,22 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         tradeEventProcessor.setOnBinanceFresh(null);
     }
 
-    private void startLeadershipCoordinator() {
-        if (!leadershipEnabled || stringRedisTemplate == null) {
-            String reason = !leadershipEnabled ? "leadership-disabled" : "stringRedisTemplate-missing";
-            if (leadershipEnabled && stringRedisTemplate == null) {
-                log.warn("Collector leadership requested but StringRedisTemplate is unavailable, fallback to standalone runtime");
-            }
-            leadershipActive.set(true);
-            leadershipLockToken = "";
-            observeLeadershipToken(leadershipLease().buildToken(System.currentTimeMillis(), System.currentTimeMillis()));
-            updateLeadershipStatus("STANDALONE", reason);
-            startCollectorRuntime(reason);
-            return;
-        }
-        Thread coordinator = new Thread(this::leadershipLoop, "Collector-Leadership-Coordinator");
-        coordinator.setDaemon(true);
-        leadershipCoordinatorThread = coordinator;
-        coordinator.start();
-    }
-
-    private void stopLeadershipCoordinator() {
-        Thread coordinator = leadershipCoordinatorThread;
-        leadershipCoordinatorThread = null;
-        if (coordinator != null) {
-            coordinator.interrupt();
-            if (coordinator != Thread.currentThread()) {
-                try {
-                    coordinator.join(2_000L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        }
-    }
-
-    private void leadershipLoop() {
-        while (!shutdownRequested.get() && !Thread.currentThread().isInterrupted()) {
-            try {
-                reconcileLeadershipOnce();
-                Thread.sleep(currentLeadershipPollIntervalMs());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception e) {
-                updateLeadershipStatus("DEGRADED", "leadership-loop-error");
-                log.error("Collector leadership loop failed: {}", e.getMessage(), e);
-            }
-        }
-    }
+    // ── Package visible for unit tests ────────────────────────────────────────
 
     void reconcileLeadershipOnce() {
-        if (shutdownRequested.get()) {
-            return;
-        }
-        if (!leadershipEnabled || stringRedisTemplate == null) {
-            if (!collectorRuntimeActive.get()) {
-                startCollectorRuntime("standalone");
-            }
-            return;
-        }
-        if (leadershipActive.get()) {
-            if (renewLeadershipLease()) {
-                return;
-            }
-            leadershipActive.set(false);
-            leadershipLockToken = "";
-            updateLeadershipStatus("STANDBY", "ownership-lost");
-            stopCollectorRuntime("ownership-lost");
-            observeCurrentLeadershipLock();
-            return;
-        }
-        if (tryAcquireLeadership()) {
-            try {
-                startCollectorRuntime("leadership-acquired");
-            } catch (RuntimeException ex) {
-                stopCollectorRuntime("leadership-start-failed");
-                releaseLeadershipLeaseIfOwned("leadership-start-failed");
-                throw ex;
-            }
-            return;
-        }
-        observeCurrentLeadershipLock();
-        updateLeadershipStatus("STANDBY", "lock-held-by-peer");
+        syncLeadershipConfig();
+        leadershipCoordinator.reconcileLeadershipOnce();
     }
 
-    private boolean tryAcquireLeadership() {
-        try {
-            long now = System.currentTimeMillis();
-            CollectorLeadershipLease lease = leadershipLease();
-            String token = lease.buildToken(now, now);
-            if (!lease.tryAcquire(token)) {
-                return false;
-            }
-            leadershipActive.set(true);
-            leadershipLockToken = token;
-            leadershipLastRenewAtMs.set(now);
-            observeLeadershipToken(token);
-            updateLeadershipStatus("LEADER", "acquired");
-            return true;
-        } catch (Exception ex) {
-            updateLeadershipStatus("DEGRADED", "acquire-failed");
-            log.warn("Collector leadership acquire failed: {}", ex.getMessage());
-            return false;
-        }
-    }
-
-    private boolean renewLeadershipLease() {
-        String currentToken = leadershipLockToken;
-        if (currentToken == null || currentToken.isBlank()) {
-            return false;
-        }
-        try {
-            long now = System.currentTimeMillis();
-            CollectorLeadershipLease lease = leadershipLease();
-            CollectorLeadershipLease.LeadershipLockPayload currentPayload =
-                    CollectorLeadershipLease.parseToken(currentToken);
-            String renewedToken = lease.buildToken(
-                    currentPayload == null ? now : currentPayload.acquiredAtMs(),
-                    now);
-            if (!lease.renew(currentToken, renewedToken)) {
-                return false;
-            }
-            leadershipLockToken = renewedToken;
-            leadershipLastRenewAtMs.set(now);
-            observeLeadershipToken(renewedToken);
-            updateLeadershipStatus("LEADER", "renewed");
-            return true;
-        } catch (Exception ex) {
-            updateLeadershipStatus("DEGRADED", "renew-failed");
-            log.warn("Collector leadership renew failed: {}", ex.getMessage());
-            return false;
-        }
-    }
-
-    private void releaseLeadershipLeaseIfOwned(String reason) {
-        String token = leadershipLockToken;
-        leadershipLockToken = "";
-        leadershipActive.set(false);
-        if (stringRedisTemplate != null && token != null && !token.isBlank()) {
-            try {
-                leadershipLease().releaseIfOwned(token);
-            } catch (Exception ex) {
-                log.warn("Collector leadership release failed: {}", ex.getMessage());
-            }
-        }
-        if (reason != null && !reason.isBlank()) {
-            updateLeadershipStatus("STANDBY", reason);
-        }
-    }
-
-    private void observeCurrentLeadershipLock() {
-        if (stringRedisTemplate == null) {
-            observedLeaderInstanceId.set("");
-            observedLeaderRunId.set("");
-            return;
-        }
-        try {
-            observeLeadershipToken(leadershipLease().currentToken());
-        } catch (Exception ex) {
-            log.debug("Failed to observe collector leadership lock: {}", ex.getMessage());
-            observedLeaderInstanceId.set("");
-            observedLeaderRunId.set("");
-        }
-    }
-
-    private void observeLeadershipToken(String token) {
-        CollectorLeadershipLease.LeadershipLockPayload payload = CollectorLeadershipLease.parseToken(token);
-        if (payload == null) {
-            observedLeaderInstanceId.set("");
-            observedLeaderRunId.set("");
-            return;
-        }
-        observedLeaderInstanceId.set(payload.instanceId());
-        observedLeaderRunId.set(payload.runId());
-    }
-
-    private void updateLeadershipStatus(String nextStatus, String reason) {
-        String status = nextStatus == null || nextStatus.isBlank() ? "UNKNOWN" : nextStatus.trim().toUpperCase();
-        String previous = leadershipStatus.getAndSet(status);
-        leadershipReason.set(reason == null ? "" : reason);
-        if (!status.equals(previous)) {
-            leadershipLastTransitionAtMs.set(System.currentTimeMillis());
-        }
-    }
-
-    private String effectiveLeadershipLockKey() {
-        return leadershipLockKey == null || leadershipLockKey.isBlank()
-                ? COLLECTOR_LEADERSHIP_LOCK_KEY
-                : leadershipLockKey.trim();
-    }
-
-    private long normalizedLeadershipLockTtlMs() {
-        return Math.max(10_000L, leadershipLockTtlMs);
-    }
-
-    private CollectorLeadershipLease leadershipLease() {
-        return new CollectorLeadershipLease(
-                stringRedisTemplate,
-                effectiveLeadershipLockKey(),
-                leadershipInstanceId,
-                leadershipRunId,
-                normalizedLeadershipLockTtlMs());
-    }
-
-    private long currentLeadershipPollIntervalMs() {
-        long interval = leadershipActive.get() ? leadershipLockRenewIntervalMs : leadershipAcquireIntervalMs;
-        return Math.max(1_000L, interval);
+    private void syncLeadershipConfig() {
+        leadershipCoordinator.configure(
+                leadershipEnabled,
+                leadershipLockKey,
+                leadershipLockTtlMs,
+                leadershipLockRenewIntervalMs,
+                leadershipAcquireIntervalMs,
+                leadershipInstanceId
+        );
     }
 
     // ── ReconnectDelegate implementation ──────────────────────────────────────
@@ -697,7 +575,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 ? (leadershipActive.get() && collectorRuntimeActive.get() ? "LEADER" : currentLeadershipStatus)
                 : "STANDALONE");
         status.put("leadershipInstanceId", leadershipInstanceId);
-        status.put("leadershipRunId", leadershipRunId);
+        status.put("leadershipRunId", leadershipCoordinator.getLeadershipRunId());
         status.put("observedLeaderInstanceId", observedLeaderInstanceId.get());
         status.put("observedLeaderRunId", observedLeaderRunId.get());
         status.put("leadershipLastRenewAt", leadershipLastRenewAtMs.get());
@@ -711,6 +589,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         status.put("connections", details);
         return status;
+    }
+
+    // Getter for tests
+    CollectorLeadershipCoordinator getLeadershipCoordinator() {
+        return leadershipCoordinator;
     }
 
     // ── Private connection logic ──────────────────────────────────────────────

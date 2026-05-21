@@ -1,0 +1,9 @@
+# crypto signal model — Python 训练管线依赖
+# 版本固定到当前 train_signal_model.py / generate_signal_model.py 验证过的组合，
+# 升级前请在 CI 重跑 model-training-pipeline dry-run。
+
+numpy>=1.26,<3.0
+scikit-learn>=1.4,<2.0
+xgboost>=2.0,<3.0
+onnx>=1.16,<2.0
+onnxruntime>=1.17,<2.0

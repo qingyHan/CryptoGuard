@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.impl.AlertServiceImpl;
 import com.crypto.common.entity.AlertRecord;
@@ -48,13 +49,13 @@ class AlertServiceImplTest {
     void setUpTableInfo() {
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), "AlertServiceImplTest"),
-                AlertRecord.class);
+                AlertRecordPO.class);
     }
 
     @Test
     void saveAlertShouldReturnFalseWhenDuplicateKey() {
         AlertRecord alert = buildAlert("alert-dup-1");
-        when(alertRecordMapper.insert(any(AlertRecord.class)))
+        when(alertRecordMapper.insert(any(AlertRecordPO.class)))
                 .thenThrow(new DuplicateKeyException("Duplicate entry"));
 
         boolean saved = alertService.saveAlert(alert);
@@ -65,12 +66,12 @@ class AlertServiceImplTest {
     @Test
     void saveAlertShouldReturnTrueWhenInserted() {
         AlertRecord alert = buildAlert("alert-ok-1");
-        when(alertRecordMapper.insert(any(AlertRecord.class))).thenReturn(1);
+        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenReturn(1);
 
         boolean saved = alertService.saveAlert(alert);
 
         assertTrue(saved);
-        ArgumentCaptor<AlertRecord> captor = ArgumentCaptor.forClass(AlertRecord.class);
+        ArgumentCaptor<AlertRecordPO> captor = ArgumentCaptor.forClass(AlertRecordPO.class);
         verify(alertRecordMapper).insert(captor.capture());
         assertEquals(AlertLifecycleStatus.OPEN, captor.getValue().getLifecycleStatus());
         assertEquals(1, captor.getValue().getDedupCount());
@@ -79,7 +80,7 @@ class AlertServiceImplTest {
 
     @Test
     void ingestAlertShouldDeduplicateActiveFingerprintWithoutNotify() {
-        AlertRecord active = buildAlert("alert-active");
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-active"));
         active.setId(7L);
         active.setTenantId(1L);
         active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
@@ -101,7 +102,7 @@ class AlertServiceImplTest {
         assertEquals(7L, incoming.getId());
         assertEquals(3, incoming.getDedupCount());
         assertEquals("suppressed", incoming.getRoutingChannel());
-        ArgumentCaptor<LambdaUpdateWrapper<AlertRecord>> updateCaptor =
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor =
                 ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         assertTrue(updateCaptor.getValue().getSqlSet()
@@ -110,7 +111,7 @@ class AlertServiceImplTest {
 
     @Test
     void ingestAlertShouldNotifyWhenSeverityEscalates() {
-        AlertRecord active = buildAlert("alert-active");
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-active"));
         active.setId(8L);
         active.setTenantId(1L);
         active.setLifecycleStatus(AlertLifecycleStatus.ACKED);
@@ -134,7 +135,7 @@ class AlertServiceImplTest {
 
     @Test
     void resolveAlertShouldCloseLifecycleAndMarkRead() {
-        AlertRecord active = buildAlert("alert-resolve");
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-resolve"));
         active.setId(9L);
         active.setTenantId(1L);
         active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
@@ -149,7 +150,7 @@ class AlertServiceImplTest {
 
     @Test
     void updateAlertExplanationShouldUseJsonTypeHandlerForMetadata() {
-        AlertRecord active = buildAlert("alert-explain");
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-explain"));
         active.setId(10L);
         active.setMetadata(Map.of("score", 95));
         when(alertRecordMapper.selectById(10L)).thenReturn(active);
@@ -157,7 +158,7 @@ class AlertServiceImplTest {
 
         alertService.updateAlertExplanation(10L, "explanation text");
 
-        ArgumentCaptor<LambdaUpdateWrapper<AlertRecord>> updateCaptor =
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor =
                 ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         String sqlSet = updateCaptor.getValue().getSqlSet();
@@ -167,7 +168,7 @@ class AlertServiceImplTest {
 
     @Test
     void getArbitrageWorkbenchItemsShouldMapMainlineAlertMetadata() {
-        AlertRecord alert = AlertRecord.builder()
+        AlertRecordPO alertPO = AlertRecordPO.fromDTO(AlertRecord.builder()
                 .alertId("alert-arb-1")
                 .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
                 .severity(AlertSeverity.HIGH)
@@ -180,8 +181,8 @@ class AlertServiceImplTest {
                         "maxExchange", "Binance",
                         "maxPrice", BigDecimal.valueOf(50300),
                         "spreadPct", BigDecimal.valueOf(0.82)))
-                .build();
-        when(alertRecordMapper.selectList(any())).thenReturn(List.of(alert));
+                .build());
+        when(alertRecordMapper.selectList(any())).thenReturn(List.of(alertPO));
 
         List<Map<String, Object>> items = alertService.getArbitrageWorkbenchItems("BTC-USDT", "OKX", 0.30d, 24, 120);
 

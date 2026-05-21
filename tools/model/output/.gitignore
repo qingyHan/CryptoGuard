@@ -1,0 +1,5 @@
+# tools/model/output/ — 训练管线临时产物目录
+# 真实生产模型应通过 train_signal_model.py --output-dir <release-dir> 输出，
+# 然后通过 ModelVersionRegistry POST /register 显式登记，不直接提交到仓库。
+*
+!.gitignore

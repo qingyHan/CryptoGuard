@@ -34,6 +34,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -283,7 +284,7 @@ public class FeatureSnapshotJob {
                             TypeInformation.of(KlinePoint.class));
             // [H-F3/F5] 7 天 TTL，避免下线 symbol 状态永驻
             desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
-                    .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                    .newBuilder(Duration.ofDays(7))
                     .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
                             .UpdateType.OnCreateAndWrite)
                     .cleanupInRocksdbCompactFilter(1000)

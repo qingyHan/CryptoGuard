@@ -151,7 +151,7 @@ public class KlineAggregationJob {
                                 new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class);
                         // [H-F3] 7 天 TTL，避免下线 symbol 的状态永驻
                         desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
-                                .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                                .newBuilder(java.time.Duration.ofDays(7))
                                 .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
                                         .UpdateType.OnCreateAndWrite)
                                 .setStateVisibility(org.apache.flink.api.common.state.StateTtlConfig
@@ -190,7 +190,7 @@ public class KlineAggregationJob {
                         // 自身的 removeRecentAlertsBefore 仅作业务窗口清理，TTL 是兜底
                         org.apache.flink.api.common.state.StateTtlConfig ttl =
                                 org.apache.flink.api.common.state.StateTtlConfig
-                                        .newBuilder(org.apache.flink.api.common.time.Time.days(7))
+                                        .newBuilder(java.time.Duration.ofDays(7))
                                         .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
                                                 .UpdateType.OnCreateAndWrite)
                                         .cleanupInRocksdbCompactFilter(1000)
