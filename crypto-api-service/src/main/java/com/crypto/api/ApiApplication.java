@@ -42,7 +42,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @Slf4j
 @EnableAsync
 @EnableScheduling
-@SpringBootApplication(scanBasePackages = { "com.crypto.api", "com.crypto.common" })
+@SpringBootApplication(scanBasePackages = { "com.crypto.api", "com.crypto.common", "com.crypto.cognition" })
 public class ApiApplication {
 
     public static void main(String[] args) {

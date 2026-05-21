@@ -80,7 +80,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v2/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/backtest/**").authenticated()
-                        .requestMatchers("/api/v2/backtests/**", "/api/v2/analysis/**").authenticated()
+                        .requestMatchers("/api/v2/backtests/**", "/api/v2/analysis/**", "/api/v2/cognition/**").authenticated()
                         .requestMatchers("/api/v2/auth/logout", "/api/v2/auth/me").authenticated()
                         .anyRequest().authenticated();
                 })

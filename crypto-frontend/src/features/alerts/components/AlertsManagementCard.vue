@@ -176,7 +176,7 @@
           {{ formatTime(row.triggerTime) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="270" fixed="right">
         <template #default="{ row }">
           <div class="action-buttons">
             <el-button v-if="!row.isRead" type="success" size="small" @click="$emit('mark-read', row.id)" class="action-btn read-btn">
@@ -184,6 +184,9 @@
             </el-button>
             <el-button type="primary" size="small" @click="$emit('view-detail', row)" class="action-btn detail-btn">
               详情
+            </el-button>
+            <el-button type="info" size="small" @click="$emit('view-why', row)" class="action-btn why-btn">
+              智能追因
             </el-button>
             <el-button
               v-if="row.lifecycleStatus !== 'RESOLVED'"
@@ -259,6 +262,7 @@ const emit = defineEmits([
   'selection-change',
   'mark-read',
   'view-detail',
+  'view-why',
   'resolve',
   'delete'
 ])
@@ -395,5 +399,17 @@ const getRowClassName = ({ row }) => {
 
 .delete-btn:hover {
   background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
+}
+
+.why-btn {
+  background: linear-gradient(135deg, #e8ccff 0%, #c084fc 100%) !important;
+  border: none !important;
+  color: #581c87 !important;
+  font-weight: 600 !important;
+}
+
+.why-btn:hover {
+  background: linear-gradient(135deg, #d8b4fe 0%, #a855f7 100%) !important;
+  color: #4c1d95 !important;
 }
 </style>

@@ -35,6 +35,7 @@
       @selection-change="handleSelectionChange"
       @mark-read="markAsRead"
       @view-detail="viewDetail"
+      @view-why="handleViewWhy"
       @resolve="handleResolve"
       @delete="handleDelete"
     />
@@ -42,6 +43,11 @@
     <AlertsDetailDialog
       v-model="detailDialogVisible"
       :alert="currentAlert"
+    />
+
+    <WhyDrawer
+      v-model="whyDrawerVisible"
+      :alert-record="currentWhyAlert"
     />
   </div>
 </template>
@@ -66,6 +72,7 @@ import AlertNotificationRoutingPanel from '@/components/AlertNotificationRouting
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
 import AlertsStatsBar from './components/AlertsStatsBar.vue'
+import WhyDrawer from './components/WhyDrawer.vue'
 
 const appStore = useAppStore()
 const wsConnected = computed(() => appStore.wsConnected)
@@ -112,6 +119,14 @@ const notificationOverview = ref({
 
 const detailDialogVisible = ref(false)
 const currentAlert = ref(null)
+
+const whyDrawerVisible = ref(false)
+const currentWhyAlert = ref(null)
+
+const handleViewWhy = (alert) => {
+  currentWhyAlert.value = alert
+  whyDrawerVisible.value = true
+}
 
 const hasActiveFilters = computed(() => {
   return queryForm.symbol || queryForm.alertType || queryForm.severity || queryForm.isRead !== '' || queryForm.lifecycleStatus

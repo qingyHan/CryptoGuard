@@ -18,6 +18,7 @@
         <module>crypto-collector</module>
         <module>crypto-flink-jobs</module>
         <module>crypto-api-service</module>
+        <module>crypto-cognition</module>
     </modules>
 
     <properties>
@@ -228,6 +229,20 @@
                 <groupId>com.google.guava</groupId>
                 <artifactId>guava</artifactId>
                 <version>${guava.version}</version>
+            </dependency>
+
+            <!-- checker-qual to resolve transitive dependency convergence -->
+            <dependency>
+                <groupId>org.checkerframework</groupId>
+                <artifactId>checker-qual</artifactId>
+                <version>3.52.0</version>
+            </dependency>
+
+            <!-- error_prone_annotations to resolve transitive dependency convergence -->
+            <dependency>
+                <groupId>com.google.errorprone</groupId>
+                <artifactId>error_prone_annotations</artifactId>
+                <version>2.41.0</version>
             </dependency>
 
             <!-- SLF4J -->

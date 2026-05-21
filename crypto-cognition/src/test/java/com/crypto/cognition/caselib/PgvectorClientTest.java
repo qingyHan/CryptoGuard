@@ -1,0 +1,233 @@
+package com.crypto.cognition.caselib;
+
+import com.crypto.cognition.caselib.model.CaseRecord;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * {@link PgvectorClient} 单元测试类。
+ * <p>
+ * 采用 Mockito 对 {@link JdbcTemplate} 进行精准模拟，校验参数化绑定、防 SQL 注入 SQL 预编译格式、
+ * 官方推荐的向量转换为 `[0.1, 0.2, ...]` 的 String 表示形式以及余弦距离匹配的 RowMapper 映射器。
+ * </p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@ExtendWith(MockitoExtension.class)
+@DisplayName("PgvectorClient — pgvector 数据库客户端交互")
+class PgvectorClientTest {
+
+    @Mock
+    private JdbcTemplate jdbcTemplate;
+
+    private PgvectorClient pgvectorClient;
+
+    @BeforeEach
+    void setUp() {
+        pgvectorClient = new PgvectorClient(jdbcTemplate);
+    }
+
+    @Test
+    @DisplayName("save — 验证案例数据正确持久化，且浮点特征向量已被安全转换为 pgvector 字符串格式")
+    void testSaveCaseRecordSuccess() {
+        CaseRecord record = CaseRecord.builder()
+                .caseId("test-case-001")
+                .symbol("BTC_USDT")
+                .triggerTime(LocalDateTime.of(2026, 5, 21, 10, 0, 0))
+                .eventType("ALERT_PUMP")
+                .message("BTC 资金费率暴涨")
+                .featureVector(new double[]{0.12, -0.34, 0.56, 0.0})
+                .status("PENDING")
+                .build();
+
+        when(jdbcTemplate.update(anyString(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+
+        boolean result = pgvectorClient.save(record);
+        assertTrue(result);
+
+        // 捕获传递给 JdbcTemplate.update 的参数列表进行严格校验
+        ArgumentCaptor<Object> paramCaptor = ArgumentCaptor.forClass(Object.class);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        
+        verify(jdbcTemplate).update(sqlCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture(), 
+                paramCaptor.capture()
+        );
+
+        String capturedSql = sqlCaptor.getValue();
+        // 校验 SQL 必须明确指定 ?::vector 转换，保障强类型操作安全性
+        assertTrue(capturedSql.contains("?::vector"));
+        assertTrue(capturedSql.contains("INSERT INTO cog_case_library"));
+
+        List<Object> capturedArgs = paramCaptor.getAllValues();
+        assertEquals("test-case-001", capturedArgs.get(0));
+        assertEquals("BTC_USDT", capturedArgs.get(1));
+        assertEquals(Timestamp.valueOf(record.getTriggerTime()), capturedArgs.get(2));
+        assertEquals("ALERT_PUMP", capturedArgs.get(3));
+        assertEquals("BTC 资金费率暴涨", capturedArgs.get(4));
+        // 特征向量必须以 pgvector 支持的标准 "[0.12, -0.34, 0.56, 0.0]" 纯 String 载荷绑定
+        assertEquals("[0.12, -0.34, 0.56, 0.0]", capturedArgs.get(5));
+        assertEquals("PENDING", capturedArgs.get(6));
+    }
+
+    @Test
+    @DisplayName("save — JdbcTemplate 写入遇到运行时数据库故障时，返回 false 并捕获记录错误")
+    void testSaveCaseRecordThrowsException() {
+        CaseRecord record = CaseRecord.builder()
+                .caseId("fail-case")
+                .symbol("ETH_USDT")
+                .triggerTime(LocalDateTime.now())
+                .featureVector(new double[]{1.0})
+                .status("PENDING")
+                .build();
+
+        // 模拟外部网络或数据库连接报错
+        when(jdbcTemplate.update(anyString(), (Object[]) any()))
+                .thenThrow(new RuntimeException("PostgreSQL Connection Refused"));
+
+        boolean result = pgvectorClient.save(record);
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("findSimilar — 校验使用 1.0 - (v <=> ?::vector) 余弦相似度召回的参数传递正确性")
+    void testFindSimilarSuccess() {
+        double[] queryVector = new double[]{0.5, 0.5};
+        int k = 5;
+
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(), any(), anyInt()))
+                .thenReturn(Collections.emptyList());
+
+        List<CaseRecord> results = pgvectorClient.findSimilar(queryVector, k);
+        assertNotNull(results);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object> paramCaptor = ArgumentCaptor.forClass(Object.class);
+
+        verify(jdbcTemplate).query(sqlCaptor.capture(), any(RowMapper.class), paramCaptor.capture(), paramCaptor.capture(), eq(5));
+
+        String sql = sqlCaptor.getValue();
+        // 校验 SQL 余弦距离表达式是否满足 pgvector Cosine 规范： ORDER BY <=> 和 SELECT 1.0 - (<=>)
+        assertTrue(sql.contains("1.0 - (feature_vector <=> ?::vector) AS similarity"));
+        assertTrue(sql.contains("ORDER BY feature_vector <=> ?::vector"));
+        assertTrue(sql.contains("LIMIT ?"));
+
+        List<Object> args = paramCaptor.getAllValues();
+        assertEquals("[0.5, 0.5]", args.get(0));
+        assertEquals("[0.5, 0.5]", args.get(1));
+    }
+
+    @Test
+    @DisplayName("findPendingCases — 根据指定截止时间点，召回 PENDING 状态的所有案例进行回标")
+    void testFindPendingCases() {
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(2);
+        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Timestamp.class)))
+                .thenReturn(Collections.emptyList());
+
+        List<CaseRecord> pending = pgvectorClient.findPendingCases(cutoff);
+        assertNotNull(pending);
+
+        verify(jdbcTemplate).query(
+                contains("WHERE status = 'PENDING' AND trigger_time <= ?"), 
+                any(RowMapper.class), 
+                eq(Timestamp.valueOf(cutoff))
+        );
+    }
+
+    @Test
+    @DisplayName("updateStatus — 正确更新指定案例的后市回标收益及回撤率，标记为已结案")
+    void testUpdateStatus() {
+        when(jdbcTemplate.update(anyString(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+
+        boolean updated = pgvectorClient.updateStatus(
+                "case-123", 
+                "COMPLETED", 
+                0.05, 
+                0.12, 
+                0.01, 
+                0.02, 
+                null
+        );
+
+        assertTrue(updated);
+        verify(jdbcTemplate).update(
+                contains("UPDATE cog_case_library SET status = ?"), 
+                eq("COMPLETED"), eq(0.05), eq(0.12), eq(0.01), eq(0.02), isNull(), eq("case-123")
+        );
+    }
+
+    @Test
+    @DisplayName("RowMapper — 检验内部 RowMapper 是否能够高容错映射 PostgreSQL 各种空数据与指标字段")
+    void testRowMapperMapping() throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getString("case_id")).thenReturn("case-mapped");
+        when(rs.getString("symbol")).thenReturn("BTC_USDT");
+        when(rs.getTimestamp("trigger_time")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 5, 21, 12, 0, 0)));
+        when(rs.getString("event_type")).thenReturn("ANOMALY");
+        when(rs.getString("message")).thenReturn("异常交易");
+        
+        // 模拟 30m / 2h 后市收益与回撤回标值（部分字段为空）
+        when(rs.getDouble("post_return_30m")).thenReturn(0.0);
+        when(rs.getDouble("post_return_2h")).thenReturn(0.045);
+        when(rs.getDouble("max_drawdown_30m")).thenReturn(0.0);
+        when(rs.getDouble("max_drawdown_2h")).thenReturn(0.012);
+        
+        // 模拟 4 次 calls to wasNull() 分别返回 true (is null), false, true (is null), false
+        when(rs.wasNull()).thenReturn(true, false, true, false);
+
+        when(rs.getString("status")).thenReturn("COMPLETED");
+        when(rs.getTimestamp("created_at")).thenReturn(Timestamp.valueOf(LocalDateTime.now()));
+        when(rs.getTimestamp("updated_at")).thenReturn(Timestamp.valueOf(LocalDateTime.now()));
+        when(rs.getDouble("similarity")).thenReturn(0.925);
+
+        // 利用反射或间接方式测试内联 RowMapper 实例
+        RowMapper<CaseRecord> rowMapper = null;
+        try {
+            // 通过获取 PgvectorClient 依赖的内联子类加载
+            Class<?> rowMapperClass = Class.forName("com.crypto.cognition.caselib.PgvectorClient$CaseRecordRowMapper");
+            java.lang.reflect.Constructor<?> ctor = rowMapperClass.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            rowMapper = (RowMapper<CaseRecord>) ctor.newInstance();
+        } catch (Exception e) {
+            fail("反射获取内嵌 CaseRecordRowMapper 失败: " + e.getMessage());
+        }
+
+        CaseRecord record = rowMapper.mapRow(rs, 1);
+        assertNotNull(record);
+        assertEquals("case-mapped", record.getCaseId());
+        assertEquals("BTC_USDT", record.getSymbol());
+        assertNull(record.getPostReturn30m()); // wasNull 生效，标记为 null
+        assertEquals(0.045, record.getPostReturn2h()); // wasNull=false，正常返回数值
+        assertNull(record.getMaxDrawdown30m());
+        assertEquals(0.012, record.getMaxDrawdown2h());
+        assertEquals("COMPLETED", record.getStatus());
+        assertEquals(0.925, record.getSimilarity());
+    }
+}

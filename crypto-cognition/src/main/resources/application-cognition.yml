@@ -1,0 +1,32 @@
+# ==============================================================================
+# Cognition Module Configuration
+# ==============================================================================
+cognition:
+  enabled: true
+
+  llm:
+    primary:
+      provider: anthropic
+      model: claude-sonnet-4-6
+      api-url: https://api.anthropic.com/v1/messages
+      api-key: ${COGNITION_LLM_PRIMARY_KEY:}
+      timeout-seconds: 30
+      max-retries: 2
+    secondary:
+      provider: anthropic
+      model: claude-haiku-4-5
+      api-url: https://api.anthropic.com/v1/messages
+      api-key: ${COGNITION_LLM_SECONDARY_KEY:}
+      timeout-seconds: 15
+      max-retries: 1
+    budget:
+      daily-tokens: 5000000
+      monthly-tokens: 150000000
+      alert-threshold-pct: 80
+    cache:
+      enabled: true
+      ttl-hours: 6
+
+  evidence:
+    clickhouse:
+      url: ${CLICKHOUSE_URL:jdbc:clickhouse://localhost:8123/crypto_data}

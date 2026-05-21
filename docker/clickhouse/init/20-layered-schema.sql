@@ -379,3 +379,68 @@ CREATE TABLE IF NOT EXISTS ads_onchain_exchange_flow_1h (
 PARTITION BY toYYYYMM(window_start)
 ORDER BY (std_symbol, window_start)
 TTL window_start + INTERVAL 365 DAY;
+
+-- ============================================================================
+-- Cognition Layer: Evidence Graph + LLM Audit (Phase 1)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS cog_evidence_nodes (
+    graph_id String CODEC(ZSTD(3)),
+    node_id String CODEC(ZSTD(3)),
+    node_type LowCardinality(String),
+    payload String CODEC(ZSTD(3)),
+    relevance_score Float32 CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_node_type node_type TYPE set(20) GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (graph_id, node_type, node_id)
+TTL created_at + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS cog_evidence_edges (
+    graph_id String CODEC(ZSTD(3)),
+    src_node_id String CODEC(ZSTD(3)),
+    dst_node_id String CODEC(ZSTD(3)),
+    edge_type LowCardinality(String),
+    weight Float32 CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_edge_type edge_type TYPE set(10) GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (graph_id, src_node_id, dst_node_id)
+TTL created_at + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS cog_llm_call_log (
+    correlation_id String CODEC(ZSTD(3)),
+    purpose LowCardinality(String),
+    model String CODEC(ZSTD(3)),
+    tokens_in UInt32 CODEC(T64, ZSTD(3)),
+    tokens_out UInt32 CODEC(T64, ZSTD(3)),
+    latency_ms UInt32 CODEC(T64, ZSTD(3)),
+    status LowCardinality(String),
+    cost_usd Decimal(10, 6) CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_llm_purpose purpose TYPE set(10) GRANULARITY 4,
+    INDEX idx_llm_status status TYPE set(10) GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (created_at, correlation_id)
+TTL created_at + INTERVAL 365 DAY;
+
+CREATE TABLE IF NOT EXISTS cog_feedback_log (
+    alert_id String CODEC(ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    alert_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    read_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    decision_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    decision_action LowCardinality(String),
+    decision_latency_ms UInt64 CODEC(T64, ZSTD(3)),
+    user_feedback String CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3)),
+    INDEX idx_feedback_action decision_action TYPE set(10) GRANULARITY 4,
+    INDEX idx_feedback_symbol symbol TYPE set(50) GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (created_at, alert_id)
+TTL created_at + INTERVAL 365 DAY;
+

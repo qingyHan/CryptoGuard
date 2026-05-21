@@ -1,0 +1,205 @@
+package com.crypto.cognition.caselib;
+
+import com.crypto.cognition.caselib.model.CaseRecord;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Repository;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * pgvector 向量数据库客户端接口实现类 (PgvectorClient)。
+ * <p>
+ * 基于 Spring {@link JdbcTemplate} 封装了与 PostgreSQL (含 pgvector 扩展) 的交互逻辑。
+ * 规避引入不稳定的第三方向量数据库 ORM 包，直接使用 JDBC 标准占位符配合 SQL 显式类型转换 `?::vector`，
+ * 提供超高稳定性、纳秒级解析速度和极低的 JVM 堆开销。
+ * </p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@Slf4j
+@Repository
+public class PgvectorClient {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    public PgvectorClient(@Qualifier("pgJdbcTemplate") JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /**
+     * 向 pgvector 案例库中写入一条新的案例快照。
+     *
+     * @param record 待持久化的案例记录
+     * @return 写入是否成功
+     */
+    public boolean save(CaseRecord record) {
+        String sql = "INSERT INTO cog_case_library " +
+                "(case_id, symbol, trigger_time, event_type, message, feature_vector, status, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?::vector, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+        
+        try {
+            String vectorStr = toPgVectorString(record.getFeatureVector());
+            int rows = jdbcTemplate.update(sql,
+                    record.getCaseId(),
+                    record.getSymbol(),
+                    Timestamp.valueOf(record.getTriggerTime()),
+                    record.getEventType(),
+                    record.getMessage(),
+                    vectorStr,
+                    record.getStatus()
+            );
+            log.info("成功持久化案例到 pgvector: caseId={}, symbol={}", record.getCaseId(), record.getSymbol());
+            return rows > 0;
+        } catch (Exception e) {
+            log.error("写入 pgvector 案例库失败: caseId={}, error={}", record.getCaseId(), e.getMessage(), e);
+            return false;
+        }
+    }
+
+    /**
+     * 根据输入特征向量，使用余弦相似度召回最接近的 Top-K 个已回标历史案例。
+     * <p>
+     * 采用 pgvector 官方推荐的余弦距离操作符 `<=>` 进行相似度计算：
+     * <code>Cosine Similarity = 1.0 - Cosine Distance</code>
+     * </p>
+     *
+     * @param queryVector 30 维查询特征向量
+     * @param k           召回数量
+     * @return 相似案例实体列表（按相似度降序排列）
+     */
+    public List<CaseRecord> findSimilar(double[] queryVector, int k) {
+        String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
+                "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
+                "status, created_at, updated_at, " +
+                "1.0 - (feature_vector <=> ?::vector) AS similarity " +
+                "FROM cog_case_library " +
+                "WHERE status = 'COMPLETED' " +
+                "ORDER BY feature_vector <=> ?::vector " +
+                "LIMIT ?";
+
+        long startTime = System.currentTimeMillis();
+        try {
+            String vectorStr = toPgVectorString(queryVector);
+            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(), vectorStr, vectorStr, k);
+            long cost = System.currentTimeMillis() - startTime;
+            log.info("pgvector 余弦距离查询完成: 召回数量={}, 耗时={}ms", results.size(), cost);
+            return results;
+        } catch (Exception e) {
+            log.error("查询 pgvector 相似案例失败, error={}", e.getMessage(), e);
+            return List.of();
+        }
+    }
+
+    /**
+     * 查询指定时间点前仍处于 `PENDING` 状态的案例列表，用于后台定时任务批量回标。
+     *
+     * @param beforeTime 临界时刻（通常为当前时间减去 2 小时，确保 30min 和 2h 数据窗口均已完整关闭）
+     * @return 待回标案例列表
+     */
+    public List<CaseRecord> findPendingCases(LocalDateTime beforeTime) {
+        String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
+                "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
+                "status, created_at, updated_at, 1.0 AS similarity " +
+                "FROM cog_case_library " +
+                "WHERE status = 'PENDING' AND trigger_time <= ? " +
+                "ORDER BY trigger_time ASC";
+        
+        try {
+            return jdbcTemplate.query(sql, new CaseRecordRowMapper(), Timestamp.valueOf(beforeTime));
+        } catch (Exception e) {
+            log.error("查询待回标 PENDING 案例列表失败, error={}", e.getMessage(), e);
+            return List.of();
+        }
+    }
+
+    /**
+     * 更新案例的回标收益率与回撤数据，并切换状态为 `COMPLETED` 或 `FAILED`。
+     *
+     * @param caseId         案例 ID
+     * @param status         更新后的状态
+     * @param return30m      30 分钟实际收益率
+     * @param return2h       2 小时实际收益率
+     * @param drawdown30m    30 分钟内最大回撤比例
+     * @param drawdown2h     2 小时内最大回撤比例
+     * @param errorMessage   错误描述（回标失败时提供）
+     * @return 更新是否成功
+     */
+    public boolean updateStatus(String caseId, String status, Double return30m, Double return2h, 
+                                Double drawdown30m, Double drawdown2h, String errorMessage) {
+        String sql = "UPDATE cog_case_library " +
+                "SET status = ?, post_return_30m = ?, post_return_2h = ?, " +
+                "max_drawdown_30m = ?, max_drawdown_2h = ?, error_message = ?, updated_at = CURRENT_TIMESTAMP " +
+                "WHERE case_id = ?";
+        
+        try {
+            int rows = jdbcTemplate.update(sql, status, return30m, return2h, drawdown30m, drawdown2h, errorMessage, caseId);
+            return rows > 0;
+        } catch (Exception e) {
+            log.error("更新案例回标状态失败: caseId={}, error={}", caseId, e.getMessage(), e);
+            return false;
+        }
+    }
+
+    /**
+     * 辅助工具方法：将 double 数组转换为 pgvector 所需的 "[0.12,0.34,...]" 字符串形式。
+     */
+    private String toPgVectorString(double[] vector) {
+        if (vector == null) {
+            return "[]";
+        }
+        return Arrays.toString(vector);
+    }
+
+    /**
+     * JDBC 结果集映射器 (RowMapper)。
+     */
+    private static class CaseRecordRowMapper implements RowMapper<CaseRecord> {
+        @Override
+        public CaseRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
+            CaseRecord record = new CaseRecord();
+            record.setCaseId(rs.getString("case_id"));
+            record.setSymbol(rs.getString("symbol"));
+            record.setTriggerTime(rs.getTimestamp("trigger_time").toLocalDateTime());
+            record.setEventType(rs.getString("event_type"));
+            record.setMessage(rs.getString("message"));
+            
+            // 收益与回撤回填指标（允许为 null）
+            double r30m = rs.getDouble("post_return_30m");
+            record.setPostReturn30m(rs.wasNull() ? null : r30m);
+            
+            double r2h = rs.getDouble("post_return_2h");
+            record.setPostReturn2h(rs.wasNull() ? null : r2h);
+            
+            double d30m = rs.getDouble("max_drawdown_30m");
+            record.setMaxDrawdown30m(rs.wasNull() ? null : d30m);
+            
+            double d2h = rs.getDouble("max_drawdown_2h");
+            record.setMaxDrawdown2h(rs.wasNull() ? null : d2h);
+
+            record.setStatus(rs.getString("status"));
+            
+            Timestamp createdAt = rs.getTimestamp("created_at");
+            if (createdAt != null) {
+                record.setCreatedAt(createdAt.toLocalDateTime());
+            }
+            Timestamp updatedAt = rs.getTimestamp("updated_at");
+            if (updatedAt != null) {
+                record.setUpdatedAt(updatedAt.toLocalDateTime());
+            }
+            
+            record.setSimilarity(rs.getDouble("similarity"));
+            return record;
+        }
+    }
+}
