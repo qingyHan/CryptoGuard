@@ -14,6 +14,7 @@ import com.crypto.common.analytics.TechnicalIndicators.KDJResult;
 import com.crypto.common.analytics.TechnicalIndicators.MACDResult;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -45,6 +46,7 @@ public class AnalysisService {
     private final AlertService alertService;
     private final RiskConfigService riskConfigService;
 
+    @Autowired
     public AnalysisService(ClickHouseRepository clickHouseRepository,
             FeatureModelRepository featureModelRepository,
             AlertService alertService,

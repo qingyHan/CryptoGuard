@@ -32,6 +32,15 @@
       <span class="stat-label">已降噪</span>
       <span class="stat-value muted">{{ suppressedCount }}</span>
     </div>
+    <el-button
+      type="primary"
+      size="default"
+      class="chat-trigger-btn"
+      @click="$emit('open-chat')"
+    >
+      💬 智能协同大脑
+    </el-button>
+
     <div class="stat-item severity-stat">
       <span class="severity-tag critical">严重 {{ severityCounts.CRITICAL }}</span>
       <span class="severity-tag high">高 {{ severityCounts.HIGH }}</span>
@@ -123,8 +132,23 @@ defineProps({
   color: #64748b;
 }
 
-.severity-stat {
+.chat-trigger-btn {
   margin-left: auto;
+  background: linear-gradient(135deg, #8b5cf6, #c084fc);
+  border: none;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.35);
+  transition: all 0.3s ease;
+
+  &:hover {
+    background: linear-gradient(135deg, #7c3aed, #a78bfa);
+    box-shadow: 0 4px 12px rgba(139, 92, 246, 0.5);
+    transform: translateY(-1px);
+  }
+}
+
+.severity-stat {
+  margin-left: 0;
   gap: 12px;
 }
 

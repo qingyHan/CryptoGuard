@@ -9,6 +9,7 @@
       :lifecycle-counts="lifecycleCounts"
       :suppressed-count="suppressedCount"
       :severity-counts="severityCounts"
+      @open-chat="handleOpenChat"
     />
 
     <AlertNotificationRoutingPanel
@@ -36,6 +37,7 @@
       @mark-read="markAsRead"
       @view-detail="viewDetail"
       @view-why="handleViewWhy"
+      @start-chat="handleStartChat"
       @resolve="handleResolve"
       @delete="handleDelete"
     />
@@ -48,6 +50,12 @@
     <WhyDrawer
       v-model="whyDrawerVisible"
       :alert-record="currentWhyAlert"
+    />
+
+    <ChatPanel
+      v-model="chatPanelVisible"
+      :preseeded-symbol="currentChatSymbol"
+      :preseeded-message="currentChatMessage"
     />
   </div>
 </template>
@@ -73,6 +81,7 @@ import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
 import AlertsStatsBar from './components/AlertsStatsBar.vue'
 import WhyDrawer from './components/WhyDrawer.vue'
+import ChatPanel from './components/ChatPanel.vue'
 
 const appStore = useAppStore()
 const wsConnected = computed(() => appStore.wsConnected)
@@ -123,9 +132,25 @@ const currentAlert = ref(null)
 const whyDrawerVisible = ref(false)
 const currentWhyAlert = ref(null)
 
+const chatPanelVisible = ref(false)
+const currentChatSymbol = ref('BTCUSDT')
+const currentChatMessage = ref('')
+
 const handleViewWhy = (alert) => {
   currentWhyAlert.value = alert
   whyDrawerVisible.value = true
+}
+
+const handleOpenChat = () => {
+  currentChatSymbol.value = 'BTCUSDT'
+  currentChatMessage.value = ''
+  chatPanelVisible.value = true
+}
+
+const handleStartChat = (alert) => {
+  currentChatSymbol.value = alert.symbol || 'BTCUSDT'
+  currentChatMessage.value = `我想对预警 [${alert.ruleName || alert.alertType || '未命名预警'}] (${alert.symbol}) 进行深入的诊断。触发时的当前价格是 ${alert.currentPrice || '未知'}，指标异常涨跌幅是 ${alert.changePercent || '未知'}%。请帮我查询相关指标并提出应对策略。`
+  chatPanelVisible.value = true
 }
 
 const hasActiveFilters = computed(() => {

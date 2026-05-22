@@ -1,5 +1,5 @@
 #!/bin/sh
-set -eu
+set -e
 
 if [ -z "${MYSQL_APP_PASSWORD:-}" ]; then
   echo "[mysql-init] MYSQL_APP_PASSWORD is not set, skip crypto_app bootstrap"

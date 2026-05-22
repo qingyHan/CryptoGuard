@@ -176,7 +176,7 @@
           {{ formatTime(row.triggerTime) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="270" fixed="right">
+      <el-table-column label="操作" width="340" fixed="right">
         <template #default="{ row }">
           <div class="action-buttons">
             <el-button v-if="!row.isRead" type="success" size="small" @click="$emit('mark-read', row.id)" class="action-btn read-btn">
@@ -187,6 +187,9 @@
             </el-button>
             <el-button type="info" size="small" @click="$emit('view-why', row)" class="action-btn why-btn">
               智能追因
+            </el-button>
+            <el-button type="primary" size="small" @click="$emit('start-chat', row)" class="action-btn chat-btn">
+              💬 协作对话
             </el-button>
             <el-button
               v-if="row.lifecycleStatus !== 'RESOLVED'"
@@ -264,7 +267,8 @@ const emit = defineEmits([
   'view-detail',
   'view-why',
   'resolve',
-  'delete'
+  'delete',
+  'start-chat'
 ])
 
 const {

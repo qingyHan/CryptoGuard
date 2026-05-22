@@ -19,6 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import com.crypto.cognition.agent.orchestrator.AgentOrchestrator;
+import com.crypto.cognition.agent.store.PgChatSessionStore;
+import com.crypto.cognition.cep.CepRuleCompiler;
+import com.crypto.cognition.cep.FlinkDryRunService;
+import com.crypto.cognition.sandbox.CounterfactualReplayService;
 
 import java.sql.ResultSet;
 import java.time.LocalDateTime;
@@ -42,6 +47,11 @@ class CognitionControllerTest {
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
+    private AgentOrchestrator agentOrchestrator;
+    private PgChatSessionStore pgChatSessionStore;
+    private CepRuleCompiler cepRuleCompiler;
+    private FlinkDryRunService flinkDryRunService;
+    private CounterfactualReplayService counterfactualReplayService;
     private CognitionController controller;
 
     @BeforeEach
@@ -51,6 +61,11 @@ class CognitionControllerTest {
         alertRecordMapper = mock(AlertRecordMapper.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        agentOrchestrator = mock(AgentOrchestrator.class);
+        pgChatSessionStore = mock(PgChatSessionStore.class);
+        cepRuleCompiler = mock(CepRuleCompiler.class);
+        flinkDryRunService = mock(FlinkDryRunService.class);
+        counterfactualReplayService = mock(CounterfactualReplayService.class);
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         controller = new CognitionController(
@@ -59,7 +74,12 @@ class CognitionControllerTest {
                 alertRecordMapper,
                 objectMapper,
                 feedbackLogger,
-                clickHouseJdbcTemplate
+                clickHouseJdbcTemplate,
+                agentOrchestrator,
+                pgChatSessionStore,
+                cepRuleCompiler,
+                flinkDryRunService,
+                counterfactualReplayService
         );
     }
 

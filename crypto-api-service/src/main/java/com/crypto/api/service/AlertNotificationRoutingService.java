@@ -15,6 +15,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +58,7 @@ public class AlertNotificationRoutingService {
     private final AlertNotificationChannelClient externalChannelClient;
     private final Supplier<LocalDateTime> utcClock;
 
+    @Autowired
     public AlertNotificationRoutingService(
             AlertNotificationDeliveryMapper deliveryMapper,
             AlertNotificationRuleMapper ruleMapper,

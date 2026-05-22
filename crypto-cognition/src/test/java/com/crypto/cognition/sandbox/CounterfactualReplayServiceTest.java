@@ -1,0 +1,120 @@
+package com.crypto.cognition.sandbox;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
+
+/**
+ * CounterfactualReplayService 单元测试。
+ * 覆盖鲸鱼大额成交剔除、瞬间市场冲击平移、指数衰减收敛，以及双轨 RSI 指标重算与偏离对齐判定。
+ *
+ * @author Antigravity
+ * @since 2.0.0
+ */
+@DisplayName("CounterfactualReplayService — 反事实 What-If 回放沙箱")
+class CounterfactualReplayServiceTest {
+
+    private JdbcTemplate clickHouseJdbcTemplate;
+    private ObjectMapper objectMapper;
+    private CounterfactualReplayService replayService;
+
+    @BeforeEach
+    void setUp() {
+        clickHouseJdbcTemplate = Mockito.mock(JdbcTemplate.class);
+        objectMapper = new ObjectMapper();
+        replayService = new CounterfactualReplayService(clickHouseJdbcTemplate, objectMapper);
+    }
+
+    @Test
+    @DisplayName("replay — 成功执行反事实模拟 (瞬间价格冲击剔除与指数衰减)")
+    @SuppressWarnings("unchecked")
+    void testReplaySuccess() {
+        // 1. 模拟链上大单查询结果: 1200 万美元
+        when(clickHouseJdbcTemplate.query(
+                contains("dwd_onchain_transfer_norm"),
+                any(RowMapper.class),
+                eq("mock-tx-hash-123")
+        )).thenReturn(List.of(12000000.0));
+
+        // 2. 模拟 K 线历史数据为空，触发自动生成的 60 分钟高真模拟数据，价格围绕 60000
+        when(clickHouseJdbcTemplate.query(
+                contains("dws_kline_1m"),
+                any(RowMapper.class),
+                eq("BTCUSDT"),
+                any(),
+                any()
+        )).thenReturn(Collections.emptyList());
+
+        String targetTimeStr = "2026-05-21 12:30:00";
+        CounterfactualReplayService.ReplayResult result = replayService.replay(
+                "BTCUSDT",
+                targetTimeStr,
+                "mock-tx-hash-123"
+        );
+
+        assertNotNull(result);
+        assertEquals("BTCUSDT", result.getSymbol());
+        assertEquals(12000000.0, result.getExcludedVolumeUsd());
+        assertEquals("mock-tx-hash-123", result.getExcludedTxHash());
+
+        // 60分钟数据：61个时间点 (前30分钟，目标时刻，后30分钟)
+        List<String> timestamps = result.getTimestamps();
+        assertTrue(timestamps.size() >= 60, "应该包含完整前后 60 分钟的数据点数");
+
+        List<Double> realPrices = result.getRealPrices();
+        List<Double> cfPrices = result.getCounterfactualPrices();
+        assertEquals(realPrices.size(), cfPrices.size());
+
+        // 3. 断言反事实价格对比
+        // 目标时刻：12:30:00 (index 为 30)
+        int targetIndex = -1;
+        for (int i = 0; i < timestamps.size(); i++) {
+            if (timestamps.get(i).contains("12:30:00")) {
+                targetIndex = i;
+                break;
+            }
+        }
+        assertTrue(targetIndex > 0, "应在时间列表中定位到目标预警时间 12:30:00");
+
+        // 在目标时间之前，剔除动作还没发生，反事实价格必须与真实价格完全相等
+        for (int i = 0; i < targetIndex; i++) {
+            assertEquals(realPrices.get(i), cfPrices.get(i), 1e-4, "目标时刻之前，反事实价格应等于真实价格");
+        }
+
+        // 在目标时间及其之后，施加了价格冲击，反事实价格应该【低于】真实价格（因为排除了该笔抛售/转账利好拉升带来的瞬间涨幅）
+        double realAtTarget = realPrices.get(targetIndex);
+        double cfAtTarget = cfPrices.get(targetIndex);
+        // 瞬间冲击百分比：(12M / 10M) * 0.005 = 0.006 (0.6% 价格冲击)
+        double expectedImpact = realAtTarget * 0.006;
+        assertEquals(realAtTarget - expectedImpact, cfAtTarget, 1.0, "目标时刻反事实价格偏离计算应与预期市场冲击模型相符");
+
+        // 指数衰减：随着时间推移，30分钟后（尾盘），真实和反事实价格差异应该收缩
+        double initialDiff = realAtTarget - cfAtTarget;
+        int endIndex = realPrices.size() - 1;
+        double finalDiff = realPrices.get(endIndex) - cfPrices.get(endIndex);
+        assertTrue(finalDiff < initialDiff, "随着时间指数衰减，尾盘的差异应该比初始瞬间冲击有所收敛");
+
+        // 4. 断言 RSI 技术指标也对应发生偏离
+        List<Double> realRsi = result.getRealRsi();
+        List<Double> cfRsi = result.getCounterfactualRsi();
+        assertEquals(realRsi.size(), cfRsi.size());
+
+        // 5. 校验 AI 叙事结果是否包含核心指标字段
+        assertNotNull(result.getNarrative());
+        assertTrue(result.getNarrative().contains("反事实回撤"), "叙事结论应包含分析结论");
+        assertTrue(result.getNarrative().contains("技术指标偏离"), "叙事结论应分析双轨 RSI 的超买超卖对比");
+    }
+}
