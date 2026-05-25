@@ -164,6 +164,7 @@ public class TemplateNarrative {
             case FEATURE -> "量化技术特征";
             case CASE_HISTORY -> "相似历史案例";
             case MODEL_PREDICTION -> "模型推理预测";
+            case PRICE_ANOMALY -> "价格异常偏离";
         };
     }
 }

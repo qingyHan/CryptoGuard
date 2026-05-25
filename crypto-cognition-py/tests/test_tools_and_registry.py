@@ -1,0 +1,75 @@
+"""ToolRegistry + 工具单元测试"""
+from __future__ import annotations
+
+import pytest
+
+from app.agent.tool_registry import ToolRegistry
+from app.agent.tools.final_answer import FinalAnswerTool
+from app.agent.tools.get_now import GetNowTool
+
+
+@pytest.mark.asyncio
+async def test_registry_has_all_default_tools():
+    reg = ToolRegistry()
+    names = reg.list_names()
+    expected = {
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+        "fetch_onchain_near",
+        "recall_similar_cases",
+        "build_evidence_graph",
+        "get_model_prediction",
+        "compute_feature_snapshot",
+        "get_now",
+        "final_answer",
+    }
+    missing = expected - set(names)
+    assert not missing, f"Missing tools: {missing}"
+
+
+@pytest.mark.asyncio
+async def test_get_now_tool():
+    """get_now 应返回 iso + epoch_ms"""
+    tool = GetNowTool()
+    obs = await tool.execute({})
+    assert obs.success
+    result = obs.result
+    assert "iso" in result
+    assert "epoch_ms" in result
+    assert isinstance(result["epoch_ms"], int)
+
+
+@pytest.mark.asyncio
+async def test_final_answer_tool_is_terminal():
+    tool = FinalAnswerTool()
+    obs = await tool.execute({"answer": "BTC dropped due to whale dump"})
+    assert obs.success
+    assert obs.result["answer"] == "BTC dropped due to whale dump"
+    assert obs.result["is_final"] is True
+
+
+@pytest.mark.asyncio
+async def test_dispatch_unknown_tool():
+    reg = ToolRegistry()
+    obs = await reg.dispatch("nonexistent_tool", {})
+    assert obs.success is False
+    assert "tool_not_registered" in obs.error
+
+
+@pytest.mark.asyncio
+async def test_describe_for_prompt_contains_all_tools():
+    reg = ToolRegistry()
+    desc = reg.describe_for_prompt()
+    for name in reg.list_names():
+        assert name in desc
+
+
+def test_all_schemas_have_required_fields():
+    reg = ToolRegistry()
+    schemas = reg.all_schemas()
+    for s in schemas:
+        assert "name" in s
+        assert "description" in s
+        assert "input_schema" in s
+        assert isinstance(s["input_schema"], dict)

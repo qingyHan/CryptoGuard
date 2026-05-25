@@ -142,6 +142,60 @@
           </el-tab-pane>
         </el-tabs>
 
+        <!-- ┌─ Active Learning 反馈三按钮（卡 2.8）─┐ -->
+        <div class="feedback-panel" v-if="!feedbackSubmitted">
+          <div class="feedback-header">
+            <div class="glow-indicator green"></div>
+            <h3>你的判断（用于驱动 Active Learning）</h3>
+          </div>
+          <div class="feedback-actions">
+            <el-button
+              :type="verdict === 'ACCEPT' ? 'success' : 'default'"
+              :plain="verdict !== 'ACCEPT'"
+              size="small"
+              class="verdict-btn accept"
+              @click="setVerdict('ACCEPT')"
+            >✓ 接纳</el-button>
+            <el-button
+              :type="verdict === 'REJECT' ? 'danger' : 'default'"
+              :plain="verdict !== 'REJECT'"
+              size="small"
+              class="verdict-btn reject"
+              @click="setVerdict('REJECT')"
+            >✗ 否决</el-button>
+            <el-button
+              :type="verdict === 'UNSURE' ? 'warning' : 'default'"
+              :plain="verdict !== 'UNSURE'"
+              size="small"
+              class="verdict-btn unsure"
+              @click="setVerdict('UNSURE')"
+            >? 存疑</el-button>
+          </div>
+          <el-input
+            v-model="rationale"
+            type="textarea"
+            :rows="2"
+            placeholder="（可选）一句话说明你的判断依据，将进入再训练样本池"
+            maxlength="200"
+            show-word-limit
+            class="rationale-input"
+          />
+          <div class="feedback-submit-row">
+            <span class="hint-text">你的反馈每周会进入模型再训练评估</span>
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="!verdict"
+              :loading="submitting"
+              @click="submitVerdict"
+            >提交反馈</el-button>
+          </div>
+        </div>
+        <div v-else class="feedback-submitted">
+          <el-icon class="check-icon"><Check /></el-icon>
+          <span>感谢反馈 — 已记录为 <strong>{{ verdict }}</strong>，将进入下周再训练评估</span>
+        </div>
+
         <!-- 底部审计面板 -->
         <div class="audit-footer">
           <div class="audit-row">
@@ -174,11 +228,15 @@
 
 <script setup>
 import { ref, watch, computed, nextTick } from 'vue'
-import { getWhyAnalysis } from '@/api/cognition'
+import { getWhyAnalysis, trackKpiEvent, submitFeedback } from '@/api/cognition'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
 import EvidenceCard from './EvidenceCard.vue'
-import { Compass } from '@element-plus/icons-vue'
+import { Compass, Check } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+
+// [卡 1.10] KPI 埋点：记录用户从看到告警到看完证据的耗时分布
+// 用于计算"告警→决策耗时下降 ≥ 30%"的退出门指标
+let drawerOpenTs = 0
 
 const props = defineProps({
   modelValue: {
@@ -212,6 +270,13 @@ const activeTab = ref('narrative')
 const activeNodeId = ref('')
 const evidenceListRef = ref(null)
 
+// ┌─ Active Learning 反馈状态（卡 2.8）─┐
+const verdict = ref('')          // ACCEPT | REJECT | UNSURE
+const rationale = ref('')
+const submitting = ref(false)
+const feedbackSubmitted = ref(false)
+const alertOpenedTs = ref(0)     // 用于计算 readTime → decisionTime 间隔
+
 // 监听预警记录变更
 watch(
   () => props.alertRecord,
@@ -226,12 +291,34 @@ watch(
 // 监听弹窗开启
 watch(visible, (isOpen) => {
   if (isOpen && props.alertRecord) {
+    // [卡 1.10] 用户查看告警追因
+    drawerOpenTs = Date.now()
+    alertOpenedTs.value = drawerOpenTs
+    trackKpiEvent({
+      eventType: 'alert_view',
+      alertId: props.alertRecord.id ?? props.alertRecord.alertId,
+      symbol: props.alertRecord.symbol
+    })
     fetchAnalysisData()
   } else if (!isOpen) {
+    // [卡 1.10] 弹窗关闭时上报"决策完成"耗时（含查看证据全过程）
+    if (drawerOpenTs && props.alertRecord) {
+      trackKpiEvent({
+        eventType: 'alert_action',
+        alertId: props.alertRecord.id ?? props.alertRecord.alertId,
+        symbol: props.alertRecord.symbol,
+        latencyMs: Date.now() - drawerOpenTs
+      })
+    }
+    drawerOpenTs = 0
     // 重置状态
     analysisData.value = null
     errorMsg.value = ''
     activeNodeId.value = ''
+    verdict.value = ''
+    rationale.value = ''
+    feedbackSubmitted.value = false
+    submitting.value = false
   }
 })
 
@@ -467,6 +554,58 @@ const getNodeTypeTag = (type) => {
     MODEL_PREDICTION: 'danger'
   }
   return map[type] || ''
+}
+
+// ┌─ Active Learning 反馈提交（卡 2.8）─┐
+const setVerdict = (v) => {
+  verdict.value = v
+}
+
+const submitVerdict = async () => {
+  if (!verdict.value || !props.alertRecord) {
+    return
+  }
+  const alertIdRaw = props.alertRecord.alertId || props.alertRecord.id
+  if (!alertIdRaw) {
+    ElMessage.warning('告警 ID 缺失，无法提交反馈')
+    return
+  }
+  submitting.value = true
+  try {
+    const now = new Date()
+    const alertTime = props.alertRecord.triggerTime
+      ? new Date(props.alertRecord.triggerTime)
+      : new Date(alertOpenedTs.value)
+    const readTime = new Date(alertOpenedTs.value || now.getTime())
+    const toIsoLocal = (d) => {
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    }
+    await submitFeedback({
+      alertId: String(alertIdRaw),
+      symbol: props.alertRecord.symbol,
+      alertTime: toIsoLocal(alertTime),
+      readTime: toIsoLocal(readTime),
+      decisionTime: toIsoLocal(now),
+      decisionAction: verdict.value,
+      userFeedback: rationale.value || ''
+    })
+    feedbackSubmitted.value = true
+    // 同时打 KPI 埋点（区分"看了"和"看了并决策"）
+    trackKpiEvent({
+      eventType: 'alert_action',
+      alertId: alertIdRaw,
+      symbol: props.alertRecord.symbol,
+      latencyMs: Date.now() - alertOpenedTs.value,
+      extra: JSON.stringify({ verdict: verdict.value, hasRationale: !!rationale.value })
+    })
+    ElMessage.success('反馈已提交，将进入下周再训练评估池')
+  } catch (err) {
+    console.error('反馈提交失败', err)
+    ElMessage.error(err?.message || '反馈提交失败')
+  } finally {
+    submitting.value = false
+  }
 }
 
 // 复制 Trace ID
@@ -835,6 +974,87 @@ const copyTraceId = () => {
     font-size: 10px;
     color: #64748b;
     font-family: monospace;
+  }
+}
+
+/* Active Learning 反馈面板（卡 2.8）*/
+.feedback-panel {
+  background: rgba(10, 15, 30, 0.7);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 14px 20px 12px;
+
+  .feedback-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+
+    h3 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: #e2e8f0;
+      letter-spacing: 0.3px;
+    }
+    .glow-indicator.green {
+      width: 4px;
+      height: 14px;
+      border-radius: 2px;
+      background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+    }
+  }
+
+  .feedback-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+
+    .verdict-btn {
+      flex: 1;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      height: 32px;
+    }
+  }
+
+  .rationale-input :deep(.el-textarea__inner) {
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    font-size: 12px;
+    resize: none;
+  }
+
+  .feedback-submit-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 10px;
+
+    .hint-text {
+      font-size: 11px;
+      color: #64748b;
+    }
+  }
+}
+
+.feedback-submitted {
+  background: rgba(16, 185, 129, 0.08);
+  border-top: 1px solid rgba(16, 185, 129, 0.25);
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #6ee7b7;
+
+  .check-icon {
+    font-size: 18px;
+  }
+
+  strong {
+    color: #a7f3d0;
   }
 }
 

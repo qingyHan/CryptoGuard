@@ -141,4 +141,82 @@ class PriceCepAlertJobTest {
         assertEquals(new BigDecimal("3.50"), alert.getChangePercent());
         assertEquals(AlertSeverity.HIGH, alert.getSeverity()); // ratio = 3.5 -> ratio >= 5 is CRITICAL, else HIGH
     }
+
+    /**
+     * 测试用例 5：测试突破规则 (Breakout) 的 IterativeCondition 连续单调性匹配与断流保护
+     * 
+     * <p>
+     * 通过反射提取 breakoutPattern 中底层的 IterativeCondition，并使用 Mockito 模拟已匹配的历史 K 线事件队列：
+     * 1. 验证第 1 根 K 线无条件放行（返回 true）。
+     * 2. 验证第 2 根 K 线无条件放行以确立方向（返回 true）。
+     * 3. 验证第 3 根 K 线在方向一致时放行（返回 true），持平或反向时进行断流保护（返回 false）。
+     * </p>
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void testBreakoutPattern_IterativeCondition单调性匹配与断流保护() throws Exception {
+        org.apache.flink.cep.pattern.Pattern<KlineData, ?> pattern = PriceCepAlertJob.buildBreakoutPattern();
+        
+        // 使用反射强行获取 Pattern 类内部私有的 condition 成员变量
+        java.lang.reflect.Field field = org.apache.flink.cep.pattern.Pattern.class.getDeclaredField("condition");
+        field.setAccessible(true);
+        Object conditionObj = field.get(pattern);
+        
+        assertNotNull(conditionObj, "Pattern 中的 Condition 不能为空");
+        assertTrue(conditionObj instanceof org.apache.flink.cep.pattern.conditions.IterativeCondition, 
+                "提取出来的 Condition 必须为 IterativeCondition 实例");
+        
+        org.apache.flink.cep.pattern.conditions.IterativeCondition<KlineData> iterativeCondition = 
+                (org.apache.flink.cep.pattern.conditions.IterativeCondition<KlineData>) conditionObj;
+
+        // Mock 运行时上下文 Context
+        org.apache.flink.cep.pattern.conditions.IterativeCondition.Context<KlineData> mockCtx = 
+                org.mockito.Mockito.mock(org.apache.flink.cep.pattern.conditions.IterativeCondition.Context.class);
+
+        // 1. 输入第 1 根 K 线：此时 seq 队列为空，应当返回 true (放行)
+        org.mockito.Mockito.when(mockCtx.getEventsForPattern("seq")).thenReturn(java.util.Collections.emptyList());
+        KlineData k1 = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("100.00"))
+                .close(new BigDecimal("101.00"))
+                .build();
+        assertTrue(iterativeCondition.filter(k1, mockCtx), "第 1 根 K 线应当直接放行");
+
+        // 2. 输入第 2 根 K 线：此时 seq 队列中有 k1，应当返回 true (建立方向)
+        org.mockito.Mockito.when(mockCtx.getEventsForPattern("seq")).thenReturn(java.util.Collections.singletonList(k1));
+        KlineData k2 = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("101.00"))
+                .close(new BigDecimal("102.00"))
+                .build();
+        assertTrue(iterativeCondition.filter(k2, mockCtx), "第 2 根 K 线应当放行以确立单调上涨方向");
+
+        // 3. 输入第 3 根 K 线，此时 seq 队列中已有 k1 和 k2：
+        org.mockito.Mockito.when(mockCtx.getEventsForPattern("seq")).thenReturn(Arrays.asList(k1, k2));
+
+        // 场景 A：方向一致连续单调上涨 (100 -> 101 -> 102 -> 103)，应当返回 true
+        KlineData k3Rising = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("102.00"))
+                .close(new BigDecimal("103.00"))
+                .build();
+        assertTrue(iterativeCondition.filter(k3Rising, mockCtx), "第 3 根 K 线方向一致单调上涨，应当放行");
+
+        // 场景 B：价格平盘，没有方向波动 (102 -> 102)，应当返回 false (断流保护)
+        KlineData k3Flat = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("102.00"))
+                .close(new BigDecimal("102.00"))
+                .build();
+        assertFalse(iterativeCondition.filter(k3Flat, mockCtx), "平盘价格不属于单调区间，应当被过滤拦截");
+
+        // 场景 C：价格突然反向下跌，破坏单调上涨 (102 -> 101.5)，应当返回 false (断流保护)
+        KlineData k3Falling = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("102.00"))
+                .close(new BigDecimal("101.50"))
+                .build();
+        assertFalse(iterativeCondition.filter(k3Falling, mockCtx), "价格反转破坏单调上涨趋势，应当触发断流保护拦截");
+    }
 }
+

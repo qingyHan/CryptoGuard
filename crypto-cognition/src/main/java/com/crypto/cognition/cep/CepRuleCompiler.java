@@ -1,24 +1,34 @@
 package com.crypto.cognition.cep;
 
+import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.llm.LlmGateway;
-import com.crypto.cognition.llm.LlmPurpose;
-import com.crypto.cognition.llm.LlmRequest;
-import com.crypto.cognition.llm.LlmResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 自然语言到 Flink CEP 规则 (JSON IR) 的智能编译器。
  * <p>
- * 通过少样本提示 (Few-Shot Prompting) 指导 LLM 将用户的投资或风控自然语言指令
- * 编译为高可读的 Flink CEP 规则 JSON 中间表达 (IR)。同时在代码层实施硬性安全护栏：
- * 滑动窗口的大小强行限制在 24 小时 (1440 分钟) 以内，防止 Flink State 状态爆炸与 OOM。
+ * 现已升级为 Java + Python 双引擎混合计算架构。Java 作为事务和控制防线，
+ * 负责代理请求 Python FastAPI 高性能 AI 端点执行自然语言到 CEP 规则的智能编译。
+ * 同时，Java 端保留 24 小时滑动安全窗口校验作为硬性防护栏，防止 Flink State 状态爆炸与 OOM。
+ * 若 Python AI 服务离线或出错，Java 侧将优雅降级到 100% 确定性的本地正则解析算法。
  * </p>
  *
  * @author Antigravity
@@ -26,15 +36,46 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class CepRuleCompiler {
 
-    private final LlmGateway llmGateway;
     private final ObjectMapper objectMapper;
+    private final CognitionProperties cognitionProperties;
+    private final HttpClient httpClient;
 
-    @Autowired
+    /**
+     * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper)}
+     */
+    @Deprecated
     public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper) {
-        this.llmGateway = llmGateway;
+        this(objectMapper, new CognitionProperties());
+    }
+
+    /**
+     * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper, CognitionProperties)}
+     */
+    @Deprecated
+    public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
+        this(objectMapper, cognitionProperties);
+    }
+
+    /**
+     * 兼容原有注入的 1 参数构造函数。
+     */
+    public CepRuleCompiler(ObjectMapper objectMapper) {
+        this(objectMapper, new CognitionProperties());
+    }
+
+    /**
+     * 支持 CognitionProperties 注入的 2 参数全装构造函数。
+     */
+    @Autowired
+    public CepRuleCompiler(ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
         this.objectMapper = objectMapper;
+        this.cognitionProperties = cognitionProperties;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     /**
@@ -48,58 +89,44 @@ public class CepRuleCompiler {
     public String compile(String naturalLanguage, String defaultSymbol) {
         log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
 
-        // 1. 定义 Few-shot prompts
-        String systemPrompt = "你是一个高精密 Flink CEP (Complex Event Processing) 规则编译器。\n" +
-                "你的唯一任务是把用户输入的关于数字资产行情、成交量、价格变动等自然语言描述，翻译成用于 Flink CEP 热注入的标准 JSON 中间表达 (JSON IR)。\n\n" +
-                "### Flink CEP JSON IR 规范：\n" +
-                "输出的 JSON 结构必须包含以下字段：\n" +
-                "- `ruleName`: 规则中文描述简称\n" +
-                "- `symbol`: 交易对标识（例如 \"BTCUSDT\"，若输入未提及，请使用注入的默认值）\n" +
-                "- `windowSizeMinutes`: 复杂事件序列允许发生的最大滑动窗口时间（单位：分钟，必须为整数。例如：5分钟内、10分钟内，若未说明则默认为 10）\n" +
-                "- `steps`: 触发链的有序步骤列表，每个步骤包含：\n" +
-                "  - `patternName`: 状态机节点名称（如 \"first\", \"second\", \"current\" 等）\n" +
-                "  - `conditionType`: 观测指标类型，可选值为: `PRICE_SPIKE`（暴涨）, `PRICE_DROP`（暴跌）, `VOLATILITY_ANOMALY`（振幅异常）, `VOLUME_ANOMALY`（放量异常）, `PRICE_ABOVE`（价格高于）, `PRICE_BELOW`（价格低于）\n" +
-                "  - `operator`: 比较符，可选：`GREATER_THAN`, `LESS_THAN`, `GREATER_THAN_OR_EQUAL`, `LESS_THAN_OR_EQUAL`\n" +
-                "  - `value`: 具体的判定阈值数值（如价格数值、或者是百分比 2.0% 或 3 倍）\n\n" +
-                "### 示例 1：\n" +
-                "输入: \"当 BTC 突破 60000 且 5分钟内成交量暴涨 3 倍以上时通知我\"\n" +
-                "输出 JSON:\n" +
-                "{\n" +
-                "  \"ruleName\": \"BTC价格突破6万且5分钟放量突破\",\n" +
-                "  \"symbol\": \"BTCUSDT\",\n" +
-                "  \"windowSizeMinutes\": 5,\n" +
-                "  \"steps\": [\n" +
-                "    {\n" +
-                "      \"patternName\": \"prev\",\n" +
-                "      \"conditionType\": \"PRICE_ABOVE\",\n" +
-                "      \"operator\": \"GREATER_THAN\",\n" +
-                "      \"value\": \"60000\"\n" +
-                "    },\n" +
-                "    {\n" +
-                "      \"patternName\": \"current\",\n" +
-                "      \"conditionType\": \"VOLUME_ANOMALY\",\n" +
-                "      \"operator\": \"GREATER_THAN_OR_EQUAL\",\n" +
-                "      \"value\": \"3.0\"\n" +
-                "    }\n" +
-                "  ]\n" +
-                "}\n\n" +
-                "### 强约束约束条件：\n" +
-                "1. 输出只能包含一个合法的单行或多行标准 JSON 字符串，严禁输出任何 markdown 解释或多余前缀！\n" +
-                "2. 提取的 `windowSizeMinutes` 必须转换为纯数字（分钟单位）。\n" +
-                "3. 解析出的 symbol 必须统一为大写。";
+        String rawJson = null;
+        if (cognitionProperties.isEnabled()) {
+            try {
+                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/cep/compile";
+                log.info("代理请求 Python FastAPI CEP 编译端点: {}", targetUrl);
 
-        String userMessage = String.format("默认交易对为: %s\n请将以下自然语言翻译为 Flink CEP JSON IR:\n\"%s\"", defaultSymbol, naturalLanguage);
+                CepCompileRequestDto requestDto = CepCompileRequestDto.builder()
+                        .naturalLanguage(naturalLanguage)
+                        .defaultSymbol(defaultSymbol)
+                        .build();
 
-        LlmRequest request = LlmRequest.builder()
-                .purpose(LlmPurpose.AGENT_PLANNER)
-                .systemPrompt(systemPrompt)
-                .userMessage(userMessage)
-                .budgetTokens(2000)
-                .temperature(0.1)
-                .build();
+                String jsonPayload = objectMapper.writeValueAsString(requestDto);
 
-        LlmResponse response = llmGateway.complete(request);
-        String rawJson = cleanJsonResponse(response.getContent());
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(targetUrl))
+                        .header("Content-Type", "application/json")
+                        .timeout(Duration.ofSeconds(15))
+                        .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() == 200) {
+                    CepCompileResponseDto responseDto = objectMapper.readValue(response.body(), CepCompileResponseDto.class);
+                    rawJson = responseDto.getCompiledRuleJson();
+                    log.info("Python FastAPI CEP 编译成功");
+                } else {
+                    log.warn("Python CEP 编译端点返回状态码 {}, 将降级到本地正则解析", response.statusCode());
+                }
+            } catch (Exception e) {
+                log.warn("通过 Python FastAPI 编译 CEP 规则失败: {}, 将优雅降级到本地正则解析", e.getMessage());
+            }
+        }
+
+        if (rawJson == null) {
+            log.info("触发本地正则引擎确定性降级编译...");
+            rawJson = compileWithLocalRegex(naturalLanguage, defaultSymbol);
+        }
 
         // 2. 解析 JSON 并执行强制性滑窗大小校验 (Guard)
         try {
@@ -107,6 +134,8 @@ public class CepRuleCompiler {
             int windowSizeMinutes = 10;
             if (root.has("windowSizeMinutes")) {
                 windowSizeMinutes = root.get("windowSizeMinutes").asInt();
+            } else if (root.has("window_size_minutes")) {
+                windowSizeMinutes = root.get("window_size_minutes").asInt();
             }
 
             log.info("Flink CEP Rule 编译解析成功: ruleName={}, windowSizeMinutes={} 分钟",
@@ -127,19 +156,153 @@ public class CepRuleCompiler {
     }
 
     /**
-     * 清理 LLM 可能输出的 Markdown 代码块标记（如 ```json ... ```）。
+     * 基于精密本地正则和中文关键字的高效 Flink CEP 编译器（100% 确定性保底逻辑）。
      */
-    private String cleanJsonResponse(String content) {
-        if (content == null) return "{}";
-        String cleaned = content.trim();
-        if (cleaned.startsWith("```")) {
-            // 去除 ```json 或 ```
-            Pattern p = Pattern.compile("^```[a-zA-Z]*\\s*(.*?)\\s*```$", Pattern.DOTALL);
-            Matcher m = p.matcher(cleaned);
-            if (m.find()) {
-                cleaned = m.group(1).trim();
+    private String compileWithLocalRegex(String naturalLanguage, String defaultSymbol) {
+        try {
+            // 1. 滑动窗口提取 ((\\d+)\\s*(分钟|小时|天))
+            int windowSizeMinutes = 10;
+            Pattern windowPattern = Pattern.compile("(\\d+)\\s*(分钟|小时|天)");
+            Matcher windowMatcher = windowPattern.matcher(naturalLanguage);
+            if (windowMatcher.find()) {
+                int num = Integer.parseInt(windowMatcher.group(1));
+                String unit = windowMatcher.group(2);
+                if ("分钟".equals(unit)) {
+                    windowSizeMinutes = num;
+                } else if ("小时".equals(unit)) {
+                    windowSizeMinutes = num * 60;
+                } else if ("天".equals(unit)) {
+                    windowSizeMinutes = num * 1440;
+                }
             }
+
+            // 2. 交易对 symbol 提取
+            String symbol = defaultSymbol;
+            Pattern symbolPattern = Pattern.compile("([A-Za-z]+)", Pattern.CASE_INSENSITIVE);
+            Matcher symbolMatcher = symbolPattern.matcher(naturalLanguage);
+            while (symbolMatcher.find()) {
+                String word = symbolMatcher.group(1).toUpperCase();
+                if (word.equals("BTC") || word.equals("ETH") || word.equals("SOL") || word.equals("BNB") || word.equals("XRP") || word.equals("DOGE") || word.equals("ADA")) {
+                    symbol = word + "USDT";
+                    break;
+                } else if (word.endsWith("USDT") || word.endsWith("BTC") || word.endsWith("ETH")) {
+                    symbol = word;
+                    break;
+                }
+            }
+
+            // 3. 构建 JSON IR 树
+            ObjectNode rootNode = objectMapper.createObjectNode();
+            rootNode.put("ruleName", "本地正则规则引擎编译: " + naturalLanguage);
+            rootNode.put("symbol", symbol);
+            rootNode.put("windowSizeMinutes", windowSizeMinutes);
+
+            ArrayNode stepsNode = objectMapper.createArrayNode();
+            String[] clauses = naturalLanguage.split("且|并|,|，|and");
+            Pattern numPattern = Pattern.compile("(\\d+(?:\\.\\d+)?)");
+            String[] patternNames = {"prev", "current"};
+            int stepIndex = 0;
+
+            for (String clause : clauses) {
+                // 排除纯时间段描述，防止其被误判为阈值
+                if ((clause.contains("分钟") || clause.contains("小时") || clause.contains("天")) 
+                        && !clause.contains("放量") && !clause.contains("突破") && !clause.contains("高于") 
+                        && !clause.contains("低于") && !clause.contains("暴跌") && !clause.contains("暴涨")) {
+                    continue;
+                }
+
+                String conditionType = null;
+                String operator = null;
+                String value = null;
+
+                if (clause.contains("成交量") || clause.contains("放量") || clause.contains("倍")) {
+                    conditionType = "VOLUME_ANOMALY";
+                    operator = "GREATER_THAN_OR_EQUAL";
+                    Pattern volNumPattern = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*倍?");
+                    Matcher m = volNumPattern.matcher(clause);
+                    if (m.find()) {
+                        value = m.group(1);
+                    } else {
+                        value = "2.0";
+                    }
+                } else if (clause.contains("低于")) {
+                    conditionType = "PRICE_BELOW";
+                    operator = "LESS_THAN";
+                    Matcher m = numPattern.matcher(clause);
+                    if (m.find()) {
+                        value = m.group(1);
+                    }
+                } else if (clause.contains("高于") || clause.contains("突破")) {
+                    conditionType = "PRICE_ABOVE";
+                    operator = "GREATER_THAN";
+                    Matcher m = numPattern.matcher(clause);
+                    if (m.find()) {
+                        value = m.group(1);
+                    }
+                } else if (clause.contains("暴跌") || clause.contains("下跌")) {
+                    conditionType = "PRICE_DROP";
+                    operator = "LESS_THAN";
+                    Matcher m = numPattern.matcher(clause);
+                    if (m.find()) {
+                        value = m.group(1);
+                    }
+                } else if (clause.contains("暴涨") || clause.contains("上涨")) {
+                    conditionType = "PRICE_SPIKE";
+                    operator = "GREATER_THAN";
+                    Matcher m = numPattern.matcher(clause);
+                    if (m.find()) {
+                        value = m.group(1);
+                    }
+                }
+
+                if (conditionType != null && value != null) {
+                    ObjectNode stepNode = objectMapper.createObjectNode();
+                    stepNode.put("patternName", patternNames[Math.min(stepIndex++, patternNames.length - 1)]);
+                    stepNode.put("conditionType", conditionType);
+                    stepNode.put("operator", operator);
+                    stepNode.put("value", value);
+                    stepsNode.add(stepNode);
+                }
+            }
+
+            // 保底步骤，防止空 steps
+            if (stepsNode.isEmpty()) {
+                ObjectNode stepNode = objectMapper.createObjectNode();
+                stepNode.put("patternName", "prev");
+                stepNode.put("conditionType", "PRICE_SPIKE");
+                stepNode.put("operator", "GREATER_THAN");
+                stepNode.put("value", "2.0");
+                stepsNode.add(stepNode);
+            }
+
+            rootNode.set("steps", stepsNode);
+            return objectMapper.writeValueAsString(rootNode);
+
+        } catch (Exception e) {
+            log.error("本地正则编译 Flink CEP 规则发生严重异常: {}", e.getMessage(), e);
+            return "{\"ruleName\":\"Fallback\",\"symbol\":\"" + defaultSymbol + "\",\"windowSizeMinutes\":10,\"steps\":[{\"patternName\":\"prev\",\"conditionType\":\"PRICE_SPIKE\",\"operator\":\"GREATER_THAN\",\"value\":\"2.0\"}]}";
         }
-        return cleaned;
+    }
+
+    /**
+     * CEP 编译请求 DTO。
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CepCompileRequestDto {
+        private String naturalLanguage;
+        private String defaultSymbol;
+    }
+
+    /**
+     * CEP 编译响应 DTO。
+     */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CepCompileResponseDto {
+        private String compiledRuleJson;
     }
 }

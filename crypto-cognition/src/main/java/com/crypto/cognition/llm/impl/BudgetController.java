@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
  */
 @Slf4j
 @Component
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class BudgetController {
 
     private static final String DAILY_KEY_PREFIX = "cognition:budget:daily:";
@@ -40,7 +41,9 @@ public class BudgetController {
 
     private final StringRedisTemplate redisTemplate;
     private final CognitionProperties properties;
-    private final HttpClient httpClient = HttpClient.newHttpClient();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
 
     /** 日级 Token 预算（默认 500 万） */
     private long dailyBudget = 5_000_000L;
@@ -86,60 +89,64 @@ public class BudgetController {
             return;
         }
 
-        String dailyKey = DAILY_KEY_PREFIX + LocalDate.now().format(DAILY_FMT);
-        String monthlyKey = MONTHLY_KEY_PREFIX + YearMonth.now().format(MONTHLY_FMT);
+        try {
+            String dailyKey = DAILY_KEY_PREFIX + LocalDate.now().format(DAILY_FMT);
+            String monthlyKey = MONTHLY_KEY_PREFIX + YearMonth.now().format(MONTHLY_FMT);
 
-        Long dailyTotal = redisTemplate.opsForValue().increment(dailyKey, tokens);
-        Long monthlyTotal = redisTemplate.opsForValue().increment(monthlyKey, tokens);
+            Long dailyTotal = redisTemplate.opsForValue().increment(dailyKey, tokens);
+            Long monthlyTotal = redisTemplate.opsForValue().increment(monthlyKey, tokens);
 
-        // 设置 TTL（仅在首次创建时设置）
-        if (dailyTotal != null && dailyTotal == tokens) {
-            redisTemplate.expire(dailyKey, Duration.ofHours(48));
-        }
-        if (monthlyTotal != null && monthlyTotal == tokens) {
-            redisTemplate.expire(monthlyKey, Duration.ofDays(35));
-        }
-
-        String today = LocalDate.now().format(DAILY_FMT);
-        String thisMonth = YearMonth.now().format(MONTHLY_FMT);
-
-        // 告警检查与 Slack 通知
-        if (dailyTotal != null && dailyTotal >= dailyBudget * alertThresholdPct / 100) {
-            log.warn("日级 Token 预算告警：已使用 {}/{} ({}%)",
-                    dailyTotal, dailyBudget, dailyTotal * 100 / dailyBudget);
-            String dailyAlert80Key = "cognition:budget:daily:alert:80:" + today;
-            Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(dailyAlert80Key, "1", Duration.ofHours(48));
-            if (Boolean.TRUE.equals(isFirst)) {
-                sendSlackNotification(String.format("⚠️ 日度 Token 消耗已达到 %d%% 警戒线！当前已使用 %d/%d (%.1f%%)",
-                        alertThresholdPct, dailyTotal, dailyBudget, (double) dailyTotal * 100 / dailyBudget), "WARN");
+            // 设置 TTL（仅在首次创建时设置）
+            if (dailyTotal != null && dailyTotal == tokens) {
+                redisTemplate.expire(dailyKey, Duration.ofHours(48));
             }
-        }
-        if (dailyTotal != null && dailyTotal >= dailyBudget) {
-            String dailyAlert100Key = "cognition:budget:daily:alert:100:" + today;
-            Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(dailyAlert100Key, "1", Duration.ofHours(48));
-            if (Boolean.TRUE.equals(isFirst)) {
-                sendSlackNotification(String.format("🚨 紧急：日度 Token 消耗已达到 100%% 上限！当前已使用 %d/%d。系统已强制启用 Tertiary 本地模板降级！",
-                        dailyTotal, dailyBudget), "CRITICAL");
+            if (monthlyTotal != null && monthlyTotal == tokens) {
+                redisTemplate.expire(monthlyKey, Duration.ofDays(35));
             }
-        }
 
-        if (monthlyTotal != null && monthlyTotal >= monthlyBudget * alertThresholdPct / 100) {
-            log.warn("月级 Token 预算告警：已使用 {}/{} ({}%)",
-                    monthlyTotal, monthlyBudget, monthlyTotal * 100 / monthlyBudget);
-            String monthlyAlert80Key = "cognition:budget:monthly:alert:80:" + thisMonth;
-            Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(monthlyAlert80Key, "1", Duration.ofDays(35));
-            if (Boolean.TRUE.equals(isFirst)) {
-                sendSlackNotification(String.format("⚠️ 月度 Token 消耗已达到 %d%% 警戒线！当前已使用 %d/%d (%.1f%%)",
-                        alertThresholdPct, monthlyTotal, monthlyBudget, (double) monthlyTotal * 100 / monthlyBudget), "WARN");
+            String today = LocalDate.now().format(DAILY_FMT);
+            String thisMonth = YearMonth.now().format(MONTHLY_FMT);
+
+            // 告警检查与 Slack 通知
+            if (dailyTotal != null && dailyTotal >= dailyBudget * alertThresholdPct / 100) {
+                log.warn("日级 Token 预算告警：已使用 {}/{} ({}%)",
+                        dailyTotal, dailyBudget, dailyTotal * 100 / dailyBudget);
+                String dailyAlert80Key = "cognition:budget:daily:alert:80:" + today;
+                Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(dailyAlert80Key, "1", Duration.ofHours(48));
+                if (Boolean.TRUE.equals(isFirst)) {
+                    sendSlackNotification(String.format("⚠️ 日度 Token 消耗已达到 %d%% 警戒线！当前已使用 %d/%d (%.1f%%)",
+                            alertThresholdPct, dailyTotal, dailyBudget, (double) dailyTotal * 100 / dailyBudget), "WARN");
+                }
             }
-        }
-        if (monthlyTotal != null && monthlyTotal >= monthlyBudget) {
-            String monthlyAlert100Key = "cognition:budget:monthly:alert:100:" + thisMonth;
-            Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(monthlyAlert100Key, "1", Duration.ofDays(35));
-            if (Boolean.TRUE.equals(isFirst)) {
-                sendSlackNotification(String.format("🚨 紧急：月度 Token 消耗已达到 100%% 上限！当前已使用 %d/%d。系统已强制启用 Tertiary 本地模板降级！",
-                        monthlyTotal, monthlyBudget), "CRITICAL");
+            if (dailyTotal != null && dailyTotal >= dailyBudget) {
+                String dailyAlert100Key = "cognition:budget:daily:alert:100:" + today;
+                Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(dailyAlert100Key, "1", Duration.ofHours(48));
+                if (Boolean.TRUE.equals(isFirst)) {
+                    sendSlackNotification(String.format("🚨 紧急：日度 Token 消耗已达到 100%% 上限！当前已使用 %d/%d。系统已强制启用 Tertiary 本地模板降级！",
+                            dailyTotal, dailyBudget), "CRITICAL");
+                }
             }
+
+            if (monthlyTotal != null && monthlyTotal >= monthlyBudget * alertThresholdPct / 100) {
+                log.warn("月级 Token 预算告警：已使用 {}/{} ({}%)",
+                        monthlyTotal, monthlyBudget, monthlyTotal * 100 / monthlyBudget);
+                String monthlyAlert80Key = "cognition:budget:monthly:alert:80:" + thisMonth;
+                Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(monthlyAlert80Key, "1", Duration.ofDays(35));
+                if (Boolean.TRUE.equals(isFirst)) {
+                    sendSlackNotification(String.format("⚠️ 月度 Token 消耗已达到 %d%% 警戒线！当前已使用 %d/%d (%.1f%%)",
+                            alertThresholdPct, monthlyTotal, monthlyBudget, (double) monthlyTotal * 100 / monthlyBudget), "WARN");
+                }
+            }
+            if (monthlyTotal != null && monthlyTotal >= monthlyBudget) {
+                String monthlyAlert100Key = "cognition:budget:monthly:alert:100:" + thisMonth;
+                Boolean isFirst = redisTemplate.opsForValue().setIfAbsent(monthlyAlert100Key, "1", Duration.ofDays(35));
+                if (Boolean.TRUE.equals(isFirst)) {
+                    sendSlackNotification(String.format("🚨 紧急：月度 Token 消耗已达到 100%% 上限！当前已使用 %d/%d。系统已强制启用 Tertiary 本地模板降级！",
+                            monthlyTotal, monthlyBudget), "CRITICAL");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("记录 Token 消耗发生 Redis 底层异常，静默容错保障主交易正常走完", e);
         }
     }
 
@@ -226,18 +233,28 @@ public class BudgetController {
      * 获取当前日级 Token 使用量。
      */
     public long getCurrentDailyUsage() {
-        String dailyKey = DAILY_KEY_PREFIX + LocalDate.now().format(DAILY_FMT);
-        String value = redisTemplate.opsForValue().get(dailyKey);
-        return value != null ? Long.parseLong(value) : 0L;
+        try {
+            String dailyKey = DAILY_KEY_PREFIX + LocalDate.now().format(DAILY_FMT);
+            String value = redisTemplate.opsForValue().get(dailyKey);
+            return value != null ? Long.parseLong(value) : 0L;
+        } catch (Exception e) {
+            log.warn("查询当前日级 Token 使用量失败，返回 0 以防止死锁", e);
+            return 0L;
+        }
     }
 
     /**
      * 获取当前月级 Token 使用量。
      */
     public long getCurrentMonthlyUsage() {
-        String monthlyKey = MONTHLY_KEY_PREFIX + YearMonth.now().format(MONTHLY_FMT);
-        String value = redisTemplate.opsForValue().get(monthlyKey);
-        return value != null ? Long.parseLong(value) : 0L;
+        try {
+            String monthlyKey = MONTHLY_KEY_PREFIX + YearMonth.now().format(MONTHLY_FMT);
+            String value = redisTemplate.opsForValue().get(monthlyKey);
+            return value != null ? Long.parseLong(value) : 0L;
+        } catch (Exception e) {
+            log.warn("查询当前月级 Token 使用量失败，返回 0 以防止死锁", e);
+            return 0L;
+        }
     }
 
     /**

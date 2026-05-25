@@ -1,0 +1,76 @@
+import pytest
+from datetime import datetime
+from app.schemas import WhyRequest, MarketEventSchema, EvidenceNodeSchema
+from app.why_engine.linter import CitationLinter
+from app.why_engine.why_service import WhyEngineService
+
+@pytest.mark.asyncio
+async def test_why_service_and_linter():
+    # Setup mock event and nodes
+    event = MarketEventSchema(
+        event_id="evt_123",
+        event_type="PRICE_SPIKE",
+        symbol="BTCUSDT",
+        trigger_time=datetime.now(),
+        message="BTC price spiked by 5%",
+        payload_json="{}"
+    )
+
+    node1 = EvidenceNodeSchema(
+        graph_id="g_1",
+        node_id="node_1",
+        node_type="MARKET_EVENT",
+        payload='{"message": "Whale bought BTC"}',
+        relevance_score=0.9,
+        created_at=datetime.now()
+    )
+
+    request = WhyRequest(
+        trigger=event,
+        ranked_nodes=[node1],
+        correlation_id="test_why"
+    )
+
+    # Test why service instantiation
+    service = WhyEngineService()
+    assert service is not None
+
+    # Test CitationLinter
+    linter = CitationLinter()
+    from app.schemas import WhyResponse, DriverSchema
+
+    # 1. Successful validation
+    valid_res = WhyResponse(
+        summary="Market moved because of a big purchase [node_1].",
+        drivers=[DriverSchema(claim="Whale bought BTC [node_1].", evidence_ids=["node_1"], confidence=0.9)],
+        counter_evidence=[],
+        analogies=[]
+    )
+    assert linter.verify(valid_res, {"node_1"}) == True
+
+    # 2. Unbalanced brackets
+    invalid_res1 = WhyResponse(
+        summary="Market moved because of a big purchase [node_1.",
+        drivers=[DriverSchema(claim="Whale bought BTC [node_1].", evidence_ids=["node_1"], confidence=0.9)],
+        counter_evidence=[],
+        analogies=[]
+    )
+    assert linter.verify(invalid_res1, {"node_1"}) == False
+
+    # 3. Missing citation
+    invalid_res2 = WhyResponse(
+        summary="Market moved because of a big purchase.",
+        drivers=[DriverSchema(claim="Whale bought BTC [node_1].", evidence_ids=["node_1"], confidence=0.9)],
+        counter_evidence=[],
+        analogies=[]
+    )
+    assert linter.verify(invalid_res2, {"node_1"}) == False
+
+    # 4. Fake citation
+    invalid_res3 = WhyResponse(
+        summary="Market moved because of a big purchase [node_2].",
+        drivers=[DriverSchema(claim="Whale bought BTC [node_1].", evidence_ids=["node_1"], confidence=0.9)],
+        counter_evidence=[],
+        analogies=[]
+    )
+    assert linter.verify(invalid_res3, {"node_1"}) == False

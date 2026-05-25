@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
  */
 @Slf4j
 @Service
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class FallbackChainGateway implements LlmGateway {
 
     private final HttpLlmClient primaryClient;

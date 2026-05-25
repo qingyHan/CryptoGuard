@@ -49,6 +49,8 @@ class EvidenceGraphBuilderTest {
     private CaseLibrarySource caseLibrarySource;
     @Mock
     private ModelPredictionSource modelPredictionSource;
+    @Mock
+    private SuspectSource suspectSource;
 
     private final ObjectMapper objectMapper = new ObjectMapper()
             .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
@@ -67,6 +69,7 @@ class EvidenceGraphBuilderTest {
                 featureSource,
                 caseLibrarySource,
                 modelPredictionSource,
+                suspectSource,
                 objectMapper
         );
 
@@ -161,6 +164,18 @@ class EvidenceGraphBuilderTest {
         );
     }
 
+    private List<Map<String, Object>> createMockSuspects() {
+        return List.of(
+                Map.of(
+                        "event_id", "suspect-evt-10086",
+                        "timestamp", LocalDateTime.now().toString(),
+                        "symbol", "BTC_USDT",
+                        "suspect_source", "OKX",
+                        "deviation_sigma", 3.2
+                )
+        );
+    }
+
     @Test
     @DisplayName("buildFor — 全链路正常，组装完整证据图谱")
     void testBuildForSuccess() {
@@ -172,6 +187,7 @@ class EvidenceGraphBuilderTest {
         when(featureSource.snapshotAt(any())).thenReturn(createMockFeature());
         when(caseLibrarySource.recallTop(any(), anyInt())).thenReturn(createMockCases());
         when(modelPredictionSource.predictionAt(any())).thenReturn(createMockPrediction());
+        when(suspectSource.suspectNear(any())).thenReturn(createMockSuspects());
 
         // 执行构建
         EvidenceGraph graph = builder.buildFor(trigger);
@@ -183,8 +199,8 @@ class EvidenceGraphBuilderTest {
         assertEquals("ALERT_VOLUME_BURST", graph.getTriggerType());
         assertEquals("BTC_USDT", graph.getSymbol());
 
-        // 验证节点生成（7个外部源 + 1个触发事件本身 = 8个节点）
-        assertEquals(8, graph.nodeCount());
+        // 验证节点生成（8个外部源 + 1个触发事件本身 = 9个节点）
+        assertEquals(9, graph.nodeCount());
         assertTrue(graph.allNodeIds().contains("trigger-evt-10086"));
         assertTrue(graph.allNodeIds().contains("kline-BTC_USDT-evt-10086"));
         assertTrue(graph.allNodeIds().contains("orderbook-BTC_USDT-evt-10086"));
@@ -193,6 +209,7 @@ class EvidenceGraphBuilderTest {
         assertTrue(graph.allNodeIds().contains("feature-BTC_USDT-evt-10086"));
         assertTrue(graph.allNodeIds().contains("case-2024-001"));
         assertTrue(graph.allNodeIds().contains("prediction-BTC_USDT-evt-10086"));
+        assertTrue(graph.allNodeIds().contains("suspect-BTC_USDT-evt-10086"));
 
         // 验证语义边生成和权重
         // 规则 1, 2, 3: TRIGGERED_BY
@@ -214,6 +231,9 @@ class EvidenceGraphBuilderTest {
 
         // 规则 8: ON_CHAIN_EVENT PRECEDES TRADE_BURST
         verifyEdge(graph, "onchain-BTC_USDT-evt-10086", "trade-burst-BTC_USDT-evt-10086", EdgeType.PRECEDES, 0.8f);
+
+        // 规则 9: MARKET_EVENT CO_OCCURRED_WITH PRICE_ANOMALY
+        verifyEdge(graph, "trigger-evt-10086", "suspect-BTC_USDT-evt-10086", EdgeType.CO_OCCURRED_WITH, 0.85f);
     }
 
     @Test
@@ -235,6 +255,7 @@ class EvidenceGraphBuilderTest {
         when(featureSource.snapshotAt(any())).thenReturn(createMockFeature());
         when(caseLibrarySource.recallTop(any(), anyInt())).thenReturn(createMockCases());
         when(modelPredictionSource.predictionAt(any())).thenReturn(createMockPrediction());
+        when(suspectSource.suspectNear(any())).thenReturn(createMockSuspects());
 
         long startTime = System.currentTimeMillis();
         EvidenceGraph graph = builder.buildFor(trigger);
@@ -243,15 +264,16 @@ class EvidenceGraphBuilderTest {
         // 验证整体时延，受 750ms 超时控制加持，总耗时应在合理的 P95 时延之内
         assertTrue(duration < 950, "并发查询超时控制应在 950ms 内完成，实际耗时: " + duration + "ms");
 
-        // 验证节点生成（7个源中 2个超时，返回空，因此剩余 5个源 + 1个触发事件 = 6个节点）
+        // 验证节点生成（8个源中 2个超时，返回空，因此剩余 6个源 + 1个触发事件 = 7个节点）
         assertNotNull(graph);
-        assertEquals(6, graph.nodeCount());
+        assertEquals(7, graph.nodeCount());
         assertTrue(graph.allNodeIds().contains("trigger-evt-10086"));
         assertTrue(graph.allNodeIds().contains("orderbook-BTC_USDT-evt-10086"));
         assertTrue(graph.allNodeIds().contains("trade-burst-BTC_USDT-evt-10086"));
         assertTrue(graph.allNodeIds().contains("feature-BTC_USDT-evt-10086"));
         assertTrue(graph.allNodeIds().contains("case-2024-001"));
         assertTrue(graph.allNodeIds().contains("prediction-BTC_USDT-evt-10086"));
+        assertTrue(graph.allNodeIds().contains("suspect-BTC_USDT-evt-10086"));
 
         // 超时的数据节点不应该被添加到图谱中
         assertFalse(graph.allNodeIds().contains("kline-BTC_USDT-evt-10086"));
@@ -279,21 +301,24 @@ class EvidenceGraphBuilderTest {
         when(featureSource.snapshotAt(any())).thenReturn(createMockFeature());
         when(caseLibrarySource.recallTop(any(), anyInt())).thenReturn(createMockCases());
         when(modelPredictionSource.predictionAt(any())).thenReturn(createMockPrediction());
+        when(suspectSource.suspectNear(any())).thenReturn(createMockSuspects());
 
         // 执行构建，不能抛出异常，必须平稳吸收
         EvidenceGraph graph = assertDoesNotThrow(() -> builder.buildFor(trigger));
 
-        // 验证节点生成（7个源中 1个挂掉，剩余 6个源 + 1个触发事件 = 7个节点）
+        // 验证节点生成（8个源中 1个挂掉，剩余 7个源 + 1个触发事件 = 8个节点）
         assertNotNull(graph);
-        assertEquals(7, graph.nodeCount());
+        assertEquals(8, graph.nodeCount());
         assertTrue(graph.allNodeIds().contains("trigger-evt-10086"));
         assertTrue(graph.allNodeIds().contains("kline-BTC_USDT-evt-10086"));
         assertFalse(graph.allNodeIds().contains("orderbook-BTC_USDT-evt-10086")); // 故障节点被静默剔除
+        assertTrue(graph.allNodeIds().contains("suspect-BTC_USDT-evt-10086"));
 
         // 验证未受影响的语义边仍然正常推断出
         verifyEdge(graph, "kline-BTC_USDT-evt-10086", "orderbook-BTC_USDT-evt-10086", EdgeType.CO_OCCURRED_WITH, 0.75f); // 目标节点不存在，边不应该生成！
         assertFalse(hasEdge(graph, "kline-BTC_USDT-evt-10086", "orderbook-BTC_USDT-evt-10086"));
         verifyEdge(graph, "onchain-BTC_USDT-evt-10086", "trade-burst-BTC_USDT-evt-10086", EdgeType.PRECEDES, 0.8f);
+        verifyEdge(graph, "trigger-evt-10086", "suspect-BTC_USDT-evt-10086", EdgeType.CO_OCCURRED_WITH, 0.85f);
     }
 
     @Test
@@ -307,6 +332,7 @@ class EvidenceGraphBuilderTest {
         when(featureSource.snapshotAt(any())).thenReturn(createMockFeature());
         when(caseLibrarySource.recallTop(any(), anyInt())).thenReturn(createMockCases());
         when(modelPredictionSource.predictionAt(any())).thenReturn(createMockPrediction());
+        when(suspectSource.suspectNear(any())).thenReturn(createMockSuspects());
 
         EvidenceGraph graph = builder.buildFor(trigger);
 
@@ -327,6 +353,12 @@ class EvidenceGraphBuilderTest {
         assertTrue(featToKline.isPresent());
         assertEquals(EdgeType.DERIVED_FROM, featToKline.get().getEdgeType());
         assertEquals(0.9f, featToKline.get().getWeight(), 0.001);
+
+        // 验证规则 9 边
+        Optional<EvidenceEdge> triggerToSuspect = findEdge(graph, "trigger-evt-10086", "suspect-BTC_USDT-evt-10086");
+        assertTrue(triggerToSuspect.isPresent());
+        assertEquals(EdgeType.CO_OCCURRED_WITH, triggerToSuspect.get().getEdgeType());
+        assertEquals(0.85f, triggerToSuspect.get().getWeight(), 0.001);
     }
 
     // --- 辅助验证工具方法 ---

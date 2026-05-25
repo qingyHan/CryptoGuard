@@ -1,5 +1,6 @@
 package com.crypto.collector.service;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -10,35 +11,44 @@ import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
+/**
+ * {@link FusionPriceEngine} 的单元测试，验证动态加权及安全防线。
+ *
+ * @author Antigravity
+ * @since 3.2.0
+ */
 @ExtendWith(MockitoExtension.class)
 class FusionPriceEngineTest {
 
     @Mock
     private RedisTemplate<String, Object> redisTemplate;
     @Mock
+    private ValueOperations<String, Object> valueOperations;
+    @Mock
     private SourceHealthService sourceHealthService;
     @Mock
     private FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
 
+    private FusionPriceEngine engine;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter);
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void updateFusedMarketStateShouldPublishRealtimePriceOnlyWhenPriceChanges() {
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-
         Map<String, Object> okxQuote = Map.of(
                 "price", new BigDecimal("100"),
                 "dqScore", new BigDecimal("1.0"));
@@ -49,10 +59,13 @@ class FusionPriceEngineTest {
         when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
         when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+
+        // Stub trust scores as null to test default static weight fallback
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn(null);
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn(null);
+
         when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
         when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
-
-        FusionPriceEngine engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter);
 
         int firstSources = engine.updateFusedMarketState("BTC-USDT");
         int secondSources = engine.updateFusedMarketState("BTC-USDT");
@@ -60,19 +73,18 @@ class FusionPriceEngineTest {
         assertEquals(2, firstSources);
         assertEquals(2, secondSources);
 
-        verify(sourceHealthService, times(2)).updateSourceCoverageMetrics(eq("BTC-USDT"), org.mockito.ArgumentMatchers.anyList());
-        verify(fusedTickerClickHouseWriter, times(2)).write(org.mockito.ArgumentMatchers.argThat(snapshot ->
+        verify(sourceHealthService, times(2)).updateSourceCoverageMetrics(eq("BTC-USDT"), anyList());
+        verify(fusedTickerClickHouseWriter, times(2)).write(argThat(snapshot ->
                 "BTC-USDT".equals(snapshot.stdSymbol())
                         && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0
                         && snapshot.sourcePrices().size() == 2
                         && snapshot.sourceWeights().size() == 2));
         verify(valueOperations, times(2))
-                .set(eq("market:price:fused:BTC-USDT"), eq(new BigDecimal("100")), eq(2L), eq(java.util.concurrent.TimeUnit.MINUTES));
+                .set(eq("market:price:fused:BTC-USDT"), eq(new BigDecimal("100")), eq(2L), eq(TimeUnit.MINUTES));
         verify(valueOperations, times(2))
                 .set(eq("monitor:dq:avg_score"), eq(new BigDecimal("0.95000000")));
-        verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), org.mockito.ArgumentMatchers.any(Map.class));
+        verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), any(Map.class));
 
-        @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         verify(redisTemplate).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), payloadCaptor.capture());
         Map<String, Object> payload = payloadCaptor.getValue();
@@ -82,5 +94,105 @@ class FusionPriceEngineTest {
         assertEquals(new BigDecimal("100"), payload.get("lastPrice"));
         assertNotNull(payload.get("timestamp"));
         assertTrue(payload.containsKey("confidence"));
+    }
+
+    @Test
+    void testDynamicTrustWeightFusion() {
+        Map<String, Object> okxQuote = Map.of(
+                "price", new BigDecimal("100"),
+                "dqScore", new BigDecimal("1.0"));
+        Map<String, Object> binanceQuote = Map.of(
+                "price", new BigDecimal("101"),
+                "dqScore", new BigDecimal("1.0"));
+        Map<String, Object> bybitQuote = Map.of(
+                "price", new BigDecimal("102"),
+                "dqScore", new BigDecimal("1.0"));
+
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(bybitQuote);
+
+        // Binance has high trust (1.0), OKX has lower trust (0.8), Bybit has very low trust (0.3)
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn("0.8");
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn("1.0");
+        when(valueOperations.get("cognition:trust:bybit:BTC-USDT")).thenReturn("0.3");
+
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
+
+        int sources = engine.updateFusedMarketState("BTC-USDT");
+        assertEquals(3, sources);
+
+        // okx weight = 1.00 * 1.0 * 0.8 = 0.8
+        // binance weight = 1.05 * 1.0 * 1.0 = 1.05
+        // bybit weight = 0.95 * 1.0 * 0.3 = 0.285
+        // Total weight = 2.135. Half weight = 1.0675.
+        // Sorted: OKX (100, 0.8), Binance (101, 1.05), Bybit (102, 0.285)
+        // Cum weights: OKX (0.8 < 1.0675), OKX + Binance (1.85 >= 1.0675)
+        // Weighted median should be Binance (101)
+        verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
+                "BTC-USDT".equals(snapshot.stdSymbol())
+                        && new BigDecimal("101").compareTo(snapshot.fusedPrice()) == 0));
+    }
+
+    @Test
+    void testTrustScoreLowBarrierThresholdBlock() {
+        Map<String, Object> okxQuote = Map.of(
+                "price", new BigDecimal("100"),
+                "dqScore", new BigDecimal("1.0"));
+        Map<String, Object> binanceQuote = Map.of(
+                "price", new BigDecimal("101"),
+                "dqScore", new BigDecimal("1.0"));
+
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+
+        // OKX trust is high (1.0), Binance trust is extremely low (0.15 <= 0.2 threshold), should be blocked (weight = 0)
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn("1.0");
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn("0.15");
+
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
+
+        int sources = engine.updateFusedMarketState("BTC-USDT");
+        assertEquals(2, sources);
+
+        // Binance is blocked (weight = 0), only OKX (weight = 1.0) contributes.
+        // Weighted median price must be OKX (100)
+        verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
+                "BTC-USDT".equals(snapshot.stdSymbol())
+                        && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0
+                        && snapshot.sourceWeights().get("binance").compareTo(BigDecimal.ZERO) == 0));
+    }
+
+    @Test
+    void testRedisFailureFallbackToStaticWeight() {
+        Map<String, Object> okxQuote = Map.of(
+                "price", new BigDecimal("100"),
+                "dqScore", new BigDecimal("1.0"));
+        Map<String, Object> binanceQuote = Map.of(
+                "price", new BigDecimal("101"),
+                "dqScore", new BigDecimal("0.9"));
+
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+
+        // Simulate Redis throwing connection exception
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenThrow(new RuntimeException("Redis connection timed out"));
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn(null);
+
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
+
+        int sources = engine.updateFusedMarketState("BTC-USDT");
+        assertEquals(2, sources);
+
+        // Should fall back to static weights (no crash, warning logged, unblocked)
+        // Weighted median price should still be OKX (100)
+        verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
+                "BTC-USDT".equals(snapshot.stdSymbol())
+                        && new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0));
     }
 }

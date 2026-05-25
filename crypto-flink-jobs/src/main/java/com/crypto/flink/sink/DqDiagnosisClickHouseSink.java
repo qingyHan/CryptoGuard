@@ -1,0 +1,82 @@
+package com.crypto.flink.sink;
+
+import com.crypto.flink.model.DqDiagnosisRecord;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.flink.api.connector.sink2.Sink;
+import org.apache.flink.api.connector.sink2.SinkWriter;
+import org.apache.flink.api.connector.sink2.WriterInitContext;
+
+import java.io.IOException;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.List;
+
+/**
+ * 数据质量异常诊断结果 ClickHouse Sink。
+ * <p>
+ * 将 DqDiagnosticJob 计算输出的智能诊断结果及自愈联动处方持久化到 ClickHouse ads_dq_diagnosis 表中。
+ * </p>
+ *
+ * @author Antigravity
+ * @since 2.1.0
+ */
+@Slf4j
+public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {
+
+    private static final long serialVersionUID = 1L;
+
+    private final String clickhouseUrl;
+    private final String password;
+
+    public DqDiagnosisClickHouseSink(String clickhouseUrl, String password) {
+        this.clickhouseUrl = clickhouseUrl;
+        this.password = password;
+    }
+
+    @Override
+    public SinkWriter<DqDiagnosisRecord> createWriter(WriterInitContext context) throws IOException {
+        return new DqDiagnosisSinkWriter(clickhouseUrl, password);
+    }
+
+    private static class DqDiagnosisSinkWriter extends AbstractClickHouseSinkWriter<DqDiagnosisRecord> {
+
+        DqDiagnosisSinkWriter(String clickhouseUrl, String password) {
+            super(clickhouseUrl, password);
+        }
+
+        @Override
+        protected String getInsertSql() {
+            return "INSERT INTO ads_dq_diagnosis " +
+                    "(event_time, symbol, source, cause, confidence, suggested_action, evidence_refs, auto_executed, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        }
+
+        @Override
+        protected void bindRow(PreparedStatement ps, DqDiagnosisRecord row) throws SQLException {
+            ps.setTimestamp(1, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getEventTime())));
+            ps.setString(2, safe(row.getSymbol()));
+            ps.setString(3, safe(row.getSource()));
+            ps.setString(4, safe(row.getCause()));
+            ps.setFloat(5, row.getConfidence());
+            ps.setString(6, safe(row.getSuggestedAction()));
+
+            // 处理 Array(String) 绑定
+            List<String> refs = row.getEvidenceRefs();
+            String[] refsArray = refs != null ? refs.toArray(new String[0]) : new String[0];
+            java.sql.Array sqlArray = ps.getConnection().createArrayOf("String", refsArray);
+            ps.setArray(7, sqlArray);
+
+            ps.setBoolean(8, row.isAutoExecuted());
+            ps.setTimestamp(9, toTimestamp(com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(row.getCreatedAt())));
+        }
+
+        @Override
+        protected String getTableName() {
+            return "ads_dq_diagnosis";
+        }
+
+        private static String safe(String value) {
+            return value == null ? "" : value;
+        }
+    }
+}

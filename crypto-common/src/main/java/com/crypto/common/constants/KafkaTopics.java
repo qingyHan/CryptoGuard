@@ -51,6 +51,16 @@ public final class KafkaTopics {
     public static final String CRYPTO_TRADES_DQ_QUARANTINE = "crypto-trades-dq-quarantine";
 
     /**
+     * 交叉证伪质疑异动主题 (3.3)
+     * <p>
+     * <strong>Payload:</strong> SuspectEvent JSON<br>
+     * <strong>Producer:</strong> Flink CrossSourceValidator<br>
+     * <strong>Consumer:</strong> EvidenceGraphBuilder / API<br>
+     * </p>
+     */
+    public static final String CRYPTO_TRADES_SUSPECT = "crypto-trades-suspect";
+
+    /**
      * K线数据主题
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.KlineData} JSON<br>

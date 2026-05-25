@@ -2,6 +2,7 @@ package com.crypto.cognition.why.model;
 
 import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -33,6 +34,7 @@ public class WhyResponse {
 
     /** 反面或冲突证据因子列表 */
     @JsonProperty("counter_evidence")
+    @JsonAlias("counterEvidence")
     private List<CounterEvidence> counterEvidence;
 
     /** 历史相似类比案例列表 */
@@ -46,18 +48,22 @@ public class WhyResponse {
 
     /** 本次请求消耗的 Input Tokens 数 */
     @JsonProperty("tokens_in")
+    @JsonAlias("tokensIn")
     private int tokensIn;
 
     /** 本次请求消耗的 Output Tokens 数 */
     @JsonProperty("tokens_out")
+    @JsonAlias("tokensOut")
     private int tokensOut;
 
     /** 本次 LLM 端到端调用的网络与推理延迟（单位：毫秒） */
     @JsonProperty("latency_ms")
+    @JsonAlias("latencyMs")
     private long latencyMs;
 
     /** 本次因果分析的全局唯一追踪关联 ID */
     @JsonProperty("correlation_id")
+    @JsonAlias("correlationId")
     private String correlationId;
 
     /**
@@ -73,6 +79,7 @@ public class WhyResponse {
 
         /** 与该主张直接关联并提供支撑的证据图节点 ID 列表 */
         @JsonProperty("evidence_ids")
+        @JsonAlias("evidenceIds")
         private List<String> evidenceIds;
 
         /** 该主张的置信度分值，取值范围 [0, 1] */
@@ -92,6 +99,7 @@ public class WhyResponse {
 
         /** 与该主张直接关联的证据图节点 ID 列表 */
         @JsonProperty("evidence_ids")
+        @JsonAlias("evidenceIds")
         private List<String> evidenceIds;
     }
 
@@ -105,10 +113,12 @@ public class WhyResponse {
     public static class Analogy {
         /** 召回的历史相似案例 ID (对应证据图节点 ID) */
         @JsonProperty("case_id")
+        @JsonAlias("caseId")
         private String caseId;
 
         /** 该历史案例发生后 30 分钟的资产实际收益率 */
         @JsonProperty("post_outcome_pct")
+        @JsonAlias("postOutcomePct")
         private double postOutcomePct;
 
         /** 当前事件特征向量与该相似案例的余弦相似度分值，取值范围 [0, 1] */

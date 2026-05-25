@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.SourceConstants;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -15,10 +16,25 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 多源价格融合引擎
+ * 多源价格融合引擎（动态信任度增强版 3.2）
  * <p>
  * 从 Redis 中读取各交易所的最新报价，通过加权中位数算法合成融合价格，
  * 并将结果写回 Redis，供下游消费。
+ * </p>
+ *
+ * <h3>3.2 动态信任度加权升级</h3>
+ * <p>
+ * 融合价格计算公式由原来的纯静态权重升级为：
+ * {@code effectiveWeight = staticBaseWeight × rollingTrust}。
+ * 其中 {@code rollingTrust} 从 Redis 缓存 {@code cognition:trust:{source}:{symbol}} 读取，
+ * 由 Flink {@code TrustScoreRollingJob} 以 1 分钟滑动窗口（10 秒步长）持续更新。
+ * </p>
+ * <p>
+ * <strong>安全防线</strong>：
+ * <ul>
+ *   <li>当某源 {@code rollingTrust ≤ 0.2} 时，物理将其权重降为 0，强力阻断闪崩污染</li>
+ *   <li>当 Redis 超时或连接异常时，秒级退回到默认静态权重硬防线</li>
+ * </ul>
  * </p>
  *
  * <h3>提取背景（A3）</h3>
@@ -33,6 +49,13 @@ import java.util.concurrent.TimeUnit;
 public class FusionPriceEngine {
 
     static final String PRICE_CHANNEL = "crypto:price";
+    /** Redis 信任度缓存 Key 前缀模板 */
+    static final String TRUST_KEY_PREFIX = "cognition:trust:";
+    /** 信任度极低阈值——低于此值的数据源将被物理阻断 (3.2 安全防线) */
+    static final BigDecimal TRUST_BLOCK_THRESHOLD = new BigDecimal("0.2");
+    /** 信任度缓存未命中或 Redis 故障时的默认信任因子 (静态权重退避防线) */
+    static final BigDecimal TRUST_DEFAULT = BigDecimal.ONE;
+
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
     private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
 
@@ -41,6 +64,7 @@ public class FusionPriceEngine {
     private final FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
     private final Map<String, BigDecimal> lastPublishedPrices = new ConcurrentHashMap<>();
 
+    @Autowired
     public FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
                              SourceHealthService sourceHealthService,
                              FusedTickerClickHouseWriter fusedTickerClickHouseWriter) {
@@ -49,6 +73,7 @@ public class FusionPriceEngine {
         this.fusedTickerClickHouseWriter = fusedTickerClickHouseWriter;
     }
 
+    /** 仅用于单元测试：缺省 NoopFusedTickerClickHouseWriter，不进 Spring 容器。 */
     FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
                       SourceHealthService sourceHealthService) {
         this(redisTemplate, sourceHealthService, new NoopFusedTickerClickHouseWriter());
@@ -65,7 +90,7 @@ public class FusionPriceEngine {
         for (String source : SOURCE_BASE_WEIGHTS.keySet()) {
             String sourceStateKey = String.format("market:source:%s:%s", source, symbol);
             Object raw = redisTemplate.opsForValue().get(sourceStateKey);
-            SourceHealthService.SourceQuote quote = toSourceQuote(source, raw);
+            SourceHealthService.SourceQuote quote = toSourceQuote(source, raw, symbol);
             if (quote != null) {
                 quotes.add(quote);
             }
@@ -110,41 +135,131 @@ public class FusionPriceEngine {
         return quotes.size();
     }
 
-    // ── Private helpers ───────────────────────────────────────────────────────
-
-    SourceHealthService.SourceQuote toSourceQuote(String source, Object raw) {
-        if (!(raw instanceof Map<?, ?> map)) {
+    /**
+     * 将 Redis 中读取的原始行情对象转换为 {@link SourceHealthService.SourceQuote} 结构。
+     *
+     * @param source 交易所名称
+     * @param raw    Redis 原始数据
+     * @param symbol 交易对符号
+     * @return 转换后的 SourceQuote 对象，如果转换失败则返回 {@code null}
+     */
+    @SuppressWarnings("unchecked")
+    private SourceHealthService.SourceQuote toSourceQuote(String source, Object raw, String symbol) {
+        if (raw == null) {
             return null;
         }
-        BigDecimal price = toBigDecimal(map.get("price"));
-        if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+        try {
+            BigDecimal price = null;
+            BigDecimal dqScore = null;
+
+            if (raw instanceof Map) {
+                Map<String, Object> map = (Map<String, Object>) raw;
+                price = toBigDecimal(map.get("price"));
+                dqScore = toBigDecimal(map.get("dqScore"));
+            }
+
+            if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+                return null;
+            }
+            if (dqScore == null) {
+                dqScore = DQ_FALLBACK_SCORE;
+            }
+
+            BigDecimal baseWeight = SOURCE_BASE_WEIGHTS.get(source);
+            if (baseWeight == null) {
+                baseWeight = BigDecimal.ZERO;
+            }
+
+            // 获取滚动信任因子
+            BigDecimal rollingTrust = readRollingTrust(source, symbol);
+            // 计算有效融合权重
+            BigDecimal effectiveWeight = baseWeight.multiply(dqScore).multiply(rollingTrust);
+
+            return new SourceHealthService.SourceQuote(source, price, dqScore, effectiveWeight);
+        } catch (Exception e) {
+            log.warn("解析数据源 [{}:{}] 原始行情数据失败: {}", source, symbol, e.getMessage());
             return null;
         }
-        BigDecimal dqScore = toBigDecimal(map.get("dqScore"));
-        if (dqScore == null || dqScore.compareTo(BigDecimal.ZERO) <= 0) {
-            dqScore = DQ_FALLBACK_SCORE;
-        }
-        BigDecimal base   = SOURCE_BASE_WEIGHTS.getOrDefault(source, BigDecimal.ONE);
-        BigDecimal weight = base.multiply(dqScore);
-        return new SourceHealthService.SourceQuote(source, price, dqScore, weight);
-    }
-
-    BigDecimal weightedMedianPrice(List<SourceHealthService.SourceQuote> quotes) {
-        if (quotes == null || quotes.isEmpty()) {
-            return BigDecimal.ZERO;
-        }
-        List<FusionCalculator.WeightedPrice> weights = quotes.stream()
-                .map(q -> new FusionCalculator.WeightedPrice(q.price(), q.weight()))
-                .toList();
-        return FusionCalculator.weightedMedianPrice(weights);
     }
 
     /**
-     * 将任意 Redis 返回值安全转换为 BigDecimal。
+     * 从 Redis 中读取滚动信任评分，并应用安全防线。
      *
-     * @param value Redis 返回的原始对象
-     * @return 转换结果，失败返回 {@code null}
+     * @param source 交易所名称
+     * @param symbol 交易对符号
+     * @return 过滤后的动态信任评分
      */
+    private BigDecimal readRollingTrust(String source, String symbol) {
+        String key = TRUST_KEY_PREFIX + source + ":" + symbol;
+        try {
+            Object val = redisTemplate.opsForValue().get(key);
+            if (val == null) {
+                return TRUST_DEFAULT;
+            }
+            BigDecimal trust = toBigDecimal(val);
+            if (trust == null) {
+                return TRUST_DEFAULT;
+            }
+            // 安全防线：低于阈值（0.2）则物理阻断，返回 ZERO
+            if (trust.compareTo(TRUST_BLOCK_THRESHOLD) <= 0) {
+                log.warn("数据源 [{}:{}] 滚动信任度 {} 低于阈值 {}，强力启动物理阻断安全线！",
+                        source, symbol, trust, TRUST_BLOCK_THRESHOLD);
+                return BigDecimal.ZERO;
+            }
+            return trust;
+        } catch (Exception e) {
+            log.warn("从 Redis 读取数据源 [{}:{}] 滚动信任评分时发生故障，将秒级退回到默认静态权重硬防线！错误：{}",
+                    source, symbol, e.getMessage());
+            return TRUST_DEFAULT;
+        }
+    }
+
+    /**
+     * 计算多源报价的加权中位数价格。
+     *
+     * @param quotes 数据源报价列表
+     * @return 加权中位数价格
+     */
+    private BigDecimal weightedMedianPrice(List<SourceHealthService.SourceQuote> quotes) {
+        if (quotes == null || quotes.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        // 1. 按价格升序排序
+        List<SourceHealthService.SourceQuote> sorted = new ArrayList<>(quotes);
+        sorted.sort((q1, q2) -> q1.price().compareTo(q2.price()));
+
+        // 2. 计算总权重
+        BigDecimal totalWeight = BigDecimal.ZERO;
+        for (SourceHealthService.SourceQuote q : sorted) {
+            totalWeight = totalWeight.add(q.weight());
+        }
+
+        // 3. 如果总权重为 0（例如所有源都被物理阻断或权重异常），退避为普通中位数
+        if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
+            log.warn("多源价格融合时所有有效数据源的权重之和为 0，启用无加权普通中位数兜底！");
+            int mid = sorted.size() / 2;
+            if (sorted.size() % 2 == 1) {
+                return sorted.get(mid).price();
+            } else {
+                return sorted.get(mid - 1).price().add(sorted.get(mid).price())
+                        .divide(new BigDecimal("2"), 8, RoundingMode.HALF_UP);
+            }
+        }
+
+        // 4. 计算加权中位数：寻找累计权重达到总权重一半的报价点
+        BigDecimal halfWeight = totalWeight.divide(new BigDecimal("2"), 8, RoundingMode.HALF_UP);
+        BigDecimal cumulativeWeight = BigDecimal.ZERO;
+        for (SourceHealthService.SourceQuote q : sorted) {
+            cumulativeWeight = cumulativeWeight.add(q.weight());
+            if (cumulativeWeight.compareTo(halfWeight) >= 0) {
+                return q.price();
+            }
+        }
+
+        // 兜底返回最后一个
+        return sorted.get(sorted.size() - 1).price();
+    }
+
     public BigDecimal toBigDecimal(Object value) {
         if (value == null) {
             return null;

@@ -31,22 +31,27 @@ public class RedisMessageListener implements MessageListener {
 
     private final RedisMessageListenerContainer listenerContainer;
     private final WebSocketPushService webSocketPushService;
+    private final org.springframework.beans.factory.ObjectProvider<com.crypto.api.service.OnnxInferenceService> onnxInferenceServiceProvider;
 
     // Redis频道名称常量
     private static final String ALERT_CHANNEL = "crypto:alerts";
     private static final String KLINE_CHANNEL = "crypto:kline";
     private static final String PRICE_CHANNEL = "crypto:price";
+    private static final String MODEL_RELOAD_CHANNEL = "model:reload";
 
     /**
      * 构造函数
      * @param listenerContainer 订阅Redis频道容器
      * @param webSocketPushService WebSocket推送服务
+     * @param onnxInferenceServiceProvider ONNX推理服务提供者
      */
     public RedisMessageListener(
             RedisMessageListenerContainer listenerContainer,
-            WebSocketPushService webSocketPushService) {
+            WebSocketPushService webSocketPushService,
+            org.springframework.beans.factory.ObjectProvider<com.crypto.api.service.OnnxInferenceService> onnxInferenceServiceProvider) {
         this.listenerContainer = listenerContainer;
         this.webSocketPushService = webSocketPushService;
+        this.onnxInferenceServiceProvider = onnxInferenceServiceProvider;
     }
 
     /**
@@ -63,8 +68,11 @@ public class RedisMessageListener implements MessageListener {
         // 订阅价格更新频道
         listenerContainer.addMessageListener(this, new ChannelTopic(PRICE_CHANNEL));
 
-        log.info("Redis消息监听器初始化完成，已订阅频道: {}, {}, {}",
-                ALERT_CHANNEL, KLINE_CHANNEL, PRICE_CHANNEL);
+        // 订阅模型热重载频道
+        listenerContainer.addMessageListener(this, new ChannelTopic(MODEL_RELOAD_CHANNEL));
+
+        log.info("Redis消息监听器初始化完成，已订阅频道: {}, {}, {}, {}",
+                ALERT_CHANNEL, KLINE_CHANNEL, PRICE_CHANNEL, MODEL_RELOAD_CHANNEL);
     }
 
     /**
@@ -88,12 +96,32 @@ public class RedisMessageListener implements MessageListener {
                 case PRICE_CHANNEL:
                     handlePriceMessage(body);
                     break;
+                case MODEL_RELOAD_CHANNEL:
+                    handleModelReloadMessage(body);
+                    break;
                 default:
                     log.warn("收到未知频道的消息: {}", channel);
             }
 
         } catch (Exception e) {
             log.error("处理Redis消息失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 处理模型重载消息
+     */
+    private void handleModelReloadMessage(String body) {
+        try {
+            log.info("收到模型热重载消息，新模型路径: {}", body);
+            com.crypto.api.service.OnnxInferenceService inferenceService = onnxInferenceServiceProvider.getIfAvailable();
+            if (inferenceService != null) {
+                inferenceService.reloadModel(body);
+            } else {
+                log.warn("OnnxInferenceService is unavailable, skipping model hot-reload.");
+            }
+        } catch (Exception e) {
+            log.error("执行模型热重载失败: {}", e.getMessage(), e);
         }
     }
 

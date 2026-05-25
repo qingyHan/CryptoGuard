@@ -13,12 +13,12 @@ jobmanager:
       size: 768m
 
 taskmanager:
-  numberOfTaskSlots: 4
+  numberOfTaskSlots: 16
   memory:
     process:
-      size: 1536m
+      size: 2048m
     jvm-metaspace:
-      size: 256m
+      size: 384m
 
 parallelism:
   default: 1

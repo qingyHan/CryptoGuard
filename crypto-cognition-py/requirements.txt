@@ -1,0 +1,63 @@
+# ============================================================================
+# Crypto Cognition Python Sidecar - Production Requirements
+# ============================================================================
+# 完整 AI/Agent 层依赖；与 Java 端通过 HTTP/JSON 通讯
+# Python >= 3.11；推荐 3.12
+# ============================================================================
+
+# ── Web Framework ─────────────────────────────────────────────────────────
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+httpx>=0.27.0
+python-dotenv>=1.0.1
+
+# ── LLM SDKs ──────────────────────────────────────────────────────────────
+anthropic>=0.39.0
+openai>=1.50.0
+
+# ── LLM Engineering / Structured Output ───────────────────────────────────
+# instructor: 自动把 LLM 输出强制 cast 为 Pydantic 模型 + 自动重试
+instructor>=1.6.0
+# tenacity: 通用重试/退避
+tenacity>=9.0.0
+
+# ── Templates / Prompt Engineering ────────────────────────────────────────
+Jinja2>=3.1.4
+
+# ── Vector / RAG ──────────────────────────────────────────────────────────
+asyncpg>=0.30.0
+pgvector>=0.3.5
+# sentence-transformers 体积较大；保留可选安装路径
+# sentence-transformers>=3.2.0
+
+# ── Cache / State ─────────────────────────────────────────────────────────
+redis>=5.1.0
+diskcache>=5.6.3
+
+# ── ClickHouse 客户端（数据查询型 Tool 直连）─────────────────────────────
+clickhouse-connect>=0.8.0
+
+# ── Observability ─────────────────────────────────────────────────────────
+prometheus-client>=0.21.0
+# langfuse: LLM 调用 tracing（可选；通过 ENV 控制开关）
+langfuse>=2.50.0
+# OpenTelemetry export（Jaeger / OTel Collector）
+opentelemetry-api>=1.27.0
+opentelemetry-sdk>=1.27.0
+opentelemetry-instrumentation-fastapi>=0.48b0
+opentelemetry-instrumentation-httpx>=0.48b0
+
+# ── Logging ───────────────────────────────────────────────────────────────
+structlog>=24.4.0
+
+# ── Async utilities ───────────────────────────────────────────────────────
+anyio>=4.6.0
+
+# ── Dev / Testing ─────────────────────────────────────────────────────────
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+pytest-cov>=6.0.0
+pytest-mock>=3.14.0
+respx>=0.21.1  # httpx mock for testing

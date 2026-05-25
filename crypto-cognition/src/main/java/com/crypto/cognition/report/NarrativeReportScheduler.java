@@ -1,0 +1,108 @@
+package com.crypto.cognition.report;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 叙事报告定时任务调度器。
+ * <p>
+ * 每日 09:00 自动生成日报，每周一 09:00 自动生成周报，
+ * 并拉取 MySQL 订阅配置，将生成的 Markdown 报告分发至用户邮箱。
+ * 内置 {@code JavaMailSender} 软防线，在缺失邮件服务凭证时优雅降级为日志模拟。
+ * </p>
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+@Slf4j
+@Component
+public class NarrativeReportScheduler {
+
+    private final NarrativeReportService reportService;
+    private final JdbcTemplate mysqlJdbcTemplate;
+    private final JavaMailSender mailSender;
+
+    @Autowired
+    public NarrativeReportScheduler(
+            NarrativeReportService reportService,
+            JdbcTemplate mysqlJdbcTemplate,
+            @Autowired(required = false) JavaMailSender mailSender) {
+        this.reportService = reportService;
+        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
+        this.mailSender = mailSender;
+    }
+
+    /**
+     * 每日上午 09:00 执行日报生成与推送。
+     */
+    @Scheduled(cron = "0 0 9 * * ?")
+    public void generateDailyReport() {
+        log.info("定时任务触发：开始生成每日叙事报告");
+        try {
+            NarrativeReportResult report = reportService.generateReport("DAILY");
+            sendReportToSubscribers(report);
+            log.info("每日叙事报告定时任务执行完毕");
+        } catch (Exception e) {
+            log.error("生成每日叙事报告定时任务失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 每周一上午 09:00 执行周报生成与推送。
+     */
+    @Scheduled(cron = "0 0 9 * * MON")
+    public void generateWeeklyReport() {
+        log.info("定时任务触发：开始生成每周叙事报告");
+        try {
+            NarrativeReportResult report = reportService.generateReport("WEEKLY");
+            sendReportToSubscribers(report);
+            log.info("每周叙事报告定时任务执行完毕");
+        } catch (Exception e) {
+            log.error("生成每周叙事报告定时任务失败: {}", e.getMessage(), e);
+        }
+    }
+
+    private void sendReportToSubscribers(NarrativeReportResult report) {
+        List<String> emails = fetchSubscribers(report.getReportType());
+        log.info("报告类型: {}, 订阅用户邮箱数: {}", report.getReportType(), emails.size());
+
+        for (String email : emails) {
+            if (email == null || email.trim().isEmpty()) {
+                continue;
+            }
+            if (mailSender != null) {
+                try {
+                    SimpleMailMessage message = new SimpleMailMessage();
+                    message.setTo(email);
+                    message.setSubject(report.getTitle() + " - " + report.getReportId());
+                    message.setText(report.getContent());
+                    message.setFrom("no-reply@crypto-cognition.com");
+                    mailSender.send(message);
+                    log.info("成功向 {} 发送邮件报告", email);
+                } catch (Exception e) {
+                    log.error("向 {} 发送邮件报告失败: {}", email, e.getMessage());
+                }
+            } else {
+                log.info("[邮件发送模拟] 邮件模块未装配或未配置 SMTP。目标邮箱: {}, 报告标题: {}", email, report.getTitle());
+            }
+        }
+    }
+
+    private List<String> fetchSubscribers(String reportType) {
+        String sql = "SELECT email FROM user_report_subscriptions WHERE report_type = ? AND enabled = true";
+        try {
+            return mysqlJdbcTemplate.query(sql, (rs, rowNum) -> rs.getString("email"), reportType);
+        } catch (Exception e) {
+            log.error("从 MySQL 查询订阅用户列表失败: {}", e.getMessage(), e);
+            return Collections.emptyList();
+        }
+    }
+}

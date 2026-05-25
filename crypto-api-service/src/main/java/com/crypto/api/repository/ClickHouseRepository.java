@@ -94,11 +94,15 @@ public class ClickHouseRepository {
     }
 
     private LocalDateTime utcHoursAgo(int hours) {
-        return DateTimeUtil.nowUtc().minusHours(Math.max(0, hours));
+        // 截到秒级精度：clickhouse-jdbc 0.7.x 将 LocalDateTime 带纳秒序列化为
+        // "2026-05-25 14:52:01.123456789" 字符串；当目标列是 DateTime（秒级）时
+        // CH 会拒绝（Code: 53 TYPE_MISMATCH）。统一截断到秒，根除所有时间比较 BadSqlGrammar。
+        return DateTimeUtil.nowUtc().minusHours(Math.max(0, hours)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
     }
 
     private LocalDateTime utcMinutesAgo(int minutes) {
-        return DateTimeUtil.nowUtc().minusMinutes(Math.max(0, minutes));
+        // 截到秒级精度，与 utcHoursAgo 同理；防止 nanos 触发 DateTime 列 TYPE_MISMATCH。
+        return DateTimeUtil.nowUtc().minusMinutes(Math.max(0, minutes)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {
@@ -593,7 +597,7 @@ public class ClickHouseRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("批量获取{}分钟前价格失败: err={}", minutes, e.getMessage());
+            log.warn("批量获取{}分钟前价格失败: err={}", minutes, e.getMessage(), e);
             return Map.of();
         }
     }
@@ -624,7 +628,7 @@ public class ClickHouseRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, e.getMessage());
+            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, e.getMessage(), e);
             return getOpenPriceBeforeBatch(normalizedSymbols, minutes);
         }
     }

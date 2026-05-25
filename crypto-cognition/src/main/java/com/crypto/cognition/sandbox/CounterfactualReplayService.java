@@ -31,6 +31,7 @@ import java.util.Map;
  */
 @Slf4j
 @Service
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class CounterfactualReplayService {
 
     private final JdbcTemplate clickHouseJdbcTemplate;

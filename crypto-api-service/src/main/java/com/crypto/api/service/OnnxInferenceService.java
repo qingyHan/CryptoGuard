@@ -99,6 +99,81 @@ public class OnnxInferenceService implements SignalInferencePort {
     }
 
     /**
+     * 在 ReentrantReadWriteLock 写锁的保护下安全热重载模型，防止并发推断崩溃。
+     *
+     * @param newModelPath 模型文件路径（支持 "classpath:..." 或绝对路径）
+     */
+    public void reloadModel(String newModelPath) {
+        if (newModelPath == null || newModelPath.isBlank()) {
+            throw new IllegalArgumentException("Model path cannot be empty");
+        }
+        log.info("Starting model hot-reload from path: {}", newModelPath);
+        lifecycleLock.writeLock().lock();
+        try {
+            byte[] modelBytes;
+            if (newModelPath.startsWith("classpath:")) {
+                String resourcePath = newModelPath.substring("classpath:".length());
+                ClassPathResource resource = new ClassPathResource(resourcePath);
+                if (!resource.exists()) {
+                    throw new IllegalArgumentException("Classpath resource not found: " + resourcePath);
+                }
+                try (InputStream is = resource.getInputStream()) {
+                    modelBytes = is.readAllBytes();
+                }
+            } else {
+                java.nio.file.Path path = java.nio.file.Paths.get(newModelPath);
+                if (!java.nio.file.Files.exists(path)) {
+                    // Try classpath as fallback
+                    ClassPathResource resource = new ClassPathResource(newModelPath);
+                    if (resource.exists()) {
+                        try (InputStream is = resource.getInputStream()) {
+                            modelBytes = is.readAllBytes();
+                        }
+                    } else {
+                        throw new IllegalArgumentException("Model file not found on filesystem or classpath: " + newModelPath);
+                    }
+                } else {
+                    modelBytes = java.nio.file.Files.readAllBytes(path);
+                }
+            }
+
+            // 创建新的 session
+            OrtEnvironment tempEnv = OrtEnvironment.getEnvironment();
+            OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
+            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
+
+            OrtSession candidateSession = tempEnv.createSession(modelBytes, opts);
+
+            // 契约校验
+            String validationError = validateModelContract(candidateSession);
+            if (validationError != null) {
+                try { candidateSession.close(); } catch (Exception ignore) {}
+                throw new IllegalStateException("Model contract validation failed during reload: " + validationError);
+            }
+
+            // 销毁旧的 Session
+            if (this.ortSession != null) {
+                try {
+                    this.ortSession.close();
+                } catch (Exception e) {
+                    log.warn("Error closing old ORT session during reload: {}", e.getMessage());
+                }
+            }
+
+            this.ortSession = candidateSession;
+            this.ortEnv = tempEnv;
+            this.ready = true;
+            log.info("Successfully hot-reloaded ONNX model from {} (schema={}, modelVersion={})",
+                    newModelPath, loadedSchemaVersion, loadedModelVersion);
+        } catch (Exception e) {
+            log.error("Failed to hot-reload ONNX model from {}: {}", newModelPath, e.getMessage(), e);
+            throw new RuntimeException("Model hot-reload failed", e);
+        } finally {
+            lifecycleLock.writeLock().unlock();
+        }
+    }
+
+    /**
      * [F-K2] 校验 ONNX 模型元数据中的契约字段是否与运行时一致。
      *
      * <p>当前严格校验:

@@ -1,69 +1,105 @@
 package com.crypto.cognition.why;
 
+import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.EvidenceGraph;
 import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.crypto.cognition.evidence.model.MarketEvent;
-import com.crypto.cognition.llm.*;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 
 /**
  * 认知层因果因由分析核心服务 (Why-Engine)。
  * <p>
- * 本服务实现了战略规划 § 5.2.2 规定的严密 6 阶段防御性因果叙事生命周期：
- * <ol>
- *   <li><b>BUILD</b>：并发调用 {@link EvidenceGraphBuilder} 构建多维证据图谱；</li>
- *   <li><b>RANK</b>：使用 {@link EvidenceRanker} 过滤图谱中的低相关度噪声并降序排序；</li>
- *   <li><b>TEMPLATE</b>：从 classpath 动态加载 prompt 模板并填装 JSON 化事件与特征数据；</li>
- *   <li><b>GENERATE</b>：调用 {@link LlmGateway} 执行具备 Token 审计、指数退避和 Redis 缓存的多级大模型调用；</li>
- *   <li><b>PARSE</b>：解析返回的 JSON 文本为 WhyResponse 实体，如损坏则自动启动 Fallback 降级；</li>
- *   <li><b>VERIFY</b>：使用 {@link CitationLinter} 进行强引用与虚假节点校验，失败则强制降级到本地规则摘要响应。</li>
- * </ol>
- * 本机制为智能业务链路提供了最高级别的安全防御与绝对健壮性。
+ * 本服务实现了战略规划 § 5.2.2 规定的严密因果叙事生命周期：
+ * 完全遵循“纯认知 Python 策略”，剥离了 Java 侧的 LlmGateway 直接推理依赖，
+ * 所有 LLM 推理工作均外包至 Python 侧（FastAPI 微服务）。
+ * 如果 Python 服务不可用或关闭，Java 侧立即触发纯本地模板的优雅降级保底，
+ * 实现 100% 确定性的高可用性。
  * </p>
  *
  * @author Qingyang Han
  * @since 1.0.0
+ * @deprecated since 3.0.0 — Why-Engine 主路径已迁移到 crypto-cognition-py
+ * (Python sidecar)。本 Java 实现保留为 fallback：当 Python sidecar 不可达 / 熔断时，
+ * 由 {@code CognitionRouter} 自动回落到本类执行；新增 Why-Engine 能力不再在此类开发。
+ * 迁移路径见 plandoc/ADR-002-python-sidecar.md。
  */
+@Deprecated(since = "3.0.0")
 @Slf4j
 @Service
 public class WhyEngineService {
 
     private final EvidenceGraphBuilder graphBuilder;
     private final EvidenceRanker ranker;
-    private final LlmGateway llmGateway;
-    private final CitationLinter citationLinter;
     private final TemplateNarrative templateNarrative;
     private final ObjectMapper objectMapper;
+    private final CognitionProperties cognitionProperties;
+    private final HttpClient httpClient;
 
-    private final String promptTemplate;
+    /**
+     * 兼容原有测试与依赖注入的构造函数。
+     */
+    public WhyEngineService(
+            EvidenceGraphBuilder graphBuilder,
+            EvidenceRanker ranker,
+            TemplateNarrative templateNarrative,
+            ObjectMapper objectMapper) {
+        this(graphBuilder, ranker, templateNarrative, objectMapper, new CognitionProperties());
+    }
 
+    /**
+     * 包含 CognitionProperties 的完整构造函数。
+     */
     @Autowired
     public WhyEngineService(
             EvidenceGraphBuilder graphBuilder,
             EvidenceRanker ranker,
-            LlmGateway llmGateway,
-            CitationLinter citationLinter,
             TemplateNarrative templateNarrative,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            CognitionProperties cognitionProperties) {
         this.graphBuilder = graphBuilder;
         this.ranker = ranker;
-        this.llmGateway = llmGateway;
-        this.citationLinter = citationLinter;
         this.templateNarrative = templateNarrative;
         this.objectMapper = objectMapper;
+        this.cognitionProperties = cognitionProperties;
         this.objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
-        this.promptTemplate = loadPromptTemplate();
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    /**
+     * 专门用于单元测试的构造函数，支持注入 Mock HttpClient。
+     */
+    WhyEngineService(
+            EvidenceGraphBuilder graphBuilder,
+            EvidenceRanker ranker,
+            TemplateNarrative templateNarrative,
+            ObjectMapper objectMapper,
+            CognitionProperties cognitionProperties,
+            HttpClient httpClient) {
+        this.graphBuilder = graphBuilder;
+        this.ranker = ranker;
+        this.templateNarrative = templateNarrative;
+        this.objectMapper = objectMapper;
+        this.cognitionProperties = cognitionProperties;
+        this.httpClient = httpClient;
     }
 
     /**
@@ -79,122 +115,80 @@ public class WhyEngineService {
                 trigger.getEventId(), trigger.getSymbol(), correlationId);
 
         EvidenceGraph graph = null;
+        List<EvidenceNode> rankedNodes = java.util.Collections.emptyList();
         try {
             // 阶段 1：BUILD - 并并发构建证据图谱 (7路并行收集)
             graph = graphBuilder.buildFor(trigger);
             log.info("阶段 1 BUILD 完成：图谱节点数 {}, 边数 {}", graph.nodeCount(), graph.edgeCount());
 
             // 阶段 2：RANK - 对图谱节点降序排错，剔除相关度 < 0.1f 噪声节点
-            List<EvidenceNode> rankedNodes = ranker.rank(graph, 12);
+            rankedNodes = ranker.rank(graph, 12);
             log.info("阶段 2 RANK 完成：提取高价值相关因子数 {}", rankedNodes.size());
 
-            // 阶段 3：TEMPLATE - 填充渲染 Prompt
-            String renderedUserMessage = renderPrompt(trigger, rankedNodes);
+            // 阶段 3 & 4：代理调用 Python 微服务
+            if (!cognitionProperties.isEnabled()) {
+                log.info("Python 认知引擎已关闭，直接触发本地模板优雅降级，关联ID: {}", correlationId);
+                return templateNarrative.fallback(graph, correlationId, "Python engine disabled by configuration");
+            }
 
-            // 计算 Rendered Prompt 的 SHA-256 作为 Redis 缓存键，避免短时间相同上下文重复扣减预算与调用 LLM
-            String cacheKey = sha256(renderedUserMessage);
+            String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/why/analyze";
+            log.info("代理请求 Python FastAPI 端点: {}", targetUrl);
 
-            // 阶段 4：GENERATE - 组装并发送 LLM 网关调用
-            LlmRequest llmRequest = LlmRequest.builder()
-                    .purpose(LlmPurpose.WHY_ENGINE)
-                    .systemPrompt("You are a professional cryptocurrency quantitative analyst. Follow the citation rules precisely.")
-                    .userMessage(renderedUserMessage)
-                    .budgetTokens(3000) // Why-Engine 的单次大模型调用标准预算上限
-                    .temperature(0.2)   // 低温度倾向，确保高事实性与稳定的 JSON 结构输出
-                    .cacheKey(cacheKey)
-                    .fallbackStrategy(FallbackStrategy.TEMPLATE)
+            WhyRequestDto requestDto = WhyRequestDto.builder()
+                    .trigger(trigger)
+                    .rankedNodes(rankedNodes)
                     .correlationId(correlationId)
                     .build();
 
-            log.info("阶段 4 GENERATE - 提交 LLM 请求");
-            LlmResponse llmResponse = llmGateway.complete(llmRequest);
+            String jsonPayload = objectMapper.writeValueAsString(requestDto);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(30))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() != 200) {
+                log.warn("Python 认知服务返回非 200 状态码: {}, 触发本地模板优雅降级, 关联ID: {}", response.statusCode(), correlationId);
+                return templateNarrative.fallback(graph, correlationId, "Python response status: " + response.statusCode());
+            }
+
+            WhyResponse whyResponse = objectMapper.readValue(response.body(), WhyResponse.class);
+            
+            // 填充或修正元数据审计信息
+            if (whyResponse.getNodes() == null || whyResponse.getNodes().isEmpty()) {
+                whyResponse.setNodes(rankedNodes);
+            }
+            if (whyResponse.getCorrelationId() == null) {
+                whyResponse.setCorrelationId(correlationId);
+            }
+            
             long latencyMs = System.currentTimeMillis() - startTime;
+            whyResponse.setLatencyMs(latencyMs);
 
-            if (llmResponse.isFallbackUsed() && "local_template_fallback".equals(llmResponse.getModel())) {
-                log.warn("LLM 网关整体降级为本地响应，关联ID: {}", correlationId);
-                return templateNarrative.fallback(graph, correlationId, "LLM gateway fallback triggered");
-            }
-
-            // 阶段 5：PARSE - 解析大模型返回的 JSON 文本
-            WhyResponse response;
-            try {
-                response = objectMapper.readValue(llmResponse.getContent(), WhyResponse.class);
-            } catch (Exception e) {
-                log.error("阶段 5 PARSE 失败：大模型输出 JSON 损坏，解析异常，关联ID: {}: {}",
-                        correlationId, e.getMessage(), e);
-                return templateNarrative.fallback(graph, correlationId, "JSON parse failure: " + e.getMessage());
-            }
-
-            // 阶段 6：VERIFY - 引用对齐强校验 (Citation Linter)
-            log.info("阶段 6 VERIFY - 启动 Citation Linter 强校验");
-            boolean verifySuccess = citationLinter.verify(response, graph);
-            if (!verifySuccess) {
-                log.warn("阶段 6 VERIFY 失败：大模型叙事存在虚假或缺失引用，强制本地降级，关联ID: {}", correlationId);
-                return templateNarrative.fallback(graph, correlationId, "Citation linter verification failed");
-            }
-
-            // 回填元数据审计信息，并返回
-            response.setNodes(rankedNodes);
-            response.setModel(llmResponse.getModel());
-            response.setTokensIn(llmResponse.getTokensIn());
-            response.setTokensOut(llmResponse.getTokensOut());
-            response.setLatencyMs(latencyMs);
-            response.setCorrelationId(correlationId);
-
-            log.info("Why-Engine 因果叙事构建顺利成功！总耗时 {}ms", latencyMs);
-            return response;
+            log.info("Why-Engine 代理因果叙事构建顺利成功！总耗时 {}ms", latencyMs);
+            return whyResponse;
 
         } catch (Exception e) {
-            log.error("Why-Engine 执行期间发生未捕获的严重异常，强制本地优雅降级，关联ID: {}: {}",
+            log.error("Why-Engine 执行期间发送请求至 Python 发生异常或服务不可用，触发本地模板优雅降级，关联ID: {}: {}",
                     correlationId, e.getMessage(), e);
-            return templateNarrative.fallback(graph, correlationId, "Unexpected engine exception: " + e.getMessage());
+            return templateNarrative.fallback(graph, correlationId, "Python connection or other exception: " + e.getMessage());
         }
     }
 
-    private String renderPrompt(MarketEvent trigger, List<EvidenceNode> rankedNodes) throws Exception {
-        StringBuilder nodesBuilder = new StringBuilder();
-        for (EvidenceNode node : rankedNodes) {
-            nodesBuilder.append(String.format("- [%s] Type: %s, Relevance: %.2f, Payload: %s\n",
-                    node.getNodeId(),
-                    node.getNodeType().name(),
-                    node.getRelevanceScore(),
-                    node.getPayload()
-            ));
-        }
-
-        return promptTemplate
-                .replace("${EVENT_JSON}", objectMapper.writeValueAsString(trigger))
-                .replace("${EVIDENCE_NODES}", nodesBuilder.toString());
-    }
-
-    private String loadPromptTemplate() {
-        try (InputStream is = getClass().getClassLoader().getResourceAsStream("prompts/why_narrative.tmpl")) {
-            if (is == null) {
-                throw new IllegalStateException("缺失 prompt 模板文件：prompts/why_narrative.tmpl");
-            }
-            byte[] bytes = is.readAllBytes();
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            log.error("加载 Why-Engine Prompt 模板文件失败", e);
-            throw new IllegalStateException("加载 Prompt 模板文件失败", e);
-        }
-    }
-
-    private String sha256(String input) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) {
-                    hexString.append('0');
-                }
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (Exception e) {
-            return "sha256-fallback-" + System.currentTimeMillis();
-        }
+    /**
+     * 用于序列化并发送至 Python 服务的 DTO 内部类。
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class WhyRequestDto {
+        private MarketEvent trigger;
+        private List<EvidenceNode> rankedNodes;
+        private String correlationId;
     }
 }

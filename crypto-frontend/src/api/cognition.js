@@ -29,13 +29,46 @@ export const submitFeedback = (feedback) => {
 
 /**
  * 获取认知分析平台的 KPI 决策统计数据
- * 
+ *
  * @returns {Promise<ApiResponse<Object>>}
  */
 export const getKpiReport = () => {
   return request({
     url: '/api/v2/cognition/kpi',
     method: 'get'
+  })
+}
+
+/**
+ * [卡 1.10] 上报告警 → 决策全生命周期事件埋点。
+ *
+ * 标准事件：
+ *  - alert_view       : 用户查看了告警/WhyDrawer 打开
+ *  - alert_action     : 用户对告警采取行动（采纳/否决/存疑）
+ *  - evidence_drilldown : 用户从证据卡片下钻到原始数据
+ *
+ * @param {Object} payload {eventType, alertId, symbol?, latencyMs?, extra?}
+ * @returns {Promise<ApiResponse<void>>}
+ */
+export const trackKpiEvent = (payload) => {
+  // KPI 埋点是辅助路径，失败时不打扰用户主流程
+  return request({
+    url: '/api/v2/cognition/kpi/event',
+    method: 'post',
+    data: {
+      eventType: payload.eventType,
+      alertId: payload.alertId,
+      symbol: payload.symbol || null,
+      latencyMs: payload.latencyMs || null,
+      clientTs: Date.now(),
+      extra: payload.extra || null
+    }
+  }).catch((err) => {
+    // 静默失败，仅 dev 提示
+    if (import.meta.env.DEV) {
+      // eslint-disable-next-line no-console
+      console.warn('[cognition/kpi/event] track failed:', err && err.message)
+    }
   })
 }
 

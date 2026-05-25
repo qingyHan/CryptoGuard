@@ -852,7 +852,48 @@ END //
 
 DELIMITER ;
 
+-- ========================================
+-- 8. 叙事与个人决策治理表（第四阶段新增）
+-- ========================================
+CREATE TABLE IF NOT EXISTS user_report_subscriptions (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    email VARCHAR(128),
+    report_type VARCHAR(16) NOT NULL, -- "DAILY", "WEEKLY"
+    enabled BOOLEAN DEFAULT TRUE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_user_type (user_id, report_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户报告订阅关系表';
+
+CREATE TABLE IF NOT EXISTS shared_replays (
+    id VARCHAR(64) PRIMARY KEY,
+    title VARCHAR(128) NOT NULL,
+    description VARCHAR(512),
+    original_user_id_hash VARCHAR(64) NOT NULL,
+    event_time DATETIME NOT NULL,
+    symbol VARCHAR(16) NOT NULL,
+    mutation_spec TEXT NOT NULL,
+    post_outcome_analysis TEXT,
+    likes INT DEFAULT 0,
+    downloads INT DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_symbol (symbol),
+    KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='匿名共享反事实回放画廊表';
+
+CREATE TABLE IF NOT EXISTS decision_journals (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    action_type VARCHAR(32) NOT NULL, -- "CEP_CHANGE", "SIGNAL_VERDICT", "REPLAY_RUN"
+    action_detail TEXT NOT NULL,
+    feature_snapshot TEXT,            -- 发生该动作时的特征快照
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户决策行为记录表';
+
 DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
 DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
 
 SELECT 'MySQL database initialized successfully!' as status;
+

@@ -63,6 +63,11 @@ public class CitationLinter {
             return false;
         }
 
+        if (hasNestedOrUnbalancedBrackets(summary)) {
+            log.warn("Linter 校验失败：Summary 包含嵌套或不平衡的括号: \"{}\"", summary);
+            return false;
+        }
+
         // 使用中文与英文常见句号、换行对摘要进行分句校验
         String[] sentences = summary.split("[。！？\\n\\r]+");
         for (String sentence : sentences) {
@@ -96,6 +101,11 @@ public class CitationLinter {
             String claim = driver.getClaim();
             if (claim == null || claim.isBlank()) {
                 log.warn("Linter 校验失败：Driver 中的 claim 为空");
+                return false;
+            }
+
+            if (hasNestedOrUnbalancedBrackets(claim)) {
+                log.warn("Linter 校验失败：Driver 中的 claim 包含嵌套或不平衡的括号: \"{}\"", claim);
                 return false;
             }
 
@@ -133,6 +143,11 @@ public class CitationLinter {
                 String claim = ce.getClaim();
                 if (claim == null || claim.isBlank()) {
                     log.warn("Linter 校验失败：CounterEvidence 中的 claim 为空");
+                    return false;
+                }
+
+                if (hasNestedOrUnbalancedBrackets(claim)) {
+                    log.warn("Linter 校验失败：CounterEvidence 中的 claim 包含嵌套或不平衡的括号: \"{}\"", claim);
                     return false;
                 }
 
@@ -183,6 +198,34 @@ public class CitationLinter {
 
         log.debug("大模型因果分析引用校验成功通过！");
         return true;
+    }
+
+    /**
+     * 检查文本是否包含嵌套的括号（形如 `[a [b] c]`）或者不平衡的括号。
+     *
+     * @param text 输入文本
+     * @return 如果存在嵌套或不平衡的括号返回 true，否则返回 false
+     */
+    private boolean hasNestedOrUnbalancedBrackets(String text) {
+        if (text == null) {
+            return false;
+        }
+        int depth = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '[') {
+                depth++;
+                if (depth > 1) {
+                    return true;
+                }
+            } else if (c == ']') {
+                depth--;
+                if (depth < 0) {
+                    return true;
+                }
+            }
+        }
+        return depth != 0;
     }
 
     /**

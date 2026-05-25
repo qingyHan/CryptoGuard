@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crypto-cognition-py"
+version = "1.0.0"
+description = "Crypto Cognition Python AI Sidecar — LLM Gateway, Why-Engine, Agent ReAct, Multi-Agent, Counterfactual Replay, NL→CEP Compiler, Case Library, Narrative Reports"
+requires-python = ">=3.11"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+authors = [{name = "Qingyang Han"}]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+addopts = "-ra -q --strict-markers --cov=app --cov-report=term-missing"
+markers = [
+    "integration: integration tests requiring external services",
+    "slow: tests that take >5s to run",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["tests/*", "**/__pycache__/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
+
+[tool.black]
+line-length = 100
+target-version = ["py311", "py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "ASYNC"]
+ignore = ["E501"]  # 行长由 black 控制
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+ignore_missing_imports = true

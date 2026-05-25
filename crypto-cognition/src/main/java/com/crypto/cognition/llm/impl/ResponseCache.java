@@ -22,6 +22,7 @@ import java.util.HexFormat;
  */
 @Slf4j
 @Component
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class ResponseCache {
 
     private static final String CACHE_KEY_PREFIX = "cognition:cache:";
@@ -46,17 +47,24 @@ public class ResponseCache {
             return null;
         }
         String redisKey = CACHE_KEY_PREFIX + sha256(cacheKey);
-        String json = redisTemplate.opsForValue().get(redisKey);
-        if (json == null) {
-            log.debug("缓存未命中: {}", cacheKey);
-            return null;
-        }
         try {
+            String json = redisTemplate.opsForValue().get(redisKey);
+            if (json == null) {
+                log.debug("缓存未命中: {}", cacheKey);
+                return null;
+            }
             log.debug("缓存命中: {}", cacheKey);
             return objectMapper.readValue(json, LlmResponse.class);
-        } catch (JsonProcessingException e) {
-            log.warn("缓存反序列化失败，删除脏数据: {}", cacheKey, e);
-            redisTemplate.delete(redisKey);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("缓存反序列化失败，尝试删除脏数据: {}", cacheKey, e);
+            try {
+                redisTemplate.delete(redisKey);
+            } catch (Exception ex) {
+                log.warn("删除脏数据缓存失败: {}", cacheKey, ex);
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn("读取缓存发生底层 Redis 异常，静默穿透: {}", cacheKey, e);
             return null;
         }
     }
@@ -76,8 +84,10 @@ public class ResponseCache {
             String json = objectMapper.writeValueAsString(response);
             redisTemplate.opsForValue().set(redisKey, json, DEFAULT_TTL);
             log.debug("缓存写入成功: {}，TTL: {}h", cacheKey, DEFAULT_TTL.toHours());
-        } catch (JsonProcessingException e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.warn("缓存序列化失败，跳过写入: {}", cacheKey, e);
+        } catch (Exception e) {
+            log.warn("写入缓存发生底层 Redis 异常，静默跳过: {}", cacheKey, e);
         }
     }
 

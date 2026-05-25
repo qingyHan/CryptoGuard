@@ -161,7 +161,11 @@ public final class DateTimeUtil {
      * @return UTC LocalDateTime
      */
     public static LocalDateTime nowUtc() {
-        return LocalDateTime.now(UTC_ZONE);
+        // 截到毫秒精度：clickhouse-jdbc 0.7.x 在 setObject(LocalDateTime) 时把纳秒粒度
+        // 序列化为 "yyyy-MM-dd HH:mm:ss.nnnnnnnnn"；目标列为 DateTime（秒精度）时 CH 抛
+        // Code 53 TYPE_MISMATCH。统一在源头截到毫秒，既保留 DateTime64(3) 可用精度，
+        // 也让 DateTime 秒级列正常接受（CH 自动截 ms 尾部）。
+        return LocalDateTime.now(UTC_ZONE).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
     }
 
     /**

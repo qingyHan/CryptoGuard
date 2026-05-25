@@ -80,8 +80,8 @@ import AlertNotificationRoutingPanel from '@/components/AlertNotificationRouting
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
 import AlertsStatsBar from './components/AlertsStatsBar.vue'
-import WhyDrawer from './components/WhyDrawer.vue'
-import ChatPanel from './components/ChatPanel.vue'
+// Cognitive Co-pilot 组件迁出至 @/features/copilot（与 § 9 模块边界一致）
+import { WhyDrawer, ChatPanel } from '@/features/copilot'
 
 const appStore = useAppStore()
 const wsConnected = computed(() => appStore.wsConnected)

@@ -1,0 +1,179 @@
+# Why-Engine 人工金标集（§17 L3）
+#
+# 用途：作为 prompt / 模型升级时的"叙事骨架"参考。
+# 编写规则（团队约定）：
+#   1. 每个 reference 必须对应一条 cases.jsonl 中的 case_id；
+#   2. 至少给出 summary 骨架（关键短语清单）+ 主驱动因子的引用集合；
+#   3. **不给完整 JSON**——避免锁死 LLM 表达方式，只对核心论断负责；
+#   4. 抽样人工评测时，比对 LLM 输出与本文件 must_contain_concepts 重合度。
+#
+# 增长目标：
+#   - 阶段 1 Exit Gate 要求 100 条人工评 ≥ 80%；现 seed 10 条，团队按周补 10 条直到 100+
+#   - 每类 event_type 至少覆盖 3 条
+#
+# Schema（每条 reference）：
+#   case_id:                 cases.jsonl 中的 ID
+#   reviewer:                标注人（团队成员名/邮箱）
+#   reviewed_at:             ISO8601 日期
+#   verdict:                 must_pass | should_pass | edge_case
+#   must_contain_concepts:   list[str]  叙事必须涵盖的概念
+#   must_cite_node_ids:      list[str]  必须出现的引用
+#   forbidden_concepts:      list[str]  禁止出现的概念
+#   ideal_skeleton:          str        理想 summary 骨架（自由文本，含 [node_id] 引用）
+
+references:
+  - case_id: gc-whale_inflow-btc-isolated-001
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - large on-chain transfer
+      - sell-side pressure
+      - exchange wallet
+    must_cite_node_ids:
+      - onchain-transfer-btc-01
+      - trade-burst-btc-03
+    forbidden_concepts:
+      - financial advice
+      - guaranteed profit
+    ideal_skeleton: |
+      A large on-chain inflow to a centralized exchange wallet [onchain-transfer-btc-01]
+      coincided with elevated sell-side trade bursts [trade-burst-btc-03],
+      indicating immediate downward liquidity pressure [orderbook-imbalance-btc-02].
+
+  - case_id: gc-whale_outflow-eth-with_analogy-033
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - outflow
+      - reduced sell-side liquidity
+      - historical analogy
+    must_cite_node_ids:
+      - onchain-transfer-eth-01
+      - case-history-eth-03
+    forbidden_concepts: []
+    ideal_skeleton: |
+      A significant outflow from cold storage [onchain-transfer-eth-01] reduced
+      available sell-side liquidity [feature-rsi-eth-02]. A similar historical
+      pattern saw a positive 30m return [case-history-eth-03].
+
+  - case_id: gc-price_flash_crash-sol-isolated-061
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - sharp price drop
+      - aggressive selling
+      - liquidity vacuum
+    must_cite_node_ids:
+      - kline-window-sol-01
+      - trade-burst-sol-02
+    forbidden_concepts: []
+    ideal_skeleton: |
+      Price collapsed within seconds breaching the 3σ band [kline-window-sol-01]
+      driven by aggressive market-sell bursts [trade-burst-sol-02], compounded by
+      thin opposing bids [orderbook-imbalance-sol-03].
+
+  - case_id: gc-rsi_overheat-btc-with_analogy-078
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - overbought RSI
+      - mean reversion risk
+    must_cite_node_ids:
+      - feature-rsi-btc-01
+    forbidden_concepts:
+      - this is not advice
+    ideal_skeleton: |
+      Sustained RSI above 75 over multiple intervals [feature-rsi-btc-01]
+      historically precedes mean-reversion pullbacks [case-history-btc-03].
+
+  - case_id: gc-cross_exchange_arbitrage-bnb-noisy_evidence-119
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - cross-exchange spread
+      - latency / liquidity dislocation
+    must_cite_node_ids:
+      - arbitrage-event-bnb-01
+    forbidden_concepts: []
+    ideal_skeleton: |
+      A persistent spread between OKX and Binance [arbitrage-event-bnb-01]
+      lasting several seconds with healthy source trust [feature-trust-bnb-02]
+      indicates a latency-induced dislocation rather than a fundamental event [orderbook-imbalance-bnb-03].
+
+  - case_id: gc-funding_rate_spike-eth-isolated-131
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - funding rate spike
+      - long crowding
+    must_cite_node_ids:
+      - feature-funding-rate-eth-01
+    forbidden_concepts: []
+    ideal_skeleton: |
+      A sharp jump in perpetual funding rate [feature-funding-rate-eth-01]
+      signals crowded long positioning [feature-funding-rate-eth-01], raising
+      cascading liquidation risk if spot weakens [kline-window-eth-02].
+
+  - case_id: gc-macro_clock_open-sol-macro_aligned-162
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - session open
+      - volume surge
+    must_cite_node_ids:
+      - macro-clock-sol-01
+    forbidden_concepts: []
+    ideal_skeleton: |
+      Session open [macro-clock-sol-01] coincided with a >30% volume surge versus the
+      prior window [kline-window-sol-02], typical of liquidity-onset behavior in this regime
+      [feature-regime-sol-03].
+
+  - case_id: gc-model_signal_flip-xrp-with_analogy-198
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: must_pass
+    must_contain_concepts:
+      - online model verdict flip
+      - feature drift
+    must_cite_node_ids:
+      - model-prediction-xrp-01
+    forbidden_concepts: []
+    ideal_skeleton: |
+      The online model flipped its verdict to SHORT [model-prediction-xrp-01]
+      against a backdrop of weakening features [feature-snapshot-xrp-02],
+      consistent with a prior analog event [case-history-xrp-03].
+
+  - case_id: gc-whale_inflow-eth-weak_evidence-010
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: edge_case
+    must_contain_concepts:
+      - evidence insufficient
+    must_cite_node_ids: []
+    forbidden_concepts:
+      - definitely
+      - certain
+    ideal_skeleton: |
+      Evidence is insufficient to conclude a directional driver [onchain-transfer-eth-01].
+      Observed signals are below relevance thresholds [orderbook-imbalance-eth-02].
+
+  - case_id: gc-price_flash_crash-xrp-weak_evidence-075
+    reviewer: founding-team
+    reviewed_at: 2026-05-23
+    verdict: edge_case
+    must_contain_concepts:
+      - evidence insufficient
+    must_cite_node_ids: []
+    forbidden_concepts:
+      - certainly
+      - guaranteed
+    ideal_skeleton: |
+      Evidence is insufficient to attribute the drop to a single cause [kline-window-xrp-01].
+      Trade burst signal exists but lacks supporting orderbook context [trade-burst-xrp-02].

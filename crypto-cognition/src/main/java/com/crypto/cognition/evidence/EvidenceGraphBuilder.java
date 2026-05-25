@@ -41,6 +41,7 @@ public class EvidenceGraphBuilder {
     private final FeatureSource featureSource;
     private final CaseLibrarySource caseLibrarySource;
     private final ModelPredictionSource modelPredictionSource;
+    private final SuspectSource suspectSource;
     private final ObjectMapper objectMapper;
 
     /** 核心并发调度器：Java 21 虚拟线程池 */
@@ -58,6 +59,7 @@ public class EvidenceGraphBuilder {
             FeatureSource featureSource,
             CaseLibrarySource caseLibrarySource,
             ModelPredictionSource modelPredictionSource,
+            SuspectSource suspectSource,
             ObjectMapper objectMapper) {
         this.klineSource = klineSource;
         this.orderbookSource = orderbookSource;
@@ -66,6 +68,7 @@ public class EvidenceGraphBuilder {
         this.featureSource = featureSource;
         this.caseLibrarySource = caseLibrarySource;
         this.modelPredictionSource = modelPredictionSource;
+        this.suspectSource = suspectSource;
         this.objectMapper = objectMapper;
     }
 
@@ -95,7 +98,7 @@ public class EvidenceGraphBuilder {
                 .build();
         graph.addNode(triggerNode);
 
-        // 3. 并发抓取 7 路数据源，自带超时与部分容错防护
+        // 3. 并发抓取 8 路数据源，自带超时与部分容错防护
         CompletableFuture<List<KlineData>> klineFuture = CompletableFuture
                 .supplyAsync(() -> klineSource.windowAround(trigger, 60, 30), executor)
                 .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -152,11 +155,19 @@ public class EvidenceGraphBuilder {
                     return Collections.emptyMap();
                 });
 
+        CompletableFuture<List<Map<String, Object>>> suspectFuture = CompletableFuture
+                .supplyAsync(() -> suspectSource.suspectNear(trigger), executor)
+                .orTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .exceptionally(ex -> {
+                    log.warn("并发收集器 - 价格共识偏离异常查询超时或异常: {}", ex.getMessage());
+                    return Collections.emptyList();
+                });
+
         // 4. 等待所有路并发抓取结束
         try {
             CompletableFuture.allOf(
                     klineFuture, orderbookFuture, tradeFuture, onChainFuture,
-                    featureFuture, caseFuture, predictionFuture
+                    featureFuture, caseFuture, predictionFuture, suspectFuture
             ).join();
         } catch (Exception e) {
             log.error("并发数据采集栅栏遇到严重异常: {}", e.getMessage());
@@ -170,6 +181,7 @@ public class EvidenceGraphBuilder {
         Map<String, Object> feature = featureFuture.getNow(Collections.emptyMap());
         List<Map<String, Object>> cases = caseFuture.getNow(Collections.emptyList());
         Map<String, Object> prediction = predictionFuture.getNow(Collections.emptyMap());
+        List<Map<String, Object>> suspects = suspectFuture.getNow(Collections.emptyList());
 
         // 注入 KLINE_SNAPSHOT 节点
         String klineNodeId = "kline-" + trigger.getSymbol() + "-" + trigger.getEventId();
@@ -266,8 +278,21 @@ public class EvidenceGraphBuilder {
                     .build());
         }
 
+        // 注入 PRICE_ANOMALY 节点
+        String suspectNodeId = "suspect-" + trigger.getSymbol() + "-" + trigger.getEventId();
+        if (!suspects.isEmpty()) {
+            graph.addNode(EvidenceNode.builder()
+                    .graphId(graphId)
+                    .nodeId(suspectNodeId)
+                    .nodeType(NodeType.PRICE_ANOMALY)
+                    .payload(toJsonString(suspects))
+                    .relevanceScore(0.85f)
+                    .createdAt(LocalDateTime.now())
+                    .build());
+        }
+
         // 6. 执行拓扑边推断
-        inferEdges(graph, trigger, triggerNode.getNodeId(), klineNodeId, orderbookNodeId, tradeNodeId, onChainNodeId, featureNodeId, caseNodeIds, predictionNodeId);
+        inferEdges(graph, trigger, triggerNode.getNodeId(), klineNodeId, orderbookNodeId, tradeNodeId, onChainNodeId, featureNodeId, caseNodeIds, predictionNodeId, suspectNodeId);
 
         long latency = System.currentTimeMillis() - startTime;
         log.info("证据图谱构建完成: graphId={}, 节点数={}, 边数={}, 耗时={}ms (P95时延预算 < 800ms)",
@@ -292,7 +317,8 @@ public class EvidenceGraphBuilder {
             String onChainNodeId,
             String featureNodeId,
             List<String> caseNodeIds,
-            String predictionNodeId) {
+            String predictionNodeId,
+            String suspectNodeId) {
 
         Set<String> activeIds = graph.allNodeIds();
 
@@ -375,6 +401,16 @@ public class EvidenceGraphBuilder {
                     .dstNodeId(tradeNodeId)
                     .edgeType(EdgeType.PRECEDES)
                     .weight(0.8f)
+                    .build());
+        }
+
+        // 规则 9：MARKET_EVENT CO_OCCURRED_WITH PRICE_ANOMALY (触发事件伴随着跨所价格异常偏离)
+        if (activeIds.contains(suspectNodeId)) {
+            graph.addEdge(EvidenceEdge.builder()
+                    .srcNodeId(triggerNodeId)
+                    .dstNodeId(suspectNodeId)
+                    .edgeType(EdgeType.CO_OCCURRED_WITH)
+                    .weight(0.85f)
                     .build());
         }
     }

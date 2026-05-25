@@ -3,6 +3,7 @@
 # ==============================================================================
 cognition:
   enabled: true
+  python-engine-url: ${COGNITION_PYTHON_ENGINE_URL:http://localhost:8000}
 
   llm:
     primary:

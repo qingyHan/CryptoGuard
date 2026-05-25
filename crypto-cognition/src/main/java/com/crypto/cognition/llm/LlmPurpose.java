@@ -16,7 +16,10 @@ public enum LlmPurpose {
     REPORT_WRITER("report_writer", 50000),
 
     /** DQ 因果自愈诊断 */
-    DQ_DIAGNOSTIC("dq_diagnostic", 2000);
+    DQ_DIAGNOSTIC("dq_diagnostic", 2000),
+
+    /** Ops 故障归因智能体诊断 */
+    OPS_DIAGNOSTIC("ops_diagnostic", 4000);
 
     private final String code;
     private final int defaultBudgetTokens;

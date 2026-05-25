@@ -82,27 +82,32 @@ public class PgChatSessionStore {
                     ")");
 
             // 4. 案例库向量表 (feature_vector 采用 30 维向量)
+            // ⚠️ 字段定义必须严格与 docker/postgres/init/01-case-library.sql 一致；
+            //    该 SQL 是单一权威源，容器首次启动通过 init script 建表；
+            //    本处仅在表不存在时兜底，保证开发环境无 docker init 时也能工作。
             jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS cog_case_library (" +
                     "    case_id VARCHAR(64) PRIMARY KEY," +
-                    "    symbol VARCHAR(32) NOT NULL," +
+                    "    symbol VARCHAR(16) NOT NULL," +
                     "    trigger_time TIMESTAMP NOT NULL," +
                     "    event_type VARCHAR(64) NOT NULL," +
                     "    message TEXT," +
                     "    feature_vector vector(30) NOT NULL," +
-                    "    post_return_30m DOUBLE PRECISION," +
-                    "    post_return_2h DOUBLE PRECISION," +
-                    "    max_drawdown_30m DOUBLE PRECISION," +
-                    "    max_drawdown_2h DOUBLE PRECISION," +
-                    "    status VARCHAR(32) NOT NULL," +
+                    "    post_return_30m DECIMAL(12, 6)," +
+                    "    post_return_2h DECIMAL(12, 6)," +
+                    "    max_drawdown_30m DECIMAL(12, 6)," +
+                    "    max_drawdown_2h DECIMAL(12, 6)," +
+                    "    status VARCHAR(20) DEFAULT 'PENDING' NOT NULL," +
                     "    error_message TEXT," +
                     "    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL," +
                     "    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL" +
                     ")");
 
-            // 5. 高并发辅助索引与向量相似度检索索引
+            // 5. 高并发辅助索引（与 docker init 一致）
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_chat_message_session ON cog_chat_message(session_id)");
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_chat_step_message ON cog_chat_step(message_id)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_case_lib_status ON cog_case_library(status)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_case_library_symbol ON cog_case_library(symbol)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_case_library_status ON cog_case_library(status)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_cog_case_library_trigger_time ON cog_case_library(trigger_time)");
 
             log.info("pg 智能对话及向量库数据库表 DDL 自动建立完成。");
         } catch (Exception e) {

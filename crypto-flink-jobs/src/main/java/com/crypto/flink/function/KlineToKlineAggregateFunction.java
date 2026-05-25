@@ -31,16 +31,16 @@ public class KlineToKlineAggregateFunction
 
     public static class Acc implements java.io.Serializable {
         private static final long serialVersionUID = 1L;
-        String symbol;
-        BigDecimal open;
-        BigDecimal high;
-        BigDecimal low;
-        BigDecimal close;
-        BigDecimal volume = BigDecimal.ZERO;
-        BigDecimal quoteVolume = BigDecimal.ZERO;
-        long trades = 0L;
-        LocalDateTime firstOpenTime;
-        LocalDateTime lastCloseTime;
+        public String symbol;
+        public BigDecimal open;
+        public BigDecimal high;
+        public BigDecimal low;
+        public BigDecimal close;
+        public BigDecimal volume = BigDecimal.ZERO;
+        public BigDecimal quoteVolume = BigDecimal.ZERO;
+        public long trades = 0L;
+        public LocalDateTime firstOpenTime;
+        public LocalDateTime lastCloseTime;
     }
 
     @Override

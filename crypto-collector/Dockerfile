@@ -10,8 +10,10 @@ RUN apk add --no-cache tzdata && \
 # 创建应用目录
 WORKDIR /app
 
-# 创建非root用户
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# 创建非root用户 + 提前建好日志目录（logback 的 FILE appender 期望 /app/logs 存在）
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup && \
+    mkdir -p /app/logs && \
+    chown -R appuser:appgroup /app
 
 # 复制已构建的 FAT JAR 包（使用通配符避免版本硬编码）
 COPY --chown=appuser:appgroup target/crypto-collector-*.jar app.jar

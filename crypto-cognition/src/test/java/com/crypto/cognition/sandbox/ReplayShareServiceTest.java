@@ -1,0 +1,161 @@
+package com.crypto.cognition.sandbox;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 反事实回放分享服务 {@link ReplayShareService} 单元测试类。
+ *
+ * @author Qingyang Han
+ * @since 1.0.0
+ */
+public class ReplayShareServiceTest {
+
+    private JdbcTemplate mysqlJdbcTemplate;
+    private ObjectMapper objectMapper;
+    private ReplayShareService replayShareService;
+
+    @BeforeEach
+    public void setUp() {
+        mysqlJdbcTemplate = mock(JdbcTemplate.class);
+        objectMapper = new ObjectMapper();
+        replayShareService = new ReplayShareService(mysqlJdbcTemplate, objectMapper);
+    }
+
+    @Test
+    public void testShareReplay_成功净化敏感交易字段并完成匿名落库() {
+        // Arrange
+        long userId = 88888L;
+        String title = "巨鲸大额买入What-If回放";
+        String description = "探讨若将该 20M 转账完全剔除的价格走势对比";
+        String symbol = "BTC_USDT";
+        LocalDateTime eventTime = LocalDateTime.of(2026, 5, 23, 12, 0, 0);
+
+        // 包含敏感字段的原始 JSON 载荷
+        String rawMutationSpec = "{"
+                + "\"userId\":88888,"
+                + "\"orderId\":\"uuid-999-order\","
+                + "\"apiKey\":\"xyz-secret-key-123\","
+                + "\"ipAddress\":\"192.168.1.1\","
+                + "\"excludeWhaleTxHash\":\"0xabcdef123456\""
+                + "}";
+
+        String postOutcomeAnalysis = "剔除后价格下跌 0.75%。";
+
+        // Act
+        String sharedId = replayShareService.shareReplay(
+                userId, title, description, symbol, eventTime, rawMutationSpec, postOutcomeAnalysis);
+
+        // Assert
+        assertNotNull(sharedId);
+        assertTrue(sharedId.startsWith("rep-share-"));
+
+        // 捕获并核实写入 MySQL 的参数
+        ArgumentCaptor<Object> paramCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(mysqlJdbcTemplate, times(1)).update(
+                contains("INSERT INTO shared_replays"),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                paramCaptor.capture()
+        );
+
+        List<Object> capturedParams = paramCaptor.getAllValues();
+        assertEquals(sharedId, capturedParams.get(0));
+        assertEquals(title, capturedParams.get(1));
+        assertEquals(description, capturedParams.get(2));
+
+        // 验证用户 ID 已被哈希化（原长 88888 的 ID 变成 64 位 SHA-256 字符串）
+        String hashedUserId = (String) capturedParams.get(3);
+        assertNotNull(hashedUserId);
+        assertEquals(64, hashedUserId.length());
+        assertNotEquals("88888", hashedUserId);
+
+        assertEquals(Timestamp.valueOf(eventTime), capturedParams.get(4));
+        assertEquals(symbol, capturedParams.get(5));
+
+        // 验证敏感信息（userId, orderId, apiKey, ipAddress）已被成功剥离净化，只留下非敏感的 excludeWhaleTxHash
+        String cleanSpecJson = (String) capturedParams.get(6);
+        assertNotNull(cleanSpecJson);
+        assertTrue(cleanSpecJson.contains("excludeWhaleTxHash"));
+        assertFalse(cleanSpecJson.contains("userId"));
+        assertFalse(cleanSpecJson.contains("orderId"));
+        assertFalse(cleanSpecJson.contains("apiKey"));
+        assertFalse(cleanSpecJson.contains("ipAddress"));
+
+        assertEquals(postOutcomeAnalysis, capturedParams.get(7));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testListSharedReplays_按Symbol和点赞数进行画廊过滤检索() {
+        // Arrange
+        String symbol = "ETH_USDT";
+        String sortBy = "LIKES";
+        int limit = 10;
+
+        ReplayShareService.SharedReplayDto mockDto = ReplayShareService.SharedReplayDto.builder()
+                .id("rep-share-123")
+                .title("以太坊清算 What-If")
+                .description("测试")
+                .originalUserIdHash("hash-999")
+                .symbol("ETH_USDT")
+                .mutationSpec("{}")
+                .postOutcomeAnalysis("Markdown 分析")
+                .likes(45)
+                .downloads(12)
+                .build();
+
+        when(mysqlJdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(mockDto));
+
+        // Act
+        List<ReplayShareService.SharedReplayDto> results = replayShareService.listSharedReplays(symbol, sortBy, limit);
+
+        // Assert
+        assertNotNull(results);
+        assertEquals(1, results.size());
+        assertEquals("rep-share-123", results.get(0).getId());
+        assertEquals("ETH_USDT", results.get(0).getSymbol());
+        assertEquals(45, results.get(0).getLikes());
+
+        // 捕获 SQL 判定是否绑定了 symbol 及进行了 ORDER BY likes 排序
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(mysqlJdbcTemplate, times(1)).query(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+
+        String capturedSql = sqlCaptor.getValue();
+        assertTrue(capturedSql.contains("WHERE symbol = ?"));
+        assertTrue(capturedSql.contains("ORDER BY likes DESC"));
+        assertTrue(capturedSql.contains("LIMIT ?"));
+    }
+
+    @Test
+    public void testLikeReplay_增加画廊共享回放的热度点赞值() {
+        // Arrange
+        String targetId = "rep-share-888";
+        when(mysqlJdbcTemplate.update(anyString(), eq(targetId))).thenReturn(1);
+
+        // Act
+        boolean success = replayShareService.likeReplay(targetId);
+
+        // Assert
+        assertTrue(success);
+        verify(mysqlJdbcTemplate, times(1)).update(contains("UPDATE shared_replays SET likes = likes + 1"), eq(targetId));
+    }
+}

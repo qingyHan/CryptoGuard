@@ -1,0 +1,158 @@
+"""Token 预算控制器（Redis 滑动窗口计量）
+
+Key 设计：
+- 日级: cognition:py:budget:daily:yyyy-MM-dd     TTL 48h
+- 月级: cognition:py:budget:monthly:yyyy-MM       TTL 35d
+
+调用方式：
+    bc = BudgetController()
+    if not bc.can_spend(tokens=2000, purpose=...):
+        raise BudgetExceeded
+    ... do LLM call ...
+    bc.record_spent(tokens, purpose)
+
+策略：
+- usage / daily_budget < warn_threshold (默认 0.80) → 正常
+- usage / daily_budget >= warn_threshold → 触发 Slack 告警（一次）
+- usage / daily_budget >= hard_limit (默认 1.0) → 拒绝调用
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+import httpx
+import redis.asyncio as redis_aio
+from tenacity import AsyncRetrying, stop_after_attempt, wait_fixed
+
+from app.llm.schemas import LlmPurpose
+from app.settings import get_settings
+
+logger = logging.getLogger("app.llm.budget")
+
+
+class BudgetExceeded(Exception):
+    """硬阈值超限抛此异常。"""
+
+    def __init__(self, usage: int, limit: int, scope: str):
+        super().__init__(f"Budget {scope} exceeded: {usage}/{limit} tokens")
+        self.usage = usage
+        self.limit = limit
+        self.scope = scope
+
+
+class BudgetController:
+    _DAILY_PREFIX = "cognition:py:budget:daily:"
+    _MONTHLY_PREFIX = "cognition:py:budget:monthly:"
+    _WARN_FLAG_PREFIX = "cognition:py:budget:warned:"
+
+    def __init__(self) -> None:
+        s = get_settings()
+        self._settings = s
+        self._redis: redis_aio.Redis | None = None
+
+    async def _client(self) -> redis_aio.Redis:
+        if self._redis is None:
+            self._redis = redis_aio.from_url(self._settings.redis.url, decode_responses=True)
+        return self._redis
+
+    @staticmethod
+    def _day_key() -> str:
+        return BudgetController._DAILY_PREFIX + date.today().isoformat()
+
+    @staticmethod
+    def _month_key() -> str:
+        return BudgetController._MONTHLY_PREFIX + date.today().strftime("%Y-%m")
+
+    async def current_usage(self) -> tuple[int, int]:
+        """返回 (daily_usage, monthly_usage)。Redis 不可用时降级返回 (0,0)。"""
+        try:
+            r = await self._client()
+            d = int(await r.get(self._day_key()) or 0)
+            m = int(await r.get(self._month_key()) or 0)
+            return d, m
+        except Exception as e:
+            logger.warning("Budget read failed (fail-open): %s", e)
+            return 0, 0
+
+    async def can_spend(self, tokens: int) -> bool:
+        """检查能否花费 tokens。Redis 不可用时 fail-open。"""
+        s = self._settings.budget
+        try:
+            d, m = await self.current_usage()
+            if d + tokens > int(s.budget_daily_tokens * s.budget_hard_limit):
+                return False
+            if m + tokens > int(s.budget_monthly_tokens * s.budget_hard_limit):
+                return False
+            return True
+        except Exception as e:
+            logger.warning("Budget check failed (fail-open): %s", e)
+            return True
+
+    async def record_spent(self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC) -> None:
+        """异步上报消耗。Redis 不可用时忽略；不影响主流程。"""
+        if tokens <= 0:
+            return
+        try:
+            r = await self._client()
+            day_key = self._day_key()
+            month_key = self._month_key()
+            pipe = r.pipeline()
+            pipe.incrby(day_key, tokens)
+            pipe.expire(day_key, 48 * 3600)
+            pipe.incrby(month_key, tokens)
+            pipe.expire(month_key, 35 * 86400)
+            # 按 purpose 分桶（便于审计）
+            purpose_key = f"{day_key}:purpose:{purpose if isinstance(purpose, str) else purpose.value}"
+            pipe.incrby(purpose_key, tokens)
+            pipe.expire(purpose_key, 48 * 3600)
+            await pipe.execute()
+
+            # 检查阈值并触发 Slack（一次性）
+            await self._maybe_alert(day_key)
+        except Exception as e:
+            logger.debug("Budget record failed (non-fatal): %s", e)
+
+    async def _maybe_alert(self, day_key: str) -> None:
+        s = self._settings.budget
+        if not s.budget_slack_webhook_url:
+            return
+        try:
+            r = await self._client()
+            usage = int(await r.get(day_key) or 0)
+            if usage < int(s.budget_daily_tokens * s.budget_warn_threshold):
+                return
+            warn_key = self._WARN_FLAG_PREFIX + day_key
+            if await r.exists(warn_key):
+                return
+            # 设置防重标记，TTL 与日 key 一致
+            await r.setex(warn_key, 48 * 3600, "1")
+
+            pct = usage / s.budget_daily_tokens * 100
+            payload = {
+                "text": f":warning: Cognition LLM 预算告警\n当日 Token 已使用 {usage:,} / {s.budget_daily_tokens:,} ({pct:.1f}%)\n阈值 {s.budget_warn_threshold * 100:.0f}% 已触发"
+            }
+            async for attempt in AsyncRetrying(
+                stop=stop_after_attempt(2), wait=wait_fixed(2), reraise=False
+            ):
+                with attempt:
+                    async with httpx.AsyncClient(timeout=5) as client:
+                        await client.post(s.budget_slack_webhook_url, json=payload)
+            logger.warning("Budget Slack alert sent (usage=%d / %d)", usage, s.budget_daily_tokens)
+        except Exception as e:
+            logger.debug("Slack alert delivery failed: %s", e)
+
+    async def close(self) -> None:
+        if self._redis is not None:
+            await self._redis.aclose()
+            self._redis = None
+
+
+_singleton: BudgetController | None = None
+
+
+def get_budget_controller() -> BudgetController:
+    global _singleton
+    if _singleton is None:
+        _singleton = BudgetController()
+    return _singleton

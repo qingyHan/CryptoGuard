@@ -1,11 +1,9 @@
 package com.crypto.cognition.why;
 
+import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.*;
-import com.crypto.cognition.llm.LlmGateway;
-import com.crypto.cognition.llm.LlmRequest;
-import com.crypto.cognition.llm.LlmResponse;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,7 +14,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.Collections;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,32 +25,31 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /**
- * WhyEngineService 单元测试。
- * 覆盖完整的 6 阶段防御性因果叙事生命周期：
- * 1. Happy Path 正常全流程
- * 2. 大模型调用整体失败/网络超时优雅降级
- * 3. 大模型输出非 JSON 格式/JSON 损坏容错降级
- * 4. 大模型返回虽然是 JSON 但引用规则被 CitationLinter 拦截降级
- * 5. 全流程中突发未知严重异常 (RuntimeException) 的底层安全网兜底降级
+ * {@link WhyEngineService} 单元测试类。
+ * 覆盖基于“纯认知 Python 策略”进行重构后的代理调用及 Double-Defense 高可用降级逻辑：
+ * 1. Happy Path 正常代理调用 Python 微服务
+ * 2. 局部配置关闭 Python 微服务自动兜底降级
+ * 3. Python 端返回非 200 (如 500) 自动兜底降级
+ * 4. 物理网络通信异常 (如 IOException) 自动兜底降级
+ * 5. JVM 本地构建图谱崩溃等未知严重异常 (RuntimeException) 的底层安全网兜底降级
  *
  * @author Qingyang Han
- * @since 1.0.0
+ * @since 3.0.0
  */
 @ExtendWith(MockitoExtension.class)
-@DisplayName("WhyEngineService — 因果分析核心引擎")
+@DisplayName("WhyEngineService — 认知分析核心服务代理")
 class WhyEngineServiceTest {
 
     @Mock
     private EvidenceGraphBuilder graphBuilder;
 
     private EvidenceRanker ranker;
-    
-    @Mock
-    private LlmGateway llmGateway;
-
-    private CitationLinter citationLinter;
     private TemplateNarrative templateNarrative;
     private ObjectMapper objectMapper;
+    private CognitionProperties cognitionProperties;
+
+    @Mock
+    private HttpClient httpClient;
 
     private WhyEngineService whyEngineService;
 
@@ -59,18 +59,22 @@ class WhyEngineServiceTest {
     @BeforeEach
     void setUp() {
         ranker = new EvidenceRanker();
-        citationLinter = new CitationLinter();
         templateNarrative = new TemplateNarrative();
         objectMapper = new ObjectMapper();
+        objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        
+        cognitionProperties = new CognitionProperties();
+        cognitionProperties.setEnabled(true);
+        cognitionProperties.setPythonEngineUrl("http://localhost:8000");
 
-        // 构造核心服务实例，加载 resources/prompts/why_narrative.tmpl
+        // 构造专门用于单元测试的 WhyEngineService 实例，注入 Mock HttpClient
         whyEngineService = new WhyEngineService(
                 graphBuilder,
                 ranker,
-                llmGateway,
-                citationLinter,
                 templateNarrative,
-                objectMapper
+                objectMapper,
+                cognitionProperties,
+                httpClient
         );
 
         // 初始化通用测试变量
@@ -87,178 +91,125 @@ class WhyEngineServiceTest {
         testGraph.addNode(EvidenceNode.builder().nodeId("trigger-evt-12345").nodeType(NodeType.MARKET_EVENT).relevanceScore(1.0f).build());
         testGraph.addNode(EvidenceNode.builder().nodeId("whale-move").nodeType(NodeType.ON_CHAIN_EVENT).relevanceScore(0.85f).build());
         testGraph.addNode(EvidenceNode.builder().nodeId("trade-burst").nodeType(NodeType.TRADE_BURST).relevanceScore(0.9f).build());
-        testGraph.addNode(EvidenceNode.builder().nodeId("model-predict").nodeType(NodeType.MODEL_PREDICTION).relevanceScore(0.7f).build());
-        testGraph.addNode(EvidenceNode.builder().nodeId("case-history").nodeType(NodeType.CASE_HISTORY).relevanceScore(0.6f).build());
     }
 
     @Test
-    @DisplayName("analyze — Happy Path (完美解析与引用对齐，流程无懈可击)")
+    @DisplayName("analyze — Happy Path (Python 正常响应 200，成功代理反序列化)")
+    @SuppressWarnings("unchecked")
     void testHappyPath() throws Exception {
-        // Mock 阶段 1 BUILD: 返回完整证据图谱
+        // Arrange
         when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
 
-        // Mock 阶段 4 GENERATE: 返回完全合规的大模型标准 JSON
-        WhyResponse mockLlmResponseContent = WhyResponse.builder()
-                .summary("市场突发异动事件 [trigger-evt-12345]。巨鲸抛售行为被链上监测捕获 [whale-move]。成交量同时出现脉冲式放大 [trade-burst]。")
+        WhyResponse expectedResponse = WhyResponse.builder()
+                .summary("市场发生波动 [trigger-evt-12345]。链上巨鲸移动 [whale-move]，配合极速交易爆发 [trade-burst]。")
                 .drivers(List.of(
                         WhyResponse.Driver.builder()
-                                .claim("巨鲸地址大规模出货 [whale-move]。")
+                                .claim("巨鲸大额交易 [whale-move]。")
                                 .evidenceIds(List.of("whale-move"))
-                                .confidence(0.9)
+                                .confidence(0.85)
                                 .build()
                 ))
-                .counterEvidence(List.of(
-                        WhyResponse.CounterEvidence.builder()
-                                .claim("量化预测模型偏多 [model-predict]。")
-                                .evidenceIds(List.of("model-predict"))
-                                .build()
-                ))
-                .analogies(List.of(
-                        WhyResponse.Analogy.builder()
-                                .caseId("case-history")
-                                .similarity(0.6)
-                                .build()
-                ))
-                .build();
-
-        String jsonString = objectMapper.writeValueAsString(mockLlmResponseContent);
-
-        LlmResponse mockLlmResponse = LlmResponse.builder()
-                .content(jsonString)
                 .model("claude-3-5-sonnet")
-                .tokensIn(1200)
-                .tokensOut(800)
-                .latencyMs(1200)
                 .correlationId("why-evt-12345")
-                .fallbackUsed(false)
+                .latencyMs(150L)
                 .build();
 
-        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(mockLlmResponse);
+        String responseJson = objectMapper.writeValueAsString(expectedResponse);
 
-        // 执行调用
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(200);
+        when(mockResponse.body()).thenReturn(responseJson);
+
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+
+        // Act
         WhyResponse result = whyEngineService.analyze(triggerEvent);
 
-        // 断言验证
+        // Assert
         assertNotNull(result);
         assertEquals("claude-3-5-sonnet", result.getModel());
         assertEquals("why-evt-12345", result.getCorrelationId());
-        assertEquals(1200, result.getTokensIn());
-        assertEquals(800, result.getTokensOut());
         assertTrue(result.getSummary().contains("[whale-move]"));
         assertEquals(1, result.getDrivers().size());
-        assertEquals("whale-move", result.getDrivers().get(0).getEvidenceIds().get(0));
 
-        // 验证请求参数
-        ArgumentCaptor<LlmRequest> requestCaptor = ArgumentCaptor.forClass(LlmRequest.class);
-        verify(llmGateway).complete(requestCaptor.capture());
-        LlmRequest capturedRequest = requestCaptor.getValue();
-        assertEquals(3000, capturedRequest.getBudgetTokens());
-        assertEquals(0.2, capturedRequest.getTemperature());
-        assertNotNull(capturedRequest.getCacheKey());
+        // 验证发送的 HTTP 请求
+        ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+        HttpRequest capturedRequest = requestCaptor.getValue();
+        assertEquals("POST", capturedRequest.method());
+        assertEquals("http://localhost:8000/api/v1/cognition/why/analyze", capturedRequest.uri().toString());
     }
 
     @Test
-    @DisplayName("analyze — 大模型网关调用失败（或返回网关级降级），优雅降级为本地规则模板叙事")
-    void testLlmGatewayFailureFallback() {
+    @DisplayName("analyze — 本地配置关闭 Python 认知层，触发 Double-Defense 优雅降级")
+    void testPythonDisabledFallback() {
+        // Arrange
+        cognitionProperties.setEnabled(false);
         when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
 
-        // 情况一：抛出异常
-        when(llmGateway.complete(any(LlmRequest.class))).thenThrow(new RuntimeException("LLM Gateway Connection Timeout"));
-
-        WhyResponse result1 = whyEngineService.analyze(triggerEvent);
-        assertNotNull(result1);
-        assertEquals("local_template_fallback", result1.getModel());
-        assertTrue(result1.getSummary().contains("[本地规则摘要]"));
-        assertTrue(result1.getSummary().contains("[trade-burst]") || result1.getSummary().contains("[whale-move]"));
-
-        // 情况二：网关返回 fallbackUsed = true 的 local_template_fallback 响应
-        LlmResponse fallbackLlmResponse = LlmResponse.builder()
-                .content("")
-                .model("local_template_fallback")
-                .fallbackUsed(true)
-                .correlationId("why-evt-12345")
-                .build();
-
-        reset(llmGateway);
-        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(fallbackLlmResponse);
-
-        WhyResponse result2 = whyEngineService.analyze(triggerEvent);
-        assertNotNull(result2);
-        assertEquals("local_template_fallback", result2.getModel());
-    }
-
-    @Test
-    @DisplayName("analyze — 大模型输出 JSON 结构损坏，被解析器拦截，优雅降级为本地规则模板叙事")
-    void testJsonCorruptionFallback() {
-        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
-
-        // 返回损坏的 JSON 或说明文本
-        LlmResponse badJsonResponse = LlmResponse.builder()
-                .content("Here is your analysis in JSON but with conversational text prefix... { \"summary\": \"oops\" ")
-                .model("gpt-4o")
-                .fallbackUsed(false)
-                .correlationId("why-evt-12345")
-                .build();
-
-        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(badJsonResponse);
-
+        // Act
         WhyResponse result = whyEngineService.analyze(triggerEvent);
+
+        // Assert
+        assertNotNull(result);
+        assertEquals("local_template_fallback", result.getModel());
+        assertTrue(result.getSummary().contains("[本地规则摘要]"));
+        verifyNoInteractions(httpClient);
+    }
+
+    @Test
+    @DisplayName("analyze — Python 服务故障返回 500，触发 Double-Defense 优雅降级")
+    @SuppressWarnings("unchecked")
+    void testPythonServer500Fallback() throws Exception {
+        // Arrange
+        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
+
+        HttpResponse<String> mockResponse = mock(HttpResponse.class);
+        when(mockResponse.statusCode()).thenReturn(500);
+
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+
+        // Act
+        WhyResponse result = whyEngineService.analyze(triggerEvent);
+
+        // Assert
+        assertNotNull(result);
+        assertEquals("local_template_fallback", result.getModel());
+        assertTrue(result.getSummary().contains("[本地规则摘要]"));
+        verify(httpClient, times(1)).send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
+    }
+
+    @Test
+    @DisplayName("analyze — 网络连接或 I/O 通信异常，触发 Double-Defense 优雅自愈降级")
+    @SuppressWarnings("unchecked")
+    void testPythonNetworkExceptionFallback() throws Exception {
+        // Arrange
+        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new IOException("Connection timed out"));
+
+        // Act
+        WhyResponse result = whyEngineService.analyze(triggerEvent);
+
+        // Assert
         assertNotNull(result);
         assertEquals("local_template_fallback", result.getModel());
         assertTrue(result.getSummary().contains("[本地规则摘要]"));
     }
 
     @Test
-    @DisplayName("analyze — 大模型返回的 JSON 合法但引用规则被 CitationLinter 拦截（虚构引用），优雅降级为本地规则模板叙事")
-    void testLinterVerificationFailureFallback() throws Exception {
-        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
+    @DisplayName("analyze — 本地构建图谱等意外抛出 RuntimeException，底层安全网防护兜底自愈")
+    void testUnexpectedLocalExceptionSafetyNet() {
+        // Arrange
+        when(graphBuilder.buildFor(triggerEvent)).thenThrow(new NullPointerException("Database Offline"));
 
-        // 构造一个包含虚假引用 [fake-ghost-node] 的响应
-        WhyResponse badLlmResponseContent = WhyResponse.builder()
-                .summary("市场突发异动事件 [trigger-evt-12345]。巨鲸抛售行为被链上监测捕获 [whale-move]。这是一句带有虚假引用的句子 [fake-ghost-node]！")
-                .drivers(List.of(
-                        WhyResponse.Driver.builder()
-                                .claim("巨鲸地址大规模出货 [whale-move]。")
-                                .evidenceIds(List.of("whale-move"))
-                                .confidence(0.9)
-                                .build()
-                ))
-                .build();
-
-        String jsonString = objectMapper.writeValueAsString(badLlmResponseContent);
-
-        LlmResponse mockLlmResponse = LlmResponse.builder()
-                .content(jsonString)
-                .model("claude-3-5-sonnet")
-                .tokensIn(1200)
-                .tokensOut(800)
-                .latencyMs(1200)
-                .correlationId("why-evt-12345")
-                .fallbackUsed(false)
-                .build();
-
-        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(mockLlmResponse);
-
+        // Act
         WhyResponse result = whyEngineService.analyze(triggerEvent);
 
-        // 验证虽然 LLM 返回了 JSON 且解析成功，但由于 Linter 校验失败，最终仍然被强制降级为本地规则摘要
+        // Assert
         assertNotNull(result);
         assertEquals("local_template_fallback", result.getModel());
-        assertTrue(result.getSummary().contains("[本地规则摘要]"));
-        assertFalse(result.getSummary().contains("[fake-ghost-node]"));
-    }
-
-    @Test
-    @DisplayName("analyze — 流程任意环节抛出未知异常，底层安全网兜底优雅降级")
-    void testUnexpectedEngineExceptionSafetyNet() {
-        // 情况一：构建图谱时直接抛出严重异常
-        when(graphBuilder.buildFor(triggerEvent)).thenThrow(new NullPointerException("Graph DB Down"));
-
-        WhyResponse result1 = whyEngineService.analyze(triggerEvent);
-        assertNotNull(result1);
-        // 应该返回极度简陋的安全备用响应（graph 传入 null）
-        assertEquals("local_template_fallback", result1.getModel());
-        assertTrue(result1.getSummary().contains("证据数据源异常，无法构建分析摘要。"));
-        assertTrue(result1.getDrivers().isEmpty());
+        assertTrue(result.getSummary().contains("证据数据源异常，无法构建分析摘要。"));
+        verifyNoInteractions(httpClient);
     }
 }

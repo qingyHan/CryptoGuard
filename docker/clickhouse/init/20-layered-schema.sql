@@ -444,3 +444,52 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, alert_id)
 TTL created_at + INTERVAL 365 DAY;
 
+-- [卡 1.10] 认知层 KPI 事件埋点表
+-- 收集"用户从告警查看 → 决策完成"全生命周期事件，用于 MTTD / 决策率等 KPI 计算
+CREATE TABLE IF NOT EXISTS cog_kpi_event (
+    event_time DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
+    event_type LowCardinality(String) CODEC(ZSTD(3)),       -- alert_view / alert_action / evidence_drilldown
+    alert_id String CODEC(ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    latency_ms Nullable(UInt64) CODEC(T64, ZSTD(3)),         -- 仅 alert_action 类含
+    client_ts Nullable(Int64) CODEC(DoubleDelta, ZSTD(3)),  -- 客户端时钟（毫秒）
+    extra_json String DEFAULT '' CODEC(ZSTD(3)),
+    INDEX idx_kpi_type event_type TYPE set(10) GRANULARITY 4,
+    INDEX idx_kpi_alert alert_id TYPE bloom_filter(0.01) GRANULARITY 4
+) ENGINE = MergeTree
+PARTITION BY toYYYYMM(event_time)
+ORDER BY (event_time, event_type, alert_id)
+TTL toDateTime(event_time) + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
+    event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    source String CODEC(ZSTD(3)),
+    cause Enum8('clock_skew'=1, 'format_drift'=2, 'seq_gap'=3, 'cross_disagree'=4, 'latency_spike'=5, 'unknown'=99) CODEC(ZSTD(3)),
+    confidence Float32 CODEC(ZSTD(3)),
+    suggested_action String CODEC(ZSTD(3)),
+    evidence_refs Array(String) CODEC(ZSTD(3)),
+    auto_executed Bool CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(created_at)
+ORDER BY (event_time, symbol, source)
+TTL created_at + INTERVAL 90 DAY;
+
+CREATE TABLE IF NOT EXISTS ads_dq_suspect_events (
+    event_id String CODEC(ZSTD(3)),
+    timestamp DateTime CODEC(DoubleDelta, ZSTD(3)),
+    symbol String CODEC(ZSTD(3)),
+    suspect_source String CODEC(ZSTD(3)),
+    source_median Decimal(18, 8) CODEC(ZSTD(3)),
+    consensus_median Decimal(18, 8) CODEC(ZSTD(3)),
+    deviation Decimal(18, 8) CODEC(ZSTD(3)),
+    stddev Decimal(18, 8) CODEC(ZSTD(3)),
+    deviation_sigma Decimal(10, 4) CODEC(ZSTD(3)),
+    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = MergeTree()
+PARTITION BY toYYYYMM(timestamp)
+ORDER BY (symbol, timestamp)
+TTL timestamp + INTERVAL 90 DAY;
+
+
+

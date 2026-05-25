@@ -123,6 +123,8 @@ services:
       - "${HOST_BIND_IP:-127.0.0.1}:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     networks:
       - crypto-network
     healthcheck:
@@ -289,10 +291,39 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 2048M
+          cpus: "3.0"
+          memory: 3072M
         reservations:
-          memory: 1536M
+          memory: 2048M
+    networks:
+      - crypto-network
+    depends_on:
+      - flink-jobmanager
+    healthcheck:
+      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q 'TaskManagerRunner' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
+
+  flink-taskmanager-2:
+    image: crypto-flink-runtime:2.0.0-java21
+    container_name: crypto-flink-taskmanager-2
+    command: taskmanager
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - flink-checkpoints:/opt/flink/checkpoints:U
+      - flink-savepoints:/opt/flink/savepoints:U
+    deploy:
+      resources:
+        limits:
+          cpus: "3.0"
+          memory: 3072M
+        reservations:
+          memory: 2048M
     networks:
       - crypto-network
     depends_on:
@@ -340,6 +371,8 @@ services:
         condition: service_started
       flink-taskmanager:
         condition: service_started
+      flink-taskmanager-2:
+        condition: service_started
       kafka-topic-init:
         condition: service_completed_successfully
       clickhouse:
@@ -377,6 +410,10 @@ services:
       BINANCE_WS_FALLBACK_URL_1: wss://stream.binance.com:9443
       # 配置4组主流交易对监控：BTC、ETH、BNB、SOL
       OKX_SYMBOLS: BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT
+      # ClickHouse 连接（融合价格写入 + DQ 指标 sink）—— 缺这三项时 collector 会一直 Connection refused localhost
+      CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
     networks:
       - crypto-network
     depends_on:
@@ -385,6 +422,8 @@ services:
       kafka-topic-init:
         condition: service_completed_successfully
       redis:
+        condition: service_healthy
+      clickhouse:
         condition: service_healthy
       crypto-api:
         condition: service_healthy
@@ -441,6 +480,14 @@ services:
       COGNITION_CASELIB_DATASOURCE_URL: jdbc:postgresql://postgres:5432/crypto_analysis
       COGNITION_CASELIB_DATASOURCE_USERNAME: postgres
       COGNITION_CASELIB_DATASOURCE_PASSWORD: ""
+      # LLM API Keys
+      COGNITION_LLM_PRIMARY_API_KEY: ${LLM_PRIMARY_API_KEY:?Set LLM_PRIMARY_API_KEY in .env}
+      COGNITION_LLM_SECONDARY_API_KEY: ${LLM_SECONDARY_API_KEY:-}
+      # Python AI Sidecar 地址（Java→Python 代理调用）
+      COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
+      COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
+      COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-30000}
+      COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:-}
     volumes:
       - ./deploy/reports:/app/reports:U
     networks:
@@ -473,6 +520,71 @@ services:
       timeout: 3s
       retries: 5
       start_period: 60s
+    logging: *default-logging
+
+  # ========================================
+  # Crypto Cognition Python AI Sidecar
+  # Why-Engine / Agent ReAct / LLM Gateway / Case Library / Counterfactual Replay
+  # 不持久化状态；状态由 Java/Postgres/Redis/CH 持有
+  # ========================================
+  crypto-cognition-py:
+    build:
+      context: ./crypto-cognition-py
+      dockerfile: Dockerfile
+    container_name: crypto-cognition-py
+    ports:
+      - "${HOST_BIND_IP:-127.0.0.1}:18090:8090"
+    environment:
+      ENV: ${COGNITION_PY_ENV:-prod}
+      LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
+      WORKERS: ${COGNITION_PY_WORKERS:-4}
+      # LLM
+      ANTHROPIC_API_KEY: ${LLM_PRIMARY_API_KEY:-}
+      OPENAI_API_KEY: ${LLM_SECONDARY_API_KEY:-}
+      # Infra
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: 2
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_DATABASE: crypto_analysis
+      PG_USER: postgres
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-}
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DATABASE: crypto_data
+      # Java callback
+      JAVA_API_BASE_URL: http://crypto-api:8080
+      JAVA_API_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:-}
+      # Budget
+      BUDGET_DAILY_TOKENS: ${COGNITION_PY_BUDGET_DAILY:-5000000}
+      BUDGET_MONTHLY_TOKENS: ${COGNITION_PY_BUDGET_MONTHLY:-150000000}
+      BUDGET_SLACK_WEBHOOK_URL: ${COGNITION_PY_SLACK_WEBHOOK:-}
+      # Observability
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      PROMETHEUS_ENABLED: "true"
+    networks:
+      - crypto-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8090/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     logging: *default-logging
 
   # ========================================

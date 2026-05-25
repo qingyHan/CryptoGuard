@@ -40,10 +40,27 @@ vi.mock('sockjs-client', () => ({
   default: MockSockJS
 }))
 
+// happy-dom 20.x 中 localStorage 通过 Proxy 暴露方法，在 vi.resetModules 后
+// 这些方法的 this 绑定失效（typeof clear === 'function' 但 invoke 时抛 TypeError）。
+// 这里直接替换为内存 Map mock，绕过 Proxy 行为差异。
+function installMemoryStorage() {
+  const store = new Map()
+  const mock = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+    removeItem: (k) => { store.delete(k) },
+    clear: () => { store.clear() },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    get length() { return store.size }
+  }
+  vi.stubGlobal('localStorage', mock)
+  return mock
+}
+
 describe('websocket utility', () => {
   beforeEach(() => {
     vi.resetModules()
-    localStorage.clear()
+    installMemoryStorage()
     sockJsUrls.length = 0
     createdClients.length = 0
     subscriptionHandles.length = 0
@@ -53,7 +70,7 @@ describe('websocket utility', () => {
   afterEach(async () => {
     const websocket = await import('./websocket')
     websocket.closeWebSocket()
-    localStorage.clear()
+    vi.unstubAllGlobals()
   })
 
   it('should fallback immediately when access token is missing', async () => {
@@ -71,7 +88,9 @@ describe('websocket utility', () => {
   })
 
   it('should connect with JWT header on the correct websocket endpoint', async () => {
-    localStorage.setItem('access_token', 'jwt-token')
+    // [C-08] token 改为内存持有，必须通过 request.js setAuthTokens 注入
+    const request = await import('./request')
+    request.setAuthTokens('jwt-token', null)
     const websocket = await import('./websocket')
 
     const onConnect = vi.fn()
@@ -79,14 +98,12 @@ describe('websocket utility', () => {
     const onAlert = vi.fn()
     const onArbitrage = vi.fn()
     const onDqQuarantine = vi.fn()
-    const onDqIncident = vi.fn()
     const onNotification = vi.fn()
     websocket.onWebSocketEvent('connect', onConnect)
     websocket.onWebSocketEvent('onConnect', onLegacyConnect)
     websocket.onWebSocketEvent('alert', onAlert)
     websocket.onWebSocketEvent('arbitrage', onArbitrage)
     websocket.onWebSocketEvent('dqQuarantine', onDqQuarantine)
-    websocket.onWebSocketEvent('dqIncident', onDqIncident)
     websocket.onWebSocketEvent('notification', onNotification)
 
     const connected = await websocket.initWebSocket()
@@ -95,40 +112,41 @@ describe('websocket utility', () => {
     expect(createdClients).toHaveLength(1)
     expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
     expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
+    // [M-W3] 现行实现：核心主题 alerts + user-notifications + system 始终订阅；
+    //       arbitrage/dq-quarantine/dq-incident/market-stats 改为 subscribeFeatureTopic 懒订阅
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
-    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/arbitrage', expect.any(Function))
-    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine', expect.any(Function))
-    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine/incident', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/user/queue/notifications', expect.any(Function))
-    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/market-stats', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/system', expect.any(Function))
     expect(onConnect).toHaveBeenCalledTimes(1)
     expect(onLegacyConnect).toHaveBeenCalledTimes(1)
     expect(websocket.getConnectionStatus()).toBe(true)
 
+    // 核心主题数据可投递
     const alertSubscription = subscriptionHandles.find(item => item.destination === '/topic/alerts')
     alertSubscription.callback({ body: JSON.stringify({ id: 1, symbol: 'BTC-USDT' }) })
     expect(onAlert).toHaveBeenCalledWith({ id: 1, symbol: 'BTC-USDT' })
 
+    const notificationSubscription = subscriptionHandles.find(item => item.destination === '/user/queue/notifications')
+    notificationSubscription.callback({ body: JSON.stringify({ type: 'ALERT', symbol: 'BTC-USDT' }) })
+    expect(onNotification).toHaveBeenCalledWith({ type: 'ALERT', symbol: 'BTC-USDT' })
+
+    // 验证按需订阅链路：调用 subscribeFeatureTopic('arbitrage') 后才会建立 /topic/arbitrage
+    websocket.subscribeFeatureTopic('arbitrage')
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/arbitrage', expect.any(Function))
     const arbitrageSubscription = subscriptionHandles.find(item => item.destination === '/topic/arbitrage')
     arbitrageSubscription.callback({ body: JSON.stringify({ symbol: 'BTC-USDT', spreadPct: 0.42 }) })
     expect(onArbitrage).toHaveBeenCalledWith({ symbol: 'BTC-USDT', spreadPct: 0.42 })
 
+    websocket.subscribeFeatureTopic('dq-quarantine')
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/dq-quarantine', expect.any(Function))
     const dqSubscription = subscriptionHandles.find(item => item.destination === '/topic/dq-quarantine')
     dqSubscription.callback({ body: JSON.stringify({ stdSymbol: 'BTC-USDT', reasonCode: 'LOW_DQ_SCORE' }) })
     expect(onDqQuarantine).toHaveBeenCalledWith({ stdSymbol: 'BTC-USDT', reasonCode: 'LOW_DQ_SCORE' })
-
-    const dqIncidentSubscription = subscriptionHandles.find(item => item.destination === '/topic/dq-quarantine/incident')
-    dqIncidentSubscription.callback({ body: JSON.stringify({ status: 'ALERT', recentQuarantinedEvents: 12 }) })
-    expect(onDqIncident).toHaveBeenCalledWith({ status: 'ALERT', recentQuarantinedEvents: 12 })
-
-    const notificationSubscription = subscriptionHandles.find(item => item.destination === '/user/queue/notifications')
-    notificationSubscription.callback({ body: JSON.stringify({ type: 'ALERT', symbol: 'BTC-USDT' }) })
-    expect(onNotification).toHaveBeenCalledWith({ type: 'ALERT', symbol: 'BTC-USDT' })
   })
 
   it('should cleanup subscriptions and reset connection state when closed', async () => {
-    localStorage.setItem('access_token', 'jwt-token')
+    const request = await import('./request')
+    request.setAuthTokens('jwt-token', null)
     const websocket = await import('./websocket')
 
     await websocket.initWebSocket()

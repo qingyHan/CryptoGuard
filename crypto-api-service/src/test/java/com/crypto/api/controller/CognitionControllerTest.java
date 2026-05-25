@@ -24,6 +24,22 @@ import com.crypto.cognition.agent.store.PgChatSessionStore;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.FlinkDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
+import com.crypto.cognition.sandbox.ReplayShareService;
+
+import com.crypto.cognition.llm.LlmGateway;
+import com.crypto.cognition.llm.LlmRequest;
+import com.crypto.cognition.llm.LlmResponse;
+import com.crypto.cognition.llm.FallbackStrategy;
+
+import com.crypto.cognition.ops.OpsCopilotService;
+import com.crypto.cognition.model.ModelDriftService;
+import com.crypto.api.service.UserDashboardService;
+import com.crypto.api.entity.UserDashboardEntity;
+import com.crypto.cognition.feedback.ModelRetrainService;
+import com.crypto.cognition.ops.FlinkScalingAdvisor;
+import com.crypto.cognition.report.MonthlyReviewService;
+import java.util.Optional;
+import java.util.List;
 
 import java.sql.ResultSet;
 import java.time.LocalDateTime;
@@ -52,6 +68,16 @@ class CognitionControllerTest {
     private CepRuleCompiler cepRuleCompiler;
     private FlinkDryRunService flinkDryRunService;
     private CounterfactualReplayService counterfactualReplayService;
+    private ReplayShareService replayShareService;
+    private LlmGateway llmGateway;
+
+    private OpsCopilotService opsCopilotService;
+    private ModelDriftService modelDriftService;
+    private UserDashboardService userDashboardService;
+    private ModelRetrainService modelRetrainService;
+    private FlinkScalingAdvisor flinkScalingAdvisor;
+    private MonthlyReviewService monthlyReviewService;
+
     private CognitionController controller;
 
     @BeforeEach
@@ -66,6 +92,16 @@ class CognitionControllerTest {
         cepRuleCompiler = mock(CepRuleCompiler.class);
         flinkDryRunService = mock(FlinkDryRunService.class);
         counterfactualReplayService = mock(CounterfactualReplayService.class);
+        replayShareService = mock(ReplayShareService.class);
+        llmGateway = mock(LlmGateway.class);
+
+        opsCopilotService = mock(OpsCopilotService.class);
+        modelDriftService = mock(ModelDriftService.class);
+        userDashboardService = mock(UserDashboardService.class);
+        modelRetrainService = mock(ModelRetrainService.class);
+        flinkScalingAdvisor = mock(FlinkScalingAdvisor.class);
+        monthlyReviewService = mock(MonthlyReviewService.class);
+
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         controller = new CognitionController(
@@ -79,7 +115,15 @@ class CognitionControllerTest {
                 pgChatSessionStore,
                 cepRuleCompiler,
                 flinkDryRunService,
-                counterfactualReplayService
+                counterfactualReplayService,
+                replayShareService,
+                llmGateway,
+                opsCopilotService,
+                modelDriftService,
+                userDashboardService,
+                modelRetrainService,
+                flinkScalingAdvisor,
+                monthlyReviewService
         );
     }
 
@@ -225,5 +269,304 @@ class CognitionControllerTest {
         assertEquals(0, response.getData().getAcceptCount());
         assertEquals(0, response.getData().getRejectCount());
         assertEquals(0, response.getData().getHoldCount());
+    }
+
+    @Test
+    void shouldDiagnoseDqAnomaliesWithLlm() {
+        // Given
+        CognitionController.DqDiagnoseRequest request = new CognitionController.DqDiagnoseRequest();
+        request.setSymbol("BTC_USDT");
+        request.setSource("binance");
+        request.setEventTime(1234567890L);
+        request.setTotalCount(100);
+        request.setClockSkewCount(10);
+        request.setAvgDqScore(0.85);
+
+        LlmResponse llmResponse = new LlmResponse();
+        llmResponse.setContent("{\"cause\":\"clock_skew\",\"confidence\":0.95,\"suggestedAction\":\"throttle\",\"reason\":\"LLM clock skew diagnosis\"}");
+        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(llmResponse);
+
+        // When
+        ApiResponse<CognitionController.DqDiagnoseResponse> response = controller.diagnoseDqAnomalies(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("clock_skew", response.getData().getCause());
+        assertEquals(0.95f, response.getData().getConfidence(), 0.001);
+        assertEquals("throttle", response.getData().getSuggestedAction());
+        assertEquals("LLM clock skew diagnosis", response.getData().getReason());
+    }
+
+    @Test
+    void shouldDiagnoseDqAnomaliesWithFallback() {
+        // Given
+        CognitionController.DqDiagnoseRequest request = new CognitionController.DqDiagnoseRequest();
+        request.setSymbol("BTC_USDT");
+        request.setSource("binance");
+        request.setEventTime(1234567890L);
+        request.setTotalCount(100);
+        request.setClockSkewCount(10);
+        request.setLatencySpikeCount(2);
+        request.setSeqGapCount(0);
+        request.setAvgDqScore(0.85);
+
+        // Simulate LLM failure to trigger fallback
+        when(llmGateway.complete(any(LlmRequest.class))).thenThrow(new RuntimeException("LLM timeout"));
+
+        // When
+        ApiResponse<CognitionController.DqDiagnoseResponse> response = controller.diagnoseDqAnomalies(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("clock_skew", response.getData().getCause());
+        assertEquals(0.90f, response.getData().getConfidence(), 0.001);
+        assertEquals("throttle", response.getData().getSuggestedAction());
+        assertTrue(response.getData().getReason().contains("检测到大量时钟偏置异常"));
+    }
+
+    @Test
+    void diagnoseOps_手动触发故障诊断测试() {
+        // Given
+        CognitionController.OpsDiagnoseRequest request = new CognitionController.OpsDiagnoseRequest();
+        request.setServiceName("crypto-api-service");
+        request.setErrorMessage("NullPointerException");
+        request.setStackTrace("java.lang.NullPointerException\n\tat com.crypto.api.controller.CognitionController.diagnoseOps");
+
+        OpsCopilotService.DiagnosisResult mockResult = OpsCopilotService.DiagnosisResult.builder()
+                .cause("NullPointerException in diagnoseOps")
+                .confidence(0.98f)
+                .suggestedAction("CHECK_CODE")
+                .remediationSteps(List.of("Check line 520", "Add non-null check"))
+                .build();
+        when(opsCopilotService.diagnose(anyString(), anyString(), anyString())).thenReturn(mockResult);
+
+        // When
+        ApiResponse<OpsCopilotService.DiagnosisResult> response = controller.diagnoseOps(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("NullPointerException in diagnoseOps", response.getData().getCause());
+        assertEquals(0.98f, response.getData().getConfidence());
+        assertEquals("CHECK_CODE", response.getData().getSuggestedAction());
+        assertEquals(2, response.getData().getRemediationSteps().size());
+    }
+
+    @Test
+    void checkModelDrift_手动触发模型漂移切换测试() {
+        // Given
+        CognitionController.ModelDriftCheckRequest request = new CognitionController.ModelDriftCheckRequest();
+        request.setCurrentMae(0.35);
+        request.setActiveModelVersion("v1.0");
+        request.setCandidateModelVersion("v2.0_shadow");
+        request.setCandidateModelPath("models/signal_model_v2.onnx");
+
+        when(modelDriftService.checkDriftAndSwitch(anyDouble(), anyString(), anyString(), anyString())).thenReturn(true);
+
+        // When
+        ApiResponse<Boolean> response = controller.checkModelDrift(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertTrue(response.getData());
+    }
+
+    @Test
+    void retrainModel_手动触发主动学习重训测试() {
+        // Given
+        CognitionController.ModelRetrainRequest request = new CognitionController.ModelRetrainRequest();
+        request.setModelName("anomaly_detector");
+
+        when(modelRetrainService.evaluateAndTriggerRetrain("anomaly_detector")).thenReturn(Optional.of("v2.1_shadow"));
+
+        // When
+        ApiResponse<String> response = controller.retrainModel(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertEquals("v2.1_shadow", response.getData());
+    }
+
+    @Test
+    void getScalingSuggestions_Flink弹性扩缩容建议测试() {
+        // Given
+        CognitionController.ScalingSuggestionsRequest request = new CognitionController.ScalingSuggestionsRequest();
+        FlinkScalingAdvisor.ScalingMetrics metrics = new FlinkScalingAdvisor.ScalingMetrics();
+        metrics.setCurrentLag(25000L);
+        metrics.setIngestionRate(5000.0);
+        metrics.setCpuUsage(75.0);
+        
+        request.setMetrics(metrics);
+        request.setEvents(List.of());
+        request.setCurrentParallelism(4);
+        request.setSlotsPerTaskManager(2);
+
+        FlinkScalingAdvisor.ScalingSuggestion suggestion = FlinkScalingAdvisor.ScalingSuggestion.builder()
+                .currentParallelism(4)
+                .recommendedParallelism(8)
+                .recommendedSlotsPerTaskManager(2)
+                .reason("Kafka lag is extremely high and influx rate exceeds current processing capacity.")
+                .predictionPeakRate(5000.0)
+                .triggerTime(LocalDateTime.now())
+                .build();
+        
+        when(flinkScalingAdvisor.suggestScaling(any(), any(), anyInt(), anyInt())).thenReturn(suggestion);
+
+        // When
+        ApiResponse<FlinkScalingAdvisor.ScalingSuggestion> response = controller.getScalingSuggestions(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals(8, response.getData().getRecommendedParallelism());
+        assertEquals(2, response.getData().getRecommendedSlotsPerTaskManager());
+        assertTrue(response.getData().getReason().contains("Kafka lag"));
+    }
+
+    @Test
+    void saveDashboard_保存自定义看板测试() {
+        // Given
+        CognitionController.DashboardSaveRequest request = new CognitionController.DashboardSaveRequest();
+        request.setId("dash-123");
+        request.setUserId(1001L);
+        request.setTitle("BTC Performance Dashboard");
+        request.setViewSpec("{\"layout\":\"grid\",\"widgets\":[]}");
+
+        UserDashboardEntity savedEntity = UserDashboardEntity.builder()
+                .id("dash-123")
+                .userId(1001L)
+                .title("BTC Performance Dashboard")
+                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
+                .isShared(false)
+                .createdAt(LocalDateTime.now())
+                .build();
+
+        when(userDashboardService.save(anyString(), anyLong(), anyString(), anyString())).thenReturn(savedEntity);
+
+        // When
+        ApiResponse<UserDashboardEntity> response = controller.saveDashboard(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("dash-123", response.getData().getId());
+        assertEquals(1001L, response.getData().getUserId());
+        assertEquals("BTC Performance Dashboard", response.getData().getTitle());
+    }
+
+    @Test
+    void loadDashboard_读取自定义看板测试() {
+        // Given
+        UserDashboardEntity entity = UserDashboardEntity.builder()
+                .id("dash-123")
+                .userId(1001L)
+                .title("BTC Performance Dashboard")
+                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
+                .isShared(false)
+                .build();
+
+        when(userDashboardService.load("dash-123")).thenReturn(Optional.of(entity));
+
+        // When
+        ApiResponse<UserDashboardEntity> response = controller.loadDashboard("dash-123");
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("dash-123", response.getData().getId());
+    }
+
+    @Test
+    void shareDashboard_授权生成看板提取码测试() {
+        // Given
+        CognitionController.DashboardShareRequest request = new CognitionController.DashboardShareRequest();
+        request.setId("dash-123");
+        request.setUserId(1001L);
+
+        String shareCode = "sha256-hash-code-123";
+        when(userDashboardService.share("dash-123", 1001L)).thenReturn(shareCode);
+
+        // When
+        ApiResponse<String> response = controller.shareDashboard(request);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertEquals(shareCode, response.getData());
+    }
+
+    @Test
+    void loadDashboardByShareCode_根据提取码加载看板测试() {
+        // Given
+        String shareCode = "sha256-hash-code-123";
+        UserDashboardEntity entity = UserDashboardEntity.builder()
+                .id("dash-123")
+                .userId(1001L)
+                .title("BTC Performance Dashboard")
+                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
+                .isShared(true)
+                .shareCode(shareCode)
+                .build();
+
+        when(userDashboardService.loadByShareCode(shareCode)).thenReturn(Optional.of(entity));
+
+        // When
+        ApiResponse<UserDashboardEntity> response = controller.loadDashboardByShareCode(shareCode);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals("dash-123", response.getData().getId());
+        assertTrue(response.getData().getIsShared());
+        assertEquals(shareCode, response.getData().getShareCode());
+    }
+
+    @Test
+    void getPublicGallery_加载公开看板广场广场测试() {
+        // Given
+        UserDashboardEntity entity1 = UserDashboardEntity.builder()
+                .id("dash-123")
+                .userId(1001L)
+                .title("BTC Dashboard")
+                .isShared(true)
+                .build();
+        UserDashboardEntity entity2 = UserDashboardEntity.builder()
+                .id("dash-456")
+                .userId(1002L)
+                .title("ETH Dashboard")
+                .isShared(true)
+                .build();
+
+        when(userDashboardService.getPublicGallery()).thenReturn(List.of(entity1, entity2));
+
+        // When
+        ApiResponse<List<UserDashboardEntity>> response = controller.getPublicGallery();
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals(2, response.getData().size());
+        assertEquals("dash-123", response.getData().get(0).getId());
+        assertEquals("dash-456", response.getData().get(1).getId());
+    }
+
+    @Test
+    void generateMonthlyReport_手动触发生成月度报告测试() {
+        // Given
+        Long userId = 1001L;
+        int year = 2026;
+        int month = 5;
+        String mockReport = "# 2026-05 个人复盘报告\n- 触发预警：5次\n- 胜率：60%";
+
+        when(monthlyReviewService.generateMonthlyReport(userId, year, month)).thenReturn(mockReport);
+
+        // When
+        ApiResponse<String> response = controller.generateMonthlyReport(userId, year, month);
+
+        // Then
+        assertEquals(200, response.getCode());
+        assertEquals(mockReport, response.getData());
+        verify(monthlyReviewService, times(1)).generateMonthlyReport(userId, year, month);
     }
 }

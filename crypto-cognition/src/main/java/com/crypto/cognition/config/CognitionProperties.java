@@ -19,6 +19,16 @@ public class CognitionProperties {
     /** 是否启用认知模块，默认启用 */
     private boolean enabled = true;
 
+    /**
+     * Python 认知引擎基本 URL。
+     * <p>
+     * 与 {@code cognition.py.base-url}（CognitionPyClient 使用）含义一致；
+     * 容器化默认指向 docker-compose service 名 {@code http://crypto-cognition-py:8090}。
+     * 本地 dev 单服务起 uvicorn 时可覆盖为 {@code http://localhost:8090}。
+     * </p>
+     */
+    private String pythonEngineUrl = "http://crypto-cognition-py:8090";
+
     /** 大语言模型（LLM）相关配置 */
     private LlmProperties llm = new LlmProperties();
 

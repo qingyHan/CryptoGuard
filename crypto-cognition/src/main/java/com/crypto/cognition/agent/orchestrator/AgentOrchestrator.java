@@ -6,10 +6,11 @@ import com.crypto.cognition.agent.model.ChatStep;
 import com.crypto.cognition.agent.model.Observation;
 import com.crypto.cognition.agent.tool.Tool;
 import com.crypto.cognition.agent.tool.ToolRegistry;
+import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.model.EvidenceGraph;
 import com.crypto.cognition.evidence.model.MarketEvent;
-import com.crypto.cognition.llm.*;
+import com.crypto.cognition.llm.LlmGateway;
 import com.crypto.cognition.why.TemplateNarrative;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +19,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +34,8 @@ import java.util.regex.Pattern;
 /**
  * ReAct (Thought-Action-Observation) 智能体核心推理调度引擎。
  * <p>
+ * 完全遵循“纯认知 Python 策略”，剥离了 Java 侧的 LlmGateway 直接推理依赖，
+ * 所有 LLM 推理工作均代理请求 Python 侧（FastAPI 微服务）。
  * 封装多轮 ReAct 循环推理机制，并带有最大 8 步硬拦截防护、Token 预算熔断控制，
  * 遇到严重解析错误或断流熔断时，平滑降级至本地 TemplateNarrative 输出。
  * </p>
@@ -37,26 +45,47 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class AgentOrchestrator {
 
-    private final LlmGateway llmGateway;
     private final ToolRegistry toolRegistry;
     private final TemplateNarrative templateNarrative;
     private final EvidenceGraphBuilder evidenceGraphBuilder;
     private final ObjectMapper objectMapper;
+    private final CognitionProperties cognitionProperties;
+    private final HttpClient httpClient;
 
-    @Autowired
+    /**
+     * @deprecated 请使用 {@link #AgentOrchestrator(ToolRegistry, TemplateNarrative, EvidenceGraphBuilder, ObjectMapper, CognitionProperties)}
+     */
+    @Deprecated
     public AgentOrchestrator(
             LlmGateway llmGateway,
             ToolRegistry toolRegistry,
             TemplateNarrative templateNarrative,
             EvidenceGraphBuilder evidenceGraphBuilder,
             ObjectMapper objectMapper) {
-        this.llmGateway = llmGateway;
+        this(toolRegistry, templateNarrative, evidenceGraphBuilder, objectMapper, new CognitionProperties());
+    }
+
+    /**
+     * 完整构造函数。
+     */
+    @Autowired
+    public AgentOrchestrator(
+            ToolRegistry toolRegistry,
+            TemplateNarrative templateNarrative,
+            EvidenceGraphBuilder evidenceGraphBuilder,
+            ObjectMapper objectMapper,
+            CognitionProperties cognitionProperties) {
         this.toolRegistry = toolRegistry;
         this.templateNarrative = templateNarrative;
         this.evidenceGraphBuilder = evidenceGraphBuilder;
         this.objectMapper = objectMapper;
+        this.cognitionProperties = cognitionProperties;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     /**
@@ -124,21 +153,43 @@ public class AgentOrchestrator {
         while (currentStep <= ctx.getMaxSteps() && !finished) {
             log.info("执行 ReAct 推理步骤: {}/{}", currentStep, ctx.getMaxSteps());
 
-            LlmRequest request = LlmRequest.builder()
-                    .purpose(LlmPurpose.AGENT_PLANNER)
+            LlmRequestDto requestDto = LlmRequestDto.builder()
+                    .purpose("AGENT_PLANNER")
                     .systemPrompt(systemPrompt)
                     .userMessage(nextPromptInput)
                     .budgetTokens(ctx.getTokenBudget() > 0 ? ctx.getTokenBudget() : 30000)
-                    .temperature(0.1) // 极低温度保持确定性与 JSON 稳健性
+                    .temperature(0.1)
                     .correlationId(ctx.getCorrelationId())
                     .build();
 
             long stepStart = System.currentTimeMillis();
-            LlmResponse llmResponse;
+            LlmResponseDto llmResponse = null;
             try {
-                llmResponse = llmGateway.complete(request);
+                if (!cognitionProperties.isEnabled()) {
+                    log.warn("Python 认知服务未启用，触发本地降级！");
+                    return runTemplateFallback(symbol, ctx.getCorrelationId(), "Python engine disabled by configuration");
+                }
+
+                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/llm/complete";
+                String jsonPayload = objectMapper.writeValueAsString(requestDto);
+
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(targetUrl))
+                        .header("Content-Type", "application/json")
+                        .timeout(Duration.ofSeconds(45))
+                        .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+                if (response.statusCode() == 200) {
+                    llmResponse = objectMapper.readValue(response.body(), LlmResponseDto.class);
+                } else {
+                    log.error("Python LLM 接口返回非 200 状态码: {}, 触发本地降级！", response.statusCode());
+                    return runTemplateFallback(symbol, ctx.getCorrelationId(), "Python response status: " + response.statusCode());
+                }
             } catch (Exception e) {
-                log.error("LLM 网关在 ReAct 循环中抛出异常，强制启动本地降级！", e);
+                log.error("LLM 接口调用在 ReAct 循环中抛出异常，强制启动本地降级！", e);
                 return runTemplateFallback(symbol, ctx.getCorrelationId(), "LLM gateway exception: " + e.getMessage());
             }
 
@@ -351,6 +402,7 @@ public class AgentOrchestrator {
         if (text == null) return null;
         int actionIdx = text.toLowerCase().indexOf("action:");
         if (actionIdx == -1) {
+            
             return null;
         }
         int startJson = text.indexOf("{", actionIdx);
@@ -362,5 +414,34 @@ public class AgentOrchestrator {
             return null;
         }
         return text.substring(startJson, endJson + 1).trim();
+    }
+
+    @lombok.Data
+    @lombok.Builder
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class LlmRequestDto {
+        private String purpose;
+        private String systemPrompt;
+        private String userMessage;
+        private int budgetTokens;
+        private double temperature;
+        private String cacheKey;
+        private String fallbackStrategy;
+        private String correlationId;
+    }
+
+    @lombok.Data
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class LlmResponseDto {
+        private String content;
+        private String model;
+        private int tokensIn;
+        private int tokensOut;
+        private int latencyMs;
+        private String correlationId;
+        private boolean fromCache;
+        private boolean fallbackUsed;
     }
 }

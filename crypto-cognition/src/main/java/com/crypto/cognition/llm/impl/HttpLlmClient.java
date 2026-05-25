@@ -25,6 +25,7 @@ import java.time.Duration;
  * </p>
  */
 @Slf4j
+@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class HttpLlmClient {
 
     private final String modelId;

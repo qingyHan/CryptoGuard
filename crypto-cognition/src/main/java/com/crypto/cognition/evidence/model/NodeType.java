@@ -36,7 +36,10 @@ public enum NodeType {
     CASE_HISTORY("历史案例"),
 
     /** 模型预测：当时的 ONNX 模型输出 */
-    MODEL_PREDICTION("模型预测");
+    MODEL_PREDICTION("模型预测"),
+
+    /** 价格异常：交叉源价格偏离等可疑事件 */
+    PRICE_ANOMALY("价格异常");
 
     private final String description;
 

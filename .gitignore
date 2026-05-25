@@ -53,6 +53,10 @@ dist/
 build/
 *.jar
 !**/wrapper/*.jar
+# Python Cache
+**/__pycache__/
+*.py[cod]
+*$py.class
 
 # Docker volumes
 mysql-data/
@@ -81,3 +85,19 @@ deploy/runtime/
 # document
 document/
 面试/
+
+# AI tooling local artifacts (Claude / Cursor session caches)
+brain/
+.claude-cache/
+
+# Runtime / temp drops (replay logs, vite stdout)
+tmp/
+crypto-cognition-py/.coverage
+crypto-cognition-py/.pytest_cache/
+crypto-cognition-py/.venv/
+
+# 面试资料（与 document/ 同级，与 plandoc/ 区分）
+interview/
+
+# Maven effective-pom temporary files
+**/effective-pom.xml
