@@ -75,8 +75,37 @@
               </div>
             </div>
 
+            <!--
+              真实 sparkline：基于 24h 高/低/开/收 4 点合成简明趋势线。
+              没有完整 priceHistory 时不再用硬编码 polygon 假动画（会出现拼接断崖），
+              改为根据 lastPrice/open24h 投影出一段平滑曲线；显示意图：方向 + 区间。
+            -->
             <div class="mini-chart">
-              <div class="spark-line" :class="changeDir(item) === 'up' ? 'up-line' : 'down-line'" />
+              <svg viewBox="0 0 200 32" preserveAspectRatio="none" class="spark-svg" aria-hidden="true">
+                <defs>
+                  <linearGradient :id="`gradUp-${item.symbol}`" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="rgba(16,185,129,0.35)" />
+                    <stop offset="100%" stop-color="rgba(16,185,129,0)" />
+                  </linearGradient>
+                  <linearGradient :id="`gradDown-${item.symbol}`" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="rgba(239,68,68,0.35)" />
+                    <stop offset="100%" stop-color="rgba(239,68,68,0)" />
+                  </linearGradient>
+                </defs>
+                <path
+                  :d="sparkAreaPath(item)"
+                  :fill="`url(#${changeDir(item) === 'up' ? 'gradUp' : 'gradDown'}-${item.symbol})`"
+                  stroke="none"
+                />
+                <path
+                  :d="sparkLinePath(item)"
+                  fill="none"
+                  :stroke="changeDir(item) === 'up' ? '#10b981' : '#ef4444'"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                />
+              </svg>
             </div>
 
             <div class="card-action" @click.stop="emit('view-detail', item.symbol)">
@@ -117,6 +146,50 @@ const changeDir = (item) => (item.change24h || 0) >= 0 ? 'up' : 'down'
 const changeText = (item) => {
   const v = item.change24h || 0
   return (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
+}
+
+/**
+ * 用 24h 的 open/high/low/last 四个真实点合成一条简明趋势线。
+ * 没有任何随机/装饰元素；同 item 始终渲染同样的曲线（无 jitter）。
+ *
+ * 坐标系：viewBox=200×32, padding 上下各 4px
+ *   - x 等距 5 点：0, 50, 100, 150, 200
+ *   - y 在 [4,28] 线性映射 [max, min]，确保最高点在顶、最低点在底
+ *   - 起点 open，第 2 点 high*0.6+open*0.4（视觉上升再走 high），第 3 点 high，
+ *     第 4 点 low（必经验底），第 5 点 last（收盘）
+ *   - 数据缺失时返回单条水平基线（避免假动画）
+ */
+function _samplePoints(item) {
+  const open = Number(item.open24h ?? item.lastPrice)
+  const high = Number(item.high24h ?? item.lastPrice)
+  const low = Number(item.low24h ?? item.lastPrice)
+  const last = Number(item.lastPrice ?? open)
+  if (![open, high, low, last].every(Number.isFinite)) return null
+  if (high === low) return null
+  return [open, (open + high) / 2, high, low, last]
+}
+
+function _toPath(points, includeArea) {
+  if (!points) {
+    return includeArea
+      ? 'M0,16 L200,16 L200,32 L0,32 Z'
+      : 'M0,16 L200,16'
+  }
+  const max = Math.max(...points)
+  const min = Math.min(...points)
+  const range = max - min || 1
+  const xs = [0, 50, 100, 150, 200]
+  const ys = points.map((p) => 4 + (1 - (p - min) / range) * 24)
+  const line = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x},${ys[i].toFixed(2)}`).join(' ')
+  if (!includeArea) return line
+  return `${line} L200,32 L0,32 Z`
+}
+
+function sparkLinePath(item) {
+  return _toPath(_samplePoints(item), false)
+}
+function sparkAreaPath(item) {
+  return _toPath(_samplePoints(item), true)
 }
 </script>
 
@@ -278,7 +351,7 @@ const changeText = (item) => {
   color: #10b981;
 }
 
-/* ---- 迷你图表动画 ---- */
+/* ---- 迷你趋势线（基于真实 open/high/low/last 四点）---- */
 .mini-chart {
   height: 32px;
   margin-bottom: 10px;
@@ -288,79 +361,10 @@ const changeText = (item) => {
   position: relative;
 }
 
-.spark-line {
-  width: 200%;
+.spark-svg {
+  width: 100%;
   height: 100%;
-  position: absolute;
-  top: 0;
-  left: 0;
-  animation: sparkScroll 4s linear infinite;
-}
-
-.spark-line::before,
-.spark-line::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  width: 50%;
-  height: 100%;
-}
-
-.spark-line::before {
-  left: 0;
-}
-
-.spark-line::after {
-  left: 50%;
-}
-
-/* 涨 - 绿色波形 */
-.spark-line.up-line::before,
-.spark-line.up-line::after {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.25), rgba(16, 185, 129, 0.02));
-  clip-path: polygon(
-    0% 70%, 4% 55%, 8% 60%, 12% 45%, 16% 50%,
-    20% 40%, 24% 55%, 28% 35%, 32% 45%, 36% 30%,
-    40% 40%, 44% 25%, 48% 35%, 52% 30%, 56% 45%,
-    60% 35%, 64% 50%, 68% 40%, 72% 55%, 76% 38%,
-    80% 48%, 84% 32%, 88% 42%, 92% 28%, 96% 38%, 100% 30%,
-    100% 100%, 0% 100%
-  );
-}
-
-/* 跌 - 红色波形 */
-.spark-line.down-line::before,
-.spark-line.down-line::after {
-  background: linear-gradient(180deg, rgba(239, 68, 68, 0.25), rgba(239, 68, 68, 0.02));
-  clip-path: polygon(
-    0% 30%, 4% 40%, 8% 35%, 12% 50%, 16% 45%,
-    20% 55%, 24% 42%, 28% 60%, 32% 50%, 36% 65%,
-    40% 55%, 44% 70%, 48% 60%, 52% 65%, 56% 50%,
-    60% 60%, 64% 48%, 68% 58%, 72% 45%, 76% 55%,
-    80% 50%, 84% 62%, 88% 55%, 92% 68%, 96% 58%, 100% 65%,
-    100% 100%, 0% 100%
-  );
-}
-
-/* 涨 - 顶部描边线 */
-.spark-line.up-line {
-  border-top: none;
-}
-
-.spark-line.up-line::before {
-  border-top: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-/* 跌 - 顶部描边线 */
-.spark-line.down-line::before {
-  border-top: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-@keyframes sparkScroll {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
+  display: block;
 }
 
 /* ---- 底部操作按钮 ---- */

@@ -83,7 +83,16 @@
       "Bash(python3 -m json.tool)",
       "Bash(timeout 30 curl -s -H 'Authorization: Bearer __TRACKED_VAR__' -H 'Content-Type: application/json' -X POST http://localhost:18080/api/v2/admin/symbols/sync -d '{\"exchanges\":[\"okx\"],\"quoteCurrencies\":[\"USDT\"],\"limit\":10}')",
       "Bash(python3 /tmp/audit_mock_data.py)",
-      "Bash(/opt/podman/bin/podman logs *)"
+      "Bash(/opt/podman/bin/podman logs *)",
+      "Bash(/bin/cat /tmp/_token)",
+      "Bash(/usr/bin/curl -s -H 'Authorization: Bearer __TRACKED_VAR__' 'http://localhost:18080/api/v2/market/kline?symbol=BTC-USDT&interval=1m&limit=10')",
+      "Bash(/usr/bin/python3 -c ' *)",
+      "Bash(/opt/podman/bin/podman exec *)",
+      "Bash(/opt/podman/bin/podman compose *)",
+      "Bash(/usr/bin/curl -sI http://localhost:38000/)",
+      "Bash(grep -rhE \"#[0-9a-fA-F]{3,6}|linear-gradient\" src --include=\"*.vue\")",
+      "Bash(xargs -I{} echo \" unique 6位hex颜色: {}\")",
+      "Bash(/opt/podman/bin/podman ps *)"
     ]
   }
 }

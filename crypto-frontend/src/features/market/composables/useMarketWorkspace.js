@@ -799,10 +799,20 @@ export function useMarketWorkspace() {
       let klineList = []
 
       // 首先尝试从后端获取
+      // 注意：后端 /api/v2/market/kline 返回结构是 ApiResponse<Map>，data 字段是
+      //   { symbol, interval, source, count, data: [<klines>] }
+      // request.js 拦截器已剥到 ApiResponse 一层，所以这里 response.data 是上面的 Map，
+      // 真正的 K线数组在 response.data.data。下面统一兜底 3 种历史形态：
+      //   ① response.data.data        ← 当前 v2 正解
+      //   ② response.data 是 array    ← 旧版/某些 v1 接口
+      //   ③ response 本身是 array     ← 极端兼容情况
       try {
         const response = await getMarketKlineV2(currentSymbol.value, klineInterval.value, 'fused', 100)
-        if (response && response.data && Array.isArray(response.data)) {
-          klineList = response.data
+        const inner = response?.data
+        if (inner && Array.isArray(inner.data)) {
+          klineList = inner.data
+        } else if (Array.isArray(inner)) {
+          klineList = inner
         } else if (Array.isArray(response)) {
           klineList = response
         }

@@ -12,9 +12,19 @@
       offline-label="OFFLINE"
       reconnecting-label="RECONNECT"
     />
+    <!--
+      [UI 一致性修复]
+      原"总预警 = pagination.total" 是"当前筛选 + 分页结果的总数"，
+      会出现 总预警=0 但 未读=29 / 严重=1 的语义矛盾（筛选清空 list 时）。
+      改用 severityCounts 四档累加，保证与 未读 / 待处理 / 严重高中低 同口径。
+    -->
     <div class="stat-item">
       <span class="stat-label">总预警</span>
-      <span class="stat-value">{{ pagination.total }}</span>
+      <span class="stat-value">{{ totalAlertsCount }}</span>
+    </div>
+    <div class="stat-item">
+      <span class="stat-label">本页</span>
+      <span class="stat-value muted">{{ pagination.total }}</span>
     </div>
     <div class="stat-item">
       <span class="stat-label">未读</span>
@@ -51,9 +61,10 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 
-defineProps({
+const props = defineProps({
   wsConnected: {
     type: Boolean,
     default: false
@@ -87,104 +98,117 @@ defineProps({
     required: true
   }
 })
+
+// 总预警：取 severity 四档累加，避免与分页 total 语义混淆
+const totalAlertsCount = computed(() => {
+  const s = props.severityCounts || {}
+  return (s.CRITICAL || 0) + (s.HIGH || 0) + (s.MEDIUM || 0) + (s.LOW || 0)
+})
 </script>
 
 <style scoped lang="scss">
+/* 顶部统计条：克制配色（白底 + 细边），紧凑高密度 */
 .alert-stats-bar {
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 14px 20px;
-  background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
-  border-radius: 8px;
-  margin-bottom: 20px;
-  color: #2d3a4a;
-  box-shadow: 0 2px 8px rgba(111, 168, 220, 0.1);
+  gap: var(--space-6);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-5);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-xs);
 }
 
 .stat-item {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 
 .stat-label {
-  opacity: 0.8;
-  font-size: 14px;
-  color: #4a5568;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-medium);
 }
 
 .stat-value {
-  font-size: 18px;
-  font-weight: bold;
-  color: #2d3a4a;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
 }
 
 .stat-value.warning {
-  color: #e67e22;
+  color: var(--color-warning);
 }
 
 .stat-value.highlight {
-  color: #3182ce;
+  color: var(--color-brand-600);
 }
 
 .stat-value.muted {
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
+/* 智能协同大脑按钮：紫色 cognition token，保留品牌识别度 */
 .chat-trigger-btn {
   margin-left: auto;
-  background: linear-gradient(135deg, #8b5cf6, #c084fc);
-  border: none;
-  font-weight: 700;
-  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.35);
-  transition: all 0.3s ease;
+  background: var(--color-cognition) !important;
+  border-color: var(--color-cognition) !important;
+  color: var(--color-text-inverse) !important;
+  font-weight: var(--font-weight-semibold) !important;
+  box-shadow: 0 1px 3px rgba(139, 92, 246, 0.3) !important;
 
   &:hover {
-    background: linear-gradient(135deg, #7c3aed, #a78bfa);
-    box-shadow: 0 4px 12px rgba(139, 92, 246, 0.5);
-    transform: translateY(-1px);
+    background: #7c3aed !important;
+    border-color: #7c3aed !important;
+    box-shadow: 0 4px 8px rgba(139, 92, 246, 0.4) !important;
   }
 }
 
 .severity-stat {
-  margin-left: 0;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .severity-tag {
-  padding: 4px 12px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .severity-tag.critical {
-  background: rgba(220, 53, 69, 0.15);
-  color: #dc3545;
+  background: var(--color-severity-critical-bg);
+  color: var(--color-severity-critical);
 }
 
 .severity-tag.high {
-  background: rgba(230, 126, 34, 0.15);
-  color: #e67e22;
+  background: var(--color-severity-high-bg);
+  color: var(--color-severity-high);
 }
 
 .severity-tag.medium {
-  background: rgba(52, 152, 219, 0.15);
-  color: #3498db;
+  background: var(--color-severity-medium-bg);
+  color: var(--color-severity-medium);
 }
 
 .severity-tag.low {
-  background: rgba(39, 174, 96, 0.15);
-  color: #27ae60;
+  background: var(--color-severity-low-bg);
+  color: var(--color-severity-low);
 }
 
 @media (max-width: 900px) {
   .alert-stats-bar {
     flex-wrap: wrap;
+    gap: var(--space-4);
   }
 
-  .severity-stat {
+  .chat-trigger-btn {
     margin-left: 0;
   }
 }

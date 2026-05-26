@@ -1,0 +1,191 @@
+/* ============================================================
+   Design Tokens — 单一可信源
+   ------------------------------------------------------------
+   本项目定位：高密度交易/数据分析平台（To B 专业工具）。
+   遵循原则：
+     1. neutral 主导（slate 灰阶），brand 蓝色点睛
+     2. 状态色 = 涨绿 / 跌红（金融语义） + amber/violet 二级
+     3. 圆角节制（4-8px 为主），阴影克制
+     4. 间距 8px 网格，typography 1.5 行高
+     5. 所有页面组件 ONLY 引用本文件 token，不再写硬编码颜色
+
+   token 命名约定：--<scope>-<role>-<modifier?>
+     --color-brand-500            brand 主色
+     --color-text-primary         一级文字
+     --color-up / --color-down    金融涨跌（专门语义）
+   ============================================================ */
+
+:root {
+  /* ───── Brand 蓝 ───── */
+  --color-brand-50:  #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;   /* 主色：按钮、链接、focus */
+  --color-brand-600: #2563eb;   /* hover */
+  --color-brand-700: #1d4ed8;   /* active */
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+
+  /* ───── Neutral / Slate 中性灰 ───── */
+  --color-slate-50:  #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+
+  /* ───── 金融语义色 ───── */
+  --color-up: #10b981;          /* 涨：emerald-500 */
+  --color-up-bg: #ecfdf5;
+  --color-up-border: #6ee7b7;
+  --color-down: #ef4444;        /* 跌：red-500 */
+  --color-down-bg: #fef2f2;
+  --color-down-border: #fca5a5;
+  --color-flat: var(--color-slate-500);
+
+  /* ───── 状态色 ───── */
+  --color-success: #10b981;
+  --color-success-bg: #ecfdf5;
+  --color-warning: #f59e0b;     /* amber-500 */
+  --color-warning-bg: #fffbeb;
+  --color-danger: #ef4444;
+  --color-danger-bg: #fef2f2;
+  --color-info: #06b6d4;        /* cyan-500 */
+  --color-info-bg: #ecfeff;
+
+  /* ───── 严重级别（告警专用）───── */
+  --color-severity-critical: #dc2626;
+  --color-severity-critical-bg: rgba(220, 38, 38, 0.1);
+  --color-severity-high: #f97316;
+  --color-severity-high-bg: rgba(249, 115, 22, 0.1);
+  --color-severity-medium: #3b82f6;
+  --color-severity-medium-bg: rgba(59, 130, 246, 0.1);
+  --color-severity-low: #6b7280;
+  --color-severity-low-bg: rgba(107, 114, 128, 0.1);
+
+  /* ───── 认知层（紫色专用：Why-Engine/Agent）───── */
+  --color-cognition: #8b5cf6;
+  --color-cognition-bg: #f5f3ff;
+  --color-cognition-border: #c4b5fd;
+
+  /* ───── 文字 ───── */
+  --color-text-primary:   var(--color-slate-900);
+  --color-text-secondary: var(--color-slate-600);
+  --color-text-tertiary:  var(--color-slate-400);
+  --color-text-disabled:  var(--color-slate-300);
+  --color-text-inverse:   #ffffff;
+
+  /* ───── 背景 ───── */
+  --color-bg-page:        var(--color-slate-50);
+  --color-bg-card:        #ffffff;
+  --color-bg-hover:       var(--color-slate-100);
+  --color-bg-elevated:    #ffffff;
+  --color-bg-overlay:     rgba(15, 23, 42, 0.65);
+
+  /* ───── 边框 ───── */
+  --color-border-base:    var(--color-slate-200);
+  --color-border-light:   var(--color-slate-100);
+  --color-border-strong:  var(--color-slate-300);
+  --color-border-focus:   var(--color-brand-500);
+
+  /* ───── Typography ───── */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+               'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  --text-xs:   12px;   /* 11~12，辅助说明 */
+  --text-sm:   13px;   /* 表格/次级文字 */
+  --text-base: 14px;   /* 正文默认 */
+  --text-md:   15px;   /* 卡片标题 */
+  --text-lg:   18px;   /* 页面 H2 */
+  --text-xl:   22px;   /* 大数字 / 价格 */
+  --text-2xl:  28px;   /* 页面 H1 */
+  --text-3xl:  36px;   /* dashboard 重点指标 */
+
+  --leading-tight:  1.2;
+  --leading-base:   1.5;
+  --leading-loose:  1.75;
+
+  --font-weight-normal:    400;
+  --font-weight-medium:    500;
+  --font-weight-semibold:  600;
+  --font-weight-bold:      700;
+
+  /* ───── Spacing（8px 网格）───── */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ───── Radius ───── */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+
+  /* ───── Shadow（克制）───── */
+  --shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
+  --shadow-xl: 0 20px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
+  --shadow-inner: inset 0 2px 4px 0 rgba(15, 23, 42, 0.04);
+
+  /* ───── Motion ───── */
+  --duration-fast:    150ms;
+  --duration-base:    200ms;
+  --duration-slow:    320ms;
+  --duration-slower:  500ms;
+  --ease-out:    cubic-bezier(0.2, 0.8, 0.4, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ───── Z-index 分层 ───── */
+  --z-dropdown:    1000;
+  --z-sticky:      1100;
+  --z-fixed:       1200;
+  --z-overlay:     1300;
+  --z-modal:       1400;
+  --z-popover:     1500;
+  --z-tooltip:     1600;
+  --z-notification: 1700;
+
+  /* ───── 兼容旧 token（过渡期，逐步迁移）───── */
+  --primary-color:   var(--color-brand-500);
+  --primary-light:   var(--color-brand-100);
+  --primary-dark:    var(--color-brand-700);
+  --success-color:   var(--color-success);
+  --warning-color:   var(--color-warning);
+  --danger-color:    var(--color-danger);
+  --info-color:      var(--color-info);
+  --text-primary:    var(--color-text-primary);
+  --text-secondary:  var(--color-text-secondary);
+  --text-tertiary:   var(--color-text-tertiary);
+  --border-color:    var(--color-border-base);
+  --bg-color:        var(--color-bg-page);
+  --bg-secondary:    var(--color-bg-card);
+  --radius-sm:       var(--radius-sm);
+  --radius-md:       var(--radius-md);
+  --radius-lg:       var(--radius-lg);
+  --radius-xl:       var(--radius-xl);
+  --spacing-xs:      var(--space-1);
+  --spacing-sm:      var(--space-2);
+  --spacing-md:      var(--space-4);
+  --spacing-lg:      var(--space-6);
+  --spacing-xl:      var(--space-8);
+}

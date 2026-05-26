@@ -176,33 +176,47 @@
           {{ formatTime(row.triggerTime) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="340" fixed="right">
+      <!--
+        操作列改造：原 6 按钮平铺 width=340 必然遮挡或挤出 fixed 列，重构为：
+          • 主操作（2 个，高频）：详情 / 智能追因 —— 直接显示
+          • 次级动作收进 dropdown："已读 / 协作对话 / 解除 / 删除"
+        每个按钮的回调事件签名保持不变，父组件零改动。
+      -->
+      <el-table-column label="操作" width="220" fixed="right" align="center">
         <template #default="{ row }">
           <div class="action-buttons">
-            <el-button v-if="!row.isRead" type="success" size="small" @click="$emit('mark-read', row.id)" class="action-btn read-btn">
-              已读
-            </el-button>
-            <el-button type="primary" size="small" @click="$emit('view-detail', row)" class="action-btn detail-btn">
+            <el-button type="primary" size="small" link @click="$emit('view-detail', row)" class="action-link">
               详情
             </el-button>
-            <el-button type="info" size="small" @click="$emit('view-why', row)" class="action-btn why-btn">
+            <el-button type="info" size="small" link @click="$emit('view-why', row)" class="action-link">
               智能追因
             </el-button>
-            <el-button type="primary" size="small" @click="$emit('start-chat', row)" class="action-btn chat-btn">
-              💬 协作对话
-            </el-button>
-            <el-button
-              v-if="row.lifecycleStatus !== 'RESOLVED'"
-              type="warning"
-              size="small"
-              @click="$emit('resolve', row.id)"
-              class="action-btn resolve-btn"
-            >
-              解除
-            </el-button>
-            <el-button type="danger" size="small" @click="$emit('delete', row.id)" class="action-btn delete-btn">
-              删除
-            </el-button>
+            <el-dropdown trigger="click" @command="handleRowCommand($event, row)">
+              <el-button size="small" link class="action-link more-link">
+                更多
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="mark-read" v-if="!row.isRead">
+                    <el-icon><Check /></el-icon> 标为已读
+                  </el-dropdown-item>
+                  <el-dropdown-item command="start-chat">
+                    <el-icon><ChatDotRound /></el-icon> 协作对话
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    command="resolve"
+                    v-if="row.lifecycleStatus !== 'RESOLVED'"
+                  >
+                    <el-icon><CircleCheck /></el-icon> 解除告警
+                  </el-dropdown-item>
+                  <el-dropdown-item command="delete" divided>
+                    <el-icon style="color:#ef4444"><Delete /></el-icon>
+                    <span style="color:#ef4444">删除</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -222,7 +236,14 @@
 </template>
 
 <script setup>
-import { Delete, Refresh } from '@element-plus/icons-vue'
+import {
+  Delete,
+  Refresh,
+  ArrowDown,
+  Check,
+  ChatDotRound,
+  CircleCheck,
+} from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
 
@@ -270,6 +291,27 @@ const emit = defineEmits([
   'delete',
   'start-chat'
 ])
+
+/**
+ * Dropdown 命令分发：在 dropdown 内部按需 emit 出原事件，
+ * 父组件 AlertsWorkspace 监听契约完全不变。
+ */
+function handleRowCommand(command, row) {
+  switch (command) {
+    case 'mark-read':
+      emit('mark-read', row.id)
+      break
+    case 'start-chat':
+      emit('start-chat', row)
+      break
+    case 'resolve':
+      emit('resolve', row.id)
+      break
+    case 'delete':
+      emit('delete', row.id)
+      break
+  }
+}
 
 const {
   getAlertTypeName,
@@ -348,72 +390,24 @@ const getRowClassName = ({ row }) => {
   font-weight: 500;
 }
 
+/* 操作列：2 主操作 + 更多 dropdown 三档紧凑布局 */
 .action-buttons {
   display: flex;
-  gap: 4px;
+  gap: 12px;
   justify-content: center;
+  align-items: center;
   flex-wrap: nowrap;
 }
 
-.action-btn {
-  padding: 4px 8px !important;
-  border-radius: 4px !important;
-  font-size: 12px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  min-width: auto;
-  justify-content: center;
+.action-link {
+  font-size: 13px !important;
+  padding: 2px 4px !important;
 }
 
-.read-btn {
-  background: linear-gradient(135deg, #b8eac7 0%, #7ed6a2 100%) !important;
-  border: none !important;
-  color: #2d4a3a !important;
+.more-link {
+  color: #64748b !important;
 }
-
-.read-btn:hover {
-  background: linear-gradient(135deg, #a5e0b5 0%, #6bc88e 100%) !important;
-}
-
-.detail-btn {
-  background: linear-gradient(135deg, #d6eaff 0%, #a3bffa 100%) !important;
-  border: none !important;
-  color: #2d3a4a !important;
-}
-
-.detail-btn:hover {
-  background: linear-gradient(135deg, #c5deff 0%, #8ab0f5 100%) !important;
-}
-
-.resolve-btn {
-  background: linear-gradient(135deg, #ffe7b8 0%, #f7c56b 100%) !important;
-  border: none !important;
-  color: #7a4f01 !important;
-}
-
-.resolve-btn:hover {
-  background: linear-gradient(135deg, #ffd991 0%, #efb144 100%) !important;
-}
-
-.delete-btn {
-  background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
-  border: none !important;
-  color: #d46a6a !important;
-}
-
-.delete-btn:hover {
-  background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
-}
-
-.why-btn {
-  background: linear-gradient(135deg, #e8ccff 0%, #c084fc 100%) !important;
-  border: none !important;
-  color: #581c87 !important;
-  font-weight: 600 !important;
-}
-
-.why-btn:hover {
-  background: linear-gradient(135deg, #d8b4fe 0%, #a855f7 100%) !important;
-  color: #4c1d95 !important;
+.more-link:hover {
+  color: #1890ff !important;
 }
 </style>
