@@ -41,7 +41,7 @@
           融合价
         </div>
         <div class="value">
-          $ {{ formatPrice(stats.fusedPrice) }}
+          {{ formatCurrency(stats.fusedPrice) }}
         </div>
       </div>
       <div class="metric">
@@ -49,8 +49,8 @@
           价差
         </div>
         <div class="value">
-          {{ Number(stats.spread || 0).toFixed(4) }}
-          ({{ Number(stats.spreadPercent || 0).toFixed(2) }}%)
+          {{ formatDecimal(stats.spread, 4) }}
+          <span v-if="hasFiniteValue(stats.spreadPercent)">({{ formatDecimal(stats.spreadPercent, 2) }}%)</span>
         </div>
       </div>
       <div class="metric">
@@ -58,7 +58,7 @@
           置信度
         </div>
         <div class="value">
-          {{ (Number(stats.confidence || 0) * 100).toFixed(1) }}%
+          {{ formatPercent(stats.confidence) }}
         </div>
       </div>
       <div class="metric">
@@ -88,7 +88,7 @@
         align="right"
       >
         <template #default="{ row }">
-          $ {{ formatPrice(row.price) }}
+          {{ formatCurrency(row.price) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -97,7 +97,7 @@
         align="right"
       >
         <template #default="{ row }">
-          {{ Number(row.weight || 0).toFixed(3) }}
+          {{ formatDecimal(row.weight, 3) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -106,7 +106,7 @@
         align="right"
       >
         <template #default="{ row }">
-          {{ row.diff >= 0 ? '+' : '' }}{{ Number(row.diff || 0).toFixed(4) }}
+          {{ formatSignedDecimal(row.diff, 4) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -115,7 +115,7 @@
         align="right"
       >
         <template #default="{ row }">
-          {{ row.diffPct >= 0 ? '+' : '' }}{{ Number(row.diffPct || 0).toFixed(2) }}%
+          {{ formatSignedPercent(row.diffPct) }}
         </template>
       </el-table-column>
     </el-table>
@@ -166,6 +166,40 @@ const selectedSymbol = computed({
   get: () => props.symbol,
   set: value => emit('update:symbol', value)
 })
+
+const toFiniteNumber = (value) => {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : null
+}
+
+const hasFiniteValue = (value) => toFiniteNumber(value) !== null
+
+const formatCurrency = (value) => {
+  const numeric = toFiniteNumber(value)
+  return numeric !== null && numeric > 0 ? `$ ${formatPrice(numeric)}` : '-'
+}
+
+const formatDecimal = (value, digits = 2) => {
+  const numeric = toFiniteNumber(value)
+  return numeric !== null ? numeric.toFixed(digits) : '-'
+}
+
+const formatPercent = (value) => {
+  const numeric = toFiniteNumber(value)
+  return numeric !== null ? `${(numeric * 100).toFixed(1)}%` : '-'
+}
+
+const formatSignedDecimal = (value, digits = 2) => {
+  const numeric = toFiniteNumber(value)
+  if (numeric === null) return '-'
+  return `${numeric >= 0 ? '+' : ''}${numeric.toFixed(digits)}`
+}
+
+const formatSignedPercent = (value) => {
+  const numeric = toFiniteNumber(value)
+  if (numeric === null) return '-'
+  return `${numeric >= 0 ? '+' : ''}${numeric.toFixed(2)}%`
+}
 </script>
 
 <style scoped>

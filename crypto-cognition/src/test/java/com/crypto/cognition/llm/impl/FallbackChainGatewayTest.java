@@ -31,8 +31,9 @@ class FallbackChainGatewayTest {
     @BeforeEach
     void setUp() {
         gateway = new FallbackChainGateway(primaryClient, secondaryClient, budgetController, responseCache, callLogger);
-        lenient().when(primaryClient.getModelId()).thenReturn("claude-sonnet-4-6");
-        lenient().when(secondaryClient.getModelId()).thenReturn("claude-haiku-4-5");
+        lenient().when(primaryClient.getModelId()).thenReturn("primary-test-model");
+        lenient().when(secondaryClient.getModelId()).thenReturn("secondary-test-model");
+        lenient().when(secondaryClient.isConfigured()).thenReturn(true);
     }
 
     private LlmRequest buildRequest() {
@@ -60,11 +61,11 @@ class FallbackChainGatewayTest {
     @DisplayName("主模型成功 → 直接返回主模型结果")
     void testPrimarySuccess() {
         when(budgetController.isOverBudget()).thenReturn(false);
-        when(primaryClient.call(any())).thenReturn(buildResponse("claude-sonnet-4-6"));
+        when(primaryClient.call(any())).thenReturn(buildResponse("primary-test-model"));
 
         LlmResponse response = gateway.complete(buildRequest());
 
-        assertEquals("claude-sonnet-4-6", response.getModel());
+        assertEquals("primary-test-model", response.getModel());
         assertFalse(response.isFallbackUsed());
         assertFalse(response.isFromCache());
         verify(budgetController).recordUsage(700);
@@ -76,11 +77,11 @@ class FallbackChainGatewayTest {
     void testFallbackToSecondary() {
         when(budgetController.isOverBudget()).thenReturn(false);
         when(primaryClient.call(any())).thenThrow(new HttpLlmClient.RateLimitException("429"));
-        when(secondaryClient.call(any())).thenReturn(buildResponse("claude-haiku-4-5"));
+        when(secondaryClient.call(any())).thenReturn(buildResponse("secondary-test-model"));
 
         LlmResponse response = gateway.complete(buildRequest());
 
-        assertEquals("claude-haiku-4-5", response.getModel());
+        assertEquals("secondary-test-model", response.getModel());
         assertTrue(response.isFallbackUsed());
         verify(callLogger).logAsync(any(), any(), eq("FALLBACK_SECONDARY"));
     }
@@ -97,6 +98,21 @@ class FallbackChainGatewayTest {
         assertEquals("local-template", response.getModel());
         assertTrue(response.isFallbackUsed());
         assertTrue(response.getContent().contains("模板降级响应"));
+        verify(callLogger).logAsync(any(), any(), eq("FALLBACK_TEMPLATE"));
+    }
+
+    @Test
+    @DisplayName("secondary 未完整配置 → 跳过备用模型并降级到模板")
+    void testSkipUnconfiguredSecondary() {
+        when(budgetController.isOverBudget()).thenReturn(false);
+        when(primaryClient.call(any())).thenThrow(new HttpLlmClient.LlmCallException("primary down", null));
+        when(secondaryClient.isConfigured()).thenReturn(false);
+
+        LlmResponse response = gateway.complete(buildRequest());
+
+        assertEquals("local-template", response.getModel());
+        assertTrue(response.isFallbackUsed());
+        verify(secondaryClient, never()).call(any());
         verify(callLogger).logAsync(any(), any(), eq("FALLBACK_TEMPLATE"));
     }
 
@@ -120,7 +136,7 @@ class FallbackChainGatewayTest {
         LlmRequest request = buildRequest();
         request.setCacheKey("test-cache-key");
 
-        LlmResponse cachedResp = buildResponse("claude-sonnet-4-6");
+        LlmResponse cachedResp = buildResponse("primary-test-model");
         when(responseCache.get("test-cache-key")).thenReturn(cachedResp);
 
         LlmResponse response = gateway.complete(request);
@@ -138,7 +154,7 @@ class FallbackChainGatewayTest {
 
         when(responseCache.get("new-cache-key")).thenReturn(null);
         when(budgetController.isOverBudget()).thenReturn(false);
-        when(primaryClient.call(any())).thenReturn(buildResponse("claude-sonnet-4-6"));
+        when(primaryClient.call(any())).thenReturn(buildResponse("primary-test-model"));
 
         gateway.complete(request);
 

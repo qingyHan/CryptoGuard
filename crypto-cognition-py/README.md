@@ -50,7 +50,7 @@ pip install -r requirements.txt
 
 # 2. 准备环境变量
 cp .env.example .env
-# 编辑 .env，至少填 ANTHROPIC_API_KEY 或 OPENAI_API_KEY
+# 编辑 .env，至少填 COGNITION_LLM_PRIMARY_BASE_URL / MODEL / KEY
 
 # 3. 启动（开发模式 + 热重载）
 uvicorn app.main:app --reload --port 8090

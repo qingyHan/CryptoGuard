@@ -35,7 +35,7 @@ def _req(purpose=LlmPurpose.GENERIC):
     )
 
 
-def _resp(text="ok", provider="anthropic"):
+def _resp(text="ok", provider="openai-compatible"):
     return LlmResponse(
         text=text,
         model="test-model",
@@ -86,7 +86,7 @@ async def test_primary_fail_secondary_success(fresh_gateway):
     primary.model_id = "primary-model"
 
     secondary = MagicMock()
-    secondary.complete = AsyncMock(return_value=_resp(text="from-secondary", provider="openai"))
+    secondary.complete = AsyncMock(return_value=_resp(text="from-secondary", provider="openai-compatible"))
 
     fresh_gateway._primary = primary
     fresh_gateway._secondary = secondary

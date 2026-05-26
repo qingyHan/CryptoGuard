@@ -74,7 +74,6 @@ export const getMarketDataV2 = async (params) => {
 
 /**
  * 获取数据流监控概览
- * 带错误处理和默认值
  */
 export const getDataFlowOverview = async () => {
   try {
@@ -86,45 +85,13 @@ export const getDataFlowOverview = async () => {
     
     // 确保返回标准格式
     if (!data || typeof data !== 'object') {
-      return getDefaultOverview()
+      throw new Error('监控概览接口返回空数据')
     }
     
     return data
   } catch (error) {
     console.warn('Failed to get data flow overview:', error)
-    return getDefaultOverview()
-  }
-}
-
-// 默认监控数据
-const getDefaultOverview = () => {
-  return {
-    kafka: {
-      messagesReceived: 0,
-      messagesPerSecond: 0,
-      status: 'STARTING',
-      consumerLag: 0
-    },
-    flink: {
-      jobs: [{
-        name: 'KlineAggregationJob',
-        status: 'STARTING',
-        recordsProcessed: 0,
-        recordsPerSecond: 0
-      }]
-    },
-    clickhouse: {
-      recordsWritten: 0,
-      writesPerSecond: 0,
-      status: 'STARTING'
-    },
-    redis: {
-      cacheHits: 0,
-      cacheMisses: 0,
-      status: 'STARTING'
-    },
-    status: 'STARTING',
-    timestamp: Date.now()
+    throw error
   }
 }
 

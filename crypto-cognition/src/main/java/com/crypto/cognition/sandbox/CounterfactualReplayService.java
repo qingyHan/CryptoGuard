@@ -89,9 +89,9 @@ public class CounterfactualReplayService {
 
             // 2. 查询大单大小 (从链上转账表或大单成交表中检索)
             double excludedVolumeUsd = 15000000.0; // 默认 1500 万美元大额转账
-            String queryTxSql = "SELECT value_usd FROM dwd_onchain_transfer_norm WHERE tx_hash = ? LIMIT 1";
+            String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm WHERE tx_hash = ? LIMIT 1";
             try {
-                List<Double> valList = clickHouseJdbcTemplate.query(queryTxSql, (rs, rowNum) -> rs.getDouble("value_usd"), excludeWhaleTxHash);
+                List<Double> valList = clickHouseJdbcTemplate.query(queryTxSql, (rs, rowNum) -> rs.getDouble("amount_usd"), excludeWhaleTxHash);
                 if (!valList.isEmpty() && valList.get(0) > 0) {
                     excludedVolumeUsd = valList.get(0);
                     log.info("找到链上大单转账记录: hash={}, 金额=${}", excludeWhaleTxHash, excludedVolumeUsd);
@@ -102,7 +102,7 @@ public class CounterfactualReplayService {
 
             // 3. 从 ClickHouse 查询前后 60 分钟的 1m K线
             String queryKlineSql = "SELECT open_time, close, volume FROM dws_kline_1m " +
-                    "WHERE symbol = ? AND open_time >= ? AND open_time <= ? " +
+                    "WHERE std_symbol = ? AND open_time >= ? AND open_time <= ? " +
                     "ORDER BY open_time ASC";
 
             List<RawPoint> rawPoints = clickHouseJdbcTemplate.query(queryKlineSql, (rs, rowNum) -> {
@@ -114,8 +114,8 @@ public class CounterfactualReplayService {
             }, symbol, Timestamp.valueOf(startTime), Timestamp.valueOf(endTime));
 
             if (rawPoints.isEmpty()) {
-                log.warn("无法检索到相应的 K 线区间数据，采用自生成回跑模拟...");
-                rawPoints = generateMockKlines(startTime, endTime, 60000.0);
+                throw new IllegalStateException("No dws_kline_1m data found for replay window: symbol="
+                        + symbol + ", start=" + startTime + ", end=" + endTime);
             }
 
             // 4. 执行反事实建模与价格冲击应用
@@ -177,22 +177,6 @@ public class CounterfactualReplayService {
             log.error("反事实回放模拟发生异常", e);
             throw new RuntimeException("Counterfactual replay simulation failed: " + e.getMessage(), e);
         }
-    }
-
-    private List<RawPoint> generateMockKlines(LocalDateTime start, LocalDateTime end, double basePrice) {
-        List<RawPoint> points = new ArrayList<>();
-        LocalDateTime cur = start;
-        double p = basePrice;
-        while (cur.isBefore(end) || cur.isEqual(end)) {
-            RawPoint pt = new RawPoint();
-            pt.setTime(cur);
-            pt.setPrice(p);
-            pt.setVolume(15.0 + Math.random() * 50.0);
-            points.add(pt);
-            p = p * (1.0 + (Math.random() - 0.5) * 0.002);
-            cur = cur.plusMinutes(1);
-        }
-        return points;
     }
 
     /**

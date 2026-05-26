@@ -11,20 +11,20 @@
       <div class="stat-card" :class="incidentCardClass">
         <div class="stat-label">自动升级态</div>
         <div class="stat-value compact">{{ incident.status || 'STARTING' }}</div>
-        <div class="incident-meta">{{ incident.statusReason || 'not-evaluated-yet' }}</div>
+        <div class="incident-meta">{{ incidentStatusText }}</div>
       </div>
       <div class="stat-card" :class="lifecycleCardClass">
         <div class="stat-label">事件生命周期</div>
         <div class="stat-value compact">{{ incident.lifecycleStatus || 'OPEN' }}</div>
         <div class="incident-meta">
-          {{ incident.operatorActionRequired ? '待确认/处置' : (incident.lifecycleReason || 'stable') }}
+          {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
         </div>
       </div>
       <div class="stat-card" :class="remediationCardClass">
         <div class="stat-label">自动处置基线</div>
         <div class="stat-value compact">{{ remediation.active ? remediation.action : 'NONE' }}</div>
         <div class="incident-meta">
-          {{ remediation.active ? `${remediation.exchange || 'UNKNOWN'} / ${remediation.suppressedSymbolCount || 0} 对` : (remediation.reason || 'stable') }}
+          {{ remediation.active ? `${remediation.exchange || 'UNKNOWN'} / ${remediation.suppressedSymbolCount || 0} 对` : remediationReasonText }}
         </div>
       </div>
       <div class="stat-card" :class="autonomyCardClass">
@@ -117,7 +117,7 @@
             </div>
             <div class="summary-row">
               <span class="summary-label">接管说明</span>
-              <span class="summary-value small">{{ manualOverride.active ? (manualOverride.note || '-') : 'auto-plan-only' }}</span>
+              <span class="summary-value small">{{ manualOverride.active ? (manualOverride.note || '-') : '未启用人工接管' }}</span>
             </div>
           </div>
 
@@ -185,7 +185,7 @@
             </div>
             <div class="summary-row">
               <span class="summary-label">确认说明</span>
-              <span class="summary-value small">{{ acknowledgement.active ? (acknowledgement.note || '-') : 'pending-ack' }}</span>
+              <span class="summary-value small">{{ acknowledgement.active ? (acknowledgement.note || '-') : '等待人工确认' }}</span>
             </div>
           </div>
 
@@ -249,7 +249,7 @@
       </div>
       <div v-if="(autonomy.reasons || []).length" class="autonomy-reasons">
         <el-tag v-for="reason in autonomy.reasons" :key="reason" type="danger" size="small">
-          {{ reason }}
+          {{ formatReasonText(reason) }}
         </el-tag>
       </div>
     </el-card>
@@ -276,7 +276,7 @@
           <div class="audit-meta">
             {{ entry.previousLifecycleStatus || '-' }} → {{ entry.lifecycleStatus || '-' }}
           </div>
-          <div class="audit-meta">{{ entry.reason || '-' }}</div>
+          <div class="audit-meta">{{ formatReasonText(entry.reason) }}</div>
         </div>
       </div>
     </el-card>
@@ -359,7 +359,7 @@
               </div>
               <div class="audit-main">{{ entry.operator || 'ops' }}</div>
               <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
-              <div class="audit-meta">{{ entry.note || entry.incidentReason || '-' }}</div>
+              <div class="audit-meta">{{ formatReasonText(entry.note || entry.incidentReason) }}</div>
             </div>
           </div>
         </el-card>
@@ -454,6 +454,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
+import { formatDateTime } from '@/utils/datetime'
 import {
   acknowledgeDqIncident,
   applyManualDqOverride,
@@ -580,10 +581,24 @@ const autonomyCardClass = computed(() => ({
 const firstAutonomyReason = computed(() => {
   const reasons = Array.isArray(autonomy.value.reasons) ? autonomy.value.reasons : []
   if (reasons.length > 0) {
-    return reasons[0]
+    return formatReasonText(reasons[0])
   }
   return autonomy.value.collectorReachable ? '等待命令观测' : 'collector 不可达'
 })
+
+const incidentStatusText = computed(() =>
+  formatReasonText(incident.value.statusReason, {
+    fallback: incident.value.status === 'PASS' ? '数据质量正常' : '等待评估结果'
+  })
+)
+
+const lifecycleReasonText = computed(() =>
+  formatReasonText(incident.value.lifecycleReason, { fallback: '稳定' })
+)
+
+const remediationReasonText = computed(() =>
+  formatReasonText(remediation.value.reason, { fallback: '稳定' })
+)
 
 const manualOverrideCardClass = computed(() => ({
   danger: manualOverride.value.active && manualOverride.value.pauseExchange,
@@ -831,31 +846,63 @@ const handleWsDisconnect = () => {
   wsConnected.value = false
 }
 
-const formatCount = (value) => Number(value || 0).toLocaleString('zh-CN')
+const toFiniteNumber = (value, fallback = 0) => {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : fallback
+}
 
-const formatScore = (value) => Number(value || 0).toFixed(3)
+const formatCount = (value) => toFiniteNumber(value).toLocaleString('zh-CN')
+
+const formatScore = (value) => {
+  if (value === null || value === undefined || value === '') {
+    return '-'
+  }
+  return toFiniteNumber(value, 0).toFixed(3)
+}
 
 const formatLatency = (value) => {
-  const ms = Number(value || 0)
+  const ms = toFiniteNumber(value, 0)
   if (ms < 1000) {
     return `${ms}ms`
   }
   return `${(ms / 1000).toFixed(1)}s`
 }
 
-const formatTime = (value) => {
+const formatTime = (value) => formatDateTime(value, { fallback: '-' })
+
+function formatReasonText(value, { fallback = '-' } = {}) {
   if (!value) {
-    return '-'
+    return fallback
   }
-  const normalized = typeof value === 'string' ? value.replace(' ', 'T') : value
-  return new Date(normalized).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
+  const raw = String(value)
+  if (raw === 'stable') return '稳定'
+  if (raw === 'not-evaluated-yet') return '等待评估'
+  if (raw === 'ack-pending') return '等待人工确认'
+  if (raw.includes('sourceHealth=')) {
+    const fields = Object.fromEntries(
+      raw.split(',').flatMap(part => {
+        const [key, val] = part.split('=')
+        return key && val !== undefined ? [[key.trim(), val.trim()]] : []
+      })
+    )
+    const coverage = toFiniteNumber(fields.coverage ?? incident.value.sourceGlobalCoverage, null)
+    const degraded = fields.degradedSymbols ?? incident.value.degradedSymbols ?? 0
+    const active = fields.activeSymbols ?? incident.value.activeSymbols ?? 0
+    const coverageText = coverage === null ? '覆盖率未知' : `覆盖率 ${(coverage * 100).toFixed(1)}%`
+    return `源健康 ${fields.sourceHealth || incident.value.sourceHealthStatus || 'UNKNOWN'}，${coverageText}，退化 ${degraded}/${active}`
+  }
+  if (raw.startsWith('phase=')) {
+    const parts = Object.fromEntries(
+      raw.split(',').flatMap(part => {
+        const [key, val] = part.split('=')
+        return key && val !== undefined ? [[key.trim(), val.trim()]] : []
+      })
+    )
+    const phase = parts.phase || incident.value.lifecycleStatus || 'OPEN'
+    const status = parts.status || incident.value.status || 'UNKNOWN'
+    return `${phase} / ${status}${raw.includes('ack-pending') ? '，等待人工确认' : ''}`
+  }
+  return raw
 }
 
 let refreshTimer = null
@@ -946,6 +993,9 @@ onUnmounted(() => {
   font-size: 12px;
   color: #7c2d12;
   line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel-card,

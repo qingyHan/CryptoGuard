@@ -58,7 +58,7 @@ class LlmResponse(BaseModel):
 
     text: str
     model: str
-    provider: str = Field(default="anthropic", description="anthropic / openai / template")
+    provider: str = Field(default="openai-compatible", description="openai-compatible / template")
     purpose: LlmPurpose
     correlation_id: str
     tokens_in: int = 0

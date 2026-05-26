@@ -14,6 +14,16 @@ export const getRefreshToken = () => {
   try { return localStorage.getItem(REFRESH_TOKEN_KEY) } catch { return null }
 }
 
+export const ensureAccessToken = async () => {
+  if (accessTokenInMemory) {
+    return true
+  }
+  if (!getRefreshToken()) {
+    return false
+  }
+  return attemptRefreshOnce()
+}
+
 const request = axios.create({
   baseURL,
   timeout: 30000,

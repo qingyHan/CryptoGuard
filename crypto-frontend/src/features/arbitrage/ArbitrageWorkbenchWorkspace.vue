@@ -219,6 +219,7 @@ import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
+import { formatDateTime } from '@/utils/datetime'
 
 const loading = ref(false)
 const items = ref([])
@@ -372,19 +373,7 @@ const formatExchangeCount = (value) => {
 
 const sourceStatus = (enabled) => enabled ? '(启用)' : '(关闭)'
 
-const formatTime = (value) => {
-  if (!value) {
-    return '-'
-  }
-  return new Date(value).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
-}
+const formatTime = (value) => formatDateTime(value, { fallback: '-' })
 
 const applyRoute = (route) => {
   queryForm.exchange = route.low_exchange || ''

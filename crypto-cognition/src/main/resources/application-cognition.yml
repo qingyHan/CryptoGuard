@@ -3,20 +3,20 @@
 # ==============================================================================
 cognition:
   enabled: true
-  python-engine-url: ${COGNITION_PYTHON_ENGINE_URL:http://localhost:8000}
+  python-engine-url: ${COGNITION_PYTHON_ENGINE_URL:${COGNITION_PY_BASE_URL:http://crypto-cognition-py:8090}}
 
   llm:
     primary:
-      provider: anthropic
-      model: claude-sonnet-4-6
-      api-url: https://api.anthropic.com/v1/messages
+      provider: openai-compatible
+      model: ${COGNITION_LLM_PRIMARY_MODEL:}
+      api-url: ${COGNITION_LLM_PRIMARY_BASE_URL:}
       api-key: ${COGNITION_LLM_PRIMARY_KEY:}
       timeout-seconds: 30
       max-retries: 2
     secondary:
-      provider: anthropic
-      model: claude-haiku-4-5
-      api-url: https://api.anthropic.com/v1/messages
+      provider: openai-compatible
+      model: ${COGNITION_LLM_SECONDARY_MODEL:}
+      api-url: ${COGNITION_LLM_SECONDARY_BASE_URL:}
       api-key: ${COGNITION_LLM_SECONDARY_KEY:}
       timeout-seconds: 15
       max-retries: 1

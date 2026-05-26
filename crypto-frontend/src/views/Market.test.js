@@ -30,6 +30,16 @@ const websocketApi = vi.hoisted(() => ({
 vi.mock('@/api/market', () => marketApi)
 vi.mock('@/api/userPreference', () => preferenceApi)
 vi.mock('@/utils/websocket', () => websocketApi)
+vi.mock('@/features/market/composables/useKlineOverlays', () => ({
+  useKlineOverlays: () => ({
+    showSignals: { value: true },
+    showLevels: { value: true },
+    signalCount: { value: 0 },
+    hasLevels: { value: false },
+    fetchOverlays: vi.fn(),
+    applyAndForward: vi.fn()
+  })
+}))
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal()
   return {

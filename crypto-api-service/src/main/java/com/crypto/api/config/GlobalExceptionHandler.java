@@ -93,6 +93,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 未匹配到任何路由 / 静态资源（404，而非默认的 500）。
+     * <p>Spring 6 在找不到 handler 时会把未注册路径丢给 ResourceHttpRequestHandler，
+     * 当 classpath 内也无对应 static 资源时就抛 NoResourceFoundException，默认会被
+     * 兜底 handler 当作 500。这里显式拦下并归位 404。</p>
+     */
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResource(
+            org.springframework.web.servlet.resource.NoResourceFoundException e) {
+        log.warn("未匹配的路径: {}", e.getResourcePath());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.error(404, "请求路径不存在: /" + e.getResourcePath()));
+    }
+
+    /**
      * 不支持的 Content-Type（415）
      */
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)

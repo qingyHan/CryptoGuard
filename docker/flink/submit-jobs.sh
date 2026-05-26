@@ -15,6 +15,12 @@ FEATURE_TIMEFRAMES="${FEATURE_TIMEFRAMES:-1m}"
 FEATURE_LOOKBACK_BARS="${FEATURE_LOOKBACK_BARS:-120}"
 FEATURE_VERSION="${FEATURE_VERSION:-technical-1m-v1}"
 FEATURE_SNAPSHOT_PARALLELISM="${FEATURE_SNAPSHOT_PARALLELISM:-2}"
+DQ_DIAGNOSTIC_PARALLELISM="${DQ_DIAGNOSTIC_PARALLELISM:-2}"
+TRUST_SCORE_PARALLELISM="${TRUST_SCORE_PARALLELISM:-2}"
+CROSS_SOURCE_VALIDATOR_PARALLELISM="${CROSS_SOURCE_VALIDATOR_PARALLELISM:-2}"
+CROSS_SOURCE_SIGMA_THRESHOLD="${CROSS_SOURCE_SIGMA_THRESHOLD:-3.0}"
+CROSS_SOURCE_MIN_SOURCES="${CROSS_SOURCE_MIN_SOURCES:-2}"
+DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/v2/cognition/diagnose}"
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
@@ -240,11 +246,67 @@ main() {
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}"
 
+  # 5. DQ 隔离事件归因与自愈建议。Consumes crypto-trades-dq-quarantine and writes ads_dq_diagnosis.
+  submit_job_if_needed "Dq Diagnostic & Self-Healing Job" \
+    --class com.crypto.flink.job.DqDiagnosticJob \
+    "${FLINK_JAR_PATH}" \
+    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --diagnose.api.url "${DQ_DIAGNOSE_API_URL}" \
+    --clickhouse.url "${CLICKHOUSE_URL}" \
+    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --parallelism "${DQ_DIAGNOSTIC_PARALLELISM}" \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
+    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+
+  # 6. Source trust score rolling aggregation. Writes cognition:trust:{source}:{symbol} to Redis.
+  submit_job_if_needed "Trust Score Rolling Job" \
+    --class com.crypto.flink.job.TrustScoreRollingJob \
+    "${FLINK_JAR_PATH}" \
+    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --redis.host "${REDIS_HOST}" \
+    --redis.port "${REDIS_PORT}" \
+    --parallelism "${TRUST_SCORE_PARALLELISM}" \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
+    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+
+  # 7. Cross-source verification. Writes suspect events to Kafka and ClickHouse evidence table.
+  submit_job_if_needed "Cross Source Validator — Multi-Exchange Price Verification" \
+    --class com.crypto.flink.job.CrossSourceValidator \
+    "${FLINK_JAR_PATH}" \
+    --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+    --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+    --clickhouse.url "${CLICKHOUSE_URL}" \
+    --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+    --deviation.sigma.threshold "${CROSS_SOURCE_SIGMA_THRESHOLD}" \
+    --min.sources.required "${CROSS_SOURCE_MIN_SOURCES}" \
+    --parallelism "${CROSS_SOURCE_VALIDATOR_PARALLELISM}" \
+    --state.backend "${FLINK_STATE_BACKEND}" \
+    --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+    --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+    --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+    --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+    --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+    --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+
   # ===================================================================
   # 可选作业（按需取消注释启用）
   # ===================================================================
 
-  # 5. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
+  # 8. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
   #    通过单一开关控制是否进入 steady-state，避免提交脚本/门禁/监控口径分裂。
   if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
     submit_job_if_needed "Cross-Exchange Arbitrage Job" \
@@ -285,7 +347,7 @@ main() {
   #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
   # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
 
-  log "Submit workflow completed. (4 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
+  log "Submit workflow completed. (7 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
 }

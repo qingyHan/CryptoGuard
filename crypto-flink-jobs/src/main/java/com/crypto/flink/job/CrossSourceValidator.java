@@ -4,8 +4,10 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
+import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
+import com.crypto.flink.sink.DqSuspectEventClickHouseSink;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -75,6 +77,8 @@ public class CrossSourceValidator {
                 System.getProperty("kafka.starting.offsets", "latest"));
         double sigmaThreshold = params.getDouble("deviation.sigma.threshold", 3.0);
         int minSourcesRequired = params.getInt("min.sources.required", 2);
+        String clickhouseUrl = params.get("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
+        String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
 
         // ========== 环境 ==========
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -124,6 +128,9 @@ public class CrossSourceValidator {
                 .build();
 
         suspectStream.sinkTo(suspectSink).name("Suspect Event Kafka Sink");
+        suspectStream
+                .sinkTo(new DqSuspectEventClickHouseSink(clickhouseUrl, clickhousePassword))
+                .name("ClickHouse ads_dq_suspect_events Sink");
 
         env.execute("Cross Source Validator — Multi-Exchange Price Verification");
     }
@@ -237,7 +244,7 @@ public class CrossSourceValidator {
 
                 if (deviationSigma >= sigmaThreshold) {
                     SuspectEvent suspect = SuspectEvent.builder()
-                            .eventId(UUID.randomUUID().toString())
+                            .eventId(stableEventId(symbol, windowEnd, source))
                             .timestamp(windowEnd)
                             .symbol(symbol)
                             .suspectSource(source)
@@ -258,6 +265,11 @@ public class CrossSourceValidator {
     }
 
     // ==================== 统计工具方法 ====================
+
+    static String stableEventId(String symbol, long windowEnd, String source) {
+        String raw = symbol + "|" + windowEnd + "|" + source;
+        return UUID.nameUUIDFromBytes(raw.getBytes(StandardCharsets.UTF_8)).toString();
+    }
 
     /**
      * 计算中位数

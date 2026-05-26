@@ -486,10 +486,9 @@ CREATE TABLE IF NOT EXISTS ads_dq_suspect_events (
     stddev Decimal(18, 8) CODEC(ZSTD(3)),
     deviation_sigma Decimal(10, 4) CODEC(ZSTD(3)),
     created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = MergeTree()
+) ENGINE = ReplacingMergeTree(created_at)
 PARTITION BY toYYYYMM(timestamp)
-ORDER BY (symbol, timestamp)
+ORDER BY (symbol, timestamp, suspect_source, event_id)
 TTL timestamp + INTERVAL 90 DAY;
-
 
 

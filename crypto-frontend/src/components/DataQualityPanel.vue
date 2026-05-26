@@ -19,7 +19,7 @@
           size="small"
           :type="stats.avgScore >= 0.9 ? 'success' : (stats.avgScore >= 0.75 ? 'warning' : 'danger')"
         >
-          评分 {{ (stats.avgScore * 100).toFixed(1) }}%
+          评分 {{ formatPercent(stats.avgScore, 1) }}
         </el-tag>
       </div>
     </div>
@@ -27,25 +27,25 @@
     <div class="dq-grid">
       <div class="dq-item">
         <div class="label">覆盖率</div>
-        <div class="value">{{ (stats.coverage * 100).toFixed(1) }}%</div>
+        <div class="value">{{ formatPercent(stats.coverage, 1) }}</div>
       </div>
       <div class="dq-item">
         <div class="label">源覆盖率</div>
         <div class="value" :class="sourceHealth.globalCoverage >= 0.67 ? '' : 'warning'">
-          {{ (sourceHealth.globalCoverage * 100).toFixed(1) }}%
+          {{ formatPercent(sourceHealth.globalCoverage, 1) }}
         </div>
       </div>
       <div class="dq-item">
         <div class="label">缺失率</div>
-        <div class="value warning">{{ (stats.missingRate * 100).toFixed(2) }}%</div>
+        <div class="value warning">{{ formatPercent(stats.missingRate, 2) }}</div>
       </div>
       <div class="dq-item">
         <div class="label">异常率</div>
-        <div class="value danger">{{ (stats.outlierRate * 100).toFixed(2) }}%</div>
+        <div class="value danger">{{ formatPercent(stats.outlierRate, 2) }}</div>
       </div>
       <div class="dq-item">
         <div class="label">采集质量</div>
-        <div class="value">{{ stats.avgScore.toFixed(3) }}</div>
+        <div class="value">{{ formatDecimal(stats.avgScore, 3) }}</div>
       </div>
       <div class="dq-item">
         <div class="label">降级交易对</div>
@@ -74,7 +74,7 @@
       <div class="dq-item">
         <div class="label">升级原因</div>
         <div class="value small" :class="incident.status !== 'PASS' ? 'danger' : ''">
-          {{ incident.statusReason || 'stable' }}
+          {{ incidentReasonText }}
         </div>
       </div>
       <div class="dq-item">
@@ -176,6 +176,42 @@ const props = defineProps({
 
 const formatDqTime = (ts) => formatTimeOnly(ts, { showSeconds: false, fallback: '' })
 
+const toFiniteNumber = (value, fallback = 0) => {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : fallback
+}
+
+const formatPercent = (value, digits = 1) => `${(toFiniteNumber(value) * 100).toFixed(digits)}%`
+
+const formatDecimal = (value, digits = 3) => toFiniteNumber(value).toFixed(digits)
+
+const formatReasonText = (value, { fallback = '稳定' } = {}) => {
+  if (!value) return fallback
+  const raw = String(value)
+  if (raw === 'stable') return '稳定'
+  if (raw === 'not-evaluated-yet') return '等待评估'
+  if (raw === 'ack-pending') return '等待人工确认'
+  if (raw.includes('sourceHealth=')) {
+    const fields = Object.fromEntries(
+      raw.split(',').flatMap(part => {
+        const [key, val] = part.split('=')
+        return key && val !== undefined ? [[key.trim(), val.trim()]] : []
+      })
+    )
+    const coverage = toFiniteNumber(fields.coverage ?? props.sourceHealth.globalCoverage, 0)
+    const degraded = fields.degradedSymbols ?? props.sourceHealth.degradedSymbols ?? 0
+    const active = fields.activeSymbols ?? props.sourceHealth.activeSymbols ?? 0
+    return `源健康 ${fields.sourceHealth || props.sourceHealth.status || 'UNKNOWN'}，覆盖率 ${(coverage * 100).toFixed(1)}%，退化 ${degraded}/${active}`
+  }
+  return raw
+}
+
+const incidentReasonText = computed(() =>
+  formatReasonText(props.incident?.statusReason, {
+    fallback: props.incident?.status === 'PASS' ? '稳定' : '等待评估'
+  })
+)
+
 const latestRemediation = computed(() => {
   const first = Array.isArray(props.remediationHistory) ? props.remediationHistory[0] : null
   return first && typeof first === 'object'
@@ -198,7 +234,7 @@ const dqTrendOption = computed(() => ({
     trigger: 'axis',
     formatter: (params) => {
       const point = params[0]
-      return `${point.axisValue}<br/>DQ评分: ${(point.value * 100).toFixed(2)}%`
+      return `${point.axisValue}<br/>DQ评分: ${formatPercent(point.value, 2)}`
     }
   },
   xAxis: {
@@ -215,7 +251,7 @@ const dqTrendOption = computed(() => ({
   series: [{
     name: 'DQ评分',
     type: 'line',
-    data: props.dqTrend.map(item => Number(item.avg_score || item.avgScore || 0)),
+    data: props.dqTrend.map(item => toFiniteNumber(item.avg_score ?? item.avgScore, 0)),
     smooth: true,
     symbol: 'none',
     lineStyle: { width: 2, color: '#10b981' },
@@ -236,7 +272,7 @@ const sourceTrendOption = computed(() => ({
     trigger: 'axis',
     formatter: (params) => {
       const point = params[0]
-      return `${point.axisValue}<br/>源覆盖率: ${(point.value * 100).toFixed(2)}%`
+      return `${point.axisValue}<br/>源覆盖率: ${formatPercent(point.value, 2)}`
     }
   },
   xAxis: {
@@ -253,7 +289,7 @@ const sourceTrendOption = computed(() => ({
   series: [{
     name: '源覆盖率',
     type: 'line',
-    data: props.sourceTrend.map(item => Number(item.global_coverage || item.globalCoverage || 0)),
+    data: props.sourceTrend.map(item => toFiniteNumber(item.global_coverage ?? item.globalCoverage, 0)),
     smooth: true,
     symbol: 'none',
     lineStyle: { width: 2, color: '#2563eb' },

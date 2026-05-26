@@ -8,7 +8,7 @@
    - 验证 200 案例本身的数据结构 + 引用关系自洽性
    - 验证 reference yaml 中每个 case_id 在 cases.jsonl 中存在
 
-2. **在线模式（需 LLM_PRIMARY_API_KEY）**：调真 LLM。
+2. **在线模式（需 LLM_PRIMARY_BASE_URL / LLM_PRIMARY_MODEL / LLM_PRIMARY_API_KEY）**：调真 LLM。
    - 跑 200 案例（或 sample N，靠 ENV `GOLDEN_SAMPLE_SIZE` 控制）
    - 对每个 LLM 输出执行：CitationLinter + 断言库 + reference 概念召回率
    - 输出报告 `promptfoo/golden_set/last_run_report.json` 供人工抽样
@@ -219,10 +219,16 @@ def test_reference_forbidden_concepts_absent(cases, references):
 
 
 def _is_live_mode() -> bool:
-    return os.getenv("GOLDEN_RUN_LIVE") == "1" and bool(os.getenv("LLM_PRIMARY_API_KEY"))
+    return os.getenv("GOLDEN_RUN_LIVE") == "1" and all(
+        os.getenv(name)
+        for name in ("LLM_PRIMARY_BASE_URL", "LLM_PRIMARY_MODEL", "LLM_PRIMARY_API_KEY")
+    )
 
 
-@pytest.mark.skipif(not _is_live_mode(), reason="set GOLDEN_RUN_LIVE=1 + LLM_PRIMARY_API_KEY to enable")
+@pytest.mark.skipif(
+    not _is_live_mode(),
+    reason="set GOLDEN_RUN_LIVE=1 + LLM_PRIMARY_BASE_URL + LLM_PRIMARY_MODEL + LLM_PRIMARY_API_KEY to enable",
+)
 @pytest.mark.asyncio
 async def test_live_llm(cases, linter):
     """跑真 LLM 抽样评测，输出报告 promptfoo/golden_set/last_run_report.json"""

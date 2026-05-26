@@ -777,7 +777,10 @@ public class AnalysisService {
             String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
             List<BigDecimal> prices = queryClosePrices(dbSymbol, hours, 10000);
             priceDataMap.put(symbol, prices);
-            symbolNames.add(symbol.replace("USDT", ""));
+            // 显示名只取 base asset（如 BTC-USDT → BTC；BTCUSDT → BTC）
+            // 原代码 symbol.replace("USDT","") 会把 "BTC-USDT" 错截为 "BTC-"。
+            String baseAsset = symbol.contains("-") ? symbol.split("-")[0] : symbol.replace("USDT", "");
+            symbolNames.add(baseAsset);
         }
 
         // 计算相关性矩阵

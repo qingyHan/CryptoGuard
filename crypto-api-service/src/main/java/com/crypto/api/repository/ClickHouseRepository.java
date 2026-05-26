@@ -137,10 +137,10 @@ public class ClickHouseRepository {
                 .append("WHERE symbol = ? AND `interval` = ? ");
 
         if (startTime != null) {
-            sql.append("AND open_time >= ? ");
+            sql.append("AND open_time >= toDateTime(?) ");
         }
         if (endTime != null) {
-            sql.append("AND open_time <= ? ");
+            sql.append("AND open_time <= toDateTime(?) ");
         }
 
         sql.append("ORDER BY open_time DESC ");
@@ -153,8 +153,8 @@ public class ClickHouseRepository {
             List<Object> paramList = new ArrayList<>();
             paramList.add(dbSymbol);
             paramList.add(interval);
-            if (startTime != null) paramList.add(startTime);
-            if (endTime != null) paramList.add(endTime);
+            if (startTime != null) paramList.add(toClickHouseDateTime(startTime));
+            if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
             paramList.add(effectiveLimit);
             Object[] params = paramList.toArray();
 
@@ -191,10 +191,10 @@ public class ClickHouseRepository {
                 .append("WHERE std_symbol = ? ");
 
         if (startTime != null) {
-            sql.append("AND open_time >= ? ");
+            sql.append("AND open_time >= toDateTime(?) ");
         }
         if (endTime != null) {
-            sql.append("AND open_time <= ? ");
+            sql.append("AND open_time <= toDateTime(?) ");
         }
 
         sql.append("ORDER BY open_time DESC ");
@@ -205,8 +205,8 @@ public class ClickHouseRepository {
         try {
             List<Object> paramList = new ArrayList<>();
             paramList.add(dbSymbol);
-            if (startTime != null) paramList.add(startTime);
-            if (endTime != null) paramList.add(endTime);
+            if (startTime != null) paramList.add(toClickHouseDateTime(startTime));
+            if (endTime != null) paramList.add(toClickHouseDateTime(endTime));
             if (limit != null && limit > 0) paramList.add(limit);
 
             @SuppressWarnings("null")
@@ -400,12 +400,12 @@ public class ClickHouseRepository {
                 "volume, quote_volume, trades, insert_time " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND `interval` = ? " +
-                "AND open_time <= ? " +
+                "AND open_time <= toDateTime(?) " +
                 "ORDER BY open_time DESC LIMIT 1";
 
         try {
             List<KlineData> result = clickHouseJdbcTemplate.query(sql, new KlineDataRowMapper(),
-                    dbSymbol, interval, cutoff);
+                    dbSymbol, interval, toClickHouseDateTime(cutoff));
             return result.isEmpty() ? null : result.get(0);
 
         } catch (Exception e) {
@@ -426,10 +426,11 @@ public class ClickHouseRepository {
         String sql = "SELECT argMin(open, open_time) as open_price " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND `interval` = '1m' " +
-                "AND open_time >= ?";
+                "AND open_time >= toDateTime(?)";
 
         try {
-            return clickHouseJdbcTemplate.queryForObject(sql, java.math.BigDecimal.class, dbSymbol, cutoff);
+            return clickHouseJdbcTemplate.queryForObject(
+                    sql, java.math.BigDecimal.class, dbSymbol, toClickHouseDateTime(cutoff));
         } catch (Exception e) {
             log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, symbol, e.getMessage());
             return null;
@@ -460,10 +461,10 @@ public class ClickHouseRepository {
                 "count(*) as kline_count " +
                 "FROM kline_data " +
                 "WHERE symbol = ? AND `interval` = '1m' " +
-                "AND open_time >= ?";
+                "AND open_time >= toDateTime(?)";
 
         try {
-            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, cutoff);
+            return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, toClickHouseDateTime(cutoff));
         } catch (Exception e) {
             log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
             return java.util.Map.of();
@@ -494,12 +495,12 @@ public class ClickHouseRepository {
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = '1m' " +
-                "AND open_time >= ? " +
+                "AND open_time >= toDateTime(?) " +
                 "GROUP BY symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(cutoff);
+            params.add(toClickHouseDateTime(cutoff));
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, Map<String, Object>> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -537,12 +538,12 @@ public class ClickHouseRepository {
                 "count(*) as kline_count " +
                 "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
                 "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= ? " +
+                "AND open_time >= toDateTime(?) " +
                 "GROUP BY std_symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(cutoff);
+            params.add(toClickHouseDateTime(cutoff));
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, Map<String, Object>> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -583,12 +584,12 @@ public class ClickHouseRepository {
                 "FROM kline_data " +
                 "WHERE symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
                 "AND `interval` = '1m' " +
-                "AND open_time >= ? " +
+                "AND open_time >= toDateTime(?) " +
                 "GROUP BY symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(cutoff);
+            params.add(toClickHouseDateTime(cutoff));
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -614,12 +615,12 @@ public class ClickHouseRepository {
                 "argMin(open, open_time) as open_price " +
                 "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
                 "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= ? " +
+                "AND open_time >= toDateTime(?) " +
                 "GROUP BY std_symbol";
 
         try {
             List<Object> params = new ArrayList<>(normalizedSymbols);
-            params.add(cutoff);
+            params.add(toClickHouseDateTime(cutoff));
             return clickHouseJdbcTemplate.query(sql, rs -> {
                 Map<String, java.math.BigDecimal> result = new LinkedHashMap<>();
                 while (rs.next()) {
@@ -858,7 +859,7 @@ public class ClickHouseRepository {
         try {
             List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(last24HoursCutoff), toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
+            return rows.isEmpty() ? java.util.Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "total_quarantined");
         } catch (Exception e) {
             log.warn("查询DQ隔离摘要失败: {}", e.getMessage());
             return java.util.Map.of();
@@ -905,10 +906,62 @@ public class ClickHouseRepository {
         try {
             List<java.util.Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(recentCutoff));
-            return rows.isEmpty() ? java.util.Map.of() : rows.getFirst();
+            return rows.isEmpty() ? java.util.Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "recent_quarantined");
         } catch (Exception e) {
             log.warn("查询最近{}分钟DQ隔离摘要失败: {}", safeMinutes, e.getMessage());
             return java.util.Map.of();
+        }
+    }
+
+    private Map<String, Object> sanitizeDqAggregateRow(Map<String, Object> row, String countKey) {
+        if (row == null || row.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> sanitized = new LinkedHashMap<>(row);
+        long count = toLongValue(sanitized.get(countKey));
+        if (count <= 0) {
+            sanitized.put("latest_quarantined_at", null);
+            sanitized.put("avg_rejected_dq_score", null);
+            sanitized.put("min_rejected_dq_score", null);
+        } else {
+            sanitizeFiniteDouble(sanitized, "avg_rejected_dq_score");
+            sanitizeFiniteDouble(sanitized, "min_rejected_dq_score");
+        }
+        return sanitized;
+    }
+
+    private void sanitizeFiniteDouble(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        if (value == null) {
+            return;
+        }
+        double numeric;
+        if (value instanceof Number number) {
+            numeric = number.doubleValue();
+        } else {
+            try {
+                numeric = Double.parseDouble(String.valueOf(value));
+            } catch (NumberFormatException e) {
+                row.put(key, null);
+                return;
+            }
+        }
+        if (!Double.isFinite(numeric)) {
+            row.put(key, null);
+        }
+    }
+
+    private long toLongValue(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return 0L;
         }
     }
 

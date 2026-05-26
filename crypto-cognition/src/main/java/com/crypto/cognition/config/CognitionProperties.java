@@ -76,7 +76,7 @@ public class CognitionProperties {
 
     @Data
     public static class HttpClientProperties {
-        /** 提供商名称（如 anthropic, openai 等） */
+        /** 提供商名称（如 openai-compatible 等） */
         private String provider;
 
         /** 模型唯一标识符 */

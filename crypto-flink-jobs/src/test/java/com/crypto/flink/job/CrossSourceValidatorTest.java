@@ -198,6 +198,16 @@ class CrossSourceValidatorTest {
         assertTrue(suspect.getDeviationSigma() >= 2.0, "deviationSigma 应 >= 2.0");
     }
 
+    @Test
+    void testStableEventId_同一窗口来源重复生成一致() {
+        String first = CrossSourceValidator.stableEventId("ETH-USDT", 1_700_000_000_000L, "bybit");
+        String second = CrossSourceValidator.stableEventId("ETH-USDT", 1_700_000_000_000L, "bybit");
+        String differentSource = CrossSourceValidator.stableEventId("ETH-USDT", 1_700_000_000_000L, "okx");
+
+        assertEquals(first, second, "同一 symbol/window/source 应生成相同 eventId，便于 ClickHouse 去重");
+        assertFalse(first.equals(differentSource), "不同来源应生成不同 eventId");
+    }
+
     /**
      * 测试用例 8：最少数据源不足不触发——仅单一来源时不做检测
      * <p>

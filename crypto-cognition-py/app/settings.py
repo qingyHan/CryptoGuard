@@ -8,7 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,15 +25,31 @@ class ServiceSettings(BaseSettings):
 
 class LlmSettings(BaseSettings):
     """LLM 调用相关"""
-    anthropic_api_key: str = ""
-    anthropic_model_primary: str = "claude-sonnet-4-5-20250929"
-    anthropic_model_fallback: str = "claude-haiku-4-5"
-    anthropic_base_url: str = "https://api.anthropic.com"
+    primary_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_PRIMARY_BASE_URL", "LLM_PRIMARY_BASE_URL", "OPENAI_BASE_URL"),
+    )
+    primary_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_PRIMARY_MODEL", "LLM_PRIMARY_MODEL", "OPENAI_MODEL"),
+    )
+    primary_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_PRIMARY_KEY", "LLM_PRIMARY_API_KEY", "OPENAI_API_KEY"),
+    )
 
-    openai_api_key: str = ""
-    openai_model_primary: str = "gpt-4o-2024-11-20"
-    openai_model_fallback: str = "gpt-4o-mini"
-    openai_base_url: str = "https://api.openai.com/v1"
+    secondary_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_SECONDARY_BASE_URL", "LLM_SECONDARY_BASE_URL"),
+    )
+    secondary_model: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_SECONDARY_MODEL", "LLM_SECONDARY_MODEL"),
+    )
+    secondary_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("COGNITION_LLM_SECONDARY_KEY", "LLM_SECONDARY_API_KEY"),
+    )
 
     llm_timeout_seconds: int = 30
     llm_max_retries: int = 2

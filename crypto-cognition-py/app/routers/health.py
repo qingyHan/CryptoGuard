@@ -27,7 +27,9 @@ async def ready() -> dict:
     s = get_settings()
     checks = {
         "config_loaded": True,
-        "has_llm_key": bool(s.llm.anthropic_api_key or s.llm.openai_api_key),
+        "has_llm_key": bool(s.llm.primary_api_key),
+        "has_llm_url": bool(s.llm.primary_base_url),
+        "has_llm_model": bool(s.llm.primary_model),
         "redis_configured": bool(s.redis.redis_host),
         "postgres_configured": bool(s.postgres.pg_host),
         "clickhouse_configured": bool(s.clickhouse.clickhouse_host),

@@ -667,37 +667,19 @@ export function useMarketWorkspace() {
         console.warn('后端市场数据获取失败:', e.message)
       }
 
-      const hasValidPrice = data.some(item => parseFloat(item.price || item.lastPrice || 0) > 0)
-      if (!hasValidPrice) {
-        console.warn('后端暂未返回有效市场价格，使用占位数据展示')
-      }
-
       // 标准化所有数据的symbol并去重
       const symbolMap = new Map()
       data.forEach(item => {
         const normalized = normalizeSymbol(item.symbol)
-        if (normalized && !symbolMap.has(normalized)) {
+        const currentPrice = parseFloat(item.price || item.lastPrice || 0)
+        if (normalized && currentPrice > 0 && !symbolMap.has(normalized)) {
           symbolMap.set(normalized, { ...item, symbol: normalized })
         }
       })
       data = Array.from(symbolMap.values())
 
-      // 如果数据为空或不足4个交易对，添加默认交易对
-      const existingSymbols = data.map(item => item.symbol)
-
-      for (const symbol of userSelectedSymbols.value) {
-        if (!existingSymbols.includes(symbol)) {
-          // 为缺失的交易对添加占位数据
-          data.push({
-            symbol: symbol,
-            price: 0,
-            lastPrice: 0,
-            change24h: 0,
-            volume24h: 0,
-            high24h: 0,
-            low24h: 0
-          })
-        }
+      if (data.length === 0) {
+        console.warn('后端暂未返回有效市场价格')
       }
 
       const newData = data.map(item => {
@@ -761,36 +743,50 @@ export function useMarketWorkspace() {
         getMarketPriceV2(symbol, 'fused'),
         getMarketSpreadV2(symbol)
       ])
+      const unwrapApiData = (response) => (
+        response && response.code !== undefined && response.data !== undefined
+          ? response.data
+          : response
+      )
+      const fusedData = unwrapApiData(fusedResp) || {}
+      const spreadData = unwrapApiData(spreadResp) || {}
 
-      const fusedPrice = Number(fusedResp?.price || 0)
-      const sourcePrices = fusedResp?.sourcePrices || spreadResp?.sourcePrices || {}
-      const sourceWeights = fusedResp?.sourceWeights || {}
-      const confidence = Number(fusedResp?.confidence || 0)
-      const spread = Number(spreadResp?.spread || 0)
-      const spreadPercent = Number(spreadResp?.spreadPercent || 0)
+      const fusedPrice = Number(fusedData?.price || 0)
+      const sourcePrices = fusedData?.sourcePrices || spreadData?.sourcePrices || {}
+      const sourceWeights = fusedData?.sourceWeights || {}
+      const confidence = Number(fusedData?.confidence || 0)
+      const spread = Number(spreadData?.spread || 0)
+      const spreadPercent = Number(spreadData?.spreadPercent || 0)
 
-      compareStats.fusedPrice = fusedPrice
+      compareStats.fusedPrice = fusedPrice > 0 ? fusedPrice : null
       compareStats.spread = spread
       compareStats.spreadPercent = spreadPercent
       compareStats.confidence = confidence
-      compareStats.timestamp = fusedResp?.timestamp || spreadResp?.timestamp || ''
+      compareStats.timestamp = fusedData?.timestamp || spreadData?.timestamp || ''
 
       const sources = ['okx', 'binance', 'bybit']
       compareRows.value = sources.map(source => {
         const price = Number(sourcePrices?.[source] || 0)
         const weight = Number(sourceWeights?.[source] || 0)
-        const diff = fusedPrice > 0 ? price - fusedPrice : 0
-        const diffPct = fusedPrice > 0 ? (diff / fusedPrice) * 100 : 0
+        const available = price > 0
+        const diff = fusedPrice > 0 && available ? price - fusedPrice : null
+        const diffPct = fusedPrice > 0 && available ? (diff / fusedPrice) * 100 : null
         return {
           source: source.toUpperCase(),
-          price,
-          weight,
+          price: available ? price : null,
+          weight: Number.isFinite(weight) ? weight : null,
           diff,
-          diffPct
+          diffPct,
+          available
         }
       })
     } catch (error) {
       console.warn('多源对比数据获取失败:', error)
+      compareStats.fusedPrice = null
+      compareStats.spread = null
+      compareStats.spreadPercent = null
+      compareStats.confidence = null
+      compareStats.timestamp = ''
       compareRows.value = []
     } finally {
       compareLoading.value = false

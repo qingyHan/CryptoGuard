@@ -17,7 +17,7 @@ import java.time.Duration;
 /**
  * 底层 HTTP LLM 客户端。
  * <p>
- * 使用 Java 21 内置 {@link HttpClient} 调用 LLM API（支持 Anthropic Messages API）。
+ * 使用 Java 21 内置 {@link HttpClient} 调用 OpenAI-compatible Chat Completions API。
  * 内置指数退避重试（最多 2 次）和超时控制。
  * </p>
  * <p>
@@ -39,7 +39,7 @@ public class HttpLlmClient {
     /**
      * 构造一个 HTTP LLM 客户端。
      *
-     * @param modelId        模型标识（如 claude-sonnet-4-6）
+     * @param modelId        模型标识
      * @param apiKey         API 密钥
      * @param apiUrl         API 端点 URL
      * @param timeoutSeconds 请求超时秒数
@@ -66,6 +66,10 @@ public class HttpLlmClient {
      * @throws LlmCallException 当所有重试均失败时抛出
      */
     public LlmResponse call(LlmRequest request) {
+        if (!isConfigured()) {
+            throw new LlmCallException("LLM base_url, model and api_key are required", null);
+        }
+
         Exception lastException = null;
 
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
@@ -103,17 +107,20 @@ public class HttpLlmClient {
      * 获取此客户端绑定的模型 ID。
      */
     public String getModelId() {
-        return modelId;
+        return hasText(modelId) ? modelId : "unconfigured";
+    }
+
+    public boolean isConfigured() {
+        return hasText(modelId) && hasText(apiKey) && hasText(apiUrl);
     }
 
     private String doHttpCall(LlmRequest request) throws Exception {
         String jsonBody = buildRequestBody(request);
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
-                .uri(URI.create(apiUrl))
+                .uri(URI.create(chatCompletionsUrl()))
                 .header("Content-Type", "application/json")
-                .header("x-api-key", apiKey)
-                .header("anthropic-version", "2023-06-01")
+                .header("Authorization", "Bearer " + apiKey)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
                 .build();
@@ -140,11 +147,13 @@ public class HttpLlmClient {
         root.put("max_tokens", request.getEffectiveBudget());
         root.put("temperature", request.getTemperature());
 
-        if (request.getSystemPrompt() != null && !request.getSystemPrompt().isEmpty()) {
-            root.put("system", request.getSystemPrompt());
-        }
-
         ArrayNode messages = objectMapper.createArrayNode();
+        if (request.getSystemPrompt() != null && !request.getSystemPrompt().isEmpty()) {
+            ObjectNode systemMsg = objectMapper.createObjectNode();
+            systemMsg.put("role", "system");
+            systemMsg.put("content", request.getSystemPrompt());
+            messages.add(systemMsg);
+        }
         ObjectNode userMsg = objectMapper.createObjectNode();
         userMsg.put("role", "user");
         userMsg.put("content", request.getUserMessage());
@@ -157,15 +166,11 @@ public class HttpLlmClient {
     private LlmResponse parseResponse(String responseBody, long latencyMs, String correlationId) throws Exception {
         JsonNode root = objectMapper.readTree(responseBody);
 
-        String content = "";
-        JsonNode contentArray = root.get("content");
-        if (contentArray != null && contentArray.isArray() && !contentArray.isEmpty()) {
-            content = contentArray.get(0).path("text").asText("");
-        }
+        String content = root.path("choices").path(0).path("message").path("content").asText("");
 
         JsonNode usage = root.get("usage");
-        int tokensIn = usage != null ? usage.path("input_tokens").asInt(0) : 0;
-        int tokensOut = usage != null ? usage.path("output_tokens").asInt(0) : 0;
+        int tokensIn = usage != null ? usage.path("prompt_tokens").asInt(0) : 0;
+        int tokensOut = usage != null ? usage.path("completion_tokens").asInt(0) : 0;
 
         return LlmResponse.builder()
                 .content(content)
@@ -185,6 +190,21 @@ public class HttpLlmClient {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private String chatCompletionsUrl() {
+        if (apiUrl == null || apiUrl.isBlank()) {
+            throw new LlmCallException("LLM api-url is required", null);
+        }
+        String normalized = apiUrl.strip().replaceAll("/+$", "");
+        if (normalized.endsWith("/chat/completions")) {
+            return normalized;
+        }
+        return normalized + "/chat/completions";
     }
 
     /** LLM 调用通用异常 */

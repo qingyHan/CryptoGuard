@@ -10,8 +10,8 @@ import org.springframework.stereotype.Service;
  * <p>
  * 实现 {@link LlmGateway} 接口，按如下顺序尝试调用：
  * <ol>
- *   <li><b>Primary</b>：高能力模型（如 claude-sonnet-4-6）— 复杂推理</li>
- *   <li><b>Secondary</b>：轻量模型（如 claude-haiku-4-5）— 简单推理</li>
+ *   <li><b>Primary</b>：高能力模型 — 复杂推理</li>
+ *   <li><b>Secondary</b>：轻量模型 — 简单推理</li>
  *   <li><b>Tertiary</b>：本地模板叙事 — 零 LLM 成本</li>
  * </ol>
  * </p>
@@ -94,7 +94,9 @@ public class FallbackChainGateway implements LlmGateway {
         }
 
         // 步骤 4：尝试降级模型
-        if (request.getFallbackStrategy() != FallbackStrategy.NONE && secondaryClient != null) {
+        if (request.getFallbackStrategy() != FallbackStrategy.NONE
+                && secondaryClient != null
+                && secondaryClient.isConfigured()) {
             try {
                 LlmResponse response = secondaryClient.call(request);
                 response.setFallbackUsed(true);
@@ -109,6 +111,8 @@ public class FallbackChainGateway implements LlmGateway {
                 log.warn("降级模型 [{}] 调用也失败，降级到本地模板，关联ID: {}: {}",
                         secondaryClient.getModelId(), request.getCorrelationId(), secondaryEx.getMessage());
             }
+        } else if (request.getFallbackStrategy() != FallbackStrategy.NONE) {
+            log.info("secondary LLM 未完整配置，跳过备用模型，关联ID: {}", request.getCorrelationId());
         }
 
         // 步骤 5：最终降级 — 本地模板

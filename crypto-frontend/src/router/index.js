@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getUserProfile, fetchMe } from '@/api/auth'
-import { getAccessToken, getRefreshToken } from '@/utils/request'
+import { ensureAccessToken, getAccessToken, getRefreshToken } from '@/utils/request'
 
 // [M-W4] 冷启动 profile 缓存预热标记：首次访问受保护页前 fetchMe 一次。
 // 后续路由切换若仍有 access token 则跳过；token 失效由 request.js 401 单飞处理。
@@ -129,7 +129,7 @@ router.beforeEach(async (to, from, next) => {
   // 由 request 拦截器的 401 处理触发刷新（H-W1 修复后生效）。
   const access = getAccessToken()
   const refresh = getRefreshToken()
-  const token = access || refresh
+  let token = access || refresh
   if (to.meta?.public) {
     if (to.path === '/login' && token) {
       next('/dashboard')
@@ -141,6 +141,14 @@ router.beforeEach(async (to, from, next) => {
   if (!token) {
     next({ path: '/login', query: { redirect: to.fullPath } })
     return
+  }
+  if (!access && refresh) {
+    const refreshed = await ensureAccessToken()
+    if (!refreshed) {
+      next({ path: '/login', query: { redirect: to.fullPath } })
+      return
+    }
+    token = getAccessToken()
   }
   // [M-W4] 首次进入受保护页时预热 profile，避免角色守卫读到空 profile 误跳转
   await warmProfileIfNeeded()

@@ -70,7 +70,20 @@
       "Bash(curl -s http://localhost:18090/health)",
       "Bash(curl -sI http://localhost:3001/api/health)",
       "Bash(curl -s http://localhost:9090/api/v1/targets)",
-      "Bash(curl -sI http://localhost:18081/overview)"
+      "Bash(curl -sI http://localhost:18081/overview)",
+      "Bash(echo \"exit_$?\")",
+      "Bash(podman system *)",
+      "Bash(podman inspect *)",
+      "Bash(curl -s \"http://localhost:18080/api/v2/market/symbols\" -o /tmp/_r)",
+      "Bash(curl -s \"http://localhost:18080/api/market/symbols\")",
+      "Read(//private/tmp/**)",
+      "Bash(curl -s -H 'Authorization: Bearer __TRACKED_VAR__' http://localhost:18080/api/v2/market/data)",
+      "Bash(python3 /tmp/audit_frontend.py)",
+      "Bash(curl -s -H 'Authorization: Bearer __TRACKED_VAR__' 'http://localhost:18080/api/analysis/correlation?symbols=BTC-USDT,ETH-USDT&hours=24')",
+      "Bash(python3 -m json.tool)",
+      "Bash(timeout 30 curl -s -H 'Authorization: Bearer __TRACKED_VAR__' -H 'Content-Type: application/json' -X POST http://localhost:18080/api/v2/admin/symbols/sync -d '{\"exchanges\":[\"okx\"],\"quoteCurrencies\":[\"USDT\"],\"limit\":10}')",
+      "Bash(python3 /tmp/audit_mock_data.py)",
+      "Bash(/opt/podman/bin/podman logs *)"
     ]
   }
 }

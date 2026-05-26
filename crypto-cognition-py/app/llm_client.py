@@ -3,17 +3,25 @@ import time
 import asyncio
 import httpx
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional
+
+from app.settings import get_settings
 
 logger = logging.getLogger("llm_client")
 
-PRIMARY_MODEL = os.getenv("COGNITION_LLM_PRIMARY_MODEL", "claude-sonnet-4-6")
-PRIMARY_API_URL = os.getenv("COGNITION_LLM_PRIMARY_URL", "https://api.anthropic.com/v1/messages")
+PRIMARY_MODEL = os.getenv("COGNITION_LLM_PRIMARY_MODEL", "")
+PRIMARY_API_URL = os.getenv("COGNITION_LLM_PRIMARY_BASE_URL", "")
 PRIMARY_KEY = os.getenv("COGNITION_LLM_PRIMARY_KEY", "")
 
-SECONDARY_MODEL = os.getenv("COGNITION_LLM_SECONDARY_MODEL", "claude-haiku-4-5")
-SECONDARY_API_URL = os.getenv("COGNITION_LLM_SECONDARY_URL", "https://api.anthropic.com/v1/messages")
+SECONDARY_MODEL = os.getenv("COGNITION_LLM_SECONDARY_MODEL", "")
+SECONDARY_API_URL = os.getenv("COGNITION_LLM_SECONDARY_BASE_URL", "")
 SECONDARY_KEY = os.getenv("COGNITION_LLM_SECONDARY_KEY", "")
+
+def _chat_completions_url(base_url: str) -> str:
+    normalized = (base_url or "").strip().rstrip("/")
+    if normalized.endswith("/chat/completions"):
+        return normalized
+    return f"{normalized}/chat/completions"
 
 class LlmResponse:
     def __init__(self, content: str, model: str, tokens_in: int, tokens_out: int, latency_ms: int, fallback_used: bool = False):
@@ -24,10 +32,10 @@ class LlmResponse:
         self.latency_ms = latency_ms
         self.fallback_used = fallback_used
 
-async def call_anthropic_api(
+async def call_openai_compatible_api(
     client: httpx.AsyncClient,
     model: str,
-    api_url: str,
+    base_url: str,
     api_key: str,
     system_prompt: Optional[str],
     user_message: str,
@@ -39,20 +47,19 @@ async def call_anthropic_api(
 ) -> LlmResponse:
     headers = {
         "Content-Type": "application/json",
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01"
+        "Authorization": f"Bearer {api_key}",
     }
 
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": user_message})
     body = {
         "model": model,
         "max_tokens": max_tokens,
         "temperature": temperature,
-        "messages": [
-            {"role": "user", "content": user_message}
-        ]
+        "messages": messages,
     }
-    if system_prompt:
-        body["system"] = system_prompt
 
     last_exception = None
     for attempt in range(max_retries + 1):
@@ -63,7 +70,7 @@ async def call_anthropic_api(
 
         try:
             start_time = time.perf_counter()
-            response = await client.post(api_url, headers=headers, json=body, timeout=timeout)
+            response = await client.post(_chat_completions_url(base_url), headers=headers, json=body, timeout=timeout)
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 
             if response.status_code == 429:
@@ -79,13 +86,12 @@ async def call_anthropic_api(
                 raise Exception(f"Client error {response.status_code}: {response.text}")
 
             res_json = response.json()
-            content = ""
-            if "content" in res_json and isinstance(res_json["content"], list) and len(res_json["content"]) > 0:
-                content = res_json["content"][0].get("text", "")
+            choices = res_json.get("choices") or []
+            content = choices[0].get("message", {}).get("content", "") if choices else ""
             
             usage = res_json.get("usage", {})
-            tokens_in = usage.get("input_tokens", 0)
-            tokens_out = usage.get("output_tokens", 0)
+            tokens_in = usage.get("prompt_tokens", 0)
+            tokens_out = usage.get("completion_tokens", 0)
 
             return LlmResponse(
                 content=content,
@@ -110,13 +116,23 @@ async def complete_llm(
     max_tokens: int = 3000,
     temperature: float = 0.2,
     correlation_id: str = "none"
-) -> LlmResponse:
+    ) -> LlmResponse:
     # Set default values if keys/urls are not loaded via environment
-    p_key = PRIMARY_KEY or os.getenv("COGNITION_LLM_PRIMARY_KEY", "")
-    s_key = SECONDARY_KEY or os.getenv("COGNITION_LLM_SECONDARY_KEY", "")
+    settings = get_settings()
+    primary_model = os.getenv("COGNITION_LLM_PRIMARY_MODEL") or settings.llm.primary_model or PRIMARY_MODEL
+    primary_base_url = os.getenv("COGNITION_LLM_PRIMARY_BASE_URL") or settings.llm.primary_base_url or PRIMARY_API_URL
+    primary_key = os.getenv("COGNITION_LLM_PRIMARY_KEY") or settings.llm.primary_api_key or PRIMARY_KEY
+    secondary_model = os.getenv("COGNITION_LLM_SECONDARY_MODEL") or settings.llm.secondary_model or SECONDARY_MODEL
+    secondary_base_url = os.getenv("COGNITION_LLM_SECONDARY_BASE_URL") or settings.llm.secondary_base_url or SECONDARY_API_URL
+    secondary_key = os.getenv("COGNITION_LLM_SECONDARY_KEY") or settings.llm.secondary_api_key or SECONDARY_KEY
 
-    # For testing/dev purposes, if keys are missing we can mock it, or if it's a dry run we raise error
-    if not p_key and not s_key:
+    primary_ready = bool(primary_model and primary_base_url and primary_key)
+    secondary_ready = bool(secondary_model and secondary_base_url and secondary_key)
+
+    if not primary_ready and not secondary_ready:
+        if settings.is_prod:
+            raise RuntimeError("LLM base_url, model and api_key are required when ENV=prod")
+
         logger.warning("未检测到 API 密钥，使用本地 Mock 响应（仅用于开发测试）")
         
         # 1. CEP Compiler
@@ -162,14 +178,14 @@ async def complete_llm(
 
     async with httpx.AsyncClient() as client:
         # Try Primary LLM if primary API key exists
-        if p_key:
+        if primary_ready:
             try:
-                logger.info(f"使用 Primary LLM 开始调用: model={PRIMARY_MODEL}, url={PRIMARY_API_URL}")
-                return await call_anthropic_api(
+                logger.info(f"使用 Primary LLM 开始调用: model={primary_model}, base_url={primary_base_url}")
+                return await call_openai_compatible_api(
                     client=client,
-                    model=PRIMARY_MODEL,
-                    api_url=PRIMARY_API_URL,
-                    api_key=p_key,
+                    model=primary_model,
+                    base_url=primary_base_url,
+                    api_key=primary_key,
                     system_prompt=system_prompt,
                     user_message=user_message,
                     max_tokens=max_tokens,
@@ -182,14 +198,14 @@ async def complete_llm(
                 logger.warning(f"Primary LLM 调用失败，尝试 Secondary LLM。错误: {str(e)}，关联ID: {correlation_id}")
         
         # Try Secondary LLM if secondary API key exists
-        if s_key:
+        if secondary_ready:
             try:
-                logger.info(f"使用 Secondary LLM 开始调用: model={SECONDARY_MODEL}, url={SECONDARY_API_URL}")
-                response = await call_anthropic_api(
+                logger.info(f"使用 Secondary LLM 开始调用: model={secondary_model}, base_url={secondary_base_url}")
+                response = await call_openai_compatible_api(
                     client=client,
-                    model=SECONDARY_MODEL,
-                    api_url=SECONDARY_API_URL,
-                    api_key=s_key,
+                    model=secondary_model,
+                    base_url=secondary_base_url,
+                    api_key=secondary_key,
                     system_prompt=system_prompt,
                     user_message=user_message,
                     max_tokens=max_tokens,
@@ -204,4 +220,4 @@ async def complete_llm(
                 logger.error(f"Secondary LLM 调用也失败。错误: {str(e)}，关联ID: {correlation_id}")
                 raise e
         else:
-            raise Exception("Primary LLM failed and no Secondary LLM key configured")
+            raise Exception("Primary LLM failed and no complete Secondary LLM config is configured")

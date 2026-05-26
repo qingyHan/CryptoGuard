@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
@@ -26,22 +28,22 @@ import java.util.concurrent.atomic.AtomicLong;
  * </p>
  *
  * <ul>
- *   <li>AUTH 端点 (/auth/login): 10 req/min per IP</li>
- *   <li>HEAVY 端点 (/backtest):  20 req/min per user</li>
- *   <li>GENERAL:                 120 req/min per user/IP</li>
+ *   <li>AUTH 端点 (/auth/login): configurable req/min per IP</li>
+ *   <li>HEAVY 端点 (/backtest): configurable req/min per user</li>
+ *   <li>GENERAL: configurable req/min per user/IP</li>
  * </ul>
  */
 @Slf4j
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {
 
-    private static final int AUTH_LIMIT = 10;
-    private static final int HEAVY_LIMIT = 20;
-    private static final int GENERAL_LIMIT = 120;
     private static final int WINDOW_SECONDS = 60;
 
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
+    private final int authLimit;
+    private final int heavyLimit;
+    private final int generalLimit;
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
@@ -59,9 +61,21 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         RATE_LIMIT_SCRIPT.setResultType(Long.class);
     }
 
-    public RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate) {
+    RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate) {
+        this(objectMapper, redisTemplate, 10, 20, 120);
+    }
+
+    @Autowired
+    public RateLimitInterceptor(ObjectMapper objectMapper,
+            StringRedisTemplate redisTemplate,
+            @Value("${crypto.rate-limit.auth-limit:20}") int authLimit,
+            @Value("${crypto.rate-limit.heavy-limit:60}") int heavyLimit,
+            @Value("${crypto.rate-limit.general-limit:600}") int generalLimit) {
         this.objectMapper = objectMapper;
         this.redisTemplate = redisTemplate;
+        this.authLimit = Math.max(1, authLimit);
+        this.heavyLimit = Math.max(1, heavyLimit);
+        this.generalLimit = Math.max(1, generalLimit);
     }
 
     @Override
@@ -75,6 +89,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         }
 
         Tier tier = classifyTier(uri);
+        int limit = limitFor(tier);
         String clientKey = resolveClientKey(request, tier);
         String redisKey = "rate_limit:" + tier.name() + ":" + clientKey;
 
@@ -89,26 +104,31 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                     redisKey, count, e.getMessage());
         }
 
-        if (count > tier.limit) {
+        if (count > limit) {
             log.warn("Rate limit exceeded: key={}, tier={}, count={}", clientKey, tier, count);
-            writeRateLimitResponse(response, tier);
+            writeRateLimitResponse(response, tier, limit);
             return false;
         }
 
         // Expose remaining quota in response headers
-        response.setIntHeader("X-RateLimit-Limit", tier.limit);
-        response.setIntHeader("X-RateLimit-Remaining", Math.max(0, tier.limit - (int) count));
+        response.setIntHeader("X-RateLimit-Limit", limit);
+        response.setIntHeader("X-RateLimit-Remaining", Math.max(0, limit - (int) count));
         return true;
     }
 
     // ─── helpers ─────────────────────────────────────────────
     private enum Tier {
-        AUTH(AUTH_LIMIT),
-        HEAVY(HEAVY_LIMIT),
-        GENERAL(GENERAL_LIMIT);
+        AUTH,
+        HEAVY,
+        GENERAL
+    }
 
-        final int limit;
-        Tier(int limit) { this.limit = limit; }
+    private int limitFor(Tier tier) {
+        return switch (tier) {
+            case AUTH -> authLimit;
+            case HEAVY -> heavyLimit;
+            case GENERAL -> generalLimit;
+        };
     }
 
     /** [H-A6] 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
@@ -188,13 +208,13 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         localFallbackCounters.entrySet().removeIf(entry -> now >= entry.getValue().windowExpiresAtMs());
     }
 
-    private void writeRateLimitResponse(HttpServletResponse response, Tier tier) throws Exception {
+    private void writeRateLimitResponse(HttpServletResponse response, Tier tier, int limit) throws Exception {
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setHeader("Retry-After", "60");
         Map<String, Object> body = Map.of(
                 "code", 429,
-                "message", "请求过于频繁，请稍后再试 (限制: " + tier.limit + " 次/分钟)",
+                "message", "请求过于频繁，请稍后再试 (限制: " + limit + " 次/分钟)",
                 "tier", tier.name()
         );
         objectMapper.writeValue(response.getOutputStream(), body);

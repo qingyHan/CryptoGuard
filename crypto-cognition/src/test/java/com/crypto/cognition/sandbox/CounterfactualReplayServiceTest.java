@@ -49,14 +49,26 @@ class CounterfactualReplayServiceTest {
                 eq("mock-tx-hash-123")
         )).thenReturn(List.of(12000000.0));
 
-        // 2. 模拟 K 线历史数据为空，触发自动生成的 60 分钟高真模拟数据，价格围绕 60000
+        // 2. 模拟 K 线历史数据；生产路径不允许无数据时生成 mock 走势
         when(clickHouseJdbcTemplate.query(
                 contains("dws_kline_1m"),
                 any(RowMapper.class),
                 eq("BTCUSDT"),
                 any(),
                 any()
-        )).thenReturn(Collections.emptyList());
+        )).thenAnswer(invocation -> {
+            RowMapper<CounterfactualReplayServiceTest.RawPointProjection> mapper = invocation.getArgument(1);
+            List<Object> rows = new java.util.ArrayList<>();
+            LocalDateTime start = LocalDateTime.parse("2026-05-21 12:00:00", DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            for (int i = 0; i <= 60; i++) {
+                java.sql.ResultSet rs = Mockito.mock(java.sql.ResultSet.class);
+                when(rs.getTimestamp("open_time")).thenReturn(java.sql.Timestamp.valueOf(start.plusMinutes(i)));
+                when(rs.getDouble("close")).thenReturn(60000.0 + i * 10.0);
+                when(rs.getDouble("volume")).thenReturn(10.0 + i);
+                rows.add(mapper.mapRow(rs, i));
+            }
+            return rows;
+        });
 
         String targetTimeStr = "2026-05-21 12:30:00";
         CounterfactualReplayService.ReplayResult result = replayService.replay(
@@ -116,5 +128,8 @@ class CounterfactualReplayServiceTest {
         assertNotNull(result.getNarrative());
         assertTrue(result.getNarrative().contains("反事实回撤"), "叙事结论应包含分析结论");
         assertTrue(result.getNarrative().contains("技术指标偏离"), "叙事结论应分析双轨 RSI 的超买超卖对比");
+    }
+
+    private static class RawPointProjection {
     }
 }

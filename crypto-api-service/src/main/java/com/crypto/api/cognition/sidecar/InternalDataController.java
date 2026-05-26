@@ -5,6 +5,7 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.common.entity.AlertRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -26,8 +27,7 @@ import java.util.*;
  * 通过本 Controller 暴露的 /api/internal/* 接口拉取。
  * </p>
  * <p>
- * 鉴权：通过 {@code X-Internal-Token} 头校验（与 Python 端 JAVA_API_INTERNAL_TOKEN 一致）；
- * 未配置 token 时跳过校验（开发环境）。
+     * 鉴权：通过 {@code X-Internal-Token} 头校验（与 Python 端 JAVA_API_INTERNAL_TOKEN 一致）。
  * </p>
  * <p>
  * <b>注意</b>：本接口不对外暴露，应通过 nginx / k8s NetworkPolicy 限制只允许内部容器访问。
@@ -42,24 +42,33 @@ import java.util.*;
 public class InternalDataController {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final JdbcTemplate pgJdbcTemplate;
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
+    private final CounterfactualReplayService counterfactualReplayService;
     private final String expectedToken;
+    private final boolean allowUnauthenticatedInternalApi;
 
     public InternalDataController(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
-            @Value("${cognition.py.internal-token:}") String expectedToken) {
+            CounterfactualReplayService counterfactualReplayService,
+            @Value("${cognition.py.internal-token:}") String expectedToken,
+            @Value("${cognition.py.internal-allow-unauthenticated:false}") boolean allowUnauthenticatedInternalApi) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
+        this.counterfactualReplayService = counterfactualReplayService;
         this.expectedToken = expectedToken == null ? "" : expectedToken;
+        this.allowUnauthenticatedInternalApi = allowUnauthenticatedInternalApi;
     }
 
     private boolean authorized(HttpServletRequest req) {
         if (expectedToken.isEmpty()) {
-            return true; // dev mode
+            return allowUnauthenticatedInternalApi;
         }
         String got = req.getHeader("X-Internal-Token");
         return expectedToken.equals(got);
@@ -202,10 +211,12 @@ public class InternalDataController {
             LocalDateTime center = parseTs(ts);
             LocalDateTime lo = center.minusSeconds(windowSec);
             LocalDateTime hi = center.plusSeconds(windowSec);
-            String sql = "SELECT symbol, tx_hash, from_addr, to_addr, value_usd, event_time " +
-                    "FROM ods_onchain_transfers " +
-                    "WHERE symbol = ? AND event_time BETWEEN ? AND ? " +
-                    "ORDER BY value_usd DESC LIMIT 100";
+            String sql = "SELECT std_symbol AS symbol, tx_hash, from_address AS from_addr, " +
+                    "to_address AS to_addr, amount_usd AS value_usd, block_time AS event_time, " +
+                    "asset, direction, confidence, source " +
+                    "FROM dwd_onchain_transfer_norm " +
+                    "WHERE std_symbol = ? AND block_time BETWEEN ? AND ? " +
+                    "ORDER BY amount_usd DESC LIMIT 100";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
@@ -224,9 +235,10 @@ public class InternalDataController {
             @RequestParam String ts) {
         if (!authorized(req)) return unauthorized();
         try {
-            String sql = "SELECT symbol, signal_time, prediction_score, threshold, label, model_version " +
-                    "FROM ads_model_signal_1m WHERE symbol = ? AND signal_time <= ? " +
-                    "ORDER BY signal_time DESC LIMIT 1";
+            String sql = "SELECT std_symbol AS symbol, ts AS signal_time, score AS prediction_score, " +
+                    "signal AS label, model_name, model_version, timeframe, feature_version " +
+                    "FROM ads_model_signal_1m WHERE std_symbol = ? AND ts <= ? " +
+                    "ORDER BY ts DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
             return rows.get(0);
@@ -246,10 +258,11 @@ public class InternalDataController {
             @RequestParam String ts) {
         if (!authorized(req)) return unauthorized();
         try {
-            String sql = "SELECT std_symbol AS symbol, snapshot_time, rsi, macd_hist, ema_short, ema_long, " +
-                    "volume_zscore, regime, trust_score " +
-                    "FROM ads_feature_snapshot_1m WHERE std_symbol = ? AND snapshot_time <= ? " +
-                    "ORDER BY snapshot_time DESC LIMIT 1";
+            String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, rsi, macd AS macd_hist, " +
+                    "vol AS volatility, vol AS volume_zscore, trend AS regime, " +
+                    "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash " +
+                    "FROM ads_feature_snapshot_1m WHERE std_symbol = ? AND ts <= ? " +
+                    "ORDER BY ts DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             return rows.get(0);
@@ -270,10 +283,10 @@ public class InternalDataController {
         if (!authorized(req)) return unauthorized();
         try {
             // 直接从 dws_fused_ticker_1s 取最近时点的融合盘口快照；不存在则返回 404
-            String sql = "SELECT std_symbol AS symbol, snapshot_time, fused_price, " +
-                    "spread_bps, depth_score, confidence " +
-                    "FROM dws_fused_ticker_1s WHERE std_symbol = ? AND snapshot_time <= ? " +
-                    "ORDER BY snapshot_time DESC LIMIT 1";
+            String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, fused_price, " +
+                    "source_prices, source_weights, confidence " +
+                    "FROM dws_fused_ticker_1s WHERE std_symbol = ? AND ts <= ? " +
+                    "ORDER BY ts DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));
             return rows.get(0);
@@ -284,7 +297,7 @@ public class InternalDataController {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // 跨源可疑事件 (3-sigma 偏离信号；由 CrossSourceValidator 写入 ads_dq_diagnosis)
+    // 跨源可疑事件 (3-sigma 偏离信号；由 CrossSourceValidator 写入 ads_dq_suspect_events)
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/suspect")
     public Object getSuspectEvents(
@@ -295,20 +308,20 @@ public class InternalDataController {
         if (!authorized(req)) return unauthorized();
         try {
             StringBuilder sql = new StringBuilder(
-                    "SELECT event_time, symbol, source, cause, confidence, " +
-                    "suggested_action, evidence_refs " +
-                    "FROM ads_dq_diagnosis WHERE symbol = ? AND cause IN ('cross_disagree','latency_spike')");
+                    "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
+                    "'cross_disagree' AS cause, source_median, consensus_median, deviation, stddev, deviation_sigma " +
+                    "FROM ads_dq_suspect_events WHERE symbol = ?");
             List<Object> params = new ArrayList<>();
             params.add(symbol);
             if (start != null && !start.isBlank()) {
-                sql.append(" AND event_time >= ?");
+                sql.append(" AND timestamp >= ?");
                 params.add(parseTs(start));
             }
             if (end != null && !end.isBlank()) {
-                sql.append(" AND event_time <= ?");
+                sql.append(" AND timestamp <= ?");
                 params.add(parseTs(end));
             }
-            sql.append(" ORDER BY event_time DESC LIMIT 100");
+            sql.append(" ORDER BY timestamp DESC LIMIT 100");
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
@@ -318,7 +331,7 @@ public class InternalDataController {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // 案例库召回 (POST: 30 维特征向量 + k → 直接转发到 Java CaseLibraryService)
+    // 案例库召回 (POST: 30 维特征向量 + k → pgvector)
     // ─────────────────────────────────────────────────────────────────
     @PostMapping("/cases/recall")
     public Object recallCases(
@@ -332,12 +345,15 @@ public class InternalDataController {
             if (!(vec instanceof List<?> list) || list.size() != 30) {
                 return ResponseEntity.status(400).body(Map.of("error", "vector_must_be_30_dim"));
             }
-            // 这里复用 pgvector 的 SQL 直接查（与 Java CaseLibraryService 保持一致）
             String pgVec = "[" + String.join(",", list.stream()
                     .map(o -> String.format("%.6f", ((Number) o).doubleValue())).toList()) + "]";
-            // 注意：本端只构造 SQL fragment；真正查 PG 由 Python 自己更快。
-            // 这里 Java 仍提供一个 fallback 调用入口（如果 Python 自己拿不到 PG 凭据时）。
-            return Map.of("note", "use python pgvector client directly for performance; java fallback not yet wired", "vectorEcho", pgVec.substring(0, Math.min(80, pgVec.length())));
+            String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
+                    "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
+                    "status, created_at, 1.0 - (feature_vector <=> ?::vector) AS similarity " +
+                    "FROM cog_case_library WHERE status = 'COMPLETED' " +
+                    "ORDER BY feature_vector <=> ?::vector LIMIT ?";
+            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(sql, pgVec, pgVec, Math.min(k, 20));
+            return Map.of("cases", cases, "count", cases.size());
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: {}", e.getMessage());
             return Map.of("cases", List.of(), "error", e.getMessage());
@@ -352,15 +368,59 @@ public class InternalDataController {
             HttpServletRequest req,
             @RequestBody Map<String, Object> body) {
         if (!authorized(req)) return unauthorized();
-        // 简化：直接返回 stub 提示，让 Python 知道 Java 端没启用 Flink Mini Job；
-        // 真实实现需要注入 CounterfactualReplayService 并触发其 sandbox（避免循环依赖，独立排期）
+        long start = System.currentTimeMillis();
+        String symbol = Objects.toString(body.getOrDefault("symbol", "BTCUSDT"));
+        String targetTime = Objects.toString(body.get("targetTime"), null);
+        String txHash = extractReplayTxHash(body);
+        if (targetTime == null || targetTime.isBlank()) {
+            return ResponseEntity.status(400).body(Map.of("error", "targetTime_required"));
+        }
+        CounterfactualReplayService.ReplayResult replay =
+                counterfactualReplayService.replay(symbol, targetTime, txHash);
+        int last = replay.getRealPrices() == null ? -1 : replay.getRealPrices().size() - 1;
+        Map<String, Object> baseline = new LinkedHashMap<>();
+        baseline.put("timestamps", replay.getTimestamps());
+        baseline.put("prices", replay.getRealPrices());
+        baseline.put("rsi", replay.getRealRsi());
+        Map<String, Object> counterfactual = new LinkedHashMap<>();
+        counterfactual.put("prices", replay.getCounterfactualPrices());
+        counterfactual.put("rsi", replay.getCounterfactualRsi());
+        counterfactual.put("excludedTxHash", replay.getExcludedTxHash());
+        counterfactual.put("excludedVolumeUsd", replay.getExcludedVolumeUsd());
+        Map<String, Object> diff = new LinkedHashMap<>();
+        if (last >= 0) {
+            double real = replay.getRealPrices().get(last);
+            double cf = replay.getCounterfactualPrices().get(last);
+            diff.put("lastPriceDiff", real - cf);
+            diff.put("lastPriceDiffPct", cf == 0.0 ? 0.0 : (real - cf) / cf);
+        }
+        diff.put("narrative", replay.getNarrative());
         return Map.of(
-                "baseline", Map.of(),
-                "counterfactual", Map.of(),
-                "diff", Map.of(),
-                "elapsedMs", 0,
-                "note", "java replay backend stub; deep integration scheduled in next iteration"
+                "baseline", baseline,
+                "counterfactual", counterfactual,
+                "diff", diff,
+                "elapsedMs", System.currentTimeMillis() - start
         );
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractReplayTxHash(Map<String, Object> body) {
+        Object direct = body.get("excludeWhaleTxHash");
+        if (direct != null) {
+            return direct.toString();
+        }
+        Object tradeIds = body.get("tradeIds");
+        if (tradeIds instanceof List<?> list && !list.isEmpty() && list.get(0) != null) {
+            return list.get(0).toString();
+        }
+        Object extra = body.get("extra");
+        if (extra instanceof Map<?, ?> map) {
+            Object nested = map.get("excludeWhaleTxHash");
+            if (nested != null) {
+                return nested.toString();
+            }
+        }
+        return "";
     }
 
     // ─────────────────────────────────────────────────────────────────

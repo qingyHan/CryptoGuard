@@ -37,7 +37,7 @@ class ResponseCacheTest {
     void testPutThenGet() {
         LlmResponse response = LlmResponse.builder()
                 .content("test content")
-                .model("claude-sonnet-4-6")
+                .model("primary-test-model")
                 .tokensIn(100)
                 .tokensOut(200)
                 .latencyMs(500)

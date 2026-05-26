@@ -237,6 +237,11 @@ export function useAnalysisWorkbench() {  // 状态
     const ageMs = Math.max(Date.now() - Number(timestamp), 0)
     return `${Math.round(ageMs / 1000)}s`
   }
+
+  const toFiniteNumber = (value, fallback = 0) => {
+    const numeric = Number(value)
+    return Number.isFinite(numeric) ? numeric : fallback
+  }
   
   const applyComprehensiveReport = (payload) => {
     const data = payload?.data || payload || {}
@@ -292,10 +297,6 @@ export function useAnalysisWorkbench() {  // 状态
       correlationMatrix.value = data.matrix
       return
     }
-    if (Array.isArray(symbols.value) && symbols.value.length > 0) {
-      correlationMatrix.value = symbols.value.map(() => symbols.value.map(() => 1))
-      return
-    }
     correlationMatrix.value = []
   }
   
@@ -303,15 +304,15 @@ export function useAnalysisWorkbench() {  // 状态
     const data = payload?.data || payload || {}
     const latestSource = data.latestSourceHealth || {}
   
-    dqStats.avgScore = Number(data.avgDqScore || 0)
-    dqStats.missingRate = Number(data.avgMissingRate || 0)
-    dqStats.outlierRate = Number(data.avgOutlierRate || 0)
-    dqStats.coverage = Number(data.avgCoverage || 0)
+    dqStats.avgScore = toFiniteNumber(data.avgDqScore, 0)
+    dqStats.missingRate = toFiniteNumber(data.avgMissingRate, 0)
+    dqStats.outlierRate = toFiniteNumber(data.avgOutlierRate, 0)
+    dqStats.coverage = toFiniteNumber(data.avgCoverage, 0)
   
-    sourceHealth.globalCoverage = Number(data.avgSourceCoverage ?? latestSource.global_coverage ?? latestSource.globalCoverage ?? 0)
-    sourceHealth.degradedSymbols = Number(latestSource.degraded_symbols ?? latestSource.degradedSymbols ?? 0)
-    sourceHealth.healthySymbols = Number(latestSource.healthy_symbols ?? latestSource.healthySymbols ?? 0)
-    sourceHealth.activeSymbols = Number(latestSource.active_symbols ?? latestSource.activeSymbols ?? 0)
+    sourceHealth.globalCoverage = toFiniteNumber(data.avgSourceCoverage ?? latestSource.global_coverage ?? latestSource.globalCoverage, 0)
+    sourceHealth.degradedSymbols = toFiniteNumber(latestSource.degraded_symbols ?? latestSource.degradedSymbols, 0)
+    sourceHealth.healthySymbols = toFiniteNumber(latestSource.healthy_symbols ?? latestSource.healthySymbols, 0)
+    sourceHealth.activeSymbols = toFiniteNumber(latestSource.active_symbols ?? latestSource.activeSymbols, 0)
     sourceHealth.status = latestSource.status || 'STARTING'
   
     const quarantineSummary = data.quarantineSummary || {}

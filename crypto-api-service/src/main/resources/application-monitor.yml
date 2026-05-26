@@ -28,5 +28,5 @@ crypto:
       include-arbitrage-topic: ${KAFKA_INCLUDE_ARBITRAGE_TOPIC:${FLINK_INCLUDE_ARBITRAGE_JOB:false}}
       topic-freshness-threshold-ms: ${KAFKA_TOPIC_FRESHNESS_THRESHOLD_MS:120000}
     flink:
-      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job}
+      required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job,Dq Diagnostic & Self-Healing Job,Trust Score Rolling Job,Cross Source Validator — Multi-Exchange Price Verification}
       include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}

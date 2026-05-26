@@ -8,7 +8,7 @@ import request from '@/utils/request'
  */
 export const getWhyAnalysis = (alertId) => {
   return request({
-    url: `/api/v2/cognition/why/${alertId}`,
+    url: `/v2/cognition/why/${alertId}`,
     method: 'get'
   })
 }
@@ -21,7 +21,7 @@ export const getWhyAnalysis = (alertId) => {
  */
 export const submitFeedback = (feedback) => {
   return request({
-    url: '/api/v2/cognition/feedback',
+    url: '/v2/cognition/feedback',
     method: 'post',
     data: feedback
   })
@@ -34,7 +34,7 @@ export const submitFeedback = (feedback) => {
  */
 export const getKpiReport = () => {
   return request({
-    url: '/api/v2/cognition/kpi',
+    url: '/v2/cognition/kpi',
     method: 'get'
   })
 }
@@ -53,7 +53,7 @@ export const getKpiReport = () => {
 export const trackKpiEvent = (payload) => {
   // KPI 埋点是辅助路径，失败时不打扰用户主流程
   return request({
-    url: '/api/v2/cognition/kpi/event',
+    url: '/v2/cognition/kpi/event',
     method: 'post',
     data: {
       eventType: payload.eventType,
@@ -80,7 +80,7 @@ export const trackKpiEvent = (payload) => {
  */
 export const sendChatMessage = (data) => {
   return request({
-    url: '/api/v2/cognition/chat',
+    url: '/v2/cognition/chat',
     method: 'post',
     data
   })
@@ -93,7 +93,7 @@ export const sendChatMessage = (data) => {
  */
 export const listChatSessions = () => {
   return request({
-    url: '/api/v2/cognition/chat/sessions',
+    url: '/v2/cognition/chat/sessions',
     method: 'get'
   })
 }
@@ -106,7 +106,7 @@ export const listChatSessions = () => {
  */
 export const getChatSessionMessages = (sessionId) => {
   return request({
-    url: `/api/v2/cognition/chat/sessions/${sessionId}/messages`,
+    url: `/v2/cognition/chat/sessions/${sessionId}/messages`,
     method: 'get'
   })
 }
@@ -119,7 +119,7 @@ export const getChatSessionMessages = (sessionId) => {
  */
 export const deleteChatSession = (sessionId) => {
   return request({
-    url: `/api/v2/cognition/chat/sessions/${sessionId}`,
+    url: `/v2/cognition/chat/sessions/${sessionId}`,
     method: 'delete'
   })
 }
@@ -132,7 +132,7 @@ export const deleteChatSession = (sessionId) => {
  */
 export const compileCepRule = (data) => {
   return request({
-    url: '/api/v2/cognition/cep/compile',
+    url: '/v2/cognition/cep/compile',
     method: 'post',
     data
   })
@@ -146,7 +146,7 @@ export const compileCepRule = (data) => {
  */
 export const dryRunCepRule = (data) => {
   return request({
-    url: '/api/v2/cognition/cep/dryrun',
+    url: '/v2/cognition/cep/dryrun',
     method: 'post',
     data
   })
@@ -160,7 +160,7 @@ export const dryRunCepRule = (data) => {
  */
 export const replaySandbox = (data) => {
   return request({
-    url: '/api/v2/cognition/sandbox/replay',
+    url: '/v2/cognition/sandbox/replay',
     method: 'post',
     data
   })

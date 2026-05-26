@@ -21,7 +21,7 @@ public class LlmResponse {
     /** 模型生成的文本内容 */
     private String content;
 
-    /** 实际使用的模型标识（如 claude-sonnet-4-6） */
+    /** 实际使用的模型标识 */
     private String model;
 
     /** 输入 Token 数 */

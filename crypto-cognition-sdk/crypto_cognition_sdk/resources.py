@@ -62,10 +62,9 @@ class AgentResource(_BaseResource):
     ) -> AgentMessage:
         body = {
             "symbol": symbol,
-            "message": message,
+            "query": message,
             "sessionId": session_id,
-            "maxSteps": max_steps,
-            "tokenBudget": token_budget,
+            "chatHistory": [],
         }
         data = await self._t.request("POST", "/api/v1/cognition/agent/run", json_body=body)
         return AgentMessage.model_validate(data)

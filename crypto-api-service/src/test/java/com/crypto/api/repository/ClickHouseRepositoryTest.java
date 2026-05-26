@@ -32,7 +32,7 @@ class ClickHouseRepositoryTest {
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq(start),
+                eq("2026-04-21 10:00:00"),
                 eq(10)))
                 .thenThrow(new RuntimeException("canonical unavailable"));
         when(clickHouseJdbcTemplate.query(
@@ -40,7 +40,7 @@ class ClickHouseRepositoryTest {
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq("1m"),
-                eq(start),
+                eq("2026-04-21 10:00:00"),
                 eq(10)))
                 .thenReturn(List.of());
 
@@ -51,14 +51,14 @@ class ClickHouseRepositoryTest {
                 startsWith("SELECT std_symbol AS symbol"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
-                eq(start),
+                eq("2026-04-21 10:00:00"),
                 eq(10));
         verify(clickHouseJdbcTemplate).query(
                 contains("FROM kline_data"),
                 org.mockito.ArgumentMatchers.<RowMapper<KlineData>>any(),
                 eq("BTC-USDT"),
                 eq("1m"),
-                eq(start),
+                eq("2026-04-21 10:00:00"),
                 eq(10));
     }
 }

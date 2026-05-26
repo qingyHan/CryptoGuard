@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Any
 from app.agent.tools.base import AbstractTool, ToolSchema
-from app.data_access import get_java_client
+from app.caselib.service import get_case_library_service
 
 
 class RecallSimilarCasesTool(AbstractTool):
@@ -27,7 +27,7 @@ class RecallSimilarCasesTool(AbstractTool):
         )
 
     async def invoke(self, args: dict[str, Any]) -> Any:
-        cases = await get_java_client().recall_similar_cases(
+        cases = await get_case_library_service().recall(
             feature_vec=args["feature_vector"], k=args.get("k", 5)
         )
         return {"cases": cases, "count": len(cases)}
