@@ -92,7 +92,26 @@
       "Bash(/usr/bin/curl -sI http://localhost:38000/)",
       "Bash(grep -rhE \"#[0-9a-fA-F]{3,6}|linear-gradient\" src --include=\"*.vue\")",
       "Bash(xargs -I{} echo \" unique 6位hex颜色: {}\")",
-      "Bash(/opt/podman/bin/podman ps *)"
+      "Bash(/opt/podman/bin/podman ps *)",
+      "Bash(grep -nE \"</LoadErrorPlaceholder>|</div>$|<script setup>|^import\" src/features/analysis/AnalysisWorkspace.vue)",
+      "Bash(grep -nE \"</div>$|<script setup>\" src/features/market/MarketWorkspace.vue)",
+      "Bash(grep -n \"^  </div>$\\\\|<script setup>\\\\|^.arbitrage-view\" src/features/arbitrage/ArbitrageWorkbenchWorkspace.vue)",
+      "Bash(grep -n \"^  </div>$\\\\|<script setup>\\\\|^.strategies-view\\\\|^import { \" src/features/strategies/StrategiesWorkspace.vue)",
+      "Bash(grep -n \"^  </div>$\\\\|<script setup>\\\\|^import\\\\|^.backtest-view\\\\|^.page-header\" src/features/backtest/BacktestWorkspace.vue)",
+      "Bash(grep -n \"^  </div>$\\\\|<script setup>\\\\|^import\\\\|^.symbol-management\\\\|^.page-header\" src/features/symbol-management/SymbolManagementWorkspace.vue)",
+      "Bash(grep -n \"^  </div>$\\\\|</el-card>\\\\|<script setup>\\\\|^import\\\\|^.data-lineage-view\\\\|.card-header\\\\|Refresh\" src/features/data-lineage/DataLineageWorkspace.vue)",
+      "Bash(grep -n \"</div>$\\\\|<script setup>\\\\|^.dq-view\\\\|^.stats-bar\\\\|^import\" src/features/dq/DqQuarantineWorkbenchWorkspace.vue)",
+      "Bash(awk 'NR>=3 && /^    <\\\\/div>/{print \"stats-bar close ~ line\", NR; exit}' src/features/dq/DqQuarantineWorkbenchWorkspace.vue)",
+      "Bash(sed -n '48,75p' src/features/dq/DqQuarantineWorkbenchWorkspace.vue)",
+      "Bash(awk '/^<\\\\/template>/{print \"template end line\", NR; exit}' src/features/dq/DqQuarantineWorkbenchWorkspace.vue)",
+      "Bash(sed -n '445,460p' src/features/dq/DqQuarantineWorkbenchWorkspace.vue)",
+      "Bash(/usr/bin/sed -i '' 's/📊 回测结果统计/回测结果统计/; s/📈 收益曲线/收益曲线/' src/features/backtest/components/BacktestResultPanel.vue)",
+      "Bash(/usr/bin/sed -i '' 's/📋 交易记录/交易记录/' src/features/backtest/components/BacktestResultPanel.vue)",
+      "Bash(/usr/bin/sed -i '' 's/⚙️ 回测参数配置/回测参数配置/' src/features/backtest/components/BacktestConfigPanel.vue)",
+      "Bash(/opt/podman/bin/podman machine *)",
+      "Bash(/opt/podman/bin/podman info *)",
+      "Bash(/opt/podman/bin/podman start *)",
+      "Bash(/usr/bin/curl -s http://localhost:38000/)"
     ]
   }
 }

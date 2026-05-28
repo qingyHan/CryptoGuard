@@ -1,14 +1,5 @@
 <template>
-  <div class="backtest-view">
-    <div class="page-header">
-      <div class="header-left">
-        <h2>策略回测</h2>
-        <el-tag type="info" size="small">
-          基于历史数据验证交易策略
-        </el-tag>
-      </div>
-    </div>
-
+  <PageShell>
     <el-row :gutter="20">
       <el-col :xs="24" :lg="8">
         <BacktestConfigPanel
@@ -33,13 +24,14 @@
     <div style="margin-top: 16px">
       <BacktestRunHistoryPanel />
     </div>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createBacktestRunV2, getBacktestRunV2, getAvailableStrategies } from '@/api/backtest'
+import { PageShell } from '@/components/layout'
 import BacktestRunHistoryPanel from '@/components/BacktestRunHistoryPanel.vue'
 import BacktestConfigPanel from './components/BacktestConfigPanel.vue'
 import BacktestResultPanel from './components/BacktestResultPanel.vue'
@@ -204,33 +196,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.backtest-view {
-  padding: 0;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-  padding: 16px 20px;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.header-left h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: #1e293b;
-}
+/* 顶部由 PageShell 统一；本页只保留栅格响应式 */
 
 @media (max-width: 992px) {
   .el-col:first-child {
@@ -238,15 +204,4 @@ onMounted(() => {
   }
 }
 
-@media (max-width: 768px) {
-  .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-  }
-
-  .header-left {
-    width: 100%;
-  }
-}
 </style>

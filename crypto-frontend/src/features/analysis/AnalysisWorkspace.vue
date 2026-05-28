@@ -1,39 +1,40 @@
 <template>
-  <div class="analysis-view">
-    <!-- 页面头部 -->
-    <div class="page-header">
-      <div class="header-left">
-        <h2>数据分析中心</h2>
-        <el-tag
-          :type="systemStatus === 'healthy' ? 'success' : 'warning'"
-          size="small"
-        >
-          {{ systemStatus === 'healthy' ? '数据正常' : '数据延迟' }}
-        </el-tag>
-      </div>
-      <div class="header-right">
-        <SymbolSelector
-          v-model="selectedSymbol"
-          width="140px"
-          @change="loadAnalysisData"
-          @symbols-loaded="onSymbolsLoaded"
-        />
-        <el-segmented
-          v-model="selectedModelTimeframe"
-          :options="modelTimeframeOptions"
-          size="default"
-          @change="loadAnalysisData"
-        />
-        <el-button
-          type="primary"
-          :loading="loading"
-          @click="loadAnalysisData"
-        >
-          <el-icon><Refresh /></el-icon>
-          刷新数据
-        </el-button>
-      </div>
-    </div>
+  <!--
+    迁移至 PageShell：
+      - title/eyebrow/description 自动来自 router meta
+      - 系统状态作为 #actions 槽里的 status chip
+      - 交易对选择 / 周期选择 / 刷新按钮均在 #actions
+  -->
+  <PageShell>
+    <template #actions>
+      <el-tag
+        :type="systemStatus === 'healthy' ? 'success' : 'warning'"
+        size="small"
+        effect="plain"
+      >
+        {{ systemStatus === 'healthy' ? '数据正常' : '数据延迟' }}
+      </el-tag>
+      <SymbolSelector
+        v-model="selectedSymbol"
+        width="140px"
+        @change="loadAnalysisData"
+        @symbols-loaded="onSymbolsLoaded"
+      />
+      <el-segmented
+        v-model="selectedModelTimeframe"
+        :options="modelTimeframeOptions"
+        size="default"
+        @change="loadAnalysisData"
+      />
+      <el-button
+        type="primary"
+        :icon="Refresh"
+        :loading="loading"
+        @click="loadAnalysisData"
+      >
+        刷新
+      </el-button>
+    </template>
 
     <LoadErrorPlaceholder
       :loading="initialLoading"
@@ -47,7 +48,7 @@
         <el-card shadow="hover" class="pipeline-card">
           <template #header>
             <div class="card-header">
-              <span class="card-title">🩺 数据管道体征</span>
+              <span class="card-title">数据管道体征</span>
               <el-tag :type="getStatusTagType(pipelineSnapshot.overallStatus)" size="small">
                 {{ formatStatusText(pipelineSnapshot.overallStatus) }}
               </el-tag>
@@ -191,11 +192,12 @@
     </el-row>
 
     </LoadErrorPlaceholder>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { Refresh } from '@element-plus/icons-vue'
+import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import AnalysisReportCard from '@/components/AnalysisReportCard.vue'
@@ -270,41 +272,7 @@ const {
 </script>
 
 <style scoped>
-.analysis-view {
-  padding: 0;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-  padding: 16px 20px;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.header-left h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
+/* 顶部 header / actions 由 PageShell + #actions 槽统一处理，这里不再自造 */
 
 .card-header {
   display: flex;

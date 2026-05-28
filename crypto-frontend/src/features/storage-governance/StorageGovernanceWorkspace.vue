@@ -1,33 +1,36 @@
 <template>
-  <div class="storage-governance">
-    <div class="header-row">
-      <div>
-        <h2>存储治理中心</h2>
-        <p>统一查看存储占用、保留策略与清理任务</p>
-      </div>
-      <div class="header-actions">
-        <el-button
-          :loading="loading"
-          @click="refreshAll"
-        >
-          刷新
-        </el-button>
-        <el-button
-          type="warning"
-          :loading="runningJob"
-          @click="runCleanup(true)"
-        >
-          演练模式
-        </el-button>
-        <el-button
-          type="danger"
-          :loading="runningJob"
-          @click="runCleanup(false)"
-        >
-          执行清理
-        </el-button>
-      </div>
-    </div>
+  <!--
+    迁移至 PageShell（统一布局）：
+    - title / eyebrow / description 全部由 router/meta 提供
+    - 顶部操作（刷新 / 演练 / 执行）移入 #actions 槽
+    - 不再自造 .header-row CSS
+  -->
+  <PageShell>
+    <template #actions>
+      <el-button
+        :icon="Refresh"
+        :loading="loading"
+        @click="refreshAll"
+      >
+        刷新
+      </el-button>
+      <el-button
+        type="warning"
+        :icon="VideoPlay"
+        :loading="runningJob"
+        @click="runCleanup(true)"
+      >
+        演练模式
+      </el-button>
+      <el-button
+        type="danger"
+        :icon="Delete"
+        :loading="runningJob"
+        @click="runCleanup(false)"
+      >
+        执行清理
+      </el-button>
+    </template>
 
     <el-row
       :gutter="16"
@@ -333,12 +336,14 @@
         </el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, VideoPlay, Delete } from '@element-plus/icons-vue'
+import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
 import { normalizeStorageRisk } from '@/utils/storageRisk'
 import {
@@ -498,35 +503,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.storage-governance {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.header-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.header-row h2 {
-  margin: 0;
-  font-size: 22px;
-  color: #1f2937;
-}
-
-.header-row p {
-  margin: 6px 0 0;
-  color: #6b7280;
-}
-
-.header-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+/* 顶部 header / actions 已交由 PageShell + slot 处理，此处不再自定义 */
 
 .metrics-row {
   width: 100%;
@@ -612,10 +589,6 @@ onMounted(() => {
 }
 
 @media (max-width: 1200px) {
-  .header-row {
-    flex-direction: column;
-  }
-
   .risk-header {
     flex-direction: column;
   }

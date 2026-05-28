@@ -42,71 +42,132 @@ const routes = [
     component: () => import('@/views/Layout.vue'),
     redirect: '/dashboard',
     children: [
+      // route.meta 字段约定：
+      //   title       —— 中文页面标题（顶栏 + PageShell 共享）
+      //   eyebrow     —— 英文模块标识（小型大写显示，如 "MARKET"）
+      //   description —— 一句话页面意图，用于 PageShell description 槽
+      //   icon        —— 侧栏图标
+      //   module      —— 顶层模块归类，用于将来面包屑分组（可选）
       {
         path: '/dashboard',
         name: 'Dashboard',
         component: () => import('@/views/Dashboard.vue'),
-        meta: { title: '仪表盘', icon: 'DataAnalysis' }
+        meta: {
+          title: '运行总览',
+          eyebrow: 'OVERVIEW',
+          description: '实时管道健康度、核心市场指标与最新预警态势的一站式驾驶舱。',
+          icon: 'DataAnalysis',
+        }
       },
       {
         path: '/market',
         name: 'Market',
         component: () => import('@/views/Market.vue'),
-        meta: { title: '市场数据', icon: 'TrendCharts' }
+        meta: {
+          title: '行情中心',
+          eyebrow: 'MARKET',
+          description: '多源融合行情、K 线、价差与信任度评分，跨交易所一致视角。',
+          icon: 'TrendCharts',
+        }
       },
       {
         path: '/alerts',
         name: 'Alerts',
         component: () => import('@/views/Alerts.vue'),
-        meta: { title: '预警管理', icon: 'BellFilled' }
+        meta: {
+          title: '预警管理',
+          eyebrow: 'ALERTS',
+          description: '聚合、分发与协同处置异常事件，含 Why-Engine 智能追因。',
+          icon: 'BellFilled',
+        }
       },
       {
         path: '/arbitrage',
         name: 'ArbitrageWorkbench',
         component: () => import('@/views/ArbitrageWorkbench.vue'),
-        meta: { title: '套利监控', icon: 'TrendCharts' }
+        meta: {
+          title: '套利监控',
+          eyebrow: 'ARBITRAGE',
+          description: '跨所价差追踪、机会评估与执行护栏配置。',
+          icon: 'TrendCharts',
+        }
       },
       {
         path: '/strategies',
         name: 'Strategies',
         component: () => import('@/views/Strategies.vue'),
-        meta: { title: '策略配置', icon: 'Setting' }
+        meta: {
+          title: '策略配置',
+          eyebrow: 'STRATEGIES',
+          description: '管理预警与交易策略的参数、阈值与生命周期。',
+          icon: 'Setting',
+        }
       },
       {
         path: '/analysis',
         name: 'Analysis',
         component: () => import('@/views/Analysis.vue'),
-        meta: { title: '数据分析', icon: 'PieChart' }
+        meta: {
+          title: '深度分析',
+          eyebrow: 'ANALYSIS',
+          description: '技术指标、模型信号、漂移监测与多时框共振的协同分析台。',
+          icon: 'PieChart',
+        }
       },
       {
         path: '/dq-quarantine',
         name: 'DqQuarantineWorkbench',
         component: () => import('@/views/DqQuarantineWorkbench.vue'),
-        meta: { title: 'DQ隔离', icon: 'WarningFilled' }
+        meta: {
+          title: '质量隔离台',
+          eyebrow: 'DATA QUALITY',
+          description: '受质疑数据点的隔离、诊断与处置闭环（DQ Quarantine）。',
+          icon: 'WarningFilled',
+        }
       },
       {
         path: '/backtest',
         name: 'Backtest',
         component: () => import('@/views/Backtest.vue'),
-        meta: { title: '策略回测', icon: 'Histogram' }
+        meta: {
+          title: '策略回测',
+          eyebrow: 'BACKTEST',
+          description: '基于历史数据复现策略表现，评估收益、回撤与稳健性。',
+          icon: 'Histogram',
+        }
       },
       {
         path: '/symbol-management',
         name: 'SymbolManagement',
         component: () => import('@/views/SymbolManagement.vue'),
-        meta: { title: '交易对管理', icon: 'Coin' }
+        meta: {
+          title: '交易对管理',
+          eyebrow: 'SYMBOLS',
+          description: '采集源映射、状态切换、候选池审核与批量同步。',
+          icon: 'Coin',
+        }
       },
       {
         path: '/storage-governance',
         name: 'StorageGovernance',
         component: () => import('@/views/StorageGovernance.vue'),
-        meta: { title: '存储治理', icon: 'DataLine' }
+        meta: {
+          title: '存储治理',
+          eyebrow: 'STORAGE',
+          description: '查看 ClickHouse 表占用、保留策略与定期清理任务。',
+          icon: 'DataLine',
+        }
       },
       {
         path: '/data-lineage',
         name: 'DataLineage',
         component: () => import('@/views/DataLineage.vue'),
-        meta: { title: '数据血缘', icon: 'Share' }
+        meta: {
+          title: '数据血缘',
+          eyebrow: 'LINEAGE',
+          description: 'ODS→DWD→DWS→ADS 全链路拓扑与质量映射。',
+          icon: 'Share',
+        }
       }
     ]
   },

@@ -1,44 +1,45 @@
 <template>
-  <div class="dq-view">
-    <div class="stats-bar">
-      <RealtimeStatusCard
-        class="stat-card live"
-        :active="wsConnected"
-        :connected="wsConnected"
-        variant="card"
-        compact
-      />
+  <PageShell>
+    <template #meta>
+      <div class="stats-bar">
+        <RealtimeStatusCard
+          class="stat-card live"
+          :active="wsConnected"
+          :connected="wsConnected"
+          variant="card"
+          compact
+        />
       <div class="stat-card" :class="incidentCardClass">
         <div class="stat-label">自动升级态</div>
-        <div class="stat-value compact">{{ incident.status || 'STARTING' }}</div>
+        <div class="stat-value compact">{{ dqZh(incident.status || 'STARTING') }}</div>
         <div class="incident-meta">{{ incidentStatusText }}</div>
       </div>
       <div class="stat-card" :class="lifecycleCardClass">
         <div class="stat-label">事件生命周期</div>
-        <div class="stat-value compact">{{ incident.lifecycleStatus || 'OPEN' }}</div>
+        <div class="stat-value compact">{{ dqZh(incident.lifecycleStatus || 'OPEN') }}</div>
         <div class="incident-meta">
           {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
         </div>
       </div>
       <div class="stat-card" :class="remediationCardClass">
         <div class="stat-label">自动处置基线</div>
-        <div class="stat-value compact">{{ remediation.active ? remediation.action : 'NONE' }}</div>
+        <div class="stat-value compact">{{ remediation.active ? dqZh(remediation.action) : '无' }}</div>
         <div class="incident-meta">
-          {{ remediation.active ? `${remediation.exchange || 'UNKNOWN'} / ${remediation.suppressedSymbolCount || 0} 对` : remediationReasonText }}
+          {{ remediation.active ? `${remediation.exchange || '未知'} / ${remediation.suppressedSymbolCount || 0} 对` : remediationReasonText }}
         </div>
       </div>
       <div class="stat-card" :class="autonomyCardClass">
         <div class="stat-label">采集执行闭环</div>
-        <div class="stat-value compact">{{ autonomy.status || 'UNKNOWN' }}</div>
+        <div class="stat-value compact">{{ dqZh(autonomy.status || 'UNKNOWN') }}</div>
         <div class="incident-meta">
-          {{ autonomy.collectorCompliant ? 'collector 已执行' : firstAutonomyReason }}
+          {{ autonomy.collectorCompliant ? '采集器已执行' : firstAutonomyReason }}
         </div>
       </div>
       <div class="stat-card" :class="manualOverrideCardClass">
         <div class="stat-label">人工接管态</div>
-        <div class="stat-value compact">{{ manualOverride.active ? manualOverride.action : 'AUTO' }}</div>
+        <div class="stat-value compact">{{ manualOverride.active ? dqZh(manualOverride.action) : '自动' }}</div>
         <div class="incident-meta">
-          {{ manualOverride.active ? `${manualOverride.exchange || 'GLOBAL'} / ${manualOverride.operator || 'manual'}` : '未接管' }}
+          {{ manualOverride.active ? `${manualOverride.exchange || '全局'} / ${manualOverride.operator || '人工'}` : '未接管' }}
         </div>
       </div>
       <div class="stat-card" :class="ackCardClass">
@@ -72,7 +73,8 @@
         <div class="stat-label">最近隔离</div>
         <div class="stat-value compact">{{ formatTime(summary.latest_quarantined_at) }}</div>
       </div>
-    </div>
+      </div>
+    </template>
 
     <el-row :gutter="16" class="top-panels">
       <el-col :xs="24" :lg="24">
@@ -446,12 +448,13 @@
         </el-table-column>
       </el-table>
     </el-card>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { formatDateTime } from '@/utils/datetime'
@@ -468,6 +471,20 @@ const loading = ref(false)
 const actionLoading = ref(false)
 const items = ref([])
 const topReasons = ref([])
+/**
+ * DQ 状态码 → 中文显示映射。
+ * 后端枚举保持英文（与 ClickHouse/接口契约一致），仅在 UI 呈现层翻译，
+ * 杜绝中文界面里裸露英文枚举（中英混用）。未命中的码原样回退。
+ */
+const DQ_STATUS_ZH = {
+  STARTING: '启动中', HEALTHY: '健康', DEGRADED: '退化', CRITICAL: '严重',
+  OPEN: '待处理', ACKNOWLEDGED: '已确认', RESOLVED: '已解除', ESCALATED: '已升级',
+  NONE: '无', AUTO: '自动', UNKNOWN: '未知', PENDING: '等待中',
+  COMPLIANT: '已合规', NON_COMPLIANT: '未合规', THROTTLE: '限流',
+  QUARANTINE: '隔离', WARN: '告警', SUPPRESS: '抑制', ACTIVE: '生效中',
+}
+const dqZh = (code) => DQ_STATUS_ZH[code] || code || '—'
+
 const summary = ref({})
 const incident = ref({
   status: 'STARTING',
@@ -928,38 +945,35 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.dq-view {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
+/* 顶部由 PageShell 统一；stats-bar 用克制白底卡片 */
 .stats-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .stat-card {
-  background: linear-gradient(145deg, #ffffff, #f8fafc);
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 16px 18px;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-xs);
 }
 
 .stat-card.live {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .stat-card.warning {
-  background: linear-gradient(145deg, #fff7ed, #ffedd5);
+  background: var(--color-warning-bg);
+  border-color: #fde68a;
 }
 
 .stat-card.highlight {
-  background: linear-gradient(145deg, #eff6ff, #dbeafe);
+  background: var(--color-brand-50);
+  border-color: var(--color-brand-200);
 }
 
 .stat-card.subtle {

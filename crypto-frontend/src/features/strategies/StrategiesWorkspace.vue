@@ -1,28 +1,23 @@
 <template>
-  <div class="strategies-view">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>预警策略管理</span>
-          <div class="controls">
-            <el-button
-              type="primary"
-              @click="openStrategyDialog('create')"
-            >
-              <el-icon><Plus /></el-icon>
-              创建新策略
-            </el-button>
-            <el-button
-              :loading="loading"
-              @click="loadStrategies"
-            >
-              <el-icon><Refresh /></el-icon>
-              刷新
-            </el-button>
-          </div>
-        </div>
-      </template>
+  <PageShell>
+    <template #actions>
+      <el-button
+        type="primary"
+        :icon="Plus"
+        @click="openStrategyDialog('create')"
+      >
+        创建策略
+      </el-button>
+      <el-button
+        :icon="Refresh"
+        :loading="loading"
+        @click="loadStrategies"
+      >
+        刷新
+      </el-button>
+    </template>
 
+    <el-card>
       <!-- 策略列表 -->
       <el-table
         :data="strategies"
@@ -343,7 +338,7 @@
         </el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
@@ -352,6 +347,7 @@ import { getStrategies, createStrategy, updateStrategy, deleteStrategy, toggleSt
 import { formatDateTime } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
+import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 
 // 策略列表
@@ -636,58 +632,9 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
-.strategies-view {
-  padding: 20px;
-  background: #f5f7fa;
-  min-height: calc(100vh - 80px);
-
-  :deep(.el-card) {
-    border-radius: 8px;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-
-    .el-card__header {
-      background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
-      color: #2d3a4a;
-      padding: 16px 20px;
-      border-radius: 8px 8px 0 0;
-
-      .card-header {
-        span {
-          font-weight: 600;
-          font-size: 16px;
-          color: #2d3a4a;
-        }
-
-        .controls {
-          display: flex;
-          gap: 10px;
-        }
-
-        .el-button--primary {
-          background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%);
-          border: none;
-          color: white;
-
-          &:hover {
-            background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%);
-          }
-        }
-      }
-    }
-  }
-
-  .card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .controls {
-    display: flex;
-    gap: 10px;
-  }
-
-  :deep(.el-table) {
+/* PageShell 统一外边距/背景；标题与操作已移到 PageShell header，故移除本地 header 样式。
+   以下规则不再包裹 .strategies-view（根已是 PageShell），直接 scoped 生效。 */
+:deep(.el-table) {
     th {
       background: #fafafa !important;
       color: #606266;
@@ -746,32 +693,8 @@ onMounted(() => {
     font-style: italic;
   }
 
+  /* 对话框头部由 global.css 统一为白底 + border-bottom，不再覆盖紫色渐变 */
   :deep(.el-dialog) {
-    border-radius: 8px;
-
-    .el-dialog__header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
-      padding: 16px 20px;
-      border-radius: 8px 8px 0 0;
-      margin: 0;
-
-      .el-dialog__title {
-        color: white;
-        font-weight: 500;
-      }
-
-      .el-dialog__headerbtn {
-        .el-dialog__close {
-          color: white;
-
-          &:hover {
-            color: rgba(255, 255, 255, 0.8);
-          }
-        }
-      }
-    }
-
     .el-dialog__body {
       padding: 24px;
     }
@@ -852,5 +775,4 @@ onMounted(() => {
   .delete-btn:hover {
     background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
   }
-}
 </style>

@@ -1,12 +1,12 @@
 <template>
-  <div class="dashboard">
-    <LoadErrorPlaceholder
-      :loading="initialLoading"
-      :error="loadError"
-      :rows="6"
-      title="仪表盘加载失败"
-      @retry="retryLoad"
-    >
+  <!--
+    迁移至统一 PageShell：
+      - title/eyebrow/description 自动来自 router meta（"运行总览" / OVERVIEW / 一句话）
+      - 顶部统计带 DashboardOverviewStrip 作为 #meta（保留原信息密度）
+      - 主体内容仍保留：DataPipelineBar / DataQualityPanel / 价格图 / 最新预警
+  -->
+  <PageShell>
+    <template #meta>
       <DashboardOverviewStrip
         :core-data="coreData"
         :data-flow="dataFlow"
@@ -16,6 +16,15 @@
         :current-date-time="currentDateTime"
         @open-alerts="$router.push('/alerts')"
       />
+    </template>
+
+    <LoadErrorPlaceholder
+      :loading="initialLoading"
+      :error="loadError"
+      :rows="6"
+      title="仪表盘加载失败"
+      @retry="retryLoad"
+    >
 
       <DataPipelineBar
         :okx-received="dataFlow.okxReceived"
@@ -51,10 +60,11 @@
         @open-alerts="$router.push('/alerts')"
       />
     </LoadErrorPlaceholder>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
+import { PageShell } from '@/components/layout'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import DataPipelineBar from '@/components/DataPipelineBar.vue'
 import DataQualityPanel from '@/components/DataQualityPanel.vue'
@@ -89,13 +99,8 @@ const {
 </script>
 
 <style scoped lang="scss">
-.dashboard {
-  padding: 16px;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
-  min-height: calc(100vh - 64px);
-}
-
+/* PageShell 已统一处理 padding / 背景 / min-height，组件内只保留版式 token */
 .dq-section {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 </style>

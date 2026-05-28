@@ -1,24 +1,28 @@
 <template>
-  <div class="market-view">
-    <MarketRealtimeToolbar
-      :is-live="isLive"
-      :ws-connected="wsConnected"
-      :ws-reconnecting="wsReconnecting"
-      :last-update-time="lastUpdateTime"
-      :refresh-plan-label="refreshPlan.label"
-      :refresh-countdown="refreshCountdown"
-      :auto-refresh="autoRefresh"
-      :loading="loading"
-      @toggle-auto-refresh="toggleAutoRefresh"
-      @refresh="refreshData"
-    />
+  <PageShell>
+    <template #actions>
+      <MarketRealtimeToolbar
+        :is-live="isLive"
+        :ws-connected="wsConnected"
+        :ws-reconnecting="wsReconnecting"
+        :last-update-time="lastUpdateTime"
+        :refresh-plan-label="refreshPlan.label"
+        :refresh-countdown="refreshCountdown"
+        :auto-refresh="autoRefresh"
+        :loading="loading"
+        @toggle-auto-refresh="toggleAutoRefresh"
+        @refresh="refreshData"
+      />
+    </template>
 
-    <MarketSummaryStrip
-      :market-count="marketData.length"
-      :up-count="upCount"
-      :down-count="downCount"
-      :total-volume="totalVolume"
-    />
+    <template #meta>
+      <MarketSummaryStrip
+        :market-count="marketData.length"
+        :up-count="upCount"
+        :down-count="downCount"
+        :total-volume="totalVolume"
+      />
+    </template>
 
     <MarketSourceCompareCard
       v-model:symbol="compareSymbol"
@@ -133,11 +137,12 @@
         </el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { Search, Setting } from '@element-plus/icons-vue'
+import { PageShell } from '@/components/layout'
 import MarketTickerGrid from '@/components/MarketTickerGrid.vue'
 import MarketKlineChart from '@/components/MarketKlineChart.vue'
 import MarketRealtimeToolbar from './components/MarketRealtimeToolbar.vue'
@@ -199,12 +204,7 @@ const {
 </script>
 
 <style scoped>
-.market-view {
-  padding: 20px;
-  background: linear-gradient(135deg, #f5f7fa 0%, #e4e8ec 100%);
-  min-height: 100vh;
-}
-
+/* PageShell 已统一处理外边距 / 背景 */
 .card-header {
   display: flex;
   justify-content: space-between;

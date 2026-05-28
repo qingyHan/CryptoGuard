@@ -1,16 +1,24 @@
 <template>
-  <div class="alerts-view">
-    <AlertsStatsBar
-      :ws-connected="wsConnected"
-      :ws-reconnecting="wsReconnecting"
-      :pagination="pagination"
-      :unread-count="unreadCount"
-      :today-alerts="todayAlerts"
-      :lifecycle-counts="lifecycleCounts"
-      :suppressed-count="suppressedCount"
-      :severity-counts="severityCounts"
-      @open-chat="handleOpenChat"
-    />
+  <!--
+    迁移到 PageShell：
+      - title/eyebrow/description 来自 router meta
+      - AlertsStatsBar 作为 #meta 槽出现在标题下方
+      - 通知路由面板、表格、3 个抽屉都在主体内
+  -->
+  <PageShell>
+    <template #meta>
+      <AlertsStatsBar
+        :ws-connected="wsConnected"
+        :ws-reconnecting="wsReconnecting"
+        :pagination="pagination"
+        :unread-count="unreadCount"
+        :today-alerts="todayAlerts"
+        :lifecycle-counts="lifecycleCounts"
+        :suppressed-count="suppressedCount"
+        :severity-counts="severityCounts"
+        @open-chat="handleOpenChat"
+      />
+    </template>
 
     <AlertNotificationRoutingPanel
       :data="notificationOverview"
@@ -57,7 +65,7 @@
       :preseeded-symbol="currentChatSymbol"
       :preseeded-message="currentChatMessage"
     />
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
@@ -76,6 +84,7 @@ import {
 } from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAppStore } from '@/stores'
+import { PageShell } from '@/components/layout'
 import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
@@ -389,7 +398,5 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.alerts-view {
-  padding: 20px;
-}
+/* PageShell 已统一处理 padding / 背景 / 间距 */
 </style>

@@ -3,7 +3,7 @@
     <el-card v-if="result" shadow="hover">
       <template #header>
         <div class="card-header">
-          <span class="card-title">📊 回测结果统计</span>
+          <span class="card-title">回测结果统计</span>
           <div class="header-tags">
             <el-tag v-if="currentRunId" size="small" type="info">
               Run {{ currentRunId.slice(0, 8) }}
@@ -102,7 +102,7 @@
     <el-card v-if="result" shadow="hover" style="margin-top: 16px">
       <template #header>
         <div class="card-header">
-          <span class="card-title">📈 收益曲线</span>
+          <span class="card-title">收益曲线</span>
         </div>
       </template>
       <div ref="chartRef" style="height: 300px" />
@@ -111,7 +111,7 @@
     <el-card v-if="result?.trades?.length" shadow="hover" style="margin-top: 16px">
       <template #header>
         <div class="card-header">
-          <span class="card-title">📋 交易记录</span>
+          <span class="card-title">交易记录</span>
           <span class="trade-count">共 {{ result.trades.length }} 笔交易</span>
         </div>
       </template>

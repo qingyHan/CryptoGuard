@@ -1,35 +1,16 @@
 <template>
-  <div class="data-lineage-view">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span class="title">🔗 数据血缘图 (Data Lineage)</span>
-          <div class="header-actions">
-            <el-button-group size="small">
-              <el-button
-                :type="layoutMode === 'graph' ? 'primary' : 'default'"
-                @click="layoutMode = 'graph'"
-              >
-                拓扑图
-              </el-button>
-              <el-button
-                :type="layoutMode === 'sankey' ? 'primary' : 'default'"
-                @click="layoutMode = 'sankey'"
-              >
-                桑基图
-              </el-button>
-            </el-button-group>
-            <el-button
-              size="small"
-              :loading="loading"
-              @click="fetchLineage"
-            >
-              刷新
-            </el-button>
-          </div>
-        </div>
-      </template>
+  <PageShell>
+    <template #actions>
+      <el-radio-group v-model="layoutMode" size="default">
+        <el-radio-button value="graph">拓扑图</el-radio-button>
+        <el-radio-button value="sankey">桑基图</el-radio-button>
+      </el-radio-group>
+      <el-button :icon="Refresh" :loading="loading" @click="fetchLineage">
+        刷新
+      </el-button>
+    </template>
 
+    <el-card>
       <div
         v-if="loadError"
         class="load-error"
@@ -147,17 +128,19 @@
         </span>
       </div>
     </el-card>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import VChart from 'vue-echarts'
+import { Refresh } from '@element-plus/icons-vue'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { GraphChart, SankeyChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent } from 'echarts/components'
 import request from '@/utils/request'
+import { PageShell } from '@/components/layout'
 
 use([CanvasRenderer, GraphChart, SankeyChart, TooltipComponent, LegendComponent])
 
@@ -433,26 +416,7 @@ const chartOption = computed(() =>
 </script>
 
 <style scoped>
-.data-lineage-view {
-  padding: 20px;
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.header-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.title {
-  font-size: 16px;
-  font-weight: 600;
-}
+/* 顶部由 PageShell + #actions 统一；标题图表/布局切换已移上去 */
 
 .lineage-chart {
   width: 100%;

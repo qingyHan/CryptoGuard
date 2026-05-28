@@ -1,39 +1,16 @@
 <template>
-  <div class="symbol-management">
-    <!-- 页面头部 -->
-    <div class="page-header">
-      <div class="header-left">
-        <h2>交易对管理</h2>
-        <el-tag
-          type="info"
-          size="large"
-        >
-          {{ pagination.total }} 个交易对
-        </el-tag>
-      </div>
-      <div class="header-right">
-        <el-button
-          @click="openBatchImportDialog"
-        >
-          <el-icon><Upload /></el-icon>
-          候选池管理
-        </el-button>
-        <el-button
-          :loading="syncLoading"
-          @click="handleSyncCatalog"
-        >
-          <el-icon><Refresh /></el-icon>
-          同步交易所目录
-        </el-button>
-        <el-button
-          type="primary"
-          @click="openAddDialog"
-        >
-          <el-icon><Plus /></el-icon>
-          新增交易对
-        </el-button>
-      </div>
-    </div>
+  <PageShell badge="">
+    <template #actions>
+      <el-button :icon="Upload" @click="openBatchImportDialog">
+        候选池管理
+      </el-button>
+      <el-button :icon="Refresh" :loading="syncLoading" @click="handleSyncCatalog">
+        同步目录
+      </el-button>
+      <el-button type="primary" :icon="Plus" @click="openAddDialog">
+        新增交易对
+      </el-button>
+    </template>
 
     <el-card>
       <template #header>
@@ -488,13 +465,14 @@
         </el-button>
       </template>
     </el-dialog>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Edit, Delete, Upload } from '@element-plus/icons-vue'
+import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
 import {
   querySymbolConfigs,
@@ -863,29 +841,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.symbol-management {
-  padding: 20px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-}
-
-.header-left h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-
+/* 顶部由 PageShell 统一处理 */
 .card-header {
   display: flex;
   justify-content: space-between;

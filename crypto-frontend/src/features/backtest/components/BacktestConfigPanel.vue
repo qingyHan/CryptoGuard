@@ -2,7 +2,7 @@
   <el-card shadow="hover">
     <template #header>
       <div class="card-header">
-        <span class="card-title">⚙️ 回测参数配置</span>
+        <span class="card-title">回测参数配置</span>
       </div>
     </template>
 

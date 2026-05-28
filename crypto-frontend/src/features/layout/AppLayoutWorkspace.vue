@@ -81,9 +81,11 @@
               <component :is="isCollapsed ? Expand : Fold" />
             </el-icon>
           </el-button>
+          <!-- 全局上下文 breadcrumb：保留模块标识（英文 eyebrow），
+               避免与 PageShell 内的中文 H1 重复。统一从 route.meta 取。-->
           <div class="breadcrumb">
+            <span v-if="currentEyebrow" class="page-eyebrow">{{ currentEyebrow }}</span>
             <span class="page-title">{{ currentPageTitle }}</span>
-            <span class="page-desc">实时监控 · 数据洞察 · 智能预警</span>
           </div>
         </div>
         <div class="header-right">
@@ -255,6 +257,7 @@ const menuRoutes = computed(() => allMenuRoutes.filter(item => {
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')
+const currentEyebrow = computed(() => route.meta?.eyebrow || '')
 
 const systemHealthClass = computed(() => ({
   'healthy': systemHealth.value === 'healthy',
@@ -563,18 +566,26 @@ onUnmounted(() => {
 .breadcrumb {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+}
+
+/* 顶部小型大写英文 module 标识，承担"全局位置"角色 */
+.page-eyebrow {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--color-text-tertiary);
+  text-transform: uppercase;
+  line-height: 1;
 }
 
 .page-title {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.page-desc {
-  font-size: 12px;
-  color: #94a3b8;
-  margin-top: 2px;
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  line-height: 1.2;
 }
 
 .header-right {
@@ -725,7 +736,7 @@ onUnmounted(() => {
     padding: 0 14px;
   }
 
-  .page-desc {
+  .page-eyebrow {
     display: none;
   }
 

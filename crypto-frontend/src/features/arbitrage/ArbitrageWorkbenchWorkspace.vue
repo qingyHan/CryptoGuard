@@ -1,44 +1,46 @@
 <template>
-  <div class="arbitrage-view">
-    <div class="stats-bar">
-      <RealtimeStatusCard
-        class="stat-card live"
-        :active="wsConnected"
-        :connected="wsConnected"
-        variant="card"
-        compact
-      />
-      <div class="stat-card">
-        <div class="stat-label">24h 唯一机会</div>
-        <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
+  <PageShell>
+    <template #meta>
+      <div class="stats-bar">
+        <RealtimeStatusCard
+          class="stat-card live"
+          :active="wsConnected"
+          :connected="wsConnected"
+          variant="card"
+          compact
+        />
+        <div class="stat-card">
+          <div class="stat-label">24h 唯一机会</div>
+          <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
+        </div>
+        <div class="stat-card highlight">
+          <div class="stat-label">平均价差</div>
+          <div class="stat-value">{{ formatPercent(summary.avg_spread_pct) }}</div>
+        </div>
+        <div class="stat-card warning">
+          <div class="stat-label">最大价差</div>
+          <div class="stat-value">{{ formatPercent(summary.max_spread_pct) }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">活跃交易对</div>
+          <div class="stat-value">{{ formatCount(summary.active_symbols) }}</div>
+        </div>
+        <div class="stat-card" :class="netProfitClass">
+          <div class="stat-label">估算净利润</div>
+          <div class="stat-value">{{ formatPercent(netProfitPct) }}</div>
+          <div class="stat-subtle">均价差 {{ formatPercent(summary.avg_spread_pct) }} − 费率 {{ formatPercent(FEE_RATE_PCT) }}</div>
+        </div>
+        <div class="stat-card subtle">
+          <div class="stat-label">套利频率</div>
+          <div class="stat-value">{{ formatFrequency }}</div>
+          <div class="stat-subtle">{{ queryForm.recentHours }}h 窗口内</div>
+        </div>
+        <div class="stat-card subtle">
+          <div class="stat-label">最近机会</div>
+          <div class="stat-value compact">{{ formatTime(summary.latest_detected_at) }}</div>
+        </div>
       </div>
-      <div class="stat-card highlight">
-        <div class="stat-label">平均价差</div>
-        <div class="stat-value">{{ formatPercent(summary.avg_spread_pct) }}</div>
-      </div>
-      <div class="stat-card warning">
-        <div class="stat-label">最大价差</div>
-        <div class="stat-value">{{ formatPercent(summary.max_spread_pct) }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">活跃交易对</div>
-        <div class="stat-value">{{ formatCount(summary.active_symbols) }}</div>
-      </div>
-      <div class="stat-card" :class="netProfitClass">
-        <div class="stat-label">估算净利润</div>
-        <div class="stat-value">{{ formatPercent(netProfitPct) }}</div>
-        <div class="stat-subtle">均价差 {{ formatPercent(summary.avg_spread_pct) }} - 费率 {{ formatPercent(FEE_RATE_PCT) }}</div>
-      </div>
-      <div class="stat-card subtle">
-        <div class="stat-label">套利频率</div>
-        <div class="stat-value">{{ formatFrequency }}</div>
-        <div class="stat-subtle">{{ queryForm.recentHours }}h 窗口内</div>
-      </div>
-      <div class="stat-card subtle">
-        <div class="stat-label">最近机会</div>
-        <div class="stat-value compact">{{ formatTime(summary.latest_detected_at) }}</div>
-      </div>
-    </div>
+    </template>
 
     <el-row :gutter="16" class="top-panels">
       <el-col :xs="24" :lg="12">
@@ -209,12 +211,13 @@
         </el-table-column>
       </el-table>
     </el-card>
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
@@ -456,30 +459,27 @@ onUnmounted(() => {
 </script>
 
 <style scoped lang="scss">
-.arbitrage-view {
-  padding: 20px;
-}
-
+/* PageShell 统一外边距；stats-bar 改为与全站 StatBar 一致的克制白底卡片 */
 .stats-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 14px;
-  margin-bottom: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
 }
 
 .stat-card {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 16px 18px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #ffffff, #f8fafc);
-  border: 1px solid #dbe7f5;
-  box-shadow: 0 6px 18px rgba(148, 163, 184, 0.08);
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  box-shadow: var(--shadow-xs);
 }
 
 .stat-card.live {
-  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  background: var(--color-brand-50);
+  border-color: var(--color-brand-200);
 }
 
 .stat-card.highlight {
