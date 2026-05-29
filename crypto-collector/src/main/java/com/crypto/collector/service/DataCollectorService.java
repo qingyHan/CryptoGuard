@@ -260,6 +260,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             }
 
             @Override
+            public void onLeadershipHeartbeat() {
+                selfHealRuntimeIfNeeded();
+            }
+
+            @Override
             public void onLeadershipStatusChanged(
                     String status,
                     String reason,
@@ -279,6 +284,22 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         });
     }
 
+    /**
+     * [自愈] 持有 Leader 期间每个续约心跳调用：若运行时因首次启动失败/异常未激活，
+     * 幂等地重新拉起（startCollectorRuntime 内部已有 active 守卫），
+     * 根除「是 Leader 却不采集」的假健康永久卡死。
+     */
+    private void selfHealRuntimeIfNeeded() {
+        if (!collectorRuntimeActive.get()) {
+            log.warn("Leader but collector runtime inactive — self-healing via runtime restart");
+            try {
+                startCollectorRuntime("heartbeat-self-heal");
+            } catch (RuntimeException ex) {
+                log.warn("Self-heal runtime start failed (will retry next heartbeat): {}", ex.getMessage());
+            }
+        }
+    }
+
     @Autowired(required = false)
     public void setLeadershipCoordinator(CollectorLeadershipCoordinator leadershipCoordinator) {
         if (leadershipCoordinator != null) {
@@ -293,6 +314,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 @Override
                 public void onLeadershipLost(String reason) {
                     stopCollectorRuntime(reason);
+                }
+
+                @Override
+                public void onLeadershipHeartbeat() {
+                    selfHealRuntimeIfNeeded();
                 }
 
                 @Override
@@ -396,6 +422,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 bybitClient != null && bybitClient.isOpen());
 
         initKafkaMonitorStats();
+
+        // [自愈安全] 若上次启动半途失败留下 daemon，先停掉避免重试时泄漏第二个 daemon
+        CollectorMonitorDaemon previousDaemon = monitorDaemon;
+        if (previousDaemon != null) {
+            previousDaemon.stop();
+            monitorDaemon = null;
+        }
 
         CollectorMonitorDaemon daemon = new CollectorMonitorDaemon(
                 okxApiProperties, binanceProperties, bybitProperties,

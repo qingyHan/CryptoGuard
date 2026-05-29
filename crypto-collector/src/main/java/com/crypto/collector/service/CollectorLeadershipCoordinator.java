@@ -153,6 +153,15 @@ public class CollectorLeadershipCoordinator {
         }
         if (leadershipActive.get()) {
             if (renewLeadershipLease()) {
+                // 续约成功 → 触发心跳自愈钩子（监听器自检运行时是否健康，必要时幂等重启）
+                LeadershipListener heartbeatListener = this.listener;
+                if (heartbeatListener != null) {
+                    try {
+                        heartbeatListener.onLeadershipHeartbeat();
+                    } catch (RuntimeException ex) {
+                        log.warn("Leadership heartbeat self-heal hook failed: {}", ex.getMessage());
+                    }
+                }
                 return;
             }
             leadershipActive.set(false);
