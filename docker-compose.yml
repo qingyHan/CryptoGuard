@@ -182,6 +182,8 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
+      # A1: MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
+      - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
     networks:
       - crypto-network
     healthcheck:

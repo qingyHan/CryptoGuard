@@ -50,6 +50,13 @@ public class LatencyMonitorService {
     private final ConcurrentHashMap<String, LatencySnapshot> latencySnapshots = new ConcurrentHashMap<>();
 
     /**
+     * [C1] 各表上一次的新鲜度状态，用于「状态翻转才告警」的日志抑制。
+     * 持续 STALE 不再每 30s 刷 WARN（否则 7 表 × 120 次/小时 = 洪流），
+     * 仅在 进入 STALE / 从 STALE 恢复 时各打一条，稳定态降 DEBUG。
+     */
+    private final ConcurrentHashMap<String, String> lastFreshnessStatus = new ConcurrentHashMap<>();
+
+    /**
      * 每 30 秒测量管道延迟
      */
     @Scheduled(fixedRate = 30_000, initialDelay = 10_000)
@@ -82,14 +89,26 @@ public class LatencyMonitorService {
                     .register(meterRegistry)
                     .record(lagSeconds, TimeUnit.SECONDS);
 
+            String status = lagSeconds <= 120 ? "HEALTHY" : lagSeconds <= 300 ? "DEGRADED" : "STALE";
+
             // Update snapshot cache
             latencySnapshots.put(table, new LatencySnapshot(
-                    table, timeColumn, DateTimeUtil.utcDateTimeToInstant(maxTime), lagSeconds,
-                    lagSeconds <= 120 ? "HEALTHY" : lagSeconds <= 300 ? "DEGRADED" : "STALE"
-            ));
+                    table, timeColumn, DateTimeUtil.utcDateTimeToInstant(maxTime), lagSeconds, status));
 
-            if (lagSeconds > 300) {
-                log.warn("Pipeline freshness STALE: table={} lag={}s lastData={}", table, lagSeconds, maxTime);
+            // [C1] 日志抑制：仅状态翻转打日志，稳定态降级，杜绝 WARN 洪流
+            String prev = lastFreshnessStatus.put(table, status);
+            boolean transitioned = !status.equals(prev);
+            if ("STALE".equals(status)) {
+                if (transitioned) {
+                    // 首次进入 STALE 才告警一次
+                    log.warn("Pipeline freshness STALE: table={} lag={}s lastData={}", table, lagSeconds, maxTime);
+                } else {
+                    // 持续 STALE（如 dev 环境无实时数据）降为 DEBUG，不刷屏
+                    log.debug("Pipeline still STALE: table={} lag={}s", table, lagSeconds);
+                }
+            } else if (transitioned && "STALE".equals(prev)) {
+                // 从 STALE 恢复，打一条 INFO 便于追溯
+                log.info("Pipeline freshness recovered: table={} now={} lag={}s", table, status, lagSeconds);
             }
         } catch (Exception e) {
             log.debug("Failed to measure freshness for {}: {}", table, e.getMessage());

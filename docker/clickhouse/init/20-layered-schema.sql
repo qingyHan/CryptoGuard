@@ -60,7 +60,9 @@ CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY (std_symbol, ts)
-TTL ts + INTERVAL 30 DAY;
+TTL ts + INTERVAL 30 DAY
+-- A1: 1s 高频写入表最易在硬重启时产生 broken part，表级容错放宽到 500
+SETTINGS max_suspicious_broken_parts = 500;
 
 CREATE TABLE IF NOT EXISTS dws_kline_1m (
     std_symbol String CODEC(ZSTD(3)),

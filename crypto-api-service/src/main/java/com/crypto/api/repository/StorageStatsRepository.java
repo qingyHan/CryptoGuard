@@ -87,9 +87,29 @@ public class StorageStatsRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, safeTables.toArray());
         } catch (Exception e) {
-            log.warn("查询ClickHouse表存储统计失败: {}", e.getMessage());
-            return List.of();
+            // [A2] 个别表损坏不应清零全部统计：批量失败时退化为逐表查询，
+            // 单表失败仅丢该表，其余表统计照常返回。
+            log.warn("批量存储统计失败，降级逐表查询: {}", e.getMessage());
+            return queryTableStorageStatsPerTable(safeTables);
         }
+    }
+
+    /** [A2] 逐表查询 fallback：隔离单表故障，保证整体存储统计可用。 */
+    private List<Map<String, Object>> queryTableStorageStatsPerTable(List<String> safeTables) {
+        List<Map<String, Object>> results = new java.util.ArrayList<>();
+        String perTableSql = "SELECT table, sum(bytes_on_disk) AS bytes_on_disk, sum(rows) AS rows, " +
+                "max(modification_time) AS last_write_time " +
+                "FROM system.parts " +
+                "WHERE active = 1 AND database = currentDatabase() AND table = ? " +
+                "GROUP BY table";
+        for (String table : safeTables) {
+            try {
+                results.addAll(clickHouseJdbcTemplate.queryForList(perTableSql, table));
+            } catch (Exception ex) {
+                log.warn("表 {} 存储统计查询失败（已跳过）: {}", table, ex.getMessage());
+            }
+        }
+        return results;
     }
 
     /**

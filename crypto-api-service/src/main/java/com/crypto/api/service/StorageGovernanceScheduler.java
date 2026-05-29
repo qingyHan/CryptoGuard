@@ -26,6 +26,13 @@ public class StorageGovernanceScheduler {
     private final StorageGovernanceProperties properties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
+    /**
+     * [C2/A1 后续] 上一次存储风险级别，用于「级别翻转才告警」的日志抑制。
+     * 与 LatencyMonitorService 同模式：稳定态（如 dev 环境 usageRate 无法测算导致的
+     * 持续 WARN/UNKNOWN）不再每周期刷屏，仅在级别变化时打一条。
+     */
+    private volatile String lastRiskLevel = null;
+
     public StorageGovernanceScheduler(StorageGovernanceService storageGovernanceService,
             StorageGovernanceProperties properties,
             ScheduledJobCoordinator scheduledJobCoordinator) {
@@ -84,12 +91,32 @@ public class StorageGovernanceScheduler {
         Object usageRate = risk.get("dockerWslUsageRate");
         Object usedBytes = risk.get("dockerWslUsedBytes");
         Object reason = risk.get("reason");
+
+        // 级别翻转检测：相同级别不重复刷日志
+        String prev = lastRiskLevel;
+        lastRiskLevel = level;
+        boolean changed = !level.equalsIgnoreCase(prev == null ? "" : prev);
+
         if ("CRITICAL".equalsIgnoreCase(level)) {
+            // CRITICAL 始终 error（磁盘真要满了，必须每轮可见）
             log.error("Storage risk CRITICAL: dockerWslUsedBytes={}, usageRate={}", usedBytes, usageRate);
         } else if ("WARN".equalsIgnoreCase(level)) {
-            log.warn("Storage risk WARN: dockerWslUsedBytes={}, usageRate={}", usedBytes, usageRate);
+            // WARN 仅在进入时告警一次；持续 WARN 降 DEBUG
+            if (changed) {
+                log.warn("Storage risk WARN: dockerWslUsedBytes={}, usageRate={}", usedBytes, usageRate);
+            } else {
+                log.debug("Storage risk still WARN: dockerWslUsedBytes={}, usageRate={}", usedBytes, usageRate);
+            }
         } else if ("UNKNOWN".equalsIgnoreCase(level)) {
-            log.warn("Storage risk UNKNOWN: reason={}, dockerWslUsedBytes={}, usageRate={}", reason, usedBytes, usageRate);
+            // UNKNOWN 多为环境性（审计不可读），降 DEBUG；首次进入 INFO 提示一次
+            if (changed) {
+                log.info("Storage risk UNKNOWN (audit unavailable): reason={}, dockerWslUsedBytes={}", reason, usedBytes);
+            } else {
+                log.debug("Storage risk still UNKNOWN: reason={}", reason);
+            }
+        } else if (changed && ("WARN".equalsIgnoreCase(prev) || "CRITICAL".equalsIgnoreCase(prev) || "UNKNOWN".equalsIgnoreCase(prev))) {
+            // 从异常恢复到 HEALTHY，打一条 INFO 便于追溯
+            log.info("Storage risk recovered to {}: dockerWslUsedBytes={}, usageRate={}", level, usedBytes, usageRate);
         }
     }
 

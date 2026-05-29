@@ -111,7 +111,15 @@
       "Bash(/opt/podman/bin/podman machine *)",
       "Bash(/opt/podman/bin/podman info *)",
       "Bash(/opt/podman/bin/podman start *)",
-      "Bash(/usr/bin/curl -s http://localhost:38000/)"
+      "Bash(/usr/bin/curl -s http://localhost:38000/)",
+      "Bash(/opt/podman/bin/podman stats *)",
+      "Bash(/usr/bin/curl -s http://localhost:18081/jobs)",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); [print\\(j['id'][:8], j['status']\\) for j in d.get\\('jobs',[]\\)]\")",
+      "Bash(/usr/bin/curl -s \"http://localhost:18081/jobs/overview\")",
+      "Bash(/usr/bin/curl -s http://localhost:18090/health)",
+      "Bash(/usr/bin/curl -s -X POST http://localhost:18090/api/v1/cognition/why/analyze -H 'Content-Type: application/json' -d '{\"trigger\":{\"event_id\":\"t1\",\"event_type\":\"PRICE_FLASH_CRASH\",\"symbol\":\"BTC\",\"trigger_time\":\"2026-05-29T10:00:00Z\",\"message\":\"test\",\"payload_json\":\"{}\"},\"ranked_nodes\":[{\"node_id\":\"k1\",\"node_type\":\"kline\",\"payload\":\"ret=-0.04\",\"relevance_score\":0.9,\"graph_id\":\"g1\"}],\"correlation_id\":\"diag-1\"}')",
+      "Bash(/usr/bin/curl -s --max-time 60 -X POST http://localhost:18090/api/v1/cognition/why/analyze -H 'Content-Type: application/json' -d '{\"trigger\":{\"event_id\":\"t1\",\"event_type\":\"PRICE_FLASH_CRASH\",\"symbol\":\"BTC\",\"trigger_time\":\"2026-05-29T10:00:00Z\",\"message\":\"BTC dropped 4%\",\"payload_json\":\"{}\"},\"ranked_nodes\":[{\"node_id\":\"k1\",\"node_type\":\"kline\",\"payload\":\"ret=-0.04\",\"relevance_score\":0.9,\"graph_id\":\"g1\",\"created_at\":\"2026-05-29T10:00:00Z\"}],\"correlation_id\":\"diag-2\"}')",
+      "Bash(/usr/bin/curl -s --max-time 10 -H 'Authorization: Bearer __TRACKED_VAR__' http://localhost:18080/api/v2/market/spread?symbol=BTC-USDT)"
     ]
   }
 }
