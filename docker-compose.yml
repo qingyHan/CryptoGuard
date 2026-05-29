@@ -255,6 +255,7 @@ services:
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
       - flink-checkpoints:/opt/flink/checkpoints:U
       - flink-savepoints:/opt/flink/savepoints:U
     deploy:
@@ -291,6 +292,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
       - flink-checkpoints:/opt/flink/checkpoints:U
       - flink-savepoints:/opt/flink/savepoints:U
     deploy:
@@ -321,6 +323,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - ./docker/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - ./docker/flink/log4j-console.properties:/opt/flink/conf/log4j-console.properties:ro
       - flink-checkpoints:/opt/flink/checkpoints:U
       - flink-savepoints:/opt/flink/savepoints:U
     deploy:
