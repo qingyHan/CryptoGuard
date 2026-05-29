@@ -4,6 +4,7 @@ import com.crypto.collector.client.BinanceWebSocketClient;
 import com.crypto.collector.client.BybitWebSocketClient;
 import com.crypto.collector.client.OkxWebSocketClient;
 import com.crypto.collector.client.WebSocketConnectionStability;
+import com.crypto.collector.client.WebSocketErrorClassifier;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
@@ -370,19 +371,20 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         log.info("Starting collector runtime: reason={}, okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
                 reason, activeOkxSymbols, okxGroups.size(), activeBinanceSymbols, binanceGroups.size(), activeBybitSymbols);
 
+        // [B2] 组连接失败在 dev 无外网时每轮发生，连接性错误降 WARN（不打堆栈），真实错误 ERROR。
         for (List<String> group : okxGroups) {
             try { connectToOkxGroup(group); }
-            catch (Exception e) { log.error("OKX group connect failed {}: {}", group, e.getMessage(), e); }
+            catch (Exception e) { logConnectFailure("OKX", group.toString(), e); }
         }
         if (binanceProperties.isEnabled()) {
             for (List<String> group : binanceGroups) {
                 try { connectToBinanceGroup(group); }
-                catch (Exception e) { log.error("Binance group connect failed {}: {}", group, e.getMessage()); }
+                catch (Exception e) { logConnectFailure("Binance", group.toString(), e); }
             }
         }
         if (bybitProperties.isEnabled() && !activeBybitSymbols.isEmpty()) {
             try { connectToBybit(activeBybitSymbols); }
-            catch (Exception e) { log.error("Bybit connect failed: {}", e.getMessage()); }
+            catch (Exception e) { logConnectFailure("Bybit", activeBybitSymbols.toString(), e); }
         }
 
         sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
@@ -656,6 +658,18 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     // ── Utility (package‑private for tests) ───────────────────────────────────
 
+    /**
+     * [B2] 统一的交易所连接失败日志：连接性错误（不可达/握手失败）降 WARN 不打堆栈，
+     * 真实代码错误保留 ERROR + 堆栈，便于排查同时不在 dev 无外网时刷屏。
+     */
+    private void logConnectFailure(String exchange, String group, Exception e) {
+        if (WebSocketErrorClassifier.isConnectivityError(e)) {
+            log.warn("{} group connect failed (connectivity) {}: {}", exchange, group, e.getMessage());
+        } else {
+            log.error("{} group connect failed {}: {}", exchange, group, e.getMessage(), e);
+        }
+    }
+
     static double computeMessagesPerSecond(long prevCount, long curCount, long prevMs, long curMs) {
         long dCount = curCount - prevCount;
         long dMs    = curMs    - prevMs;
@@ -773,7 +787,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 for (String symbol : connectableSymbols) {
                     binanceEndpointManager.markEndpointFailure(symbol, endpoint, e);
                 }
-                log.warn("Binance endpoint {} failed for group {}: {}", endpoint, connectableSymbols, e.getMessage());
+                // [B2] 端点逐个回退失败是连接性事件，降 DEBUG；最终全部失败由调用方 catch 决定级别
+                log.debug("Binance endpoint {} failed for group {}: {}", endpoint, connectableSymbols, e.getMessage());
                 try { client.close(); } catch (Exception ignore) { /* ignore */ }
             }
         }

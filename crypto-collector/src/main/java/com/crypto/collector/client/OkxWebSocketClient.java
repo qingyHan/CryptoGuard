@@ -208,7 +208,12 @@ public class OkxWebSocketClient extends WebSocketClient {
 
     @Override
     public void onError(Exception ex) {
-        log.error("OKX WebSocket error for {}: {}", connectionLabel, ex.getMessage(), ex);
+        // [B2] 连接性错误降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
+        if (WebSocketErrorClassifier.isConnectivityError(ex)) {
+            log.warn("OKX WebSocket connectivity error for {}: {}", connectionLabel, ex.getMessage());
+        } else {
+            log.error("OKX WebSocket error for {}: {}", connectionLabel, ex.getMessage(), ex);
+        }
     }
 
     private void startHeartbeat() {

@@ -81,18 +81,25 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     @Override
     public void onClose(int code, String reason, boolean remote) {
-        log.warn("WebSocket closed: {} - Code: {}, Reason: {}, Remote: {}",
-                connectionLabel, code, reason, remote);
+        // [B2] 远端关闭是连接性事件（dev 无外网时高频发生），降 DEBUG；
+        // 仅本地异常关闭（remote=false，可能是本地 bug）才 WARN。
+        if (remote) {
+            log.debug("WebSocket closed (remote): {} - Code: {}, Reason: {}", connectionLabel, code, reason);
+        } else {
+            log.warn("WebSocket closed (local): {} - Code: {}, Reason: {}", connectionLabel, code, reason);
+        }
         stopHeartbeat();
         // 重连统一由 DataCollectorService 监控线程执行，避免重复重连。
-        if (remote) {
-            log.info("Binance reconnect for {} will be handled by monitor thread", connectionLabel);
-        }
     }
 
     @Override
     public void onError(Exception ex) {
-        log.error("WebSocket error for {}: {}", connectionLabel, ex.getMessage(), ex);
+        // [B2] 连接性错误（交易所不可达的预期情况）降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
+        if (WebSocketErrorClassifier.isConnectivityError(ex)) {
+            log.warn("WebSocket connectivity error for {}: {}", connectionLabel, ex.getMessage());
+        } else {
+            log.error("WebSocket error for {}: {}", connectionLabel, ex.getMessage(), ex);
+        }
     }
 
     private void startHeartbeat() {

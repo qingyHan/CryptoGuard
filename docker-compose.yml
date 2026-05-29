@@ -434,11 +434,15 @@ services:
       crypto-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "ps aux | grep -v grep | grep -q 'java' || exit 1"]
+      # [B1] 由 `pgrep java`（JVM 存活即通过，掩盖 Spring 上下文已崩的"假健康"）
+      # 升级为 HTTP 存活探测：/collector/health 能返回即证明应用真正在服务。
+      # 注意：采集业务态（UP/DEGRADED/DOWN，受交易所可达性影响）由该端点 body 暴露给
+      # 监控层，不作为容器存活判据——否则 dev 环境无外网时会被反复重启（无意义）。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8081/collector/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 40s
     logging: *default-logging
 
   # ========================================

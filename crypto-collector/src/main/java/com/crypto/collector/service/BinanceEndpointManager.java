@@ -303,8 +303,14 @@ public class BinanceEndpointManager {
         long backoffMs = computeBackoffMs(failures);
         long nextRetryAt = System.currentTimeMillis() + backoffMs;
         nextRetryAtBySymbol.put(symbol, nextRetryAt);
-        log.warn("Binance reconnect backoff scheduled: symbol={}, failures={}, backoffMs={}",
-                symbol, failures, backoffMs);
+        // [B2] 降噪：首次失败 WARN 一次（提示开始重连），后续退避重试降 DEBUG，
+        // 避免无外网/交易所不可达时每 30s × N symbol 刷屏。达到抑制阈值时下方另有 WARN。
+        if (failures == 1) {
+            log.warn("Binance reconnect backoff started: symbol={}, backoffMs={}", symbol, backoffMs);
+        } else {
+            log.debug("Binance reconnect backoff: symbol={}, failures={}, backoffMs={}",
+                    symbol, failures, backoffMs);
+        }
 
         int threshold = Math.max(1, binanceProperties.getSymbolAvailabilityStaleThreshold());
         if (failures >= threshold) {
