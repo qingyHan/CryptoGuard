@@ -245,6 +245,8 @@ services:
       dockerfile: Dockerfile
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-jobmanager
+    # [B4] 缺 restart 策略导致 machine 重启后 Flink 流处理层不恢复 → 数据管道停摆
+    restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:18081:8081"
     command: jobmanager
@@ -283,6 +285,7 @@ services:
   flink-taskmanager:
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-taskmanager
+    restart: unless-stopped
     command: taskmanager
     environment:
       TZ: Asia/Shanghai
@@ -312,6 +315,7 @@ services:
   flink-taskmanager-2:
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-taskmanager-2
+    restart: unless-stopped
     command: taskmanager
     environment:
       TZ: Asia/Shanghai
