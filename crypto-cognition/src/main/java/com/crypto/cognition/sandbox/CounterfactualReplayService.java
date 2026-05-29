@@ -121,7 +121,7 @@ public class CounterfactualReplayService {
             // 4. 执行反事实建模与价格冲击应用
             // 假设大单对价格的影响系数：每 1000 万美元的净交易产生 0.5% 的瞬间正向价格冲击，且在 30 分钟内呈指数衰减。
             double maxImpactPct = (excludedVolumeUsd / 10000000.0) * 0.005; // 比如 15M USD 产生 0.75% 价格冲击
-            log.info("反事实剔除冲击建模：预期瞬间冲击比例为 {:.4f}%", maxImpactPct * 100);
+            log.info("反事实剔除冲击建模：预期瞬间冲击比例为 {}%", String.format("%.4f", maxImpactPct * 100));
 
             List<String> timestamps = new ArrayList<>();
             List<Double> realPrices = new ArrayList<>();

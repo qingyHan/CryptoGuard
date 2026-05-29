@@ -256,9 +256,12 @@ public class CrossSourceValidator {
                             .build();
 
                     out.collect(suspect);
-                    log.warn("跨源偏离告警: symbol={}, source={}, deviationSigma={:.2f}, " +
+                    // 修复：SLF4J 只支持 {} 占位符，原 {:.2f}（Python 风格）会导致参数错位
+                    // （deviationSigma 落到 sourceMedian 位、stddev 被丢弃）。改用 {} 并预格式化 sigma。
+                    log.warn("跨源偏离告警: symbol={}, source={}, deviationSigma={}, " +
                                     "sourceMedian={}, consensusMedian={}, stddev={}",
-                            symbol, source, deviationSigma, sourceMedian, consensusMedian, stddev);
+                            symbol, source, String.format("%.2f", deviationSigma),
+                            sourceMedian, consensusMedian, stddev);
                 }
             }
         }

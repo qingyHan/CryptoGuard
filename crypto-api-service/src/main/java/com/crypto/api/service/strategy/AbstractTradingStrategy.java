@@ -183,11 +183,12 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
                 engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
 
-        log.debug("[{}] Backtest done — trades={} winRate={:.2f}% return={:.4f}%",
+        // 修复：SLF4J 仅支持 {} 占位符，{:.2f}/{:.4f} 会导致参数错位；改用 {} + 预格式化
+        log.debug("[{}] Backtest done — trades={} winRate={}% return={}%",
                 getStrategyName(),
                 engine.getResult().getTotalTrades(),
-                engine.getResult().getWinRate(),
-                engine.getResult().getTotalReturn());
+                String.format("%.2f", engine.getResult().getWinRate()),
+                String.format("%.4f", engine.getResult().getTotalReturn()));
     }
 
     // ── Signal record ─────────────────────────────────────────────────────────

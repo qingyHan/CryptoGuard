@@ -56,9 +56,9 @@ public class LlmCallLogger {
                         status,
                         costUsd);
 
-                log.debug("LLM 调用日志已写入: 关联ID={}, 目的={}, 模型={}, 状态={}, 延迟={}ms, 费用=${:.6f}",
+                log.debug("LLM 调用日志已写入: 关联ID={}, 目的={}, 模型={}, 状态={}, 延迟={}ms, 费用=${}",
                         response.getCorrelationId(), purpose, response.getModel(),
-                        status, response.getLatencyMs(), costUsd);
+                        status, response.getLatencyMs(), String.format("%.6f", costUsd));
             } catch (Exception e) {
                 log.warn("LLM 调用日志写入失败（不影响主流程）: {}", e.getMessage());
             }
