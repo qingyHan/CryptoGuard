@@ -3,7 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.cognition.sidecar.CognitionRouter;
 import com.crypto.api.cognition.sidecar.CognitionRouter.RouteResult;
 import com.crypto.api.dto.ApiResponse;
-import com.crypto.cognition.agent.multiagent.CoordinatingAgent;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,15 +19,11 @@ import java.util.Map;
  * 多智能体联邦协同控制器 (MultiAgentController)。
  * <p>
  * 为 ChatWorkspace 提供一站式多智能体协同会商 REST API 接口。
- * 路由策略：经 {@link CognitionRouter} 统一转发到 Python FastAPI Sidecar，
- * 失败 / 熔断时由本地 {@link CoordinatingAgent} 虚拟线程联邦协同兜底。
  * </p>
  * <p>
- * 关键依赖：
- * <ul>
- *   <li>{@code CognitionRouter} —— 统一熔断 + 路由策略入口（{@code cognition.py.*}）</li>
- *   <li>{@code CoordinatingAgent} —— Java 本地联邦实现，作为 fallback</li>
- * </ul>
+ * <b>[3.1.0] Java agent 退役：</b>原 Java 本地虚拟线程联邦实现（{@code CoordinatingAgent}）已删除，
+ * 全部多智能体协同推理统一经 {@link CognitionRouter} 转发到 Python FastAPI Sidecar。
+ * Python 不可用 / 熔断时直接返回 503，不再保留 Java 兜底实现。
  * </p>
  *
  * @author Qingyang Han
@@ -40,29 +36,21 @@ public class MultiAgentController {
 
     private static final String PY_PATH = "/api/v1/cognition/agent/federate";
 
-    private final CoordinatingAgent coordinatingAgent;
     private final CognitionRouter cognitionRouter;
 
     @Autowired
-    public MultiAgentController(
-            CoordinatingAgent coordinatingAgent,
-            CognitionRouter cognitionRouter) {
-        this.coordinatingAgent = coordinatingAgent;
+    public MultiAgentController(CognitionRouter cognitionRouter) {
         this.cognitionRouter = cognitionRouter;
     }
 
     /**
-     * 启动多智能体联邦协同会商端点。
-     * <p>
-     * Sidecar-first → Java fallback；返回结果会在响应体里携带 {@code source}（"py"/"java"）
-     * 元信息以便前端区分服务来源（可用于灰度展示与告警）。
-     * </p>
+     * 启动多智能体联邦协同会商端点（Python Sidecar 专属）。
      *
      * @param request 联邦协同会商请求参数包
      * @return 携带联邦决策报告的统一 API 响应
      */
     @PostMapping("/federate")
-    public ApiResponse<CoordinatingAgent.FederatedAgentResponse> federate(
+    public ApiResponse<FederatedAgentResponse> federate(
             @RequestBody FederatedAgentRequest request) {
         log.info("收到联邦智能体协同会商请求: userId={}, symbol={}, positionSize={}",
                 request.getUserId(), request.getSymbol(), request.getPositionSize());
@@ -81,29 +69,20 @@ public class MultiAgentController {
         payload.put("query", request.getQuery());
         payload.put("positionSize", request.getPositionSize());
 
-        // 经统一 Router 转发；失败 / 熔断时执行 Java 本地虚拟线程联邦
-        RouteResult<CoordinatingAgent.FederatedAgentResponse> result = cognitionRouter.routePost(
+        // 统一经 Router 转发到 Python Sidecar；Java 兜底已退役，故不提供 javaFallback
+        RouteResult<FederatedAgentResponse> result = cognitionRouter.routePost(
                 PY_PATH,
                 payload,
-                CoordinatingAgent.FederatedAgentResponse.class,
-                () -> coordinatingAgent.federate(
-                        request.getUserId(),
-                        request.getSymbol(),
-                        request.getQuery(),
-                        request.getPositionSize())
+                FederatedAgentResponse.class,
+                null
         );
 
-        if (result.isFailed()) {
-            log.error("多智能体联邦协同全部失败: {}", result.getError());
-            return ApiResponse.error(500, "多智能体联邦协同处理失败: " + result.getError());
+        if (result.isFailed() || result.getValue() == null) {
+            log.error("多智能体联邦协同失败（Python Sidecar 不可用 / 熔断）: {}", result.getError());
+            return ApiResponse.error(503, "多智能体协同服务暂不可用，请稍后重试");
         }
 
-        if (result.isJavaFallback()) {
-            log.warn("多智能体联邦协同已降级到 Java 本地实现，原因: {}", result.getFallbackReason());
-        } else {
-            log.info("多智能体联邦协同由 Python Sidecar 服务完成");
-        }
-
+        log.info("多智能体联邦协同由 Python Sidecar 服务完成");
         return ApiResponse.success(result.getValue());
     }
 
@@ -123,5 +102,24 @@ public class MultiAgentController {
 
         /** 策略当前运行的名义仓位本金价值 (USDT) */
         private double positionSize;
+    }
+
+    /**
+     * 联邦协同会商响应 DTO（与 Python Sidecar 返回结构对齐）。
+     */
+    @Data
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class FederatedAgentResponse {
+        private String symbol;
+        private String marketTrend;
+        private double confidence;
+        private double currentExposure;
+        private double valueAtRisk5Pct;
+        private double maxHistoricalDrawdown;
+        private String riskVerdict;
+        private String actionType;
+        private String signature;
+        private long timestamp;
+        private String consolidatedAnalysisMarkdown;
     }
 }

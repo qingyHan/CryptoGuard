@@ -6,11 +6,8 @@ import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
-import com.crypto.cognition.agent.model.AgentContext;
-import com.crypto.cognition.agent.model.ChatMessage;
-import com.crypto.cognition.agent.model.ChatSession;
-import com.crypto.cognition.agent.orchestrator.AgentOrchestrator;
-import com.crypto.cognition.agent.store.PgChatSessionStore;
+import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.FlinkDryRunService;
 import com.crypto.cognition.evidence.model.MarketEvent;
@@ -32,7 +29,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.crypto.cognition.llm.LlmGateway;
@@ -74,8 +73,8 @@ public class CognitionController {
     private final JdbcTemplate clickHouseJdbcTemplate;
 
     // Phase 2 新增注入服务
-    private final AgentOrchestrator agentOrchestrator;
-    private final PgChatSessionStore pgChatSessionStore;
+    // [3.1.0] Java agent 与会话存储已退役，对话相关请求统一转发 Python 认知 Sidecar
+    private final CognitionPyClient cognitionPyClient;
     private final CepRuleCompiler cepRuleCompiler;
     private final FlinkDryRunService flinkDryRunService;
     private final CounterfactualReplayService counterfactualReplayService;
@@ -98,8 +97,7 @@ public class CognitionController {
             ObjectMapper objectMapper,
             FeedbackLogger feedbackLogger,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            AgentOrchestrator agentOrchestrator,
-            PgChatSessionStore pgChatSessionStore,
+            CognitionPyClient cognitionPyClient,
             CepRuleCompiler cepRuleCompiler,
             FlinkDryRunService flinkDryRunService,
             CounterfactualReplayService counterfactualReplayService,
@@ -117,8 +115,7 @@ public class CognitionController {
         this.objectMapper = objectMapper;
         this.feedbackLogger = feedbackLogger;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
-        this.agentOrchestrator = agentOrchestrator;
-        this.pgChatSessionStore = pgChatSessionStore;
+        this.cognitionPyClient = cognitionPyClient;
         this.cepRuleCompiler = cepRuleCompiler;
         this.flinkDryRunService = flinkDryRunService;
         this.counterfactualReplayService = counterfactualReplayService;
@@ -310,82 +307,59 @@ public class CognitionController {
      * 发起多轮智能对话（执行 ReAct 闭环思考行动观察循环，返回推理过程及答案）
      */
     @PostMapping("/chat")
-    public ApiResponse<ChatMessage> runChatSession(@RequestBody ChatRequest request) {
-        String sessionId = request.getSessionId();
-        if (sessionId == null || sessionId.isBlank()) {
-            sessionId = UUID.randomUUID().toString();
+    public ApiResponse<JsonNode> runChatSession(@RequestBody ChatRequest request) {
+        if (request.getMessage() == null || request.getMessage().isBlank()) {
+            return ApiResponse.error(400, "对话内容 message 不能为空");
         }
-        String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
-
-        log.info("接收到多轮对话请求: sessionId={}, symbol={}, content='{}'", sessionId, symbol, request.getMessage());
-
-        // 1. 初始化或保存 Session 状态
-        ChatSession session = ChatSession.builder()
-                .sessionId(sessionId)
-                .symbol(symbol)
-                .createdAt(LocalDateTime.now())
-                .build();
-        pgChatSessionStore.saveSession(session);
-
-        // 2. 持久化用户的 Message
-        ChatMessage userMsg = ChatMessage.builder()
-                .messageId(UUID.randomUUID().toString())
-                .sessionId(sessionId)
-                .sender("user")
-                .content(request.getMessage())
-                .viewSpec("{}")
-                .steps(new ArrayList<>())
-                .createdAt(LocalDateTime.now())
-                .build();
-        pgChatSessionStore.saveMessage(userMsg);
-
-        // 3. 读取历史上下文
-        List<ChatMessage> history = pgChatSessionStore.getMessagesBySession(sessionId);
-
-        // 4. 构造智能体运行上下文护栏参数
-        AgentContext ctx = AgentContext.builder()
-                .correlationId(sessionId)
-                .maxSteps(8)
-                .tokenBudget(45000)
-                .build();
-
-        // 5. 执行 ReAct 循环推理大脑
-        ChatMessage agentMsg = agentOrchestrator.runReActLoop(symbol, request.getMessage(), history, ctx);
-
-        // 6. 持久化智能体产生的回复消息与步骤
-        pgChatSessionStore.saveMessage(agentMsg);
-
-        return ApiResponse.success(agentMsg);
+        Map<String, Object> payload = new HashMap<>(3);
+        payload.put("sessionId", request.getSessionId());
+        payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
+        payload.put("query", request.getMessage());
+        return forwardToPy(() -> cognitionPyClient.post("/api/v1/cognition/agent/chat", payload), "对话");
     }
 
     /**
-     * 获取用户所有历史会话列表
+     * 获取用户所有历史会话列表（转发 Python Sidecar）。
      */
     @GetMapping("/chat/sessions")
-    public ApiResponse<List<ChatSession>> listSessions() {
-        log.info("获取会话列表请求");
-        List<ChatSession> sessions = pgChatSessionStore.listSessions();
-        return ApiResponse.success(sessions);
+    public ApiResponse<JsonNode> listSessions() {
+        return forwardToPy(() -> cognitionPyClient.get("/api/v1/cognition/agent/sessions"), "会话列表");
     }
 
     /**
-     * 获取指定会话的历史对话详情
+     * 获取指定会话的历史对话详情（转发 Python Sidecar）。
      */
     @GetMapping("/chat/sessions/{sessionId}/messages")
-    public ApiResponse<List<ChatMessage>> getSessionMessages(@PathVariable("sessionId") String sessionId) {
-        log.info("获取会话对话详情请求: sessionId={}", sessionId);
-        List<ChatMessage> messages = pgChatSessionStore.getMessagesBySession(sessionId);
-        return ApiResponse.success(messages);
+    public ApiResponse<JsonNode> getSessionMessages(@PathVariable("sessionId") String sessionId) {
+        return forwardToPy(
+                () -> cognitionPyClient.get("/api/v1/cognition/agent/sessions/" + sessionId + "/messages"),
+                "会话消息");
     }
 
     /**
-     * 级联删除指定会话及其关联的所有消息与推理步骤
+     * 级联删除指定会话及其关联消息/步骤（转发 Python Sidecar）。
      */
     @DeleteMapping("/chat/sessions/{sessionId}")
-    public ApiResponse<Boolean> deleteSession(@PathVariable("sessionId") String sessionId) {
-        log.info("删除会话请求: sessionId={}", sessionId);
-        boolean deleted = pgChatSessionStore.deleteSession(sessionId);
-        return ApiResponse.success(deleted);
+    public ApiResponse<JsonNode> deleteSession(@PathVariable("sessionId") String sessionId) {
+        return forwardToPy(
+                () -> cognitionPyClient.delete("/api/v1/cognition/agent/sessions/" + sessionId),
+                "删除会话");
+    }
+
+    /** 统一的 Python Sidecar 转发包装：异常 → 503，成功 → 统一 ApiResponse。 */
+    private ApiResponse<JsonNode> forwardToPy(PyCall call, String action) {
+        try {
+            return ApiResponse.success(call.execute());
+        } catch (CognitionPyClient.CognitionPyException e) {
+            log.error("Python 认知 Sidecar [{}] 调用失败: status={}, error={}",
+                    action, e.getStatusCode(), e.getMessage());
+            return ApiResponse.error(503, "认知服务暂不可用，请稍后重试");
+        }
+    }
+
+    @FunctionalInterface
+    private interface PyCall {
+        JsonNode execute() throws CognitionPyClient.CognitionPyException;
     }
 
     // ══════════════════════════════════════════════════════════

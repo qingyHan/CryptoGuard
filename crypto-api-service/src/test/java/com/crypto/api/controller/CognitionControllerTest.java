@@ -19,8 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
-import com.crypto.cognition.agent.orchestrator.AgentOrchestrator;
-import com.crypto.cognition.agent.store.PgChatSessionStore;
+import com.crypto.api.cognition.sidecar.CognitionPyClient;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.FlinkDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
@@ -63,8 +62,7 @@ class CognitionControllerTest {
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
-    private AgentOrchestrator agentOrchestrator;
-    private PgChatSessionStore pgChatSessionStore;
+    private CognitionPyClient cognitionPyClient;
     private CepRuleCompiler cepRuleCompiler;
     private FlinkDryRunService flinkDryRunService;
     private CounterfactualReplayService counterfactualReplayService;
@@ -87,8 +85,7 @@ class CognitionControllerTest {
         alertRecordMapper = mock(AlertRecordMapper.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
-        agentOrchestrator = mock(AgentOrchestrator.class);
-        pgChatSessionStore = mock(PgChatSessionStore.class);
+        cognitionPyClient = mock(CognitionPyClient.class);
         cepRuleCompiler = mock(CepRuleCompiler.class);
         flinkDryRunService = mock(FlinkDryRunService.class);
         counterfactualReplayService = mock(CounterfactualReplayService.class);
@@ -111,8 +108,7 @@ class CognitionControllerTest {
                 objectMapper,
                 feedbackLogger,
                 clickHouseJdbcTemplate,
-                agentOrchestrator,
-                pgChatSessionStore,
+                cognitionPyClient,
                 cepRuleCompiler,
                 flinkDryRunService,
                 counterfactualReplayService,

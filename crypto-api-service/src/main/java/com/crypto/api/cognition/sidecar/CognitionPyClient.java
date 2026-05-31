@@ -126,6 +126,27 @@ public class CognitionPyClient {
         }
     }
 
+    /** DELETE 调用；返回原始 JsonNode。 */
+    public JsonNode delete(String path) throws CognitionPyException {
+        try {
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                    .header("Accept", "application/json")
+                    .header("X-Internal-Caller", "crypto-api/1.0")
+                    .timeout(timeout)
+                    .DELETE();
+            if (!internalToken.isEmpty()) {
+                reqBuilder.header("X-Internal-Token", internalToken);
+            }
+            HttpResponse<String> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            assertOk(path, resp);
+            return objectMapper.readTree(resp.body());
+        } catch (CognitionPyException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new CognitionPyException(path, -1, e.getMessage(), e);
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────
     // Convenience methods for key endpoints
     // ─────────────────────────────────────────────────────────────────

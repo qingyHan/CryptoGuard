@@ -1,7 +1,7 @@
 <template>
   <el-drawer
     v-model="visible"
-    title="智能协同多轮脑图对话面板 (Active Collaboration)"
+    title="智能协同 · 多轮推理对话"
     size="960px"
     destroy-on-close
     :before-close="handleClose"
@@ -54,7 +54,7 @@
         <div class="chat-header">
           <div class="header-left">
             <span class="status-indicator online"></span>
-            <span class="header-title">推理决策大脑 (AgentOrchestrator)</span>
+            <span class="header-title">推理决策大脑</span>
             <el-select
               v-model="currentSymbol"
               placeholder="选择交易对"
@@ -81,7 +81,7 @@
               <el-icon><Cpu /></el-icon>
             </div>
             <h3>欢迎使用加密资产主动协作大脑</h3>
-            <p>基于 ReAct (Thought-Action-Observation) 推理框架，全天候为您守护资产风控与量化机会。</p>
+            <p>基于「思考-行动-观察」推理框架，全天候为您守护资产风控与量化机会。</p>
             <div class="quick-commands">
               <div class="command-card" @click="applyQuickCommand('帮我深度诊断一下当前的K线走势和量化预测数据')">
                 <el-icon><Aim /></el-icon>
@@ -89,11 +89,11 @@
               </div>
               <div class="command-card" @click="applyQuickCommand('/rule 当 ETH 发生大于 500 万美元的巨鲸大单且成交量暴涨 3 倍时通知我')">
                 <el-icon><Cpu /></el-icon>
-                <span>NLP CEP 规则编译</span>
+                <span>自然语言规则编译</span>
               </div>
               <div class="command-card" @click="applyQuickCommand('/replay 0xbc3a67d6db6c382f')">
                 <el-icon><Histogram /></el-icon>
-                <span>What-If 反事实回放</span>
+                <span>反事实回放</span>
               </div>
             </div>
           </div>
@@ -307,12 +307,8 @@ const resetState = () => {
 // 加载历史会话
 const loadSessions = async () => {
   try {
-    const res = await listChatSessions()
-    if (res && res.data) {
-      sessions.value = res.data
-    } else if (res) {
-      sessions.value = res
-    }
+    // listChatSessions 已在 API 层解包，返回会话数组
+    sessions.value = await listChatSessions()
   } catch (err) {
     console.error('获取历史会话失败:', err)
   }
@@ -323,8 +319,8 @@ const handleSelectSession = async (sessionId) => {
   loading.value = true
   activeSessionId.value = sessionId
   try {
-    const res = await getChatSessionMessages(sessionId)
-    const list = res.data || res || []
+    // getChatSessionMessages 已在 API 层解包+归一化，返回前端 message 数组
+    const list = await getChatSessionMessages(sessionId)
     messages.value = list
     if (list.length > 0) {
       const sess = sessions.value.find(s => s.sessionId === sessionId)
@@ -510,19 +506,15 @@ const handleSendMessage = async () => {
 
   // 3. 多轮标准 ReAct 推理调用后端大脑
   try {
-    const res = await sendChatMessage({
+    // sendChatMessage 已在 API 层解包+归一化，直接返回前端 agent 消息
+    const reply = await sendChatMessage({
       sessionId: activeSessionId.value,
       symbol: currentSymbol.value,
       message: content
     })
-
-    if (res && res.data) {
-      const reply = res.data
-      messages.value.push(reply)
+    messages.value.push(reply)
+    if (reply.sessionId) {
       activeSessionId.value = reply.sessionId
-    } else if (res) {
-      messages.value.push(res)
-      activeSessionId.value = res.sessionId
     }
     loadSessions()
     scrollToBottom()
@@ -627,13 +619,16 @@ const formatJsonString = (str) => {
 }
 
 const formatDateTime = (t) => {
-  if (!t) return '-'
-  return dayjs(t).format('MM-dd HH:mm')
+  if (!t) return '—'
+  const d = dayjs(t)
+  // 守卫无效时间，避免渲染 "Invalid Date"；DD=月内日（dd 是星期缩写，曾导致显示异常）
+  return d.isValid() ? d.format('MM-DD HH:mm') : '—'
 }
 
 const formatTimeOnly = (t) => {
-  if (!t) return '-'
-  return dayjs(t).format('HH:mm:ss')
+  if (!t) return '—'
+  const d = dayjs(t)
+  return d.isValid() ? d.format('HH:mm:ss') : '—'
 }
 </script>
 
@@ -642,6 +637,27 @@ const formatTimeOnly = (t) => {
   :deep(.el-drawer__body) {
     padding: 0 !important;
     background: #0b0f19;
+  }
+  /* 抽屉头部与暗色面板统一，消除「上白下黑」割裂感 */
+  :deep(.el-drawer__header) {
+    margin: 0;
+    padding: 16px 20px;
+    background: #0b0f19;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.92);
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  :deep(.el-drawer__title) {
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 15px;
+  }
+  :deep(.el-drawer__close-btn) {
+    color: rgba(255, 255, 255, 0.55);
+  }
+  :deep(.el-drawer__close-btn:hover) {
+    color: #fff;
   }
 }
 

@@ -1,0 +1,184 @@
+"""Chat 会话持久化 — asyncpg
+
+[3.1.0] Java agent 退役后，对话状态（会话 / 消息 / ReAct 步骤）由 Python 认知 Sidecar
+**独占拥有**，api-service 仅作网关转发。表在首次连接时自动建立（CREATE TABLE IF NOT EXISTS），
+与案例库 cog_case_library 同库（crypto_analysis / pgvector）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from typing import Optional
+
+import asyncpg
+
+from app.agent.schemas import ChatMessage, ChatRole
+from app.settings import get_settings
+
+logger = logging.getLogger("app.agent.session_store")
+
+_SESSION_TABLE = "cog_chat_session"
+_MESSAGE_TABLE = "cog_chat_message"
+
+
+class ChatSessionStore:
+    """多轮对话会话与消息的 PostgreSQL 异步存储。"""
+
+    def __init__(self) -> None:
+        self._pool: Optional[asyncpg.Pool] = None
+
+    async def _ensure(self) -> asyncpg.Pool:
+        if self._pool is None:
+            s = get_settings().postgres
+            self._pool = await asyncpg.create_pool(
+                host=s.pg_host,
+                port=s.pg_port,
+                user=s.pg_user,
+                password=s.pg_password,
+                database=s.pg_database,
+                min_size=s.pg_pool_min,
+                max_size=s.pg_pool_max,
+                command_timeout=30,
+            )
+            await self._init_tables(self._pool)
+        return self._pool
+
+    @staticmethod
+    async def _init_tables(pool: asyncpg.Pool) -> None:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {_SESSION_TABLE} (
+                    session_id VARCHAR(64) PRIMARY KEY,
+                    symbol     VARCHAR(32),
+                    title      TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            await conn.execute(
+                f"""
+                CREATE TABLE IF NOT EXISTS {_MESSAGE_TABLE} (
+                    message_id VARCHAR(64) PRIMARY KEY,
+                    session_id VARCHAR(64) NOT NULL,
+                    role       VARCHAR(16) NOT NULL,
+                    content    TEXT NOT NULL,
+                    steps      JSONB,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+            await conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{_MESSAGE_TABLE}_session "
+                f"ON {_MESSAGE_TABLE}(session_id, created_at)"
+            )
+        logger.info("Chat 会话持久化表 DDL 初始化完成")
+
+    async def upsert_session(self, session_id: str, symbol: Optional[str]) -> None:
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                f"""
+                INSERT INTO {_SESSION_TABLE} (session_id, symbol)
+                VALUES ($1, $2)
+                ON CONFLICT (session_id) DO UPDATE
+                    SET symbol = COALESCE(EXCLUDED.symbol, {_SESSION_TABLE}.symbol),
+                        updated_at = now()
+                """,
+                session_id,
+                symbol,
+            )
+
+    async def add_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        steps: Optional[list] = None,
+    ) -> ChatMessage:
+        pool = await self._ensure()
+        message_id = str(uuid.uuid4())
+        steps_json = json.dumps(steps) if steps else None
+        async with pool.acquire() as conn:
+            await conn.execute(
+                f"""
+                INSERT INTO {_MESSAGE_TABLE} (message_id, session_id, role, content, steps)
+                VALUES ($1, $2, $3, $4, $5::jsonb)
+                """,
+                message_id,
+                session_id,
+                role,
+                content,
+                steps_json,
+            )
+        return ChatMessage(message_id=message_id, role=ChatRole(role), content=content)
+
+    async def get_history(self, session_id: str) -> list[ChatMessage]:
+        """返回该会话的历史消息（role/content），供 ReAct 上下文拼接。"""
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"SELECT role, content FROM {_MESSAGE_TABLE} "
+                f"WHERE session_id = $1 ORDER BY created_at ASC",
+                session_id,
+            )
+        return [ChatMessage(role=ChatRole(r["role"]), content=r["content"]) for r in rows]
+
+    async def list_sessions(self) -> list[dict]:
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT s.session_id, s.symbol, s.title, s.created_at, s.updated_at,
+                       count(m.message_id) AS message_count
+                FROM {_SESSION_TABLE} s
+                LEFT JOIN {_MESSAGE_TABLE} m ON m.session_id = s.session_id
+                GROUP BY s.session_id
+                ORDER BY s.updated_at DESC
+                """
+            )
+        return [dict(r) for r in rows]
+
+    async def get_messages(self, session_id: str) -> list[dict]:
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"SELECT message_id, session_id, role, content, steps, created_at "
+                f"FROM {_MESSAGE_TABLE} WHERE session_id = $1 ORDER BY created_at ASC",
+                session_id,
+            )
+        out: list[dict] = []
+        for r in rows:
+            d = dict(r)
+            raw = d.get("steps")
+            if raw:
+                d["steps"] = json.loads(raw) if isinstance(raw, str) else raw
+            else:
+                d["steps"] = []
+            out.append(d)
+        return out
+
+    async def delete_session(self, session_id: str) -> bool:
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            await conn.execute(f"DELETE FROM {_MESSAGE_TABLE} WHERE session_id = $1", session_id)
+            status = await conn.execute(f"DELETE FROM {_SESSION_TABLE} WHERE session_id = $1", session_id)
+        # asyncpg 返回形如 "DELETE 1"
+        return status.split()[-1] != "0"
+
+    async def close(self) -> None:
+        if self._pool is not None:
+            await self._pool.close()
+            self._pool = None
+
+
+_singleton: Optional[ChatSessionStore] = None
+
+
+def get_session_store() -> ChatSessionStore:
+    global _singleton
+    if _singleton is None:
+        _singleton = ChatSessionStore()
+    return _singleton

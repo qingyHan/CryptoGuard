@@ -1,7 +1,16 @@
-"""Agent ReAct 路由"""
+"""Agent ReAct 路由
+
+[3.1.0] Python 认知 Sidecar 独占拥有 agent 推理与对话状态：
+- /run      无状态 ReAct（调用方自带 chat_history）
+- /chat     有状态多轮对话（Sidecar 负责持久化会话/消息/步骤）
+- /sessions 会话 CRUD
+api-service 仅作网关转发，Java agent 实现已全面退役。
+"""
 from __future__ import annotations
 
 import logging
+import uuid
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter
@@ -11,9 +20,12 @@ from pydantic.alias_generators import to_camel
 from app.agent import (
     AgentResponse,
     ChatMessage,
+    ChatSession,
+    ChatStep,
     get_agent_orchestrator,
     get_tool_registry,
 )
+from app.agent.session_store import get_session_store
 
 logger = logging.getLogger("app.routers.agent")
 router = APIRouter(prefix="/api/v1/cognition/agent", tags=["agent"])
@@ -30,12 +42,30 @@ class AgentRunRequest(_Base):
     chat_history: list[ChatMessage] = Field(default_factory=list)
 
 
+class AgentChatRequest(_Base):
+    """有状态多轮对话入参（history 由 Sidecar 自行从存储加载）。"""
+
+    session_id: Optional[str] = None
+    symbol: str = "BTC-USDT"
+    query: str
+
+
+class StoredChatMessage(_Base):
+    message_id: str
+    session_id: str
+    role: str
+    content: str
+    steps: list[ChatStep] = Field(default_factory=list)
+    created_at: datetime
+
+
 class ToolListResponse(_Base):
     tools: list[dict] = Field(default_factory=list)
 
 
 @router.post("/run", response_model=AgentResponse)
 async def run_react(req: AgentRunRequest) -> AgentResponse:
+    """无状态 ReAct 推理（调用方负责提供历史，不落库）。"""
     orch = get_agent_orchestrator()
     session_id = req.session_id or "anon-session"
     return await orch.run(
@@ -44,6 +74,51 @@ async def run_react(req: AgentRunRequest) -> AgentResponse:
         query=req.query,
         chat_history=req.chat_history,
     )
+
+
+@router.post("/chat", response_model=AgentResponse)
+async def chat(req: AgentChatRequest) -> AgentResponse:
+    """有状态多轮对话：执行 ReAct 推理，并由 Python 持久化会话/消息/步骤。"""
+    store = get_session_store()
+    session_id = req.session_id or str(uuid.uuid4())
+
+    await store.upsert_session(session_id, req.symbol)
+    history = await store.get_history(session_id)  # 本次提问之前的上下文
+    await store.add_message(session_id, "user", req.query)
+
+    orch = get_agent_orchestrator()
+    resp = await orch.run(
+        session_id=session_id,
+        symbol=req.symbol,
+        query=req.query,
+        chat_history=history,
+    )
+
+    await store.add_message(
+        session_id,
+        "assistant",
+        resp.answer,
+        steps=[s.model_dump(mode="json") for s in resp.steps],
+    )
+    return resp
+
+
+@router.get("/sessions", response_model=list[ChatSession])
+async def list_sessions() -> list[ChatSession]:
+    rows = await get_session_store().list_sessions()
+    return [ChatSession(**r) for r in rows]
+
+
+@router.get("/sessions/{session_id}/messages", response_model=list[StoredChatMessage])
+async def get_session_messages(session_id: str) -> list[StoredChatMessage]:
+    rows = await get_session_store().get_messages(session_id)
+    return [StoredChatMessage(**r) for r in rows]
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str) -> dict:
+    deleted = await get_session_store().delete_session(session_id)
+    return {"deleted": deleted, "sessionId": session_id}
 
 
 @router.get("/tools", response_model=ToolListResponse)

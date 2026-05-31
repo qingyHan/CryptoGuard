@@ -1,5 +1,57 @@
 import request from '@/utils/request'
 
+/*
+ * [3.1.0] Java agent 已退役，对话推理与持久化由 Python 认知 Sidecar 独占。
+ * http 拦截器已解包后端 ApiResponse → 直接得到 Python 载荷（camelCase）。
+ * 以下归一化层把 Python 契约映射为前端内部 message 模型，组件无需感知后端变化：
+ *   AgentResponse{sessionId,answer,steps[stepIndex,actionName,actionInput,latencyMs,...]}
+ *   StoredChatMessage{messageId,role,content,steps[...]}
+ *   →  { messageId, sessionId, sender('user'|'agent'), content, viewSpec, steps[] }
+ *      step: { stepNumber, durationMs, thought, action, actionInput, observation }
+ *
+ * 注意：request 拦截器返回的是后端统一 ApiResponse({code,message,data})，
+ * 真正的 Python 载荷在 .data 内，故先 unwrap 再归一化。
+ */
+const _unwrap = (res) => (res && res.data !== undefined ? res.data : res)
+
+const _stringify = (v) => {
+  if (v == null) return ''
+  return typeof v === 'string' ? v : JSON.stringify(v)
+}
+
+const normalizeStep = (s, idx) => ({
+  stepNumber: s.stepIndex ?? idx + 1,
+  durationMs: s.latencyMs ?? 0,
+  thought: s.thought ?? '',
+  action: s.actionName ?? '',
+  actionInput: _stringify(s.actionInput),
+  observation: _stringify(s.observation)
+})
+
+const roleToSender = (role) => (role === 'assistant' ? 'agent' : role === 'user' ? 'user' : 'system')
+
+const normalizeAgentResponse = (resp) => ({
+  messageId: `agent-${Date.now()}`,
+  sessionId: resp?.sessionId,
+  sender: 'agent',
+  content: resp?.answer ?? '',
+  viewSpec: null,
+  steps: (resp?.steps ?? []).map(normalizeStep),
+  createdAt: new Date().toISOString(),
+  isTemplateFallback: resp?.isTemplateFallback ?? false,
+  fallbackReason: resp?.fallbackReason ?? null
+})
+
+const normalizeStoredMessage = (m) => ({
+  messageId: m.messageId,
+  sessionId: m.sessionId,
+  sender: roleToSender(m.role),
+  content: m.content ?? '',
+  viewSpec: null,
+  steps: (m.steps ?? []).map(normalizeStep),
+  createdAt: m.createdAt
+})
+
 /**
  * 获取预警智能追因与叙事分析数据 (Why-Engine)
  * 
@@ -73,49 +125,54 @@ export const trackKpiEvent = (payload) => {
 }
 
 /**
- * 发起多轮智能对话 (ReAct 推理大脑)
- * 
+ * 发起多轮智能对话 (ReAct 推理大脑)。
+ * 转发 Python Sidecar /agent/chat（有状态：Sidecar 自动持久化会话/消息/步骤）。
+ *
  * @param {Object} data { sessionId, symbol, message }
- * @returns {Promise<ApiResponse<ChatMessage>>}
+ * @returns {Promise<Object>} 归一化后的 agent 消息 { messageId, sessionId, sender, content, steps[] }
  */
-export const sendChatMessage = (data) => {
-  return request({
+export const sendChatMessage = async (data) => {
+  const res = await request({
     url: '/v2/cognition/chat',
     method: 'post',
     data
   })
+  return normalizeAgentResponse(_unwrap(res))
 }
 
 /**
- * 获取用户多轮历史会话列表
- * 
- * @returns {Promise<ApiResponse<ChatSession[]>>}
+ * 获取用户多轮历史会话列表。
+ * Python ChatSession: { sessionId, symbol, title, createdAt, updatedAt, messageCount }
+ *
+ * @returns {Promise<Array>}
  */
-export const listChatSessions = () => {
-  return request({
+export const listChatSessions = async () => {
+  const res = await request({
     url: '/v2/cognition/chat/sessions',
     method: 'get'
   })
+  return _unwrap(res) ?? []
 }
 
 /**
- * 获取指定会话的历史对话详情
- * 
+ * 获取指定会话的历史对话详情（归一化为前端 message 模型）。
+ *
  * @param {string} sessionId 会话 ID
- * @returns {Promise<ApiResponse<ChatMessage[]>>}
+ * @returns {Promise<Array>}
  */
-export const getChatSessionMessages = (sessionId) => {
-  return request({
+export const getChatSessionMessages = async (sessionId) => {
+  const res = await request({
     url: `/v2/cognition/chat/sessions/${sessionId}/messages`,
     method: 'get'
   })
+  return (_unwrap(res) ?? []).map(normalizeStoredMessage)
 }
 
 /**
- * 删除指定会话及其关联的所有消息与步骤
- * 
+ * 删除指定会话及其关联的所有消息与步骤。
+ *
  * @param {string} sessionId 会话 ID
- * @returns {Promise<ApiResponse<boolean>>}
+ * @returns {Promise<Object>} { deleted, sessionId }
  */
 export const deleteChatSession = (sessionId) => {
   return request({
