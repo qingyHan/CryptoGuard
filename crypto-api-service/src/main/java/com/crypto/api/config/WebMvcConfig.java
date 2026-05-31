@@ -25,11 +25,14 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     private final ApiAuditLogInterceptor apiAuditLogInterceptor;
     private final RateLimitInterceptor rateLimitInterceptor;
+    private final InternalApiAuthInterceptor internalApiAuthInterceptor;
 
     public WebMvcConfig(ApiAuditLogInterceptor apiAuditLogInterceptor,
-                        RateLimitInterceptor rateLimitInterceptor) {
+                        RateLimitInterceptor rateLimitInterceptor,
+                        InternalApiAuthInterceptor internalApiAuthInterceptor) {
         this.apiAuditLogInterceptor = apiAuditLogInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
+        this.internalApiAuthInterceptor = internalApiAuthInterceptor;
     }
 
     /**
@@ -59,6 +62,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Override
     @SuppressWarnings("null")
     public void addInterceptors(@NonNull InterceptorRegistry registry) {
+        // [C4] 内部 API 统一鉴权，最高优先级，未通过直接拒绝（早于限流/审计）
+        registry.addInterceptor(internalApiAuthInterceptor)
+                .addPathPatterns("/api/internal/**")
+                .order(-1);
         // Rate limiting runs first — reject before audit logging
         registry.addInterceptor(rateLimitInterceptor)
                 .addPathPatterns("/api/**")

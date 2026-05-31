@@ -311,11 +311,6 @@
                 <artifactId>logback-core</artifactId>
                 <version>${logback.version}</version>
             </dependency>
-            <dependency>
-                <groupId>org.xerial.snappy</groupId>
-                <artifactId>snappy-java</artifactId>
-                <version>${snappy-java.version}</version>
-            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -386,7 +381,13 @@
                                     <version>[3.8,)</version>
                                 </requireMavenVersion>
                                 <requireJavaVersion>
-                                    <version>[21,)</version>
+                                    <!-- 上界锁定 <24：Lombok 1.18.36 在 JDK 24+ 会崩溃
+                                         (com.sun.tools.javac.code.TypeTag :: UNKNOWN)。
+                                         锁定 [21,24) 让不受支持的 JDK 在 validate 阶段
+                                         fail-fast 报清晰错误，而非 Lombok 神秘崩溃。
+                                         升级 Lombok 后可放宽上界。容器基础镜像为 temurin-21。 -->
+                                    <version>[21,24)</version>
+                                    <message>本项目要求 JDK 21–23（Lombok 1.18.36 不兼容 JDK 24+）。请设置 JAVA_HOME 指向 JDK 21。</message>
                                 </requireJavaVersion>
                             </rules>
                             <fail>true</fail>

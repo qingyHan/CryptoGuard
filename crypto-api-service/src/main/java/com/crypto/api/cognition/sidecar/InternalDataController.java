@@ -9,12 +9,10 @@ import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.common.entity.AlertRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
-import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -46,36 +44,20 @@ public class InternalDataController {
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
     private final CounterfactualReplayService counterfactualReplayService;
-    private final String expectedToken;
-    private final boolean allowUnauthenticatedInternalApi;
 
+    // [3.1.0 安全加固 C4] X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor
+    // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
     public InternalDataController(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
-            CounterfactualReplayService counterfactualReplayService,
-            @Value("${cognition.py.internal-token:}") String expectedToken,
-            @Value("${cognition.py.internal-allow-unauthenticated:false}") boolean allowUnauthenticatedInternalApi) {
+            CounterfactualReplayService counterfactualReplayService) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
         this.counterfactualReplayService = counterfactualReplayService;
-        this.expectedToken = expectedToken == null ? "" : expectedToken;
-        this.allowUnauthenticatedInternalApi = allowUnauthenticatedInternalApi;
-    }
-
-    private boolean authorized(HttpServletRequest req) {
-        if (expectedToken.isEmpty()) {
-            return allowUnauthenticatedInternalApi;
-        }
-        String got = req.getHeader("X-Internal-Token");
-        return expectedToken.equals(got);
-    }
-
-    private ResponseEntity<Object> unauthorized() {
-        return ResponseEntity.status(401).body(Map.of("error", "internal_token_invalid"));
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -83,13 +65,11 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/kline")
     public Object getKline(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam(defaultValue = "1m") String tf,
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end,
             @RequestParam(defaultValue = "200") int limit) {
-        if (!authorized(req)) return unauthorized();
         try {
             StringBuilder sql = new StringBuilder(
                     "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
@@ -122,12 +102,10 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/alerts")
     public Object getAlerts(
-            HttpServletRequest req,
             @RequestParam(required = false) String symbol,
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end,
             @RequestParam(defaultValue = "50") int limit) {
-        if (!authorized(req)) return unauthorized();
         try {
             LambdaQueryWrapper<AlertRecordPO> q = new LambdaQueryWrapper<>();
             if (symbol != null && !symbol.isBlank()) q.eq(AlertRecordPO::getSymbol, symbol);
@@ -144,8 +122,7 @@ public class InternalDataController {
     }
 
     @GetMapping("/alert/{alertId}")
-    public Object getAlertById(HttpServletRequest req, @PathVariable String alertId) {
-        if (!authorized(req)) return unauthorized();
+    public Object getAlertById(@PathVariable String alertId) {
         try {
             AlertRecord alert = null;
             try {
@@ -169,11 +146,9 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/arbitrage")
     public Object getArbitrage(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
-        if (!authorized(req)) return unauthorized();
         try {
             StringBuilder sql = new StringBuilder(
                     "SELECT symbol, exchange_a, exchange_b, spread_pct, alert_time, severity " +
@@ -202,11 +177,9 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/onchain")
     public Object getOnchain(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam String ts,
             @RequestParam(defaultValue = "300") int windowSec) {
-        if (!authorized(req)) return unauthorized();
         try {
             LocalDateTime center = parseTs(ts);
             LocalDateTime lo = center.minusSeconds(windowSec);
@@ -230,10 +203,8 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/model/prediction")
     public Object getModelPrediction(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam String ts) {
-        if (!authorized(req)) return unauthorized();
         try {
             String sql = "SELECT std_symbol AS symbol, ts AS signal_time, score AS prediction_score, " +
                     "signal AS label, model_name, model_version, timeframe, feature_version " +
@@ -253,10 +224,8 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/feature/snapshot")
     public Object getFeatureSnapshot(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam String ts) {
-        if (!authorized(req)) return unauthorized();
         try {
             String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, rsi, macd AS macd_hist, " +
                     "vol AS volatility, vol AS volume_zscore, trend AS regime, " +
@@ -277,10 +246,8 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/orderbook")
     public Object getOrderbookSnapshot(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam String ts) {
-        if (!authorized(req)) return unauthorized();
         try {
             // 直接从 dws_fused_ticker_1s 取最近时点的融合盘口快照；不存在则返回 404
             String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, fused_price, " +
@@ -301,11 +268,9 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/suspect")
     public Object getSuspectEvents(
-            HttpServletRequest req,
             @RequestParam String symbol,
             @RequestParam(required = false) String start,
             @RequestParam(required = false) String end) {
-        if (!authorized(req)) return unauthorized();
         try {
             StringBuilder sql = new StringBuilder(
                     "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
@@ -335,9 +300,7 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @PostMapping("/cases/recall")
     public Object recallCases(
-            HttpServletRequest req,
             @RequestBody Map<String, Object> body) {
-        if (!authorized(req)) return unauthorized();
         try {
             Object vec = body.get("vector");
             Object kObj = body.getOrDefault("k", 5);
@@ -365,9 +328,7 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     @PostMapping("/replay/run")
     public Object runReplay(
-            HttpServletRequest req,
             @RequestBody Map<String, Object> body) {
-        if (!authorized(req)) return unauthorized();
         long start = System.currentTimeMillis();
         String symbol = Objects.toString(body.getOrDefault("symbol", "BTCUSDT"));
         String targetTime = Objects.toString(body.get("targetTime"), null);

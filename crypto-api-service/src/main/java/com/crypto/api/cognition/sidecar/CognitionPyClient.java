@@ -148,60 +148,6 @@ public class CognitionPyClient {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // Convenience methods for key endpoints
-    // ─────────────────────────────────────────────────────────────────
-
-    /** Why-Engine 分析 */
-    public JsonNode analyzeWhy(Object whyRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/why/analyze", whyRequest);
-    }
-
-    /** Agent ReAct 推理 */
-    public JsonNode runAgent(Object agentRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/agent/run", agentRequest);
-    }
-
-    /** Multi-Agent 协作（旧 v1 兼容路径） */
-    public JsonNode federateAgents(Object federatedRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/agent/federate", federatedRequest);
-    }
-
-    /** NL → CEP IR 编译 */
-    public JsonNode compileCep(Object cepCompileRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/cep/compile", cepCompileRequest);
-    }
-
-    /** 月度个人决策复盘 */
-    public JsonNode generateMonthlyReview(Object monthlyRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/review/monthly", monthlyRequest);
-    }
-
-    /** 运维故障归因 */
-    public JsonNode opsDiagnose(Object opsRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/ops/diagnose", opsRequest);
-    }
-
-    /** Counterfactual Replay */
-    public JsonNode replayCounterfactual(Object replayRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/sandbox/replay", replayRequest);
-    }
-
-    /** Case Library 召回 */
-    public JsonNode recallCases(Object recallRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/caselib/recall", recallRequest);
-    }
-
-    /** Case Library 索引 */
-    public JsonNode indexCase(Object indexRequest) throws CognitionPyException {
-        return post("/api/v1/cognition/caselib/index", indexRequest);
-    }
-
-    /** 列出所有 Agent 工具签名（调试用） */
-    public JsonNode listAgentTools() throws CognitionPyException {
-        return get("/api/v1/cognition/agent/tools");
-    }
-
-    // ─────────────────────────────────────────────────────────────────
     // Internals
     // ─────────────────────────────────────────────────────────────────
 

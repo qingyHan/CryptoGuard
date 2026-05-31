@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -34,7 +35,28 @@ public class LlmClient {
     @Value("${crypto.llm.max-tokens:512}")
     private int maxTokens;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    /** LLM 接口连接超时（毫秒）。 */
+    @Value("${crypto.llm.connect-timeout-ms:5000}")
+    private int connectTimeoutMs;
+
+    /** LLM 接口读取超时（毫秒）。LLM 响应较慢，默认给足；但必须有界，避免无限阻塞调用线程。 */
+    @Value("${crypto.llm.read-timeout-ms:30000}")
+    private int readTimeoutMs;
+
+    private RestTemplate restTemplate;
+
+    /**
+     * 构造带超时的 RestTemplate。
+     * <p>[可靠性修复] 原 {@code new RestTemplate()} 无任何超时，LLM 接口慢/挂会
+     * 无限阻塞调用线程，可能引发级联故障。此处显式设置连接/读取超时。</p>
+     */
+    @jakarta.annotation.PostConstruct
+    void initRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectTimeoutMs);
+        factory.setReadTimeout(readTimeoutMs);
+        this.restTemplate = new RestTemplate(factory);
+    }
 
     /**
      * 判断 LLM 是否已配置可用。

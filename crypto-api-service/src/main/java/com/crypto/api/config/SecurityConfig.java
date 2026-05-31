@@ -53,7 +53,11 @@ public class SecurityConfig {
                                 "/ws/**",
                                 "/actuator/health",
                                 "/actuator/info")
-                        .permitAll();
+                        .permitAll()
+                        // [C4] 内部 API 用 X-Internal-Token（非 JWT）鉴权，由
+                        // InternalApiAuthInterceptor 统一负责；此处放行以绕开 JWT 授权链。
+                        // 生产环境另以 nginx / k8s NetworkPolicy 限制网络可达性。
+                        .requestMatchers("/api/internal/**").permitAll();
 
                         // Swagger: only public when enabled (dev/test), gated behind auth in production
                         if (swaggerEnabled) {
