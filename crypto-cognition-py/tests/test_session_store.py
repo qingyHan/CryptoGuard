@@ -1,0 +1,174 @@
+"""ChatSessionStore 单元测试
+
+[3.1.0] Java agent 退役后，对话持久化由 Python Sidecar 独占（session_store.py）。
+本测试用 fake asyncpg pool 注入 `store._pool`，绕过真实数据库，覆盖：
+增删查 + role/sender 归一 + steps JSON 序列化/反序列化 + delete 返回判定。
+"""
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from typing import Any, Optional
+
+import pytest
+
+from app.agent.schemas import ChatMessage, ChatRole
+from app.agent.session_store import ChatSessionStore, get_session_store
+
+
+class FakeConn:
+    """记录 SQL 调用并返回预置结果的假连接。"""
+
+    def __init__(self) -> None:
+        self.execute_calls: list[tuple[str, tuple]] = []
+        self.fetch_result: list[dict] = []
+        self.fetchval_result: Any = None
+        self.execute_return: str = "INSERT 0 1"
+
+    async def execute(self, sql: str, *args) -> str:
+        self.execute_calls.append((sql, args))
+        return self.execute_return
+
+    async def fetch(self, sql: str, *args) -> list[dict]:
+        self.fetch_calls = getattr(self, "fetch_calls", [])
+        self.fetch_calls.append((sql, args))
+        return self.fetch_result
+
+    async def fetchval(self, sql: str, *args) -> Any:
+        return self.fetchval_result
+
+
+class FakePool:
+    def __init__(self, conn: FakeConn) -> None:
+        self._conn = conn
+
+    @asynccontextmanager
+    async def acquire(self):
+        yield self._conn
+
+    async def close(self) -> None:
+        pass
+
+
+def _store_with(conn: FakeConn) -> ChatSessionStore:
+    store = ChatSessionStore()
+    # 直接注入 fake pool；_ensure 在 _pool 非空时跳过建池与建表
+    store._pool = FakePool(conn)
+    return store
+
+
+@pytest.mark.asyncio
+async def test_upsert_session_executes_insert_on_conflict():
+    conn = FakeConn()
+    store = _store_with(conn)
+    await store.upsert_session("sess-1", "BTC-USDT")
+    assert len(conn.execute_calls) == 1
+    sql, args = conn.execute_calls[0]
+    assert "cog_chat_session" in sql
+    assert "ON CONFLICT" in sql
+    assert args == ("sess-1", "BTC-USDT")
+
+
+@pytest.mark.asyncio
+async def test_add_message_returns_chatmessage_with_role():
+    conn = FakeConn()
+    store = _store_with(conn)
+    msg = await store.add_message("sess-1", "user", "hello")
+    assert isinstance(msg, ChatMessage)
+    assert msg.role == ChatRole.USER
+    assert msg.content == "hello"
+    assert msg.message_id  # 自动生成
+    # 落库参数：steps 为 None 时写入 NULL
+    sql, args = conn.execute_calls[0]
+    assert "cog_chat_message" in sql
+    assert args[1] == "sess-1"
+    assert args[2] == "user"
+    assert args[3] == "hello"
+    assert args[4] is None
+
+
+@pytest.mark.asyncio
+async def test_add_message_serializes_steps_to_json():
+    conn = FakeConn()
+    store = _store_with(conn)
+    steps = [{"stepIndex": 1, "thought": "t", "actionName": "query_kline"}]
+    await store.add_message("sess-1", "assistant", "answer", steps=steps)
+    _, args = conn.execute_calls[0]
+    assert args[2] == "assistant"
+    assert json.loads(args[4]) == steps  # steps 序列化为 JSON 字符串
+
+
+@pytest.mark.asyncio
+async def test_get_history_maps_rows_to_chatmessages():
+    conn = FakeConn()
+    conn.fetch_result = [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "a1"},
+    ]
+    store = _store_with(conn)
+    history = await store.get_history("sess-1")
+    assert len(history) == 2
+    assert history[0].role == ChatRole.USER and history[0].content == "q1"
+    assert history[1].role == ChatRole.ASSISTANT and history[1].content == "a1"
+
+
+@pytest.mark.asyncio
+async def test_get_messages_parses_steps_json():
+    conn = FakeConn()
+    conn.fetch_result = [
+        {
+            "message_id": "m1",
+            "session_id": "sess-1",
+            "role": "assistant",
+            "content": "a",
+            "steps": json.dumps([{"stepIndex": 1}]),
+            "created_at": "2026-05-31T00:00:00",
+        },
+        {
+            "message_id": "m2",
+            "session_id": "sess-1",
+            "role": "user",
+            "content": "q",
+            "steps": None,
+            "created_at": "2026-05-31T00:00:01",
+        },
+    ]
+    store = _store_with(conn)
+    msgs = await store.get_messages("sess-1")
+    assert msgs[0]["steps"] == [{"stepIndex": 1}]
+    assert msgs[1]["steps"] == []  # None → 空列表
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_returns_dicts():
+    conn = FakeConn()
+    conn.fetch_result = [
+        {"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3},
+    ]
+    store = _store_with(conn)
+    out = await store.list_sessions()
+    assert out == [{"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3}]
+
+
+@pytest.mark.asyncio
+async def test_delete_session_true_when_rows_affected():
+    conn = FakeConn()
+    conn.execute_return = "DELETE 1"
+    store = _store_with(conn)
+    assert await store.delete_session("sess-1") is True
+    # 先删 message 再删 session，共两条 DELETE
+    assert sum(1 for s, _ in conn.execute_calls if s.strip().startswith("DELETE")) == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_session_false_when_no_rows():
+    conn = FakeConn()
+    conn.execute_return = "DELETE 0"
+    store = _store_with(conn)
+    assert await store.delete_session("missing") is False
+
+
+def test_get_session_store_singleton():
+    a = get_session_store()
+    b = get_session_store()
+    assert a is b

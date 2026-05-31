@@ -92,9 +92,16 @@ public class MacdStrategy extends AbstractTradingStrategy {
             macdHistory.add(ema12.subtract(ema26));
         }
 
-        // 用收集到的 MACD 值的简单均值初始化信号线 EMA
-        double sum = macdHistory.stream().mapToDouble(BigDecimal::doubleValue).sum();
-        emaSignal = BigDecimal.valueOf(sum / macdHistory.size());
+        // 用收集到的 MACD 值的简单均值初始化信号线 EMA。
+        // [可靠性修复] 当 signalPeriod=1 时 warmup==slowPeriod，上面的循环不执行，
+        // macdHistory 为空会导致 sum/0 = NaN 污染整条信号线。此时回退为
+        // 当前 MACD 值（ema12-ema26）作为信号线初值。
+        if (macdHistory.isEmpty()) {
+            emaSignal = ema12.subtract(ema26);
+        } else {
+            double sum = macdHistory.stream().mapToDouble(BigDecimal::doubleValue).sum();
+            emaSignal = BigDecimal.valueOf(sum / macdHistory.size());
+        }
     }
 
     @Override
