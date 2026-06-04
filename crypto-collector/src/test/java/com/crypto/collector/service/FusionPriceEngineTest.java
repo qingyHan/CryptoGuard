@@ -81,8 +81,9 @@ class FusionPriceEngineTest {
                         && snapshot.sourceWeights().size() == 2));
         verify(valueOperations, times(2))
                 .set(eq("market:price:fused:BTC-USDT"), eq(new BigDecimal("100")), eq(2L), eq(TimeUnit.MINUTES));
+        // avg_score 以纯字符串写入（与其它 DQ 指标同口径，避免类型化序列化致 api 侧解析失败）
         verify(valueOperations, times(2))
-                .set(eq("monitor:dq:avg_score"), eq(new BigDecimal("0.95000000")));
+                .set(eq("monitor:dq:avg_score"), eq("0.95000000"));
         verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), any(Map.class));
 
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);

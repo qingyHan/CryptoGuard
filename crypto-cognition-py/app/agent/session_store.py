@@ -47,6 +47,32 @@ class ChatSessionStore:
     @staticmethod
     async def _init_tables(pool: asyncpg.Pool) -> None:
         async with pool.acquire() as conn:
+            # [自愈守卫] 旧 Java Agent 时代的 cog_chat_message 使用 sender/view_spec 列；
+            # Python 接管后改用 role/steps。CREATE TABLE IF NOT EXISTS 不会迁移既有表，
+            # 导致 "column role does not exist" 而对话整链 503。此处检测legacy schema并重建，
+            # 避免该类 schema drift 静默打断 agent（dev/迁移期一次性，生产首建无影响）。
+            legacy = await conn.fetchval(
+                """
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = $1 AND column_name = 'sender'
+                LIMIT 1
+                """,
+                _MESSAGE_TABLE,
+            )
+            has_role = await conn.fetchval(
+                """
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = $1 AND column_name = 'role'
+                LIMIT 1
+                """,
+                _MESSAGE_TABLE,
+            )
+            if legacy and not has_role:
+                logger.warning(
+                    "检测到 legacy chat 表结构（sender/view_spec），自动重建为 role/steps 结构"
+                )
+                await conn.execute(f"DROP TABLE IF EXISTS {_MESSAGE_TABLE} CASCADE")
+                await conn.execute(f"DROP TABLE IF EXISTS {_SESSION_TABLE} CASCADE")
             await conn.execute(
                 f"""
                 CREATE TABLE IF NOT EXISTS {_SESSION_TABLE} (

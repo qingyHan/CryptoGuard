@@ -128,7 +128,9 @@ public class FusionPriceEngine {
 
         redisTemplate.opsForValue().set("market:price:fused:" + symbol, fusedPrice,     2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set("market:fused:"       + symbol, fusedPayload,   2, TimeUnit.MINUTES);
-        redisTemplate.opsForValue().set("monitor:dq:avg_score",          avgDq);
+        // 以纯字符串写入（与 missing_rate/outlier_rate 等同口径）：避免 GenericJackson 类型化序列化
+        // (["java.math.BigDecimal",..]) 在 api 侧按非 Number 反序列化导致 toDouble 解析失败 → DQ 评分恒 0。
+        redisTemplate.opsForValue().set("monitor:dq:avg_score",          avgDq.toPlainString());
         fusedTickerClickHouseWriter.write(new FusedTickerClickHouseWriter.FusedTickerSnapshot(
                 symbol, fusedPrice, sourcePrices, sourceWeights, confidence, timestamp));
         publishPriceUpdateIfNeeded(symbol, fusedPrice, confidence, fusedPayload.get("timestamp"));
