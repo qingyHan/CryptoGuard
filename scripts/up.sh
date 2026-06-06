@@ -58,6 +58,11 @@ until podman ps --filter "name=crypto-api" --format '{{.Status}}' | grep -q heal
 
 # ── 5. 提交 Flink 作业（幂等：submitter 内部会先查重）─────────
 if [ "$SUBMIT_JOBS" = "1" ]; then
+  # 守卫：shaded jar 缺失则 submitter 必失败（曾导致「submitter Exited 但 0 作业」静默断流）
+  if ! ls crypto-flink-jobs/target/crypto-flink-jobs-*-shaded.jar >/dev/null 2>&1; then
+    warn "⚠ Flink shaded jar 缺失（crypto-flink-jobs/target/）——作业将无法提交。"
+    warn "  请先构建：bash scripts/redeploy.sh crypto-flink-jobs   （或全量 redeploy）"
+  fi
   RUNNING=$(curl -sf http://localhost:18081/jobs/overview 2>/dev/null | grep -o '"state":"RUNNING"' | grep -c . || true)
   RUNNING=${RUNNING:-0}
   if [ "${RUNNING:-0}" -ge 7 ]; then
@@ -66,7 +71,15 @@ if [ "$SUBMIT_JOBS" = "1" ]; then
     log "提交 Flink 作业 (当前运行 ${RUNNING:-0} < 7)…"
     podman start crypto-flink-job-submitter >/dev/null 2>&1 || $COMPOSE up -d flink-job-submitter
     until podman ps -a --filter "name=crypto-flink-job-submitter" --format '{{.Status}}' | grep -q Exited; do sleep 5; done
-    log "作业提交完成"
+    # 校验作业是否真的起来（submitter 可能 Exited(1) 失败，不能只看 Exited 状态）
+    sleep 3
+    RUNNING=$(curl -sf http://localhost:18081/jobs/overview 2>/dev/null | grep -o '"state":"RUNNING"' | grep -c . || true)
+    RUNNING=${RUNNING:-0}
+    if [ "${RUNNING:-0}" -ge 7 ]; then
+      log "作业提交完成（$RUNNING 运行中）"
+    else
+      warn "⚠ 提交后仅 ${RUNNING:-0}/7 作业运行 —— 查看 submitter 日志：podman logs crypto-flink-job-submitter"
+    fi
   fi
 fi
 
