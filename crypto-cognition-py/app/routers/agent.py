@@ -56,6 +56,7 @@ class StoredChatMessage(_Base):
     role: str
     content: str
     steps: list[ChatStep] = Field(default_factory=list)
+    view_spec: Optional[dict] = None
     created_at: datetime
 
 
@@ -99,6 +100,7 @@ async def chat(req: AgentChatRequest) -> AgentResponse:
         "assistant",
         resp.answer,
         steps=[s.model_dump(mode="json") for s in resp.steps],
+        view_spec=resp.view_spec,
     )
     return resp
 

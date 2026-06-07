@@ -280,14 +280,14 @@ const klineOption = computed(() => {
     const high = Number(k.high || k[2])
     const vol = Number(k.volume || k[5] || 0)
 
-    categoryData.push(dayjs(time).format('MM-dd HH:mm'))
+    categoryData.push(dayjs(time).format('MM-DD HH:mm'))
     values.push([open, close, low, high])
     volumes.push(vol)
   })
 
   // 标出中间点 (通常是预警触发时刻)
   const midIndex = Math.floor(list.length / 2)
-  const triggerTimeLabel = list[midIndex] ? dayjs(list[midIndex].openTime || list[midIndex][0]).format('MM-dd HH:mm') : ''
+  const triggerTimeLabel = list[midIndex] ? dayjs(list[midIndex].openTime || list[midIndex][0]).format('MM-DD HH:mm') : ''
 
   return {
     backgroundColor: 'transparent',
@@ -819,7 +819,7 @@ const formatTimeOnly = (t) => {
 
 const formatDateTime = (t) => {
   if (!t) return '-'
-  return dayjs(t).format('MM-dd HH:mm:ss')
+  return dayjs(t).format('MM-DD HH:mm:ss')
 }
 
 const formatAddress = (addr) => {

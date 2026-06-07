@@ -69,3 +69,6 @@ class AgentResponse(_BaseSchema):
     is_template_fallback: bool = False
     fallback_reason: Optional[str] = None
     truncated: bool = False
+    # 由 orchestrator 从 ReAct 证据(query_kline 等)合成的动态视图规格，
+    # 前端 DynamicViewRenderer 直接据此渲染图表（{type,title,data}）。无可视化证据时为 None。
+    view_spec: Optional[dict[str, Any]] = None

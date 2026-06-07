@@ -30,12 +30,14 @@ const normalizeStep = (s, idx) => ({
 
 const roleToSender = (role) => (role === 'assistant' ? 'agent' : role === 'user' ? 'user' : 'system')
 
+// viewSpec：后端 orchestrator 从 ReAct 证据合成的动态视图规格({type,title,data})。
+// DynamicViewRenderer 接受对象或字符串，直接透传即可（无证据时为 null，前端优雅跳过）。
 const normalizeAgentResponse = (resp) => ({
   messageId: `agent-${Date.now()}`,
   sessionId: resp?.sessionId,
   sender: 'agent',
   content: resp?.answer ?? '',
-  viewSpec: null,
+  viewSpec: resp?.viewSpec ?? null,
   steps: (resp?.steps ?? []).map(normalizeStep),
   createdAt: new Date().toISOString(),
   isTemplateFallback: resp?.isTemplateFallback ?? false,
@@ -47,7 +49,7 @@ const normalizeStoredMessage = (m) => ({
   sessionId: m.sessionId,
   sender: roleToSender(m.role),
   content: m.content ?? '',
-  viewSpec: null,
+  viewSpec: m.viewSpec ?? null,
   steps: (m.steps ?? []).map(normalizeStep),
   createdAt: m.createdAt
 })

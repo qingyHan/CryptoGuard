@@ -206,6 +206,7 @@ class AgentOrchestrator:
                     total_latency_ms=int((time.perf_counter() - start_ts) * 1000),
                     correlation_id=correlation_id,
                     is_template_fallback=False,
+                    view_spec=self._synthesize_view_spec(steps, symbol),
                 )
 
         if not steps or fallback_reason in {"llm_template_fallback", "all_llm_failed"}:
@@ -227,6 +228,7 @@ class AgentOrchestrator:
             is_template_fallback=True,
             fallback_reason=fallback_reason or "step_budget_exhausted",
             truncated=truncated or len(steps) >= self._max_steps,
+            view_spec=self._synthesize_view_spec(steps, symbol),
         )
 
     @staticmethod
@@ -282,6 +284,34 @@ class AgentOrchestrator:
             f"最后 3 步：{steps_summary or '无'}。"
             f"建议：缩窄问题范围或稍后重试。原始问题：『{query}』"
         )
+
+    @staticmethod
+    def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> Optional[dict[str, Any]]:
+        """从 ReAct 证据合成前端动态视图规格（DynamicViewRenderer 契约）。
+
+        P0 聚焦 KLINE_TREND——query_kline 是系统提示强制的接地工具，几乎必然出现，
+        且渲染器对其数据形状（对象/数组皆可）容错最好。取最后一个成功且非空的
+        query_kline 观测，避免被中途空结果覆盖。无可视化证据时返回 None（前端优雅跳过）。
+        """
+        kline_step: Optional[ChatStep] = None
+        for step in steps:
+            if step.action_name != "query_kline":
+                continue
+            obs = step.observation
+            if isinstance(obs, dict) and obs.get("klines"):
+                kline_step = step  # 持续覆盖 → 取最后一个有效的
+        if kline_step is None:
+            return None
+
+        obs = kline_step.observation
+        interval = "1m"
+        if isinstance(kline_step.action_input, dict):
+            interval = kline_step.action_input.get("timeframe") or "1m"
+        return {
+            "type": "KLINE_TREND",
+            "title": f"{symbol} · {interval} K线走势（推理证据）",
+            "data": {"klines": obs.get("klines", []), "interval": interval},
+        }
 
     @staticmethod
     def _summarize_evidence(steps: list[ChatStep]) -> str:

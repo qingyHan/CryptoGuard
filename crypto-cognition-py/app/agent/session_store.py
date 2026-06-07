@@ -92,9 +92,14 @@ class ChatSessionStore:
                     role       VARCHAR(16) NOT NULL,
                     content    TEXT NOT NULL,
                     steps      JSONB,
+                    view_spec  JSONB,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
                 """
+            )
+            # 既有表向后兼容：CREATE TABLE IF NOT EXISTS 不会为旧表补列，显式 ADD COLUMN。
+            await conn.execute(
+                f"ALTER TABLE {_MESSAGE_TABLE} ADD COLUMN IF NOT EXISTS view_spec JSONB"
             )
             await conn.execute(
                 f"CREATE INDEX IF NOT EXISTS idx_{_MESSAGE_TABLE}_session "
@@ -123,21 +128,24 @@ class ChatSessionStore:
         role: str,
         content: str,
         steps: Optional[list] = None,
+        view_spec: Optional[dict] = None,
     ) -> ChatMessage:
         pool = await self._ensure()
         message_id = str(uuid.uuid4())
         steps_json = json.dumps(steps) if steps else None
+        view_spec_json = json.dumps(view_spec) if view_spec else None
         async with pool.acquire() as conn:
             await conn.execute(
                 f"""
-                INSERT INTO {_MESSAGE_TABLE} (message_id, session_id, role, content, steps)
-                VALUES ($1, $2, $3, $4, $5::jsonb)
+                INSERT INTO {_MESSAGE_TABLE} (message_id, session_id, role, content, steps, view_spec)
+                VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
                 """,
                 message_id,
                 session_id,
                 role,
                 content,
                 steps_json,
+                view_spec_json,
             )
         return ChatMessage(message_id=message_id, role=ChatRole(role), content=content)
 
@@ -171,7 +179,7 @@ class ChatSessionStore:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                f"SELECT message_id, session_id, role, content, steps, created_at "
+                f"SELECT message_id, session_id, role, content, steps, view_spec, created_at "
                 f"FROM {_MESSAGE_TABLE} WHERE session_id = $1 ORDER BY created_at ASC",
                 session_id,
             )
@@ -183,6 +191,11 @@ class ChatSessionStore:
                 d["steps"] = json.loads(raw) if isinstance(raw, str) else raw
             else:
                 d["steps"] = []
+            vs = d.get("view_spec")
+            if vs:
+                d["view_spec"] = json.loads(vs) if isinstance(vs, str) else vs
+            else:
+                d["view_spec"] = None
             out.append(d)
         return out
 

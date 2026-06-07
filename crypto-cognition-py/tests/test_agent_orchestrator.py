@@ -62,3 +62,33 @@ async def test_agent_fallback_collects_project_grounding_evidence():
         "query_alerts",
         "query_arbitrage_events",
     ]
+    # 兜底路径也应从 query_kline 证据合成 KLINE_TREND 视图，供前端渲染
+    assert response.view_spec is not None
+    assert response.view_spec["type"] == "KLINE_TREND"
+    assert response.view_spec["data"]["klines"] == [{"close": 100}]
+
+
+def test_synthesize_view_spec_from_kline_evidence():
+    from app.agent.schemas import ChatStep
+
+    steps = [
+        ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0}),
+        ChatStep(
+            step_index=1,
+            action_name="query_kline",
+            action_input={"symbol": "ETH-USDT", "timeframe": "5m"},
+            observation={"klines": [{"close": 1}, {"close": 2}], "count": 2},
+        ),
+    ]
+    spec = AgentOrchestrator._synthesize_view_spec(steps, "ETH-USDT")
+    assert spec["type"] == "KLINE_TREND"
+    assert spec["data"]["interval"] == "5m"
+    assert len(spec["data"]["klines"]) == 2
+    assert "ETH-USDT" in spec["title"]
+
+
+def test_synthesize_view_spec_none_without_kline():
+    from app.agent.schemas import ChatStep
+
+    steps = [ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0})]
+    assert AgentOrchestrator._synthesize_view_spec(steps, "BTC-USDT") is None

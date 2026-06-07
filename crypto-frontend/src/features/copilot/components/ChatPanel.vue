@@ -62,10 +62,12 @@
               class="symbol-selector"
               :disabled="messages.length > 0"
             >
-              <el-option label="BTC-USDT" value="BTC-USDT" />
-              <el-option label="ETH-USDT" value="ETH-USDT" />
-              <el-option label="SOL-USDT" value="SOL-USDT" />
-              <el-option label="BNB-USDT" value="BNB-USDT" />
+              <el-option
+                v-for="sym in symbolOptions"
+                :key="sym"
+                :label="sym"
+                :value="sym"
+              />
             </el-select>
           </div>
           <div class="header-right font-mono" v-if="activeSessionId">
@@ -251,6 +253,8 @@ import DynamicViewRenderer from './DynamicViewRenderer.vue'
 import { Plus, Delete, ChatLineRound, Cpu, Aim, Histogram, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
+import { renderMarkdown } from '@/utils/markdown'
+import { normalizeSymbol } from '@/utils/formatters'
 
 const props = defineProps({
   modelValue: {
@@ -290,10 +294,19 @@ const suggestions = [
   { cmd: '/replay ', desc: '[What-If反事实回放] 格式: /replay [巨鲸大额哈希]，分析剔除大单冲击影响', example: '/replay 0xbc3a67d6db6c382f' }
 ]
 
+// 候选交易对：预置 4 个常用对 + 当前归一化交易对（容纳来自告警的任意 symbol）
+const PRESET_SYMBOLS = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT']
+const symbolOptions = computed(() => {
+  const set = new Set(PRESET_SYMBOLS)
+  if (currentSymbol.value) set.add(currentSymbol.value)
+  return Array.from(set)
+})
+
 // 监听打开状态
 watch(visible, (isOpen) => {
   if (isOpen) {
-    currentSymbol.value = props.preseededSymbol || 'BTC-USDT'
+    // 入口归一化：告警侧传入的 BTCUSDT(无连字符) → BTC-USDT，对齐选择器与后端工具契约
+    currentSymbol.value = normalizeSymbol(props.preseededSymbol) || 'BTC-USDT'
     loadSessions().then(() => {
       if (props.preseededMessage) {
         handlePreseedMessage(props.preseededMessage)
@@ -566,19 +579,6 @@ const scrollToBottom = () => {
 
 const handleClose = (done) => {
   done()
-}
-
-// 简版 markdown 解析
-const renderMarkdown = (text) => {
-  if (!text) return ''
-  return text
-    .replace(/### (.*)/g, '<h4 class="md-title font-bold text-glow">$1</h4>')
-    .replace(/## (.*)/g, '<h3 class="md-title-h2 font-bold text-glow">$1</h3>')
-    .replace(/\n\n/g, '<br/>')
-    .replace(/- \*\*(.*?)\*\*/g, '<li><strong>$1</strong>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-glow">$1</strong>')
-    .replace(/`([^`]+)`/g, '<code class="md-code font-mono">$1</code>')
-    .replace(/> (.*)/g, '<blockquote class="md-quote">$1</blockquote>')
 }
 
 const hasValidViewSpec = (spec) => {
@@ -1260,39 +1260,114 @@ const formatTimeOnly = (t) => {
   }
 }
 
-/* Markdown inline render classes */
-:deep(.md-title) {
-  font-size: 12px;
-  font-weight: 700;
-  color: #c084fc;
-  margin: 0 0 6px 0;
-}
-:deep(.md-title-h2) {
-  font-size: 14px;
-  font-weight: 700;
-  color: #e879f9;
-  margin: 8px 0 6px 0;
-}
-:deep(.md-code) {
-  background: rgba(15, 23, 42, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 4px;
-  padding: 1px 4px;
-  color: #f472b6;
-  font-size: 10.5px;
-}
-:deep(.md-quote) {
-  margin: 6px 0;
-  padding-left: 8px;
-  border-left: 3px solid rgba(139, 92, 246, 0.4);
-  color: #94a3b8;
-  font-style: italic;
-  font-size: 11px;
-}
-:deep(li) {
-  margin-bottom: 4px;
-  list-style-type: square;
-  margin-left: 12px;
+/* Markdown 渲染（markdown-it 标准标签，作用域限定在消息正文内） */
+.message-content {
+  :deep(h1),
+  :deep(h2),
+  :deep(h3),
+  :deep(h4),
+  :deep(h5),
+  :deep(h6) {
+    font-weight: 700;
+    color: #e879f9;
+    margin: 10px 0 6px 0;
+    line-height: 1.3;
+  }
+  :deep(h1) { font-size: 16px; }
+  :deep(h2) { font-size: 14px; }
+  :deep(h3),
+  :deep(h4) { font-size: 13px; color: #c084fc; }
+  :deep(h5),
+  :deep(h6) { font-size: 12px; color: #c084fc; }
+
+  :deep(p) {
+    margin: 6px 0;
+  }
+  :deep(strong) {
+    color: #a78bfa;
+    text-shadow: 0 0 6px rgba(167, 139, 250, 0.4);
+  }
+  :deep(em) {
+    color: #cbd5e1;
+  }
+  :deep(a) {
+    color: #60a5fa;
+    text-decoration: none;
+    &:hover { text-decoration: underline; }
+  }
+
+  :deep(ul),
+  :deep(ol) {
+    margin: 6px 0;
+    padding-left: 20px;
+  }
+  :deep(ul) { list-style-type: square; }
+  :deep(ol) { list-style-type: decimal; }
+  :deep(li) {
+    margin-bottom: 4px;
+  }
+
+  /* 行内代码 */
+  :deep(code) {
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: #f472b6;
+    font-family: monospace;
+    font-size: 11px;
+  }
+  /* 多行代码块 */
+  :deep(pre) {
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 8px 0;
+
+    code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: #34d399;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+  }
+
+  :deep(blockquote) {
+    margin: 6px 0;
+    padding: 4px 0 4px 10px;
+    border-left: 3px solid rgba(139, 92, 246, 0.4);
+    color: #94a3b8;
+    font-style: italic;
+  }
+
+  /* 表格 */
+  :deep(table) {
+    border-collapse: collapse;
+    margin: 8px 0;
+    width: 100%;
+    font-size: 11px;
+  }
+  :deep(th),
+  :deep(td) {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 5px 8px;
+    text-align: left;
+  }
+  :deep(th) {
+    background: rgba(139, 92, 246, 0.12);
+    color: #e2e8f0;
+    font-weight: 700;
+  }
+
+  :deep(hr) {
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin: 10px 0;
+  }
 }
 
 .inline-view-renderer {
