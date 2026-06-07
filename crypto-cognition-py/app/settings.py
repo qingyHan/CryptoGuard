@@ -142,6 +142,10 @@ class ObservabilitySettings(BaseSettings):
 class AgentSettings(BaseSettings):
     agent_max_steps: int = 8
     agent_token_budget_per_session: int = 30000
+    # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮 ReAct
+    agent_tool_timeout_seconds: float = 15.0
+    # ReAct running_context 仅保留最近 N 步，防止长会话 prompt 膨胀爆 token
+    agent_context_window_steps: int = 4
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 

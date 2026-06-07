@@ -10,11 +10,13 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import time
 import uuid
+from collections import deque
 from typing import Any, Optional
 
 from app.agent.schemas import (
@@ -23,6 +25,7 @@ from app.agent.schemas import (
     ChatRole,
     ChatStep,
 )
+from app.agent.tools.base import Observation
 from app.agent.tool_registry import ToolRegistry, get_tool_registry
 from app.llm import (
     FallbackStrategy,
@@ -82,6 +85,8 @@ class AgentOrchestrator:
         s = get_settings()
         self._max_steps = s.agent.agent_max_steps
         self._token_budget = s.agent.agent_token_budget_per_session
+        self._tool_timeout = s.agent.agent_tool_timeout_seconds
+        self._context_window_steps = s.agent.agent_context_window_steps
 
     async def run(
         self,
@@ -99,7 +104,8 @@ class AgentOrchestrator:
         tools_block = self._registry.describe_for_prompt()
 
         # 拼初始 prompt
-        running_context = ""
+        # running_context 仅保留最近 N 步（deque maxlen），防止长会话 prompt 无界膨胀爆 token
+        recent_steps: deque[str] = deque(maxlen=max(1, self._context_window_steps))
         truncated = False
         fallback_reason: Optional[str] = None
 
@@ -111,8 +117,8 @@ class AgentOrchestrator:
                 symbol=symbol,
                 query=query,
             )
-            if running_context:
-                prompt += "\n\n=== Prior steps in this session ===\n" + running_context
+            if recent_steps:
+                prompt += "\n\n=== Prior steps in this session ===\n" + "".join(recent_steps)
 
             # token budget guard
             if used_tokens > self._token_budget:
@@ -173,8 +179,8 @@ class AgentOrchestrator:
                 )
                 break
 
-            # 执行工具
-            observation = await self._registry.dispatch(action_name, action_input)
+            # 执行工具（带单工具超时保护）
+            observation = await self._dispatch(action_name, action_input)
             is_final = action_name == "final_answer" and observation.success
 
             step = ChatStep(
@@ -188,8 +194,8 @@ class AgentOrchestrator:
             )
             steps.append(step)
 
-            # 更新 running_context（让 LLM 知道前面发生了什么）
-            running_context += (
+            # 更新 running_context（让 LLM 知道前面发生了什么）；超窗的早期步骤自动出队
+            recent_steps.append(
                 f"\nStep {step_idx}:\n"
                 f"  Thought: {thought or '(none)'}\n"
                 f"  Action: {action_name}\n"
@@ -231,6 +237,21 @@ class AgentOrchestrator:
             view_spec=self._synthesize_view_spec(steps, symbol),
         )
 
+    async def _dispatch(self, action_name: str, action_input: dict[str, Any]) -> Observation:
+        """带超时的工具调度：单工具阻塞不得拖垮整轮 ReAct。"""
+        try:
+            return await asyncio.wait_for(
+                self._registry.dispatch(action_name, action_input),
+                timeout=self._tool_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Tool %s timed out after %.1fs", action_name, self._tool_timeout)
+            return Observation(
+                tool_name=action_name,
+                success=False,
+                error=f"tool_timeout: exceeded {self._tool_timeout}s",
+            )
+
     @staticmethod
     def _safe_match(pattern: re.Pattern, text: str) -> Optional[str]:
         m = pattern.search(text or "")
@@ -249,7 +270,7 @@ class AgentOrchestrator:
         for offset, (action_name, args_factory) in enumerate(self.GROUNDING_ACTIONS):
             step_start = time.perf_counter()
             args = args_factory(symbol)
-            observation = await self._registry.dispatch(action_name, args)
+            observation = await self._dispatch(action_name, args)
             steps.append(
                 ChatStep(
                     step_index=start_index + offset,

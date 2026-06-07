@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.agent.orchestrator import AgentOrchestrator
@@ -92,3 +94,22 @@ def test_synthesize_view_spec_none_without_kline():
 
     steps = [ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0})]
     assert AgentOrchestrator._synthesize_view_spec(steps, "BTC-USDT") is None
+
+
+class SlowRegistry:
+    """dispatch 故意阻塞，用于验证单工具超时保护。"""
+
+    async def dispatch(self, tool_name: str, args: dict) -> Observation:
+        await asyncio.sleep(1.0)
+        return Observation(tool_name=tool_name, success=True, result={"count": 0})
+
+
+@pytest.mark.asyncio
+async def test_dispatch_times_out_slow_tool():
+    orchestrator = AgentOrchestrator(registry=SlowRegistry())
+    orchestrator._tool_timeout = 0.05  # 远小于工具的 1s 阻塞
+
+    obs = await orchestrator._dispatch("query_kline", {"symbol": "BTC-USDT"})
+
+    assert obs.success is False
+    assert "tool_timeout" in (obs.error or "")
