@@ -31,7 +31,6 @@
 | `app/llm/` | LLM Gateway（3 级降级 + Budget + Cache + 调用日志） |
 | `app/why_engine/` | Why-Engine（Prompt + Citation Linter + 模板降级） |
 | `app/agent/` | ReAct Orchestrator + ToolRegistry + 10 Tool |
-| `app/agents/` | Multi-Agent（旧 v1 兼容路径：Coordinating/Risk/Operator/Analyst） |
 | `app/caselib/` | Case Library（pgvector + 30 维 FeatureVectorizer） |
 | `app/sandbox/` | Counterfactual Replay（编排 + 调 Java Flink Mini Job） |
 | `app/cep/` | NL → CEP IR 编译器 |
@@ -106,7 +105,6 @@ docker logs -f crypto-cognition-py
 | `POST /api/v1/cognition/why/analyze` | Why-Engine 因果叙事 |
 | `POST /api/v1/cognition/agent/run` | Agent ReAct 推理 |
 | `GET /api/v1/cognition/agent/tools` | 列出全部工具签名 |
-| `POST /api/v1/cognition/agent/federate` | Multi-Agent 协作（v1 兼容） |
 | `POST /api/v1/cognition/cep/compile` | NL → CEP 编译 |
 | `POST /api/v1/cognition/caselib/index` | Case Library 索引 |
 | `POST /api/v1/cognition/caselib/recall` | Case Library 召回 |

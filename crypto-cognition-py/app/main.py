@@ -74,7 +74,7 @@ app.include_router(router_health.router)
 app.include_router(router_agent.router)
 app.include_router(router_caselib.router)
 app.include_router(router_sandbox.router)
-app.include_router(router_legacy.router)  # v1 兼容端点（why/federate/cep/review/ops）
+app.include_router(router_legacy.router)  # v1 兼容端点（why/cep/review/ops）
 
 
 @app.exception_handler(Exception)

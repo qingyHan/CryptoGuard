@@ -138,10 +138,7 @@ async def complete_llm(
         # 1. CEP Compiler
         if system_prompt and ("Flink CEP" in system_prompt or "ruleName" in system_prompt):
             mock_content = '{"ruleName": "BTC价格突破6万且5分钟放量突破", "symbol": "BTCUSDT", "windowSizeMinutes": 5, "steps": [{"patternName": "prev", "conditionType": "PRICE_ABOVE", "operator": "GREATER_THAN", "value": "60000"}]}'
-        # 2. CoordinatingAgent Decision Fusion
-        elif system_prompt and ("CoordinatingAgent" in system_prompt or "冲突消解" in system_prompt or "联邦" in system_prompt):
-            mock_content = "# 🛡️ 联邦决策协调会商报告\n\n## 1. 联邦冲突消解与决策平衡\n市场看涨但已击穿风控防线，建议网格紧急熔断离场保护本金。"
-        # 3. Ops Copilot
+        # 2. Ops Copilot
         elif system_prompt and ("系统稳定性" in system_prompt or "运维分析" in system_prompt):
             mock_content = "# ⚙️ 系统自愈与故障诊断报告\n\n发现 CPU 使用率过高与 JVM 堆占比过大，建议重启或优化 GC 策略。"
         # 4. Monthly Review

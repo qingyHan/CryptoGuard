@@ -1,8 +1,12 @@
-"""v1 兼容路由 — Why / Multi-Agent Federate / CEP / 月度复盘 / Ops 诊断
+"""v1 兼容路由 — Why / CEP / 月度复盘 / Ops 诊断
 
-[3.1.0] 端点定义收敛：原先这 5 个端点直挂在 main.py（@app.post），与 agent/caselib/
+[3.1.0] 端点定义收敛：原先这些端点直挂在 main.py（@app.post），与 agent/caselib/
 sandbox/health 的 APIRouter 风格不一致。此处统一收敛为 APIRouter，main.py 仅负责装配。
-路径与行为保持完全不变（Java api-service 网关依赖这些 /api/v1/cognition/* 路径）。
+路径与行为保持不变（Java api-service 网关依赖这些 /api/v1/cognition/* 路径）。
+
+[2026-06-08] 退役孤儿的多智能体 federate 链路（前端无消费者、operator/risk 带 mock
+兜底值）：删除 /agent/federate 端点与 coordinating/operator/risk/analyst 四智能体，
+对话推理统一由 agent.py 的单循环 ReAct orchestrator 承载。
 """
 from __future__ import annotations
 
@@ -10,15 +14,12 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.agents.coordinating_agent import CoordinatingAgent
 from app.cep.cep_compiler import CepRuleCompiler
 from app.ops.ops_diagnoser import OpsDiagnoser
 from app.report.monthly_reviewer import MonthlyReviewer
 from app.schemas import (
     CepCompileRequest,
     CepCompileResponse,
-    FederatedAgentRequest,
-    FederatedAgentResponse,
     MonthlyReviewRequest,
     MonthlyReviewResponse,
     OpsDiagnoseRequest,
@@ -33,7 +34,6 @@ router = APIRouter(prefix="/api/v1/cognition", tags=["v1-compat"])
 
 # 模块级单例（与原 main.py 行为一致）
 _why_service = get_why_engine_service()
-_coordinating_agent = CoordinatingAgent()
 _cep_compiler = CepRuleCompiler()
 _monthly_reviewer = MonthlyReviewer()
 _ops_diagnoser = OpsDiagnoser()
@@ -42,18 +42,6 @@ _ops_diagnoser = OpsDiagnoser()
 @router.post("/why/analyze", response_model=WhyResponse)
 async def analyze_why(request: WhyRequest):
     return await _why_service.analyze(request)
-
-
-@router.post("/agent/federate", response_model=FederatedAgentResponse)
-async def federate_agents(request: FederatedAgentRequest):
-    result = await _coordinating_agent.federate(
-        user_id=request.user_id,
-        symbol=request.symbol,
-        query=request.query,
-        position_size=request.position_size,
-        similar_cases=request.similar_cases,
-    )
-    return FederatedAgentResponse.model_validate(result)
 
 
 @router.post("/cep/compile", response_model=CepCompileResponse)

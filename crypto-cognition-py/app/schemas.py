@@ -92,27 +92,6 @@ class CaseRecordSchema(BaseSchema):
     updated_at: Optional[datetime] = None
     similarity: Optional[float] = 0.0
 
-# Multi-Agent Schemas
-class FederatedAgentRequest(BaseSchema):
-    user_id: int
-    symbol: str
-    query: str
-    position_size: float
-    similar_cases: Optional[List[CaseRecordSchema]] = None
-
-class FederatedAgentResponse(BaseSchema):
-    symbol: str
-    market_trend: str
-    confidence: float
-    current_exposure: float
-    value_at_risk_5pct: float
-    max_historical_drawdown: float
-    risk_verdict: str
-    action_type: str
-    signature: str
-    timestamp: int
-    consolidated_analysis_markdown: str
-
 # CEP Compiler Schemas
 class CepCompileRequest(BaseSchema):
     natural_language: str
