@@ -134,7 +134,7 @@
       <!-- 6. 通用 JSON 数据展现 -->
       <div v-else class="fallback-json-box">
         <el-scrollbar max-height="240px">
-          <pre class="json-code"><code>{{ data }}</code></pre>
+          <pre class="json-code"><code>{{ prettyJson }}</code></pre>
         </el-scrollbar>
       </div>
     </div>
@@ -194,6 +194,15 @@ const parsedData = computed(() => {
   } catch (e) {
     console.warn('解析 DSL 看板数据源失败:', e)
     return {}
+  }
+})
+
+// 通用 JSON 兜底展现：美化输出，避免对象被渲染成 [object Object]
+const prettyJson = computed(() => {
+  try {
+    return JSON.stringify(parsedData.value, null, 2)
+  } catch {
+    return String(props.data)
   }
 })
 

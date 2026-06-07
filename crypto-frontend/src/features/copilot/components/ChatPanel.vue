@@ -84,8 +84,8 @@
             <div class="welcome-icon">
               <el-icon><Cpu /></el-icon>
             </div>
-            <h3>欢迎使用加密资产主动协作大脑</h3>
-            <p>基于「思考-行动-观察」推理框架，全天候为您守护资产风控与量化机会。</p>
+            <h3>加密资产智能协同大脑</h3>
+            <p>基于「思考-行动-观察」(ReAct) 推理框架，调用项目内行情 / 告警 / 套利 / 链上数据进行多轮分析与追因。</p>
             <div class="quick-commands">
               <div class="command-card" @click="applyQuickCommand('帮我深度诊断一下当前的K线走势和量化预测数据')">
                 <el-icon><Aim /></el-icon>
@@ -304,7 +304,7 @@ const DRAFT_KEY = 'copilot:chat:draft'
 // 斜杠建议状态
 const showSuggestions = ref(false)
 const suggestions = [
-  { cmd: '/rule ', desc: '[自然语言CEP编译] 输入自然语言，强制24小时防状态爆炸滑动滑窗编译', example: '/rule 当 ETH 发生大额鲸鱼转移时告警' },
+  { cmd: '/rule ', desc: '[自然语言CEP编译] 输入自然语言，编译为 Flink CEP 规则（24h 滑动窗口安全阻断）', example: '/rule 当 ETH 发生大额鲸鱼转移时告警' },
   { cmd: '/replay ', desc: '[What-If反事实回放] 格式: /replay [巨鲸大额哈希]，分析剔除大单冲击影响', example: '/replay 0xbc3a67d6db6c382f' }
 ]
 
@@ -476,7 +476,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-compile-' + Date.now(),
         sender: 'agent',
-        content: `### ⚙️ 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 Flink CEP 引擎 JSON 中间体（**已通过24小时最大滑动滑窗安全阻断门**）：\n\n您可以点击下方 **"在内存沙箱中执行30天Dry-run诊断"** 评估该规则近期发生的告警触发频次！`,
+        content: `### ⚙️ 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 Flink CEP 引擎 JSON 中间体（**已通过 24 小时最大滑动窗口安全阻断门**）。\n\n系统将自动对该规则执行 30 天历史 Dry-Run，评估触发频次：`,
         viewSpec: JSON.stringify({
           type: 'GENERIC',
           title: 'Flink CEP JSON 规格书',
@@ -486,7 +486,7 @@ const handleSendMessage = async () => {
       })
       scrollToBottom()
 
-      // 自动附带 Dry-run 触发执行以提供惊艳闭环
+      // 编译成功后自动串联 30 天 Dry-Run，形成「编译→回放评估」闭环
       messages.value.push({
         messageId: 'cep-dryrun-loading-' + Date.now(),
         sender: 'system',
@@ -505,11 +505,12 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-dryrun-result-' + Date.now(),
         sender: 'agent',
-        content: `### 📊 30天历史数据 Dry-Run 诊断评估报告\n\n- **规则匹配频次**: 近 30 天共触发 **${dryResult.triggerCount || 0}** 次异常检测警告。\n- **匹配健康评级**: **${dryResult.recommendationStatus || '健康'}**\n- **诊断意见**: ${dryResult.feedbackRecommendation || '该规则频率适中，适合注入主网生产集群。'}\n\n下方是触发事件的具体时间轴统计详情：`,
+        content: `### 📊 30天历史数据 Dry-Run 诊断评估报告\n\n- **规则匹配频次**: 近 30 天共触发 **${dryResult.triggerCount || 0}** 次异常检测警告。\n- **匹配健康评级**: **${dryResult.recommendationStatus || '健康'}**\n- **诊断意见**: ${dryResult.feedbackRecommendation || '该规则频率适中，适合注入主网生产集群。'}\n\n下方为真实触发时刻列表：`,
+        // 真实呈现 dry-run 返回的触发时间戳；不再伪造 price/qty/maker 全 0 喂给成交脉冲图
         viewSpec: JSON.stringify({
-          type: 'TRADE_BURST',
-          title: 'Dry-run 触发细节',
-          data: (dryResult.triggerTimestamps || []).map(ts => ({ price: 0, qty: 0, maker: false, time: ts }))
+          type: 'GENERIC',
+          title: '触发时刻明细',
+          data: { triggerCount: dryResult.triggerCount || 0, triggerTimestamps: dryResult.triggerTimestamps || [] }
         }),
         createdAt: new Date().toISOString()
       })
