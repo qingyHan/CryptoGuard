@@ -14,7 +14,8 @@ buildNumber.properties
 # IDE
 .*/
 .idea/
-.github/
+# .github/ 必须纳入版本控制（CI 工作流），显式从上面的 .*/ 通配中豁免
+!.github/
 .mvn/
 .tmpi/
 .agent/

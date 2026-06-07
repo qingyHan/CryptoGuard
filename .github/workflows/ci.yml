@@ -1,0 +1,126 @@
+name: crypto-platform-ci
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: Backend unit and release gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: API service full test suite
+        run: mvn -pl crypto-api-service -am test
+
+      - name: Collector unit tests
+        run: mvn -pl crypto-collector -am test
+
+      - name: Flink job unit tests
+        run: mvn -pl crypto-flink-jobs -am test
+
+      - name: Cognition library unit tests
+        run: mvn -pl crypto-cognition -am test
+
+      - name: Release gate contract subset
+        run: >
+          mvn -pl crypto-api-service -am
+          -Dtest=ReleaseGateServiceTest,KafkaTopicMonitorServiceTest,ModelRegistrySecurityIntegrationTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+          test
+
+  frontend:
+    name: Frontend unit and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto-frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: crypto-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Unit test file count gate
+        run: |
+          TEST_FILE_COUNT=$(find src -type f \( -name '*.test.js' -o -name '*.spec.js' \) | wc -l | tr -d ' ')
+          MIN_TEST_FILES=30
+          if [ "$TEST_FILE_COUNT" -lt "$MIN_TEST_FILES" ]; then
+            echo "::error::Unit test file count dropped below ${MIN_TEST_FILES}: ${TEST_FILE_COUNT}"
+            exit 1
+          fi
+          echo "Unit test file count: ${TEST_FILE_COUNT}"
+
+      - name: Production build
+        run: npm run build
+
+  cognition-py:
+    name: Cognition Python sidecar tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto-cognition-py
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: crypto-cognition-py/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Pytest (unit, external services skipped)
+        run: python -m pytest
+
+  script-gates:
+    name: Script syntax smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: PowerShell syntax validation
+        shell: pwsh
+        run: |
+          $scripts = @(
+            "deploy/scripts/Run-LocalRuntimeGate.ps1",
+            "deploy/scripts/Run-FaultInjectionDrill.ps1",
+            "deploy/scripts/Run-DqAutonomyDrill.ps1",
+            "deploy/scripts/Run-ReplayIdempotenceDrill.ps1",
+            "deploy/scripts/Run-ModelTrainingPipeline.ps1",
+            "deploy/scripts/Run-ModelRollbackDrill.ps1",
+            "deploy/scripts/Test-K8sProductionReadiness.ps1"
+          )
+          foreach ($script in $scripts) {
+            [scriptblock]::Create((Get-Content -Raw -LiteralPath $script)) | Out-Null
+          }
+
+      - name: Training script syntax
+        run: python -m py_compile tools/model/train_signal_model.py tools/model/generate_signal_model.py
