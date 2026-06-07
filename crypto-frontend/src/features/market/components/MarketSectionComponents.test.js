@@ -25,6 +25,8 @@ const global = {
     'el-button': ButtonStub,
     'el-button-group': Passthrough,
     'el-card': Passthrough,
+    'el-checkbox-button': Passthrough,
+    'el-checkbox-group': Passthrough,
     'el-icon': Passthrough,
     'el-option': { template: '<option />' },
     'el-select': SelectStub,
@@ -94,13 +96,25 @@ describe('Market section components', () => {
           confidence: 0.95
         },
         rows: [
-          { source: 'okx', price: 100.1, weight: 0.4, diff: -0.02, diffPct: -0.02 }
+          { source: 'okx', sourceLabel: 'OKX', price: 100.1, weight: 0.4, diff: -0.02, diffPct: -0.02, connected: true, activeSymbols: 2 }
         ],
+        selectedSources: ['okx', 'binance'],
+        sourceOptions: ['okx', 'binance', 'bybit'],
+        sourceHealth: {
+          status: 'HEALTHY',
+          selectedSourceCoverage: 1,
+          connectedSources: ['okx', 'binance'],
+          connectivity: {
+            okx: { connected: true, activeSymbols: 2 },
+            binance: { connected: true, activeSymbols: 2 }
+          }
+        },
         displayTimestamp: '2026-05-02 18:00:00'
       }
     })
 
     expect(wrapper.text()).toContain('多源价格对比')
+    expect(wrapper.text()).toContain('Sources Healthy')
     expect(wrapper.text()).toContain('100.12')
     expect(wrapper.text()).toContain('95.0%')
 

@@ -6,9 +6,9 @@
           <span class="title">多源价格对比</span>
           <el-tag
             size="small"
-            type="info"
+            :type="healthTagType"
           >
-            Fused
+            {{ healthLabel }}
           </el-tag>
         </div>
         <div class="header-right">
@@ -35,6 +35,24 @@
       </div>
     </template>
 
+    <div class="source-selector-row">
+      <el-checkbox-group v-model="selectedSourceList" size="small">
+        <el-checkbox-button
+          v-for="source in sourceOptions"
+          :key="source"
+          :label="source"
+          :value="source"
+        >
+          <span class="source-dot" :class="{ connected: isSourceConnected(source) }"></span>
+          {{ source.toUpperCase() }}
+        </el-checkbox-button>
+      </el-checkbox-group>
+      <span class="source-coverage">
+        {{ stats.connectedSourceCount || 0 }}/{{ stats.selectedSourceCount || selectedSources.length || sourceOptions.length }}
+        源可用 · {{ formatPercent(stats.sourceCoverage ?? sourceHealth.selectedSourceCoverage) }}
+      </span>
+    </div>
+
     <div class="compare-metrics">
       <div class="metric">
         <div class="label">
@@ -55,10 +73,10 @@
       </div>
       <div class="metric">
         <div class="label">
-          置信度
+          质量口径
         </div>
         <div class="value">
-          {{ formatPercent(stats.confidence) }}
+          {{ formatPercent(stats.sourceCoverage ?? stats.confidence) }}
         </div>
       </div>
       <div class="metric">
@@ -81,7 +99,14 @@
         prop="source"
         label="来源"
         width="120"
-      />
+      >
+        <template #default="{ row }">
+          <span class="source-name">
+            <span class="source-dot" :class="{ connected: row.connected || row.available }"></span>
+            {{ row.sourceLabel || row.source }}
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column
         prop="price"
         label="价格"
@@ -98,6 +123,15 @@
       >
         <template #default="{ row }">
           {{ formatDecimal(row.weight, 3) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="activeSymbols"
+        label="连通"
+        align="right"
+      >
+        <template #default="{ row }">
+          {{ row.connected || row.available ? `${row.activeSymbols || 1} 个` : '离线' }}
         </template>
       </el-table-column>
       <el-table-column
@@ -157,15 +191,54 @@ const props = defineProps({
   displayTimestamp: {
     type: String,
     default: ''
+  },
+  selectedSources: {
+    type: Array,
+    default: () => []
+  },
+  sourceOptions: {
+    type: Array,
+    default: () => ['okx', 'binance', 'bybit']
+  },
+  sourceHealth: {
+    type: Object,
+    default: () => ({})
   }
 })
 
-const emit = defineEmits(['update:symbol', 'refresh'])
+const emit = defineEmits(['update:symbol', 'update:selectedSources', 'refresh'])
 
 const selectedSymbol = computed({
   get: () => props.symbol,
   set: value => emit('update:symbol', value)
 })
+
+const selectedSourceList = computed({
+  get: () => props.selectedSources.length > 0 ? props.selectedSources : props.sourceOptions,
+  set: value => emit('update:selectedSources', value)
+})
+
+const healthLabel = computed(() => {
+  const status = String(props.sourceHealth?.status || 'STARTING').toUpperCase()
+  if (status === 'HEALTHY') return 'Sources Healthy'
+  if (status === 'DEGRADED') return 'Sources Degraded'
+  if (status === 'UNKNOWN') return 'Sources Unknown'
+  return 'Sources Starting'
+})
+
+const healthTagType = computed(() => {
+  const status = String(props.sourceHealth?.status || '').toUpperCase()
+  if (status === 'HEALTHY') return 'success'
+  if (status === 'DEGRADED') return 'warning'
+  if (status === 'UNKNOWN') return 'danger'
+  return 'info'
+})
+
+const isSourceConnected = (source) => {
+  const key = String(source || '').toLowerCase()
+  const detail = props.sourceHealth?.connectivity?.[key]
+  return Boolean(detail?.connected || props.sourceHealth?.connectedSources?.includes(key))
+}
 
 const toFiniteNumber = (value) => {
   const numeric = Number(value)
@@ -214,6 +287,38 @@ const formatSignedPercent = (value) => {
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.source-selector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.source-coverage {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.source-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.source-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  display: inline-block;
+}
+
+.source-dot.connected {
+  background: #10b981;
 }
 
 .compare-metrics .metric {

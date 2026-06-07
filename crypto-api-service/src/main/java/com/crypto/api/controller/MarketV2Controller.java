@@ -16,8 +16,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 行情接口 v2
@@ -35,7 +38,8 @@ public class MarketV2Controller {
     @GetMapping("/price")
     public ApiResponse<Map<String, Object>> getPrice(
             @RequestParam String symbol,
-            @RequestParam(defaultValue = "fused") String source) {
+            @RequestParam(defaultValue = "fused") String source,
+            @RequestParam(required = false) String sources) {
         String normalizedSource = normalizeSource(source);
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, source);
         if (priceData == null) {
@@ -50,12 +54,16 @@ public class MarketV2Controller {
         if ("fused".equals(normalizedSource)) {
             Map<String, Object> fusedDetail = marketDataService.getFusedTicker(symbol);
             if (!fusedDetail.isEmpty()) {
+                Set<String> selectedSources = parseSources(sources);
+                Map<String, Object> sourcePrices = filterSourceMap(fusedDetail.get("sourcePrices"), selectedSources);
+                Map<String, Object> sourceWeights = filterSourceMap(fusedDetail.get("sourceWeights"), selectedSources);
                 data.put("symbol", normalizeResponseSymbol(
                         String.valueOf(fusedDetail.getOrDefault("stdSymbol", priceData.getSymbol())),
                         symbol));
-                data.put("sourcePrices", fusedDetail.get("sourcePrices"));
-                data.put("sourceWeights", fusedDetail.get("sourceWeights"));
+                data.put("sourcePrices", sourcePrices);
+                data.put("sourceWeights", sourceWeights);
                 data.put("confidence", fusedDetail.get("confidence"));
+                enrichSourceSelection(data, selectedSources, sourcePrices);
             }
         }
         return ApiResponse.success(data);
@@ -94,17 +102,21 @@ public class MarketV2Controller {
     }
 
     @GetMapping("/spread")
-    public ApiResponse<Map<String, Object>> getSpread(@RequestParam String symbol) {
+    public ApiResponse<Map<String, Object>> getSpread(
+            @RequestParam String symbol,
+            @RequestParam(required = false) String sources) {
         Map<String, Object> fused = marketDataService.getFusedTicker(symbol);
         if (fused.isEmpty()) {
             throw new BusinessException(BizCode.SYMBOL_NOT_FOUND,
                     "market data not found for symbol: " + symbol);
         }
+        Set<String> selectedSources = parseSources(sources);
         BigDecimal high = BigDecimal.ZERO;
         BigDecimal low = BigDecimal.ZERO;
         Object sourcePricesObj = fused.get("sourcePrices");
+        Map<String, Object> selectedPrices = filterSourceMap(sourcePricesObj, selectedSources);
         if (sourcePricesObj instanceof Map<?, ?> sourcePrices && !sourcePrices.isEmpty()) {
-            for (Object value : sourcePrices.values()) {
+            for (Object value : selectedPrices.values()) {
                 BigDecimal price = toBigDecimal(value);
                 if (price == null) {
                     continue;
@@ -129,9 +141,67 @@ public class MarketV2Controller {
         data.put("lowSourcePrice", low);
         data.put("spread", spread);
         data.put("spreadPercent", spreadPct);
-        data.put("sourcePrices", sourcePricesObj);
+        data.put("sourcePrices", selectedPrices);
         data.put("timestamp", toUtcTimestampString(fused.get("timestamp")));
+        enrichSourceSelection(data, selectedSources, selectedPrices);
         return ApiResponse.success(data);
+    }
+
+    private Set<String> parseSources(String sources) {
+        Set<String> selected = new LinkedHashSet<>();
+        if (sources == null || sources.isBlank()) {
+            selected.add("okx");
+            selected.add("binance");
+            selected.add("bybit");
+            return selected;
+        }
+        for (String part : sources.split(",")) {
+            String normalized = normalizeSource(part);
+            if (!"fused".equals(normalized)) {
+                selected.add(normalized);
+            }
+        }
+        if (selected.isEmpty()) {
+            selected.add("okx");
+            selected.add("binance");
+            selected.add("bybit");
+        }
+        return selected;
+    }
+
+    private Map<String, Object> filterSourceMap(Object raw, Set<String> selectedSources) {
+        Map<String, Object> filtered = new LinkedHashMap<>();
+        if (raw instanceof Map<?, ?> map) {
+            for (String source : selectedSources) {
+                Object value = map.get(source);
+                if (value != null) {
+                    filtered.put(source, value);
+                }
+            }
+        }
+        return filtered;
+    }
+
+    private void enrichSourceSelection(Map<String, Object> data, Set<String> selectedSources,
+            Map<String, Object> sourcePrices) {
+        List<String> connectedSources = sourcePrices.entrySet().stream()
+                .filter(entry -> toBigDecimal(entry.getValue()) != null)
+                .map(Map.Entry::getKey)
+                .toList();
+        List<String> missingSources = selectedSources.stream()
+                .filter(source -> !sourcePrices.containsKey(source))
+                .toList();
+        double coverage = selectedSources.isEmpty()
+                ? 0.0d
+                : Math.round(((double) connectedSources.size() / selectedSources.size()) * 10000.0d) / 10000.0d;
+
+        data.put("selectedSources", List.copyOf(selectedSources));
+        data.put("connectedSources", connectedSources);
+        data.put("missingSources", missingSources);
+        data.put("selectedSourceCount", selectedSources.size());
+        data.put("connectedSourceCount", connectedSources.size());
+        data.put("sourceCoverage", coverage);
+        data.put("qualityMode", "selectedSources");
     }
 
     private String normalizeResponseSymbol(String normalizedSymbol, String rawSymbol) {

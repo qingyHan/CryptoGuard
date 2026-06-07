@@ -12,6 +12,7 @@ buildNumber.properties
 .mvn/wrapper/maven-wrapper.jar
 
 # IDE
+.*/
 .idea/
 .github/
 .mvn/
@@ -22,6 +23,7 @@ buildNumber.properties
 .claude/
 .joycode/
 .kiro/
+.codegraph/
 *.iml
 *.ipr
 *.iws
@@ -53,10 +55,15 @@ dist/
 build/
 *.jar
 !**/wrapper/*.jar
-# Python Cache
+# Python Cache and Packaging
 **/__pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.coverage
+.venv/
 
 # Docker volumes
 mysql-data/

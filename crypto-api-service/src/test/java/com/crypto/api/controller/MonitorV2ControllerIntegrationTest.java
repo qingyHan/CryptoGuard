@@ -22,6 +22,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -56,6 +57,9 @@ class MonitorV2ControllerIntegrationTest {
     private StringRedisTemplate stringRedisTemplate;
 
     @MockitoBean
+    private ValueOperations<String, Object> valueOperations;
+
+    @MockitoBean
     private DataFlowMonitorController dataFlowMonitorController;
 
     @MockitoBean
@@ -84,6 +88,7 @@ class MonitorV2ControllerIntegrationTest {
 
     @BeforeEach
     void passThroughJwtFilter() throws Exception {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);
@@ -91,6 +96,33 @@ class MonitorV2ControllerIntegrationTest {
             chain.doFilter(request, response);
             return null;
         }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    @WithMockUser
+    void sourcesShouldRecomputeConnectivityForSelectedSources() throws Exception {
+        Map<String, Object> sourceHealth = new LinkedHashMap<>();
+        sourceHealth.put("trackedSymbols", 4);
+        sourceHealth.put("activeSymbols", 4);
+        sourceHealth.put("expectedSources", 3);
+        sourceHealth.put("healthySymbols", 3);
+        sourceHealth.put("degradedSymbols", 1);
+        sourceHealth.put("globalCoverage", 0.75d);
+        sourceHealth.put("minHealthyCoverage", 0.666d);
+        sourceHealth.put("sourceActiveSymbols", Map.of("okx", 4, "binance", 0, "bybit", 2));
+
+        when(valueOperations.get("monitor:source:health:global")).thenReturn(sourceHealth);
+
+        mockMvc.perform(get("/api/v2/monitor/sources")
+                        .param("sources", "okx,binance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.selectedSources[0]").value("okx"))
+                .andExpect(jsonPath("$.data.selectedSources[1]").value("binance"))
+                .andExpect(jsonPath("$.data.connectedSources[0]").value("okx"))
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
+                .andExpect(jsonPath("$.data.selectedSourceCoverage").value(0.5))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false));
     }
 
     @Test

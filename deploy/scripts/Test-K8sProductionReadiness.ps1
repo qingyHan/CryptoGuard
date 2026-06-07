@@ -1,7 +1,7 @@
 param(
     [string]$OverlayPath = "deploy/k8s/overlays/prod",
     [string]$GitOpsPath = "deploy/gitops/argocd-app.yaml",
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [string]$ImageRegistry = "",
     [string]$ImageTag = "",
     [string]$GitRepoUrl = "",

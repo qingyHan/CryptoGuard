@@ -19,8 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 监控接口 v2
@@ -204,7 +206,7 @@ public class MonitorV2Controller {
     }
 
     @GetMapping("/sources")
-    public ApiResponse<Map<String, Object>> sources() {
+    public ApiResponse<Map<String, Object>> sources(@RequestParam(required = false) String sources) {
         Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
         if (payload.isEmpty()) {
             payload = new LinkedHashMap<>();
@@ -245,6 +247,7 @@ public class MonitorV2Controller {
             payload.put("statusReason", statusReason);
             payload.putIfAbsent("updatedAt", System.currentTimeMillis());
         }
+        enrichSelectedSourceHealth(payload, parseSources(sources));
         return ApiResponse.success(payload);
     }
 
@@ -267,6 +270,57 @@ public class MonitorV2Controller {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private Set<String> parseSources(String sources) {
+        Set<String> selected = new LinkedHashSet<>();
+        if (sources != null && !sources.isBlank()) {
+            for (String part : sources.split(",")) {
+                String normalized = normalizeSource(part);
+                if (normalized != null) {
+                    selected.add(normalized);
+                }
+            }
+        }
+        if (selected.isEmpty()) {
+            selected.add("okx");
+            selected.add("binance");
+            selected.add("bybit");
+        }
+        return selected;
+    }
+
+    private String normalizeSource(String source) {
+        if (source == null || source.isBlank()) {
+            return null;
+        }
+        return switch (source.trim().toLowerCase()) {
+            case "okx", "binance", "bybit" -> source.trim().toLowerCase();
+            default -> null;
+        };
+    }
+
+    private void enrichSelectedSourceHealth(Map<String, Object> payload, Set<String> selectedSources) {
+        Map<String, Object> activeSymbols = toMap(payload.get("sourceActiveSymbols"));
+        Map<String, Object> connectivity = new LinkedHashMap<>();
+        List<String> connectedSources = selectedSources.stream()
+                .filter(source -> toInt(activeSymbols.get(source)) > 0)
+                .toList();
+        for (String source : selectedSources) {
+            connectivity.put(source, Map.of(
+                    "connected", toInt(activeSymbols.get(source)) > 0,
+                    "activeSymbols", toInt(activeSymbols.get(source))));
+        }
+        double selectedCoverage = selectedSources.isEmpty()
+                ? 0.0d
+                : Math.round(((double) connectedSources.size() / selectedSources.size()) * 10000.0d) / 10000.0d;
+        payload.put("selectedSources", List.copyOf(selectedSources));
+        payload.put("connectedSources", connectedSources);
+        payload.put("selectedSourceConnectivity", connectivity);
+        payload.put("selectedSourceCount", selectedSources.size());
+        payload.put("connectedSourceCount", connectedSources.size());
+        payload.put("selectedSourceCoverage", selectedCoverage);
+        payload.put("qualityMode", "selectedSources");
     }
 
     private Map<String, Object> toMap(Object value) {

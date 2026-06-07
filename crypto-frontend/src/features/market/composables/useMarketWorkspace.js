@@ -25,7 +25,7 @@ use([
 ])
 import { ElMessage } from 'element-plus'
 import { useAppStore, useMarketStore } from '@/stores'
-import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2 } from '@/api/market'
+import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2, getSourceHealthV2 } from '@/api/market'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { clearPriceFlashFlags, mergeRealtimePriceUpdate } from '@/utils/marketRealtime'
 import { resolveMarketRefreshPlan } from '@/utils/marketRefreshPolicy'
@@ -81,6 +81,16 @@ export function useMarketWorkspace() {
   const compareSymbol = ref(fallbackSymbols[0])
   const compareLoading = ref(false)
   const compareRows = ref([])
+  const sourceOptions = ['okx', 'binance', 'bybit']
+  const selectedSources = ref([...sourceOptions])
+  const userTouchedSources = ref(false)
+  const sourceAutoSelecting = ref(false)
+  const sourceHealth = reactive({
+    status: 'STARTING',
+    selectedSourceCoverage: 0,
+    connectedSources: [],
+    connectivity: {}
+  })
   const preferenceDialogVisible = ref(false)
   const preferenceSaving = ref(false)
   const editingSelectedSymbols = ref([...fallbackSymbols])
@@ -97,6 +107,9 @@ export function useMarketWorkspace() {
     spread: 0,
     spreadPercent: 0,
     confidence: 0,
+    sourceCoverage: 0,
+    selectedSourceCount: 0,
+    connectedSourceCount: 0,
     timestamp: ''
   })
   let refreshTimer = null
@@ -181,6 +194,15 @@ export function useMarketWorkspace() {
   const compareDisplayTimestamp = computed(() =>
     formatDateTime(compareStats.timestamp, { showDate: true, showSeconds: true })
   )
+
+  const normalizedSelectedSources = computed(() => {
+    const selected = Array.from(new Set(
+      selectedSources.value
+        .map(source => String(source || '').toLowerCase())
+        .filter(source => sourceOptions.includes(source))
+    ))
+    return selected.length > 0 ? selected : [...sourceOptions]
+  })
 
   const refreshPlan = computed(() => resolveMarketRefreshPlan({
     websocketConnected: wsConnected.value,
@@ -735,19 +757,47 @@ export function useMarketWorkspace() {
     }
   }
 
+  const unwrapApiData = (response) => (
+    response && response.code !== undefined && response.data !== undefined
+      ? response.data
+      : response
+  )
+
+  const loadSourceHealth = async () => {
+    try {
+      const data = unwrapApiData(await getSourceHealthV2(normalizedSelectedSources.value)) || {}
+      const connected = Array.isArray(data.connectedSources)
+        ? data.connectedSources.map(source => String(source).toLowerCase())
+        : []
+      sourceHealth.status = data.status || 'STARTING'
+      sourceHealth.selectedSourceCoverage = Number(data.selectedSourceCoverage ?? data.sourceCoverage ?? 0)
+      sourceHealth.connectedSources = connected
+      sourceHealth.connectivity = data.selectedSourceConnectivity || {}
+      if (!userTouchedSources.value && connected.length > 0) {
+        sourceAutoSelecting.value = true
+        selectedSources.value = connected.filter(source => sourceOptions.includes(source))
+        setTimeout(() => {
+          sourceAutoSelecting.value = false
+        }, 0)
+      }
+    } catch (error) {
+      console.warn('多源连通性获取失败:', error)
+      sourceHealth.status = 'UNKNOWN'
+      sourceHealth.selectedSourceCoverage = 0
+      sourceHealth.connectedSources = []
+      sourceHealth.connectivity = {}
+    }
+  }
+
   const loadCompareData = async () => {
     compareLoading.value = true
     try {
       const symbol = compareSymbol.value
+      const sources = normalizedSelectedSources.value
       const [fusedResp, spreadResp] = await Promise.all([
-        getMarketPriceV2(symbol, 'fused'),
-        getMarketSpreadV2(symbol)
+        getMarketPriceV2(symbol, 'fused', sources),
+        getMarketSpreadV2(symbol, sources)
       ])
-      const unwrapApiData = (response) => (
-        response && response.code !== undefined && response.data !== undefined
-          ? response.data
-          : response
-      )
       const fusedData = unwrapApiData(fusedResp) || {}
       const spreadData = unwrapApiData(spreadResp) || {}
 
@@ -763,21 +813,27 @@ export function useMarketWorkspace() {
       compareStats.spreadPercent = spreadPercent
       compareStats.confidence = confidence
       compareStats.timestamp = fusedData?.timestamp || spreadData?.timestamp || ''
+      compareStats.sourceCoverage = Number(fusedData?.sourceCoverage ?? spreadData?.sourceCoverage ?? 0)
+      compareStats.selectedSourceCount = Number(fusedData?.selectedSourceCount ?? spreadData?.selectedSourceCount ?? sources.length)
+      compareStats.connectedSourceCount = Number(fusedData?.connectedSourceCount ?? spreadData?.connectedSourceCount ?? 0)
 
-      const sources = ['okx', 'binance', 'bybit']
       compareRows.value = sources.map(source => {
         const price = Number(sourcePrices?.[source] || 0)
         const weight = Number(sourceWeights?.[source] || 0)
         const available = price > 0
+        const healthDetail = sourceHealth.connectivity?.[source] || {}
         const diff = fusedPrice > 0 && available ? price - fusedPrice : null
         const diffPct = fusedPrice > 0 && available ? (diff / fusedPrice) * 100 : null
         return {
-          source: source.toUpperCase(),
+          source,
+          sourceLabel: source.toUpperCase(),
           price: available ? price : null,
           weight: Number.isFinite(weight) ? weight : null,
           diff,
           diffPct,
-          available
+          available,
+          connected: Boolean(healthDetail.connected ?? sourceHealth.connectedSources.includes(source)),
+          activeSymbols: Number(healthDetail.activeSymbols || 0)
         }
       })
     } catch (error) {
@@ -787,6 +843,9 @@ export function useMarketWorkspace() {
       compareStats.spreadPercent = null
       compareStats.confidence = null
       compareStats.timestamp = ''
+      compareStats.sourceCoverage = null
+      compareStats.selectedSourceCount = 0
+      compareStats.connectedSourceCount = 0
       compareRows.value = []
     } finally {
       compareLoading.value = false
@@ -943,6 +1002,14 @@ export function useMarketWorkspace() {
     loadCompareData()
   })
 
+  watch(() => selectedSources.value.join(','), async () => {
+    if (!sourceAutoSelecting.value) {
+      userTouchedSources.value = true
+    }
+    await loadSourceHealth()
+    await loadCompareData()
+  })
+
   // [H-W10] 只监听数组身份变化（add/remove/replace），避免对每个元素属性都做深度 diff
   watch(() => userSelectedSymbols.value && userSelectedSymbols.value.length, () => {
     syncRealtimeSubscriptions()
@@ -957,6 +1024,7 @@ export function useMarketWorkspace() {
       onWebSocketEvent('disconnect', handleWebSocketDisconnect)
       wsConnected.value = getConnectionStatus()
       await Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()])
+      await loadSourceHealth()
       await refreshData()
       fetchKlineData()
       loadCompareData()
@@ -996,6 +1064,9 @@ export function useMarketWorkspace() {
     downCount,
     totalVolume,
     compareSymbol,
+    selectedSources,
+    sourceOptions,
+    sourceHealth,
     compareSymbolOptions,
     compareLoading,
     compareStats,

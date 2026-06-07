@@ -28,7 +28,7 @@ vi.mock('@/utils/websocket', () => ({
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot /></div>'
+  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -140,6 +140,7 @@ describe('DqQuarantineWorkbench', () => {
     const wrapper = shallowMount(DqQuarantineWorkbench, {
       global: {
         stubs: {
+          PageShell: makeComponent('PageShell'),
           'el-row': makeComponent('ElRow'),
           'el-col': makeComponent('ElCol'),
           'el-card': makeComponent('ElCard'),
@@ -177,7 +178,7 @@ describe('DqQuarantineWorkbench', () => {
     expect(wrapper.text()).toContain('事件确认审计')
     expect(wrapper.text()).toContain('自治闭环校验')
     expect(wrapper.text()).toContain('采集执行闭环')
-    expect(wrapper.text()).toContain('collector 已执行')
+    expect(wrapper.text()).toContain('采集器已执行')
     expect(wrapper.text()).toContain('ACTIVATED')
     expect(wrapper.text()).toContain('Top 隔离原因')
     expect(wrapper.text()).toContain('LOW_DQ_SCORE')

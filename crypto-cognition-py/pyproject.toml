@@ -11,6 +11,10 @@ readme = "README.md"
 license = {text = "Apache-2.0"}
 authors = [{name = "Qingyang Han"}]
 
+[tool.setuptools.packages.find]
+include = ["app*"]
+exclude = ["promptfoo*", "tests*"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

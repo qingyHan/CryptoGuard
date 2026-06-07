@@ -1,7 +1,7 @@
 param(
     [string]$ClickHouseUrl = "http://localhost:18123",
     [string]$Database = "crypto_replay_probe",
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [int]$HttpTimeoutSec = 15,
     [switch]$KeepProbeDatabase,
     [switch]$DryRun

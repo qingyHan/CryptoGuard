@@ -15,7 +15,7 @@ vi.mock('@/api/storageAdmin', () => storageAdminApi)
 vi.mock('element-plus', () => {
   const makeComponent = (name) => ({
     name,
-    template: '<div><slot name="header" /><slot /><slot name="footer" /></div>'
+    template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
   })
 
   const makeStaticComponent = (name) => ({
@@ -50,6 +50,7 @@ vi.mock('element-plus', () => {
 })
 
 const stubs = {
+  PageShell: { template: '<section><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /></section>' },
   'el-card': { template: '<section><slot name="header" /><slot /></section>' },
   'el-row': { template: '<div><slot /></div>' },
   'el-col': { template: '<div><slot /></div>' },

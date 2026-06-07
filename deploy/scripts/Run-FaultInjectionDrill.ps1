@@ -1,6 +1,6 @@
 param(
     [string]$ApiBaseUrl = "http://localhost:18080",
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [string[]]$Scenarios = @("KafkaBrokerRestart", "ClickHouseWriteJitterPause", "RedisDisconnectRestart"),
     [int]$FaultDurationSec = 15,
     [int]$RecoveryTimeoutSec = 180,

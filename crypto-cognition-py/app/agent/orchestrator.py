@@ -36,7 +36,14 @@ logger = logging.getLogger("app.agent.orchestrator")
 
 
 REACT_SYSTEM_PROMPT = """\
-You are an autonomous crypto market analyst. You can call tools to gather data, then reason to a final answer.
+You are an autonomous crypto market analyst embedded inside the CryptoGuard project.
+Your value is project-grounded reasoning, not generic API Q&A.
+
+Mandatory behavior:
+- Before giving a market, risk, alert, arbitrage, data-quality, or operations answer, call at least one project data tool.
+- Prefer evidence from query_kline, query_alerts, query_arbitrage_events, compute_feature_snapshot, get_model_prediction, and build_evidence_graph.
+- In the final answer, explicitly distinguish observed project data from inference.
+- If project data is missing, say what was missing and what tool/query failed or returned empty.
 
 Output STRICT format per step:
 Thought: <your reasoning about what to do next>
@@ -63,6 +70,11 @@ class AgentOrchestrator:
     THOUGHT_RE = re.compile(r"Thought\s*:\s*(.+?)(?=\n\s*Action\s*:|\Z)", re.DOTALL | re.IGNORECASE)
     ACTION_RE = re.compile(r"Action\s*:\s*([a-zA-Z_][a-zA-Z0-9_]*)", re.IGNORECASE)
     ACTION_INPUT_RE = re.compile(r"Action\s*Input\s*:\s*(\{.*?\}|\[.*?\])", re.DOTALL | re.IGNORECASE)
+    GROUNDING_ACTIONS = (
+        ("query_kline", lambda symbol: {"symbol": symbol, "timeframe": "1m", "limit": 120}),
+        ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
+        ("query_arbitrage_events", lambda symbol: {"symbol": symbol}),
+    )
 
     def __init__(self, registry: Optional[ToolRegistry] = None) -> None:
         self._registry = registry or get_tool_registry()
@@ -196,8 +208,15 @@ class AgentOrchestrator:
                     is_template_fallback=False,
                 )
 
-        # 步数耗尽或异常退出 → 走模板兜底
-        answer = self._template_fallback(query, steps, fallback_reason or "step_budget_exhausted")
+        if not steps or fallback_reason in {"llm_template_fallback", "all_llm_failed"}:
+            grounding_steps = await self._collect_grounding_steps(
+                symbol=symbol,
+                start_index=len(steps),
+            )
+            steps.extend(grounding_steps)
+
+        # 步数耗尽或异常退出 → 走项目证据包兜底
+        answer = self._template_fallback(query, symbol, steps, fallback_reason or "step_budget_exhausted")
         return AgentResponse(
             session_id=session_id,
             answer=answer,
@@ -223,16 +242,63 @@ class AgentOrchestrator:
         lines = [f"[{m.role.value}] {m.content}" for m in tail]
         return "\n".join(lines)
 
+    async def _collect_grounding_steps(self, symbol: str, start_index: int = 0) -> list[ChatStep]:
+        steps: list[ChatStep] = []
+        for offset, (action_name, args_factory) in enumerate(self.GROUNDING_ACTIONS):
+            step_start = time.perf_counter()
+            args = args_factory(symbol)
+            observation = await self._registry.dispatch(action_name, args)
+            steps.append(
+                ChatStep(
+                    step_index=start_index + offset,
+                    thought=f"Collect project evidence with {action_name} before fallback answer.",
+                    action_name=action_name,
+                    action_input=args,
+                    observation=observation.result if observation.success else {"error": observation.error},
+                    is_final=False,
+                    latency_ms=int((time.perf_counter() - step_start) * 1000),
+                )
+            )
+        return steps
+
     @staticmethod
-    def _template_fallback(query: str, steps: list[ChatStep], reason: str) -> str:
+    def _template_fallback(query: str, symbol: str, steps: list[ChatStep], reason: str) -> str:
         steps_summary = "; ".join(
             f"{s.action_name or 'n/a'}({'ok' if s.observation else 'fail'})" for s in steps[-3:]
         )
+        evidence = AgentOrchestrator._summarize_evidence(steps)
+        if evidence:
+            return (
+                f"LLM 推理当前降级（原因：{reason}），但我已基于项目内数据工具完成一轮证据拉取。\n\n"
+                f"交易对：{symbol}\n"
+                f"证据概览：{evidence}\n\n"
+                f"基于已观测数据的回答：当前可以先把问题拆成行情、告警、套利三个证据面继续判断；"
+                f"若某一项 count 为 0，表示项目内对应链路没有返回可用样本，而不是市场一定没有事件。"
+                f"原始问题：{query}\n"
+                f"工具链：{steps_summary or '无'}"
+            )
         return (
             f"⚠️ 推理引擎在 {reason} 时被终止，未能完成完整分析。"
             f"最后 3 步：{steps_summary or '无'}。"
             f"建议：缩窄问题范围或稍后重试。原始问题：『{query}』"
         )
+
+    @staticmethod
+    def _summarize_evidence(steps: list[ChatStep]) -> str:
+        parts: list[str] = []
+        for step in steps:
+            if not isinstance(step.observation, dict):
+                continue
+            count = step.observation.get("count")
+            if step.action_name == "query_kline":
+                parts.append(f"K线 {count if count is not None else 0} 条")
+            elif step.action_name == "query_alerts":
+                parts.append(f"告警 {count if count is not None else 0} 条")
+            elif step.action_name == "query_arbitrage_events":
+                parts.append(f"套利事件 {count if count is not None else 0} 条")
+            elif "error" in step.observation:
+                parts.append(f"{step.action_name} 失败: {step.observation.get('error')}")
+        return "；".join(parts)
 
 
 _singleton: Optional[AgentOrchestrator] = None

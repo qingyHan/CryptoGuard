@@ -52,7 +52,10 @@ public class SecurityConfig {
                                 "/api/v2/auth/refresh",
                                 "/ws/**",
                                 "/actuator/health",
-                                "/actuator/info")
+                                "/actuator/info",
+                                // [S3 可观测性] Prometheus 抓取端点必须放行，否则 scrape 401 → 应用指标全空。
+                                // 生产环境同 /api/internal：以 management 独立端口 + nginx/NetworkPolicy 限制网络可达。
+                                "/actuator/prometheus")
                         .permitAll()
                         // [C4] 内部 API 用 X-Internal-Token（非 JWT）鉴权，由
                         // InternalApiAuthInterceptor 统一负责；此处放行以绕开 JWT 授权链。

@@ -48,7 +48,7 @@ vi.mock('element-plus', async (importOriginal) => {
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot /></div>'
+  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -57,6 +57,7 @@ const makeStaticComponent = (name) => ({
 })
 
 const stubs = {
+  PageShell: makeComponent('PageShell'),
   'el-row': makeComponent('ElRow'),
   'el-col': makeComponent('ElCol'),
   'el-card': makeComponent('ElCard'),

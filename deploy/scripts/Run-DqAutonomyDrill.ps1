@@ -1,6 +1,6 @@
 param(
     [string]$ApiBaseUrl = "http://localhost:18080",
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [string]$Exchange = "BYBIT",
     [string[]]$SuppressedSymbols = @("BTC-USDT", "ETH-USDT"),
     [switch]$PauseExchange,

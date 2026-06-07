@@ -36,6 +36,9 @@ FLINK_CHECKPOINT_INTERVAL_MS="${FLINK_CHECKPOINT_INTERVAL_MS:-120000}"
 FLINK_CHECKPOINT_TIMEOUT_MS="${FLINK_CHECKPOINT_TIMEOUT_MS:-120000}"
 FLINK_CHECKPOINT_MIN_PAUSE_MS="${FLINK_CHECKPOINT_MIN_PAUSE_MS:-60000}"
 FLINK_CHECKPOINT_MAX_CONCURRENT="${FLINK_CHECKPOINT_MAX_CONCURRENT:-1}"
+FLINK_EXPECTED_CORE_JOBS="${FLINK_EXPECTED_CORE_JOBS:-7}"
+FLINK_SUBMITTER_WATCH_MODE="$(printf '%s' "${FLINK_SUBMITTER_WATCH_MODE:-false}" | tr '[:upper:]' '[:lower:]')"
+FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS="${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS:-60}"
 
 ACTIVE_STATES_REGEX='RUNNING|RESTARTING|CREATED|INITIALIZING|DEPLOYING|RECONCILING|CANCELLING|FAILING'
 
@@ -45,6 +48,13 @@ log() {
 
 fetch_jobs_json() {
   curl -sf "${FLINK_API}/jobs/overview" 2>/dev/null || true
+}
+
+running_job_count() {
+  fetch_jobs_json \
+    | grep -o '"state":"RUNNING"' \
+    | grep -c . \
+    || true
 }
 
 active_job_records() {
@@ -144,12 +154,12 @@ submit_job_if_needed() {
   "${FLINK_CLI}" run -d --jobmanager "${FLINK_JOBMANAGER}" "$@"
 }
 
-main() {
+submit_all_jobs_once() {
   log "Start idempotent submit workflow..."
 
   if [[ ! -f "${FLINK_JAR_PATH}" ]]; then
     log "ERROR: Job jar not found: ${FLINK_JAR_PATH}"
-    exit 1
+    return 1
   fi
 
   wait_for_jobmanager
@@ -350,6 +360,29 @@ main() {
   log "Submit workflow completed. (7 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
+}
+
+main() {
+  if [[ "${FLINK_SUBMITTER_WATCH_MODE}" == "true" ]]; then
+    log "Watch mode enabled: interval=${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s, expectedCoreJobs=${FLINK_EXPECTED_CORE_JOBS}"
+    while true; do
+      if ! submit_all_jobs_once; then
+        log "Submit workflow failed; will retry after ${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s."
+      fi
+
+      local running
+      running="$(running_job_count)"
+      running="${running:-0}"
+      if [[ "${running}" -lt "${FLINK_EXPECTED_CORE_JOBS}" ]]; then
+        log "Running jobs below expected after submit: ${running}/${FLINK_EXPECTED_CORE_JOBS}; retry scheduled."
+      else
+        log "Running jobs healthy: ${running}/${FLINK_EXPECTED_CORE_JOBS}."
+      fi
+      sleep "${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}"
+    done
+  fi
+
+  submit_all_jobs_once
 }
 
 main "$@"

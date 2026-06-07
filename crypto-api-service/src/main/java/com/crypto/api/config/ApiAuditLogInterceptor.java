@@ -49,6 +49,9 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
             if (requestId == null || requestId.isBlank()) {
                 requestId = UUID.randomUUID().toString().replace("-", "");
             }
+            boolean deprecatedHit = Boolean.TRUE.equals(request.getAttribute(DeprecatedApiInterceptor.ATTR_DEPRECATED_HIT));
+            String targetPath = stringAttribute(request, DeprecatedApiInterceptor.ATTR_TARGET_PATH);
+            String resourceDomain = stringAttribute(request, DeprecatedApiInterceptor.ATTR_RESOURCE_DOMAIN);
 
             ApiAuditLog logRecord = ApiAuditLog.builder()
                     .tenantId(CurrentUserContext.tenantIdOrDefault())
@@ -62,6 +65,10 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
                     .createdAt(DateTimeUtil.nowUtc())
                     .build();
             auditLogPersistService.persistAsync(logRecord);
+            if (deprecatedHit) {
+                log.info("deprecated_api_hit method={} endpoint={} targetPath={} resourceDomain={} requestId={} statusCode={} durationMs={}",
+                        request.getMethod(), uri, targetPath, resourceDomain, requestId, response.getStatus(), duration);
+            }
         } catch (Exception e) {
             log.debug("audit log build failed: {}", e.getMessage());
         }
@@ -86,5 +93,10 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
             return real;
         }
         return request.getRemoteAddr();
+    }
+
+    private String stringAttribute(HttpServletRequest request, String name) {
+        Object value = request.getAttribute(name);
+        return value == null ? "" : value.toString();
     }
 }

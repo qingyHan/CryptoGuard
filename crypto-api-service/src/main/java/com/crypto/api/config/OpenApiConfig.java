@@ -1,10 +1,13 @@
 package com.crypto.api.config;
 
+import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Contact;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.servers.Server;
+import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -66,5 +69,43 @@ public class OpenApiConfig {
                         new Server()
                                 .url("http://api.crypto.example.com")
                                 .description("生产环境")));
+    }
+
+    @Bean
+    public OpenApiCustomizer deprecatedApiOpenApiCustomizer(DeprecatedApiRegistry deprecatedApiRegistry) {
+        return openApi -> {
+            if (openApi.getPaths() == null) {
+                return;
+            }
+            for (DeprecatedApiEndpoint endpoint : deprecatedApiRegistry.endpoints()) {
+                PathItem pathItem = openApi.getPaths().get(endpoint.legacyPath());
+                if (pathItem == null) {
+                    continue;
+                }
+                Operation operation = pathItem.readOperationsMap()
+                        .get(PathItem.HttpMethod.valueOf(endpoint.method().name()));
+                if (operation == null) {
+                    continue;
+                }
+                operation.setDeprecated(true);
+                operation.addExtension("x-api-status", "deprecated");
+                operation.addExtension("x-successor-path", endpoint.targetPath());
+                operation.addExtension("x-sunset", endpoint.sunsetHeaderValue());
+                operation.addExtension("x-deprecated-reason", endpoint.reason());
+                operation.setDescription(appendDeprecationNotice(operation.getDescription(), endpoint));
+            }
+        };
+    }
+
+    private String appendDeprecationNotice(String description, DeprecatedApiEndpoint endpoint) {
+        String notice = "Deprecated. Use `" + endpoint.targetPath() + "` instead. "
+                + "Sunset: " + endpoint.sunsetHeaderValue() + ". Reason: " + endpoint.reason() + ".";
+        if (description == null || description.isBlank()) {
+            return notice;
+        }
+        if (description.contains("x-successor-path") || description.contains(endpoint.targetPath())) {
+            return description;
+        }
+        return description + "\n\n" + notice;
     }
 }

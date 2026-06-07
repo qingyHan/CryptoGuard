@@ -3,8 +3,8 @@
 # [B5] 全栈一键启动 / 恢复编排
 # ============================================================
 # 解决问题：podman machine 重启后（rootless），即便容器有 restart: unless-stopped
-# 也不会自动拉起；且 Flink 作业是 one-shot submitter 提交，JM 重启后会丢失。
-# 本脚本把「machine 刚启动」恢复到「14 容器健康 + 7 Flink 作业运行」一步到位，幂等可重复执行。
+# 也不会自动拉起；Flink submitter 以守护模式补提作业，JM 重启后会自动把核心作业补齐。
+# 本脚本把「machine 刚启动」恢复到「容器健康 + 7 Flink 作业运行」一步到位，幂等可重复执行。
 #
 # 用法：
 #   bash scripts/up.sh            # 启动全栈 + 提交 Flink 作业
@@ -70,11 +70,16 @@ if [ "$SUBMIT_JOBS" = "1" ]; then
   else
     log "提交 Flink 作业 (当前运行 ${RUNNING:-0} < 7)…"
     podman start crypto-flink-job-submitter >/dev/null 2>&1 || $COMPOSE up -d flink-job-submitter
-    until podman ps -a --filter "name=crypto-flink-job-submitter" --format '{{.Status}}' | grep -q Exited; do sleep 5; done
-    # 校验作业是否真的起来（submitter 可能 Exited(1) 失败，不能只看 Exited 状态）
-    sleep 3
-    RUNNING=$(curl -sf http://localhost:18081/jobs/overview 2>/dev/null | grep -o '"state":"RUNNING"' | grep -c . || true)
-    RUNNING=${RUNNING:-0}
+    for i in $(seq 1 24); do
+      sleep 5
+      RUNNING=$(curl -sf http://localhost:18081/jobs/overview 2>/dev/null | grep -o '"state":"RUNNING"' | grep -c . || true)
+      RUNNING=${RUNNING:-0}
+      [ "${RUNNING:-0}" -ge 7 ] && break
+      if podman ps -a --filter "name=crypto-flink-job-submitter" --format '{{.Status}}' | grep -q 'Exited'; then
+        warn "⚠ submitter 已退出但作业未齐（${RUNNING:-0}/7）"
+        break
+      fi
+    done
     if [ "${RUNNING:-0}" -ge 7 ]; then
       log "作业提交完成（$RUNNING 运行中）"
     else

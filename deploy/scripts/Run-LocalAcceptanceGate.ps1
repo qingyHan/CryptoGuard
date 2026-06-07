@@ -8,7 +8,7 @@ param(
     [switch]$SkipRuntimeGate,
     [switch]$EnableRuntimeGate,
     [string]$RuntimeGateApiBaseUrl = "http://localhost:18080",
-    [string]$OutputDir = "document/other"
+    [string]$OutputDir = "deploy/reports"
 )
 
 Set-StrictMode -Version Latest

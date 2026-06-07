@@ -5,8 +5,10 @@ import com.crypto.api.service.AnalysisService;
 import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -18,6 +20,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ArbitrageV2ControllerTest {
+
+    @Test
+    void controllerShouldExposeStableAndLegacyBasePaths() {
+        RequestMapping mapping = ArbitrageV2Controller.class.getAnnotation(RequestMapping.class);
+
+        assertNotNull(mapping);
+        assertTrue(Arrays.asList(mapping.value()).contains("/api/arbitrage"));
+        assertTrue(Arrays.asList(mapping.value()).contains("/api/v2/arbitrage"));
+    }
 
     @Test
     void opportunitiesShouldExposeMergedSummaryLeadersAndItems() {

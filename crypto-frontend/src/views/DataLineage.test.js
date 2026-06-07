@@ -19,7 +19,7 @@ vi.mock('vue-echarts', () => ({
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot /></div>'
+  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 describe('DataLineage', () => {
@@ -41,6 +41,7 @@ describe('DataLineage', () => {
     const wrapper = shallowMount(DataLineage, {
       global: {
         stubs: {
+          PageShell: makeComponent('PageShell'),
           'el-card': makeComponent('ElCard'),
           'el-button': makeComponent('ElButton'),
           'el-button-group': makeComponent('ElButtonGroup')

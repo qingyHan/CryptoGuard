@@ -4,6 +4,9 @@ global:
   external_labels:
     monitor: 'crypto-monitor'
 
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
 scrape_configs:
   # API 服务 Spring Boot Actuator /actuator/prometheus
   - job_name: 'crypto-api'
@@ -22,4 +25,24 @@ scrape_configs:
     metrics_path: '/actuator/prometheus'
     static_configs:
       - targets: ['crypto-collector:8081']
+    scrape_interval: 15s
+
+  # Python cognition sidecar exposes prometheus_client metrics at /metrics.
+  - job_name: 'crypto-cognition-py'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['crypto-cognition-py:8090']
+    scrape_interval: 15s
+
+  # Flink PrometheusReporter. Port is enabled in docker/flink/config.yaml.
+  - job_name: 'flink-jobmanager'
+    static_configs:
+      - targets: ['flink-jobmanager:9249']
+    scrape_interval: 15s
+
+  - job_name: 'flink-taskmanager'
+    static_configs:
+      - targets:
+          - 'flink-taskmanager:9249'
+          - 'flink-taskmanager-2:9249'
     scrape_interval: 15s

@@ -235,11 +235,15 @@ export const getRealtimePrice = getRealTimePrice
 /**
  * v2: 获取多源价格
  */
-export const getMarketPriceV2 = (symbol, source = 'fused') => {
+const normalizeSourcesParam = (sources) => (
+  Array.isArray(sources) && sources.length > 0 ? sources.join(',') : undefined
+)
+
+export const getMarketPriceV2 = (symbol, source = 'fused', sources = []) => {
   return request({
     url: '/v2/market/price',
     method: 'get',
-    params: { symbol, source }
+    params: { symbol, source, sources: normalizeSourcesParam(sources) }
   })
 }
 
@@ -257,11 +261,11 @@ export const getMarketKlineV2 = (symbol, interval = '1m', source = 'fused', limi
 /**
  * v2: 获取多源价差
  */
-export const getMarketSpreadV2 = (symbol) => {
+export const getMarketSpreadV2 = (symbol, sources = []) => {
   return request({
     url: '/v2/market/spread',
     method: 'get',
-    params: { symbol }
+    params: { symbol, sources: normalizeSourcesParam(sources) }
   })
 }
 
@@ -299,10 +303,11 @@ export const getDqTrendV2 = (limit = 60) => {
 /**
  * v2: 多源覆盖率健康指标
  */
-export const getSourceHealthV2 = () => {
+export const getSourceHealthV2 = (sources = []) => {
   return request({
     url: '/v2/monitor/sources',
-    method: 'get'
+    method: 'get',
+    params: { sources: normalizeSourcesParam(sources) }
   })
 }
 

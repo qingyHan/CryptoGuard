@@ -24,7 +24,7 @@ vi.mock('@/utils/websocket', () => ({
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot /></div>'
+  template: '<div><slot name="header" /><slot name="meta" /><slot /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -66,6 +66,7 @@ describe('ArbitrageWorkbench', () => {
     const wrapper = shallowMount(ArbitrageWorkbench, {
       global: {
         stubs: {
+          PageShell: makeComponent('PageShell'),
           'el-row': makeComponent('ElRow'),
           'el-col': makeComponent('ElCol'),
           'el-card': makeComponent('ElCard'),

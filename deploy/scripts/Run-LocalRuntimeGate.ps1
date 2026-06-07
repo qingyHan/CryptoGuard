@@ -1,6 +1,6 @@
 param(
     [string]$ApiBaseUrl = "http://localhost:18080",
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [int]$HttpTimeoutSec = 15,
     [int]$ApiRetryCount = 2,
     [int]$ApiRetryDelaySec = 2,

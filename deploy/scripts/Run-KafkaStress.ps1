@@ -3,7 +3,7 @@ param(
     [int]$DurationSec = 20,
     [string]$Topic = "crypto-trades-stress",
     [int]$RecordSize = 128,
-    [string]$OutputDir = "document/other",
+    [string]$OutputDir = "deploy/reports",
     [double]$TimeoutFactor = 3.0
 )
 

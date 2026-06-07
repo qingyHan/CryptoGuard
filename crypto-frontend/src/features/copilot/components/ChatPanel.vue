@@ -28,7 +28,7 @@
               <div class="session-item-body">
                 <div class="session-item-title">
                   <el-icon class="icon"><ChatLineRound /></el-icon>
-                  <span class="symbol-badge font-mono">{{ sess.symbol || 'BTCUSDT' }}</span>
+                  <span class="symbol-badge font-mono">{{ sess.symbol || 'BTC-USDT' }}</span>
                 </div>
                 <div class="session-item-time">
                   {{ formatDateTime(sess.createdAt) }}
@@ -62,10 +62,10 @@
               class="symbol-selector"
               :disabled="messages.length > 0"
             >
-              <el-option label="BTCUSDT" value="BTCUSDT" />
-              <el-option label="ETHUSDT" value="ETHUSDT" />
-              <el-option label="SOLUSDT" value="SOLUSDT" />
-              <el-option label="BNBUSDT" value="BNBUSDT" />
+              <el-option label="BTC-USDT" value="BTC-USDT" />
+              <el-option label="ETH-USDT" value="ETH-USDT" />
+              <el-option label="SOL-USDT" value="SOL-USDT" />
+              <el-option label="BNB-USDT" value="BNB-USDT" />
             </el-select>
           </div>
           <div class="header-right font-mono" v-if="activeSessionId">
@@ -114,6 +114,13 @@
             <div class="message-bubble-wrapper">
               <!-- ReAct 推理步骤小手风琴 (只有 Agent 的消息在顶部渲染) -->
               <div v-if="msg.steps && msg.steps.length > 0" class="react-accordion-container">
+                <div class="agent-evidence-strip">
+                  <span class="evidence-pill">{{ msg.steps.length }} steps</span>
+                  <span class="evidence-pill">{{ countToolSteps(msg.steps) }} tools</span>
+                  <span v-if="msg.isTemplateFallback" class="evidence-pill fallback">
+                    fallback: {{ msg.fallbackReason || 'template' }}
+                  </span>
+                </div>
                 <el-collapse class="react-collapse">
                   <el-collapse-item name="react-steps">
                     <template #title>
@@ -252,7 +259,7 @@ const props = defineProps({
   },
   preseededSymbol: {
     type: String,
-    default: 'BTCUSDT'
+    default: 'BTC-USDT'
   },
   preseededMessage: {
     type: String,
@@ -271,7 +278,7 @@ const visible = computed({
 const loading = ref(false)
 const sessions = ref([])
 const activeSessionId = ref('')
-const currentSymbol = ref('BTCUSDT')
+const currentSymbol = ref('BTC-USDT')
 const messages = ref([])
 const inputMessage = ref('')
 const messagesContainer = ref(null)
@@ -286,7 +293,7 @@ const suggestions = [
 // 监听打开状态
 watch(visible, (isOpen) => {
   if (isOpen) {
-    currentSymbol.value = props.preseededSymbol || 'BTCUSDT'
+    currentSymbol.value = props.preseededSymbol || 'BTC-USDT'
     loadSessions().then(() => {
       if (props.preseededMessage) {
         handlePreseedMessage(props.preseededMessage)
@@ -325,7 +332,7 @@ const handleSelectSession = async (sessionId) => {
     if (list.length > 0) {
       const sess = sessions.value.find(s => s.sessionId === sessionId)
       if (sess) {
-        currentSymbol.value = sess.symbol || 'BTCUSDT'
+        currentSymbol.value = sess.symbol || 'BTC-USDT'
       }
     }
     scrollToBottom()
@@ -547,6 +554,8 @@ const selectSuggestion = (sug) => {
 }
 
 // 格式化 helpers
+const countToolSteps = (steps = []) => steps.filter(step => step.action && step.action !== 'final_answer').length
+
 const scrollToBottom = () => {
   nextTick(() => {
     if (messagesContainer.value) {
@@ -991,6 +1000,29 @@ const formatTimeOnly = (t) => {
 /* ReAct 手风琴 */
 .react-accordion-container {
   margin-bottom: 8px;
+
+  .agent-evidence-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .evidence-pill {
+    font-size: 11px;
+    line-height: 1;
+    color: #cbd5e1;
+    padding: 6px 8px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+
+    &.fallback {
+      color: #fbbf24;
+      background: rgba(251, 191, 36, 0.1);
+      border-color: rgba(251, 191, 36, 0.22);
+    }
+  }
   
   .react-collapse {
     border: none !important;

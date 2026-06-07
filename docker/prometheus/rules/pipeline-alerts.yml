@@ -1,0 +1,38 @@
+groups:
+  - name: crypto-pipeline
+    rules:
+      - alert: CryptoApiPrometheusTargetDown
+        expr: up{job="crypto-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "crypto-api Prometheus target is down"
+          description: "Prometheus cannot scrape crypto-api /actuator/prometheus."
+
+      - alert: CryptoCollectorPrometheusTargetDown
+        expr: up{job="crypto-collector"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "crypto-collector Prometheus target is down"
+          description: "Prometheus cannot scrape crypto-collector /actuator/prometheus."
+
+      - alert: FlinkPrometheusTargetDown
+        expr: up{job=~"flink-jobmanager|flink-taskmanager"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Flink Prometheus target is down"
+          description: "One or more Flink PrometheusReporter targets are not scrapeable."
+
+      - alert: FlinkRunningJobsBelowExpected
+        expr: flink_jobmanager_numRunningJobs < 7 or absent(flink_jobmanager_numRunningJobs)
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Flink running jobs below expected"
+          description: "Expected at least 7 core Flink jobs to be running."

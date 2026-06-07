@@ -2,6 +2,7 @@ package com.crypto.api.config;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -26,13 +27,16 @@ public class WebMvcConfig implements WebMvcConfigurer {
     private final ApiAuditLogInterceptor apiAuditLogInterceptor;
     private final RateLimitInterceptor rateLimitInterceptor;
     private final InternalApiAuthInterceptor internalApiAuthInterceptor;
+    private final DeprecatedApiInterceptor deprecatedApiInterceptor;
 
     public WebMvcConfig(ApiAuditLogInterceptor apiAuditLogInterceptor,
                         RateLimitInterceptor rateLimitInterceptor,
-                        InternalApiAuthInterceptor internalApiAuthInterceptor) {
+                        InternalApiAuthInterceptor internalApiAuthInterceptor,
+                        DeprecatedApiInterceptor deprecatedApiInterceptor) {
         this.apiAuditLogInterceptor = apiAuditLogInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
         this.internalApiAuthInterceptor = internalApiAuthInterceptor;
+        this.deprecatedApiInterceptor = deprecatedApiInterceptor;
     }
 
     /**
@@ -43,19 +47,26 @@ public class WebMvcConfig implements WebMvcConfigurer {
      */
     @Override
     @SuppressWarnings("null")
-    public void configureMessageConverters(@NonNull List<HttpMessageConverter<?>> converters) {
-        // 配置String消息转换器，使用UTF-8编码
-        StringHttpMessageConverter stringConverter = new StringHttpMessageConverter(StandardCharsets.UTF_8);
-        stringConverter.setWriteAcceptCharset(false); // 不写入Accept-Charset头
-        
-        // 配置JSON消息转换器，确保使用UTF-8
-        MappingJackson2HttpMessageConverter jsonConverter = new MappingJackson2HttpMessageConverter();
-        jsonConverter.setDefaultCharset(StandardCharsets.UTF_8);
-        
-        // 先添加字符串转换器，再添加JSON转换器
-        converters.add(0, stringConverter);
-        converters.add(1, jsonConverter);
-        
+    public void extendMessageConverters(@NonNull List<HttpMessageConverter<?>> converters) {
+        boolean hasByteArrayConverter = false;
+        for (int i = 0; i < converters.size(); i++) {
+            HttpMessageConverter<?> converter = converters.get(i);
+            if (converter instanceof ByteArrayHttpMessageConverter) {
+                hasByteArrayConverter = true;
+            }
+            if (converter instanceof StringHttpMessageConverter) {
+                StringHttpMessageConverter stringConverter = new StringHttpMessageConverter(StandardCharsets.UTF_8);
+                stringConverter.setWriteAcceptCharset(false);
+                converters.set(i, stringConverter);
+            } else if (converter instanceof MappingJackson2HttpMessageConverter jsonConverter) {
+                jsonConverter.setDefaultCharset(StandardCharsets.UTF_8);
+            }
+        }
+        // springdoc returns OpenAPI JSON as byte[], so keep byte[] handling before Jackson.
+        if (!hasByteArrayConverter) {
+            converters.add(0, new ByteArrayHttpMessageConverter());
+        }
+
         log.info("HTTP消息转换器配置完成：使用UTF-8编码");
     }
 
@@ -66,13 +77,16 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(internalApiAuthInterceptor)
                 .addPathPatterns("/api/internal/**")
                 .order(-1);
-        // Rate limiting runs first — reject before audit logging
-        registry.addInterceptor(rateLimitInterceptor)
+        registry.addInterceptor(deprecatedApiInterceptor)
                 .addPathPatterns("/api/**")
                 .order(0);
-        registry.addInterceptor(apiAuditLogInterceptor)
+        // Rate limiting rejects before audit logging; deprecation headers are added earlier.
+        registry.addInterceptor(rateLimitInterceptor)
                 .addPathPatterns("/api/**")
                 .order(1);
+        registry.addInterceptor(apiAuditLogInterceptor)
+                .addPathPatterns("/api/**")
+                .order(2);
     }
 }
 

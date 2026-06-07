@@ -26,7 +26,10 @@
 
     <MarketSourceCompareCard
       v-model:symbol="compareSymbol"
+      v-model:selected-sources="selectedSources"
       :symbol-options="compareSymbolOptions"
+      :source-options="sourceOptions"
+      :source-health="sourceHealth"
       :loading="compareLoading"
       :stats="compareStats"
       :rows="compareRows"
@@ -166,6 +169,9 @@ const {
   downCount,
   totalVolume,
   compareSymbol,
+  selectedSources,
+  sourceOptions,
+  sourceHealth,
   compareSymbolOptions,
   compareLoading,
   compareStats,

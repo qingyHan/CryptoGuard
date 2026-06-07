@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import pytest
+
+from app.agent.orchestrator import AgentOrchestrator
+from app.agent.tools.base import Observation
+from app.llm import LlmPurpose, LlmResponse
+
+
+class FakeRegistry:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    def describe_for_prompt(self) -> str:
+        return "- query_kline(symbol): Get OHLCV\n- query_alerts(symbol): Get alerts\n- query_arbitrage_events(symbol): Get arbitrage"
+
+    async def dispatch(self, tool_name: str, args: dict) -> Observation:
+        self.calls.append((tool_name, args))
+        counts = {
+            "query_kline": {"klines": [{"close": 100}], "count": 1},
+            "query_alerts": {"alerts": [], "count": 0},
+            "query_arbitrage_events": {"events": [{"spread": 0.4}], "count": 1},
+        }
+        return Observation(tool_name=tool_name, success=True, result=counts.get(tool_name, {"count": 0}))
+
+
+class TemplateGateway:
+    async def complete(self, req, template_fallback=None) -> LlmResponse:
+        return LlmResponse(
+            text="[fallback] LLM unavailable",
+            model="local-template",
+            provider="template",
+            purpose=LlmPurpose.AGENT_REASONER,
+            correlation_id=req.correlation_id,
+            tokens_in=0,
+            tokens_out=0,
+            latency_ms=0,
+            fallback_used=True,
+            fallback_reason="all_llm_failed",
+            is_template=True,
+        )
+
+
+@pytest.mark.asyncio
+async def test_agent_fallback_collects_project_grounding_evidence():
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = TemplateGateway()
+
+    response = await orchestrator.run(
+        session_id="s1",
+        symbol="BTC-USDT",
+        query="分析当前行情和套利风险",
+    )
+
+    assert response.is_template_fallback is True
+    assert "项目内数据工具" in response.answer
+    assert "K线 1 条" in response.answer
+    assert "套利事件 1 条" in response.answer
+    assert [name for name, _ in registry.calls] == [
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]

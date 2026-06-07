@@ -9,7 +9,8 @@ const marketApi = vi.hoisted(() => ({
   getMarketDataV2: vi.fn(),
   getMarketKlineV2: vi.fn(),
   getMarketPriceV2: vi.fn(),
-  getMarketSpreadV2: vi.fn()
+  getMarketSpreadV2: vi.fn(),
+  getSourceHealthV2: vi.fn()
 }))
 
 const preferenceApi = vi.hoisted(() => ({
@@ -54,7 +55,7 @@ vi.mock('element-plus', async (importOriginal) => {
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -63,6 +64,7 @@ const makeStaticComponent = (name) => ({
 })
 
 const stubs = {
+  PageShell: makeComponent('PageShell'),
   'el-button': makeComponent('ElButton'),
   'el-button-group': makeComponent('ElButtonGroup'),
   'el-card': makeComponent('ElCard'),
@@ -165,6 +167,16 @@ function mockHappyPath() {
       bybit: 99.9
     },
     timestamp: '2026-04-17T00:00:00Z'
+  })
+  marketApi.getSourceHealthV2.mockResolvedValue({
+    status: 'HEALTHY',
+    selectedSourceCoverage: 1,
+    connectedSources: ['okx', 'binance', 'bybit'],
+    selectedSourceConnectivity: {
+      okx: { connected: true, activeSymbols: 2 },
+      binance: { connected: true, activeSymbols: 2 },
+      bybit: { connected: true, activeSymbols: 2 }
+    }
   })
   preferenceApi.getUserSymbolPreferences.mockResolvedValue({
     maxSelectable: 20,

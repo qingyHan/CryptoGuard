@@ -347,8 +347,7 @@ services:
 
   # ========================================
   # Flink Job 自动提交器 (Flink 2.0 + Java 21 官方镜像)
-  # 注意:此容器用于一次性提交作业后退出,不需要持续运行
-  # 作业提交失败,可手动重启: docker-compose restart flink-job-submitter
+  # 守护模式下周期检查 RUNNING 作业数，JobManager 重启/作业丢失后自动补提。
   # ========================================
   flink-job-submitter:
     image: crypto-flink-runtime:2.0.0-java21
@@ -370,6 +369,9 @@ services:
       REDIS_PORT: 6379
       KAFKA_STARTING_OFFSETS: latest
       DEBUG_PRINT_ENABLED: "false"
+      FLINK_SUBMITTER_WATCH_MODE: "true"
+      FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS: "60"
+      FLINK_EXPECTED_CORE_JOBS: "7"
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink:/opt/flink/scripts:ro
@@ -390,7 +392,7 @@ services:
         condition: service_started
     healthcheck:
       disable: true
-    restart: "no"
+    restart: unless-stopped
     logging: *default-logging
 
   # ========================================
@@ -649,6 +651,7 @@ services:
       - '--web.enable-lifecycle'
     volumes:
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:9090:9090"

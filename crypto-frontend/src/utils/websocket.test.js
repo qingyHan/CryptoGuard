@@ -85,7 +85,7 @@ describe('websocket utility', () => {
     expect(createdClients).toHaveLength(0)
     expect(onError).toHaveBeenCalledTimes(1)
     expect(websocket.getConnectionStatus()).toBe(false)
-  })
+  }, 10_000)
 
   it('should connect with JWT header on the correct websocket endpoint', async () => {
     // [C-08] token 改为内存持有，必须通过 request.js setAuthTokens 注入

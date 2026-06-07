@@ -156,6 +156,30 @@ class MarketV2ControllerIntegrationTest {
     }
 
     @Test
+    void getSpreadShouldRespectSelectedSources() throws Exception {
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of(
+                        "okx", new BigDecimal("100"),
+                        "binance", new BigDecimal("102"),
+                        "bybit", new BigDecimal("500")),
+                "timestamp", "2026-04-16T19:35:00Z"));
+
+        mockMvc.perform(get("/api/v2/market/spread")
+                        .param("symbol", "btcusdt")
+                        .param("sources", "okx,binance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.selectedSources[0]").value("okx"))
+                .andExpect(jsonPath("$.data.selectedSources[1]").value("binance"))
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(2))
+                .andExpect(jsonPath("$.data.sourceCoverage").value(1.0))
+                .andExpect(jsonPath("$.data.highSourcePrice").value(102))
+                .andExpect(jsonPath("$.data.lowSourcePrice").value(100))
+                .andExpect(jsonPath("$.data.sourcePrices.bybit").doesNotExist());
+    }
+
+    @Test
     void getSpreadShouldReturnHttp404WhenNoFusedTickerExists() throws Exception {
         when(marketDataService.getFusedTicker("ethusdt")).thenReturn(Map.of());
 
