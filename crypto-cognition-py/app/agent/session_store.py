@@ -77,12 +77,21 @@ class ChatSessionStore:
                 f"""
                 CREATE TABLE IF NOT EXISTS {_SESSION_TABLE} (
                     session_id VARCHAR(64) PRIMARY KEY,
+                    user_id    BIGINT,
                     symbol     VARCHAR(32),
                     title      TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
                 """
+            )
+            # 既有表向后兼容：补 user_id 列（旧会话 user_id 为 NULL，对登录用户不可见 → 天然隔离）
+            await conn.execute(
+                f"ALTER TABLE {_SESSION_TABLE} ADD COLUMN IF NOT EXISTS user_id BIGINT"
+            )
+            await conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{_SESSION_TABLE}_user "
+                f"ON {_SESSION_TABLE}(user_id, updated_at DESC)"
             )
             await conn.execute(
                 f"""
@@ -107,18 +116,22 @@ class ChatSessionStore:
             )
         logger.info("Chat 会话持久化表 DDL 初始化完成")
 
-    async def upsert_session(self, session_id: str, symbol: Optional[str]) -> None:
+    async def upsert_session(
+        self, session_id: str, symbol: Optional[str], user_id: Optional[int] = None
+    ) -> None:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             await conn.execute(
                 f"""
-                INSERT INTO {_SESSION_TABLE} (session_id, symbol)
-                VALUES ($1, $2)
+                INSERT INTO {_SESSION_TABLE} (session_id, user_id, symbol)
+                VALUES ($1, $2, $3)
                 ON CONFLICT (session_id) DO UPDATE
                     SET symbol = COALESCE(EXCLUDED.symbol, {_SESSION_TABLE}.symbol),
+                        user_id = COALESCE({_SESSION_TABLE}.user_id, EXCLUDED.user_id),
                         updated_at = now()
                 """,
                 session_id,
+                user_id,
                 symbol,
             )
 
@@ -160,28 +173,42 @@ class ChatSessionStore:
             )
         return [ChatMessage(role=ChatRole(r["role"]), content=r["content"]) for r in rows]
 
-    async def list_sessions(self) -> list[dict]:
+    async def list_sessions(self, user_id: Optional[int] = None) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
+            # 严格按 user_id 隔离；IS NOT DISTINCT FROM 使 NULL=NULL 成立，
+            # 登录用户(int)永远看不到 legacy NULL-owner 会话，亦不会跨用户串话。
             rows = await conn.fetch(
                 f"""
-                SELECT s.session_id, s.symbol, s.title, s.created_at, s.updated_at,
+                SELECT s.session_id, s.user_id, s.symbol, s.title, s.created_at, s.updated_at,
                        count(m.message_id) AS message_count
                 FROM {_SESSION_TABLE} s
                 LEFT JOIN {_MESSAGE_TABLE} m ON m.session_id = s.session_id
+                WHERE s.user_id IS NOT DISTINCT FROM $1
                 GROUP BY s.session_id
                 ORDER BY s.updated_at DESC
-                """
+                """,
+                user_id,
             )
         return [dict(r) for r in rows]
 
-    async def get_messages(self, session_id: str) -> list[dict]:
+    async def get_messages(self, session_id: str, user_id: Optional[int] = None) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
+            # 仅当会话归属该 user_id 时才返回消息，防止越权读取他人对话
             rows = await conn.fetch(
-                f"SELECT message_id, session_id, role, content, steps, view_spec, created_at "
-                f"FROM {_MESSAGE_TABLE} WHERE session_id = $1 ORDER BY created_at ASC",
+                f"""
+                SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec, m.created_at
+                FROM {_MESSAGE_TABLE} m
+                WHERE m.session_id = $1
+                  AND EXISTS (
+                      SELECT 1 FROM {_SESSION_TABLE} s
+                      WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                  )
+                ORDER BY m.created_at ASC
+                """,
                 session_id,
+                user_id,
             )
         out: list[dict] = []
         for r in rows:
@@ -199,9 +226,18 @@ class ChatSessionStore:
             out.append(d)
         return out
 
-    async def delete_session(self, session_id: str) -> bool:
+    async def delete_session(self, session_id: str, user_id: Optional[int] = None) -> bool:
         pool = await self._ensure()
         async with pool.acquire() as conn:
+            # 先校验归属：非本人会话直接拒绝，避免越权删除
+            owned = await conn.fetchval(
+                f"SELECT 1 FROM {_SESSION_TABLE} "
+                f"WHERE session_id = $1 AND user_id IS NOT DISTINCT FROM $2",
+                session_id,
+                user_id,
+            )
+            if not owned:
+                return False
             await conn.execute(f"DELETE FROM {_MESSAGE_TABLE} WHERE session_id = $1", session_id)
             status = await conn.execute(f"DELETE FROM {_SESSION_TABLE} WHERE session_id = $1", session_id)
         # asyncpg 返回形如 "DELETE 1"

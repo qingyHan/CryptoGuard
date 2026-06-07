@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -48,6 +48,8 @@ class AgentChatRequest(_Base):
     session_id: Optional[str] = None
     symbol: str = "BTC-USDT"
     query: str
+    # 由 api-service 网关透传的登录用户 id，用于会话归属隔离（None=匿名/内部调用）
+    user_id: Optional[int] = None
 
 
 class StoredChatMessage(_Base):
@@ -83,7 +85,7 @@ async def chat(req: AgentChatRequest) -> AgentResponse:
     store = get_session_store()
     session_id = req.session_id or str(uuid.uuid4())
 
-    await store.upsert_session(session_id, req.symbol)
+    await store.upsert_session(session_id, req.symbol, req.user_id)
     history = await store.get_history(session_id)  # 本次提问之前的上下文
     await store.add_message(session_id, "user", req.query)
 
@@ -105,21 +107,27 @@ async def chat(req: AgentChatRequest) -> AgentResponse:
     return resp
 
 
+# 查询参数统一用 camelCase alias userId，与网关透传契约一致
+_USER_ID_Q = Query(default=None, alias="userId")
+
+
 @router.get("/sessions", response_model=list[ChatSession])
-async def list_sessions() -> list[ChatSession]:
-    rows = await get_session_store().list_sessions()
+async def list_sessions(user_id: Optional[int] = _USER_ID_Q) -> list[ChatSession]:
+    rows = await get_session_store().list_sessions(user_id)
     return [ChatSession(**r) for r in rows]
 
 
 @router.get("/sessions/{session_id}/messages", response_model=list[StoredChatMessage])
-async def get_session_messages(session_id: str) -> list[StoredChatMessage]:
-    rows = await get_session_store().get_messages(session_id)
+async def get_session_messages(
+    session_id: str, user_id: Optional[int] = _USER_ID_Q
+) -> list[StoredChatMessage]:
+    rows = await get_session_store().get_messages(session_id, user_id)
     return [StoredChatMessage(**r) for r in rows]
 
 
 @router.delete("/sessions/{session_id}")
-async def delete_session(session_id: str) -> dict:
-    deleted = await get_session_store().delete_session(session_id)
+async def delete_session(session_id: str, user_id: Optional[int] = _USER_ID_Q) -> dict:
+    deleted = await get_session_store().delete_session(session_id, user_id)
     return {"deleted": deleted, "sessionId": session_id}
 
 

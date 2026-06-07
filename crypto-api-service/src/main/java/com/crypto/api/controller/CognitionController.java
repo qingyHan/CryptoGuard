@@ -7,6 +7,7 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.crypto.api.security.CurrentUserContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.FlinkDryRunService;
@@ -309,39 +310,51 @@ public class CognitionController {
         if (request.getMessage() == null || request.getMessage().isBlank()) {
             return ApiResponse.error(400, "对话内容 message 不能为空");
         }
-        Map<String, Object> payload = new HashMap<>(3);
+        Long userId = CurrentUserContext.userIdOrNull();
+        Map<String, Object> payload = new HashMap<>(4);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
+        payload.put("userId", userId);
         return forwardToPy(() -> cognitionPyClient.post("/api/v1/cognition/agent/chat", payload), "对话");
     }
 
     /**
-     * 获取用户所有历史会话列表（转发 Python Sidecar）。
+     * 获取当前登录用户的历史会话列表（按 userId 隔离，转发 Python Sidecar）。
      */
     @GetMapping("/chat/sessions")
     public ApiResponse<JsonNode> listSessions() {
-        return forwardToPy(() -> cognitionPyClient.get("/api/v1/cognition/agent/sessions"), "会话列表");
+        String q = userIdQuery();
+        return forwardToPy(() -> cognitionPyClient.get("/api/v1/cognition/agent/sessions" + q), "会话列表");
     }
 
     /**
-     * 获取指定会话的历史对话详情（转发 Python Sidecar）。
+     * 获取指定会话的历史对话详情（按 userId 校验归属，转发 Python Sidecar）。
      */
     @GetMapping("/chat/sessions/{sessionId}/messages")
     public ApiResponse<JsonNode> getSessionMessages(@PathVariable("sessionId") String sessionId) {
+        String q = userIdQuery();
         return forwardToPy(
-                () -> cognitionPyClient.get("/api/v1/cognition/agent/sessions/" + sessionId + "/messages"),
+                () -> cognitionPyClient.get(
+                        "/api/v1/cognition/agent/sessions/" + sessionId + "/messages" + q),
                 "会话消息");
     }
 
     /**
-     * 级联删除指定会话及其关联消息/步骤（转发 Python Sidecar）。
+     * 级联删除指定会话及其关联消息/步骤（按 userId 校验归属，转发 Python Sidecar）。
      */
     @DeleteMapping("/chat/sessions/{sessionId}")
     public ApiResponse<JsonNode> deleteSession(@PathVariable("sessionId") String sessionId) {
+        String q = userIdQuery();
         return forwardToPy(
-                () -> cognitionPyClient.delete("/api/v1/cognition/agent/sessions/" + sessionId),
+                () -> cognitionPyClient.delete("/api/v1/cognition/agent/sessions/" + sessionId + q),
                 "删除会话");
+    }
+
+    /** 当前登录用户 id 的查询串（?userId=N）；匿名/无登录态时返回空串。 */
+    private String userIdQuery() {
+        Long userId = CurrentUserContext.userIdOrNull();
+        return userId == null ? "" : "?userId=" + userId;
     }
 
     /** 统一的 Python Sidecar 转发包装：异常 → 503，成功 → 统一 ApiResponse。 */

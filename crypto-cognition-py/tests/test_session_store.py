@@ -61,12 +61,13 @@ def _store_with(conn: FakeConn) -> ChatSessionStore:
 async def test_upsert_session_executes_insert_on_conflict():
     conn = FakeConn()
     store = _store_with(conn)
-    await store.upsert_session("sess-1", "BTC-USDT")
+    await store.upsert_session("sess-1", "BTC-USDT", 42)
     assert len(conn.execute_calls) == 1
     sql, args = conn.execute_calls[0]
     assert "cog_chat_session" in sql
     assert "ON CONFLICT" in sql
-    assert args == ("sess-1", "BTC-USDT")
+    # 入参顺序：session_id, user_id, symbol
+    assert args == ("sess-1", 42, "BTC-USDT")
 
 
 @pytest.mark.asyncio
@@ -140,32 +141,61 @@ async def test_get_messages_parses_steps_json():
 
 
 @pytest.mark.asyncio
-async def test_list_sessions_returns_dicts():
+async def test_list_sessions_scopes_by_user_id():
     conn = FakeConn()
     conn.fetch_result = [
         {"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3},
     ]
     store = _store_with(conn)
-    out = await store.list_sessions()
+    out = await store.list_sessions(42)
     assert out == [{"session_id": "s1", "symbol": "BTC-USDT", "message_count": 3}]
+    # 必须按 user_id 过滤，且把 user_id 作为唯一绑定参数下传
+    sql, args = conn.fetch_calls[0]
+    assert "user_id IS NOT DISTINCT FROM" in sql
+    assert args == (42,)
 
 
 @pytest.mark.asyncio
-async def test_delete_session_true_when_rows_affected():
+async def test_get_messages_enforces_ownership_predicate():
     conn = FakeConn()
+    conn.fetch_result = []
+    store = _store_with(conn)
+    await store.get_messages("sess-1", 7)
+    sql, args = conn.fetch_calls[0]
+    # 仅当会话归属该 user 时才返回消息
+    assert "EXISTS" in sql and "user_id IS NOT DISTINCT FROM" in sql
+    assert args == ("sess-1", 7)
+
+
+@pytest.mark.asyncio
+async def test_delete_session_true_when_owned_and_rows_affected():
+    conn = FakeConn()
+    conn.fetchval_result = 1  # 归属校验通过
     conn.execute_return = "DELETE 1"
     store = _store_with(conn)
-    assert await store.delete_session("sess-1") is True
+    assert await store.delete_session("sess-1", 42) is True
     # 先删 message 再删 session，共两条 DELETE
     assert sum(1 for s, _ in conn.execute_calls if s.strip().startswith("DELETE")) == 2
 
 
 @pytest.mark.asyncio
+async def test_delete_session_false_when_not_owned():
+    conn = FakeConn()
+    conn.fetchval_result = None  # 非本人会话 → 归属校验失败
+    conn.execute_return = "DELETE 1"
+    store = _store_with(conn)
+    assert await store.delete_session("sess-1", 999) is False
+    # 越权时不得发出任何 DELETE
+    assert sum(1 for s, _ in conn.execute_calls if s.strip().startswith("DELETE")) == 0
+
+
+@pytest.mark.asyncio
 async def test_delete_session_false_when_no_rows():
     conn = FakeConn()
+    conn.fetchval_result = 1
     conn.execute_return = "DELETE 0"
     store = _store_with(conn)
-    assert await store.delete_session("missing") is False
+    assert await store.delete_session("missing", 42) is False
 
 
 def test_get_session_store_singleton():
