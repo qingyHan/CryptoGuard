@@ -37,21 +37,21 @@ function normalizeLevel(rawLevel) {
 
 function buildDescription(level, reason, auditStatus) {
   if (level === 'CRITICAL') {
-    return 'Docker WSL 存储已越过临界阈值，建议立即执行清理或扩容，避免影响 ClickHouse、Kafka 与 Lakehouse 的落盘。'
+    return '数据卷磁盘已越过临界阈值，建议立即执行清理或扩容，避免影响 ClickHouse、Kafka 与 Lakehouse 的落盘。'
   }
   if (level === 'WARN') {
-    return 'Docker WSL 存储已接近告警阈值，建议尽快完成策略清理、数据回收或归档，避免继续恶化。'
+    return '数据卷磁盘已接近告警阈值，建议尽快完成策略清理、数据回收或归档，避免继续恶化。'
   }
   if (level === 'HEALTHY') {
-    return '当前存储仍在阈值内，可以继续运行，但仍建议结合趋势和最新作业结果持续观察。'
+    return '当前数据卷磁盘占用仍在阈值内，可以继续运行，但仍建议结合趋势和最新作业结果持续观察。'
   }
-  if (reason === 'docker-audit-report-missing') {
-    return '当前缺少 Docker 存储审计文件，系统无法确认真实磁盘风险，不能把这个状态视为健康。'
+  if (reason === 'data-volume-path-missing') {
+    return '配置的数据卷路径不存在，无法探测磁盘占用，请检查 crypto.storage.dataVolumePath 配置。'
   }
-  if (reason === 'docker-audit-report-unreadable') {
-    return 'Docker 存储审计文件存在但不可读，当前风险状态不可信，需要先修复审计链路。'
+  if (reason === 'data-volume-unreadable') {
+    return '数据卷存在但无法读取容量信息，当前磁盘风险暂不可判定。'
   }
-  return `当前无法可靠读取 Docker 存储审计信息，审计状态为 ${auditStatus}。`
+  return `当前无法探测数据卷磁盘占用，状态为 ${auditStatus}。`
 }
 
 export function normalizeStorageRisk(rawRisk = {}, overview = {}) {

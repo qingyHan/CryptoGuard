@@ -41,6 +41,9 @@ public class MonitorV2Controller {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** 源心跳过期阈值，与 collector {@code collector.source-health.health-stale-ms} 默认值对齐。 */
+    private static final long SOURCE_HEARTBEAT_STALE_MS = 180_000L;
+
     public MonitorV2Controller(RedisTemplate<String, Object> redisTemplate,
             DataFlowMonitorController dataFlowMonitorController,
             ClickHouseRepository clickHouseRepository,
@@ -306,10 +309,22 @@ public class MonitorV2Controller {
         List<String> connectedSources = selectedSources.stream()
                 .filter(source -> toInt(activeSymbols.get(source)) > 0)
                 .toList();
+        long now = System.currentTimeMillis();
         for (String source : selectedSources) {
-            connectivity.put(source, Map.of(
-                    "connected", toInt(activeSymbols.get(source)) > 0,
-                    "activeSymbols", toInt(activeSymbols.get(source))));
+            int active = toInt(activeSymbols.get(source));
+            // 被动心跳诊断：基于 collector 写入的 monitor:source:last_seen:{source}，
+            // 用于区分「源连不上（无心跳/心跳过期）」与「源在线但当前无该 symbol 行情」。
+            long lastSeen = MonitoringUtils.toLong(
+                    redisTemplate.opsForValue().get("monitor:source:last_seen:" + source));
+            long ageMs = lastSeen > 0 ? Math.max(0L, now - lastSeen) : -1L;
+            boolean stale = lastSeen <= 0 || ageMs > SOURCE_HEARTBEAT_STALE_MS;
+            Map<String, Object> sourceConnectivity = new LinkedHashMap<>();
+            sourceConnectivity.put("connected", active > 0);
+            sourceConnectivity.put("activeSymbols", active);
+            sourceConnectivity.put("lastSeenMs", lastSeen);
+            sourceConnectivity.put("lastSeenAgeMs", ageMs);
+            sourceConnectivity.put("stale", stale);
+            connectivity.put(source, sourceConnectivity);
         }
         double selectedCoverage = selectedSources.isEmpty()
                 ? 0.0d

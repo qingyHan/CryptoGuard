@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -52,20 +53,46 @@ class StorageGovernanceServiceTest {
     Path tempDir;
 
     @Test
-    void getStorageOverviewShouldReturnUnknownRiskWhenAuditReportMissing() {
-        StorageGovernanceService service = buildService(tempDir.resolve("missing-report.json"));
+    void getStorageOverviewShouldReturnUnknownRiskOnlyWhenVolumePathMissing() {
+        // 无审计文件 + 数据卷路径不存在 → 才 UNKNOWN（跨平台主源不可探测）。
+        StorageGovernanceService service = buildService(
+                tempDir.resolve("missing-report.json"),
+                tempDir.resolve("no-such-volume").toString());
 
         Map<String, Object> overview = service.getStorageOverview();
         @SuppressWarnings("unchecked")
         Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
 
         assertEquals("UNKNOWN", risk.get("level"));
-        assertEquals("docker-audit-report-missing", risk.get("reason"));
-        assertEquals("MISSING_FILE", risk.get("auditReportStatus"));
+        assertEquals("data-volume-path-missing", risk.get("reason"));
+        assertEquals("UNAVAILABLE", risk.get("auditReportStatus"));
     }
 
     @Test
-    void getStorageOverviewShouldReturnCriticalRiskWhenAuditReportExceedsThreshold() throws Exception {
+    void getStorageOverviewShouldReportRealVolumeUsageWhenNoAuditFile() {
+        // 无审计文件 + 数据卷指向真实存在目录 → JVM 原生探测出真实占用，不再 UNKNOWN。
+        // 阈值设高（warn 0.999/critical 0.9999），真实磁盘几乎不可能越线 → HEALTHY 确定性成立。
+        StorageGovernanceService service = buildService(
+                tempDir.resolve("missing-report.json"),
+                tempDir.toString(),
+                0.999,
+                0.9999);
+
+        Map<String, Object> overview = service.getStorageOverview();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
+
+        assertEquals("HEALTHY", risk.get("level"));
+        assertEquals("READY", risk.get("auditReportStatus"));
+        assertEquals("filesystem", risk.get("volumeSource"));
+        // 真实文件系统 total>0 且 used>=0
+        assertTrue(((Number) risk.get("dockerWslTotalBytes")).longValue() > 0L);
+        assertTrue(((Number) risk.get("dockerWslUsedBytes")).longValue() >= 0L);
+    }
+
+    @Test
+    void getStorageOverviewShouldUseAuditReportAsOverrideWhenPresent() throws Exception {
+        // 存在可读审计文件 → 作为 override 叠加，复现 Docker-WSL 富遥测（rate 0.95 → CRITICAL）。
         Path report = tempDir.resolve("docker-audit.json");
         Files.writeString(report, """
                 {
@@ -76,15 +103,16 @@ class StorageGovernanceServiceTest {
                 }
                 """);
 
-        StorageGovernanceService service = buildService(report);
+        StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true);
 
         Map<String, Object> overview = service.getStorageOverview();
         @SuppressWarnings("unchecked")
         Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
 
         assertEquals("CRITICAL", risk.get("level"));
-        assertEquals("docker-wsl-over-critical-threshold", risk.get("reason"));
+        assertEquals("data-volume-over-critical-threshold", risk.get("reason"));
         assertEquals("READY", risk.get("auditReportStatus"));
+        assertEquals("audit-report", risk.get("volumeSource"));
     }
 
     @Test
@@ -115,12 +143,27 @@ class StorageGovernanceServiceTest {
         verify(storageUsageSnapshotMapper, never()).insert(any());
     }
 
-    private StorageGovernanceService buildService(Path auditReportPath) {
+    private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath) {
+        return buildService(auditReportPath, dataVolumePath, 0.70, 0.85, false);
+    }
+
+    private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
+            double warnRate, double criticalRate) {
+        return buildService(auditReportPath, dataVolumePath, warnRate, criticalRate, false);
+    }
+
+    private StorageGovernanceService buildService(Path auditReportPath, String dataVolumePath,
+            double warnRate, double criticalRate, boolean auditOverride) {
         StorageGovernanceProperties properties = new StorageGovernanceProperties();
         properties.setDockerAuditReportPath(auditReportPath.toString());
+        properties.setDataVolumePath(dataVolumePath);
+        properties.setDockerAuditOverrideEnabled(auditOverride);
+        // bytes 阈值禁用，仅按使用率判定，避免真实磁盘字节数干扰确定性断言。
+        properties.setDockerWslWarnBytes(0L);
+        properties.setDockerWslCriticalBytes(0L);
         properties.setRiskAlertEnabled(true);
-        properties.setDockerWslWarnRate(0.70);
-        properties.setDockerWslCriticalRate(0.85);
+        properties.setDockerWslWarnRate(warnRate);
+        properties.setDockerWslCriticalRate(criticalRate);
         properties.setLakehouseOdsPath(tempDir.resolve("lakehouse-ods").toString());
         properties.setLakehouseDwdPath(tempDir.resolve("lakehouse-dwd").toString());
         properties.setLakehouseParquetPath(tempDir.resolve("lakehouse-parquet").toString());

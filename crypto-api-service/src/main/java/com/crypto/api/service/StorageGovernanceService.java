@@ -453,9 +453,10 @@ public class StorageGovernanceService {
     private UsageSnapshot collectUsageSnapshot() {
         long mysqlBytes = queryMySqlBytes();
         long clickhouseBytes = queryClickHouseBytes();
-        long kafkaBytes = queryKafkaBytesFromAuditReport();
+        long kafkaBytes = queryKafkaBytes();
         long lakehouseBytes = queryLakehouseBytes();
-        long dockerWslBytes = queryDockerWslBytesFromAuditReport();
+        // 数据卷已用字节（跨平台主源）。沿用 dockerWslBytes 槽位以保持响应/快照表字段兼容。
+        long dockerWslBytes = probeDataVolume().usedBytes();
         return new UsageSnapshot(mysqlBytes, clickhouseBytes, kafkaBytes, lakehouseBytes, dockerWslBytes);
     }
 
@@ -515,39 +516,75 @@ public class StorageGovernanceService {
         }
     }
 
-    private long queryKafkaBytesFromAuditReport() {
-        DockerAuditReport report = readDockerAuditReport();
-        Object value = report.values().get("kafkaBytes");
-        return MonitoringUtils.toLong(value);
+    private long queryKafkaBytes() {
+        // 审计 override 开启时优先用审计文件中的 kafkaBytes；否则按配置的 Kafka 日志目录大小统计（为空则 0）。
+        if (properties.isDockerAuditOverrideEnabled()) {
+            long fromAudit = MonitoringUtils.toLong(readDockerAuditReport().values().get("kafkaBytes"));
+            if (fromAudit > 0L) {
+                return fromAudit;
+            }
+        }
+        return folderSize(properties.getKafkaLogDir());
     }
 
-    private long queryDockerWslBytesFromAuditReport() {
-        DockerAuditReport report = readDockerAuditReport();
-        Object value = report.values().get("dockerWslBytes");
-        return MonitoringUtils.toLong(value);
+    /**
+     * 跨平台数据卷探测：默认查 JVM/容器根文件系统（{@code File.getTotalSpace/getUsableSpace}），
+     * 任何 OS/容器均返回真实磁盘占用。若存在可读的 Docker 审计文件，则作为更精细的 override 叠加。
+     */
+    private VolumeStat probeDataVolume() {
+        // 1) 可选增强：Docker-WSL 审计 override（默认关闭，避免陈旧审计文件覆盖真实卷探测）
+        DockerAuditReport report = properties.isDockerAuditOverrideEnabled()
+                ? readDockerAuditReport()
+                : new DockerAuditReport(Map.of(), false, "DISABLED", "audit-override-disabled");
+        if (report.available()) {
+            long total = MonitoringUtils.toLong(report.values().get("dockerWslTotalBytes"));
+            long used = MonitoringUtils.toLong(report.values().get("dockerWslUsedBytes"));
+            if (used <= 0L) {
+                used = MonitoringUtils.toLong(report.values().get("dockerWslBytes"));
+            }
+            double rate = MonitoringUtils.toDouble(report.values().get("dockerWslUsageRate"));
+            if (rate <= 0.0 && total > 0L && used > 0L) {
+                rate = (double) used / (double) total;
+            }
+            if (total > 0L || used > 0L || rate > 0.0) {
+                return new VolumeStat(total, used, rate, true, "audit-report");
+            }
+        }
+        // 2) 默认主源：JVM 原生文件系统探测（跨平台、恒可用）
+        String path = properties.getDataVolumePath();
+        if (path == null || path.isBlank()) {
+            path = "/";
+        }
+        java.io.File volume = new java.io.File(path);
+        if (!volume.exists()) {
+            return new VolumeStat(0L, 0L, 0.0, false, "data-volume-path-missing");
+        }
+        long total = volume.getTotalSpace();
+        if (total <= 0L) {
+            return new VolumeStat(0L, 0L, 0.0, false, "data-volume-unreadable");
+        }
+        long usable = volume.getUsableSpace();
+        long used = Math.max(0L, total - usable);
+        double rate = (double) used / (double) total;
+        return new VolumeStat(total, used, rate, true, "filesystem");
     }
 
     private Map<String, Object> evaluateStorageRisk(UsageSnapshot usage) {
         Map<String, Object> risk = new LinkedHashMap<>();
         risk.put("enabled", properties.isRiskAlertEnabled());
 
-        long usedBytes = usage == null ? 0L : usage.dockerWslBytes();
-        DockerAuditReport report = readDockerAuditReport();
-        long totalBytes = MonitoringUtils.toLong(report.values().get("dockerWslTotalBytes"));
-        double usageRate = MonitoringUtils.toDouble(report.values().get("dockerWslUsageRate"));
-        boolean hasAuditTelemetry = totalBytes > 0 || usageRate > 0.0 || usedBytes > 0;
-
-        if (usageRate <= 0.0 && totalBytes > 0 && usedBytes > 0) {
-            usageRate = (double) usedBytes / (double) totalBytes;
-        }
-        usageRate = Math.max(0.0, Math.min(usageRate, 1.0));
+        VolumeStat volume = probeDataVolume();
+        long usedBytes = volume.usedBytes();
+        long totalBytes = volume.totalBytes();
+        double usageRate = Math.max(0.0, Math.min(volume.usageRate(), 1.0));
 
         double warnRate = Math.max(0.0, properties.getDockerWslWarnRate());
         double criticalRate = Math.max(warnRate, properties.getDockerWslCriticalRate());
         long warnBytes = Math.max(0L, properties.getDockerWslWarnBytes());
         long criticalBytes = Math.max(warnBytes, properties.getDockerWslCriticalBytes());
 
-        boolean unknown = properties.isRiskAlertEnabled() && (!report.available() || !hasAuditTelemetry);
+        // 卷不可探测（路径缺失/不可读）才 UNKNOWN —— 不再因"缺审计文件"而环境性常驻 UNKNOWN。
+        boolean unknown = properties.isRiskAlertEnabled() && !volume.available();
         boolean critical = properties.isRiskAlertEnabled()
                 && !unknown
                 && ((criticalRate > 0.0 && usageRate >= criticalRate)
@@ -559,17 +596,23 @@ public class StorageGovernanceService {
                         || (warnBytes > 0 && usedBytes >= warnBytes));
 
         String level = unknown ? "UNKNOWN" : (critical ? "CRITICAL" : (warning ? "WARN" : "HEALTHY"));
-        String reason = unknown
-                ? (report.available() ? "docker-audit-metrics-missing" : report.reason())
-                : critical ? "docker-wsl-over-critical-threshold"
-                : (warning ? "docker-wsl-over-warn-threshold" : "within-threshold");
+        String reason = unknown ? volume.source()
+                : critical ? "data-volume-over-critical-threshold"
+                : (warning ? "data-volume-over-warn-threshold" : "within-threshold");
 
+        BigDecimal usageRateScaled = BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP);
         risk.put("level", level);
         risk.put("reason", reason);
-        risk.put("auditReportStatus", report.status());
+        risk.put("auditReportStatus", volume.available() ? "READY" : "UNAVAILABLE");
+        risk.put("volumeSource", volume.source());
+        // 兼容字段：沿用 dockerWsl* 键名供既有前端读取（语义已为「数据卷」）。
         risk.put("dockerWslUsedBytes", usedBytes);
         risk.put("dockerWslTotalBytes", totalBytes);
-        risk.put("dockerWslUsageRate", BigDecimal.valueOf(usageRate).setScale(4, RoundingMode.HALF_UP));
+        risk.put("dockerWslUsageRate", usageRateScaled);
+        // 语义更清晰的同义字段，供前端逐步迁移。
+        risk.put("volumeUsedBytes", usedBytes);
+        risk.put("volumeTotalBytes", totalBytes);
+        risk.put("volumeUsageRate", usageRateScaled);
         risk.put("warnRate", BigDecimal.valueOf(warnRate).setScale(4, RoundingMode.HALF_UP));
         risk.put("criticalRate", BigDecimal.valueOf(criticalRate).setScale(4, RoundingMode.HALF_UP));
         risk.put("warnBytes", warnBytes);
@@ -749,6 +792,18 @@ public class StorageGovernanceService {
             boolean available,
             String status,
             String reason) {
+    }
+
+    /**
+     * 数据卷探测结果。{@code source} 取值：{@code filesystem}（JVM 原生探测）、
+     * {@code audit-report}（Docker 审计 override）、或不可用原因（{@code data-volume-path-missing} 等）。
+     */
+    private record VolumeStat(
+            long totalBytes,
+            long usedBytes,
+            double usageRate,
+            boolean available,
+            String source) {
     }
 
     /** 防御性校验：确保动态拼接的SQL标识符仅包含安全字符（字母、数字、下划线） */

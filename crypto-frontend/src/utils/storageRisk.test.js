@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { normalizeStorageRisk } from './storageRisk'
 
 describe('storageRisk utils', () => {
-  it('should expose unknown risk when audit telemetry is missing', () => {
+  it('should expose unknown risk when the data volume path is missing', () => {
     const risk = normalizeStorageRisk({
       level: 'UNKNOWN',
-      reason: 'docker-audit-report-missing',
-      auditReportStatus: 'MISSING_FILE'
+      reason: 'data-volume-path-missing',
+      auditReportStatus: 'UNAVAILABLE'
     })
 
     expect(risk.level).toBe('UNKNOWN')
     expect(risk.levelLabel).toBe('未知')
     expect(risk.alertType).toBe('info')
-    expect(risk.auditStatus).toBe('MISSING_FILE')
-    expect(risk.description).toContain('缺少 Docker 存储审计文件')
+    expect(risk.auditStatus).toBe('UNAVAILABLE')
+    expect(risk.description).toContain('数据卷路径不存在')
   })
 
   it('should normalize critical risk payload into display metadata', () => {

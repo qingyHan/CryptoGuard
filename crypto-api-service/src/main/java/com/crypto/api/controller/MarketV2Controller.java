@@ -31,6 +31,9 @@ public class MarketV2Controller {
 
     private final MarketDataService marketDataService;
 
+    /** 逐源 dqScore 缺失时的兜底值，与 collector {@code FusionPriceEngine.DQ_FALLBACK_SCORE} 对齐。 */
+    private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
+
     public MarketV2Controller(MarketDataService marketDataService) {
         this.marketDataService = marketDataService;
     }
@@ -57,12 +60,18 @@ public class MarketV2Controller {
                 Set<String> selectedSources = parseSources(sources);
                 Map<String, Object> sourcePrices = filterSourceMap(fusedDetail.get("sourcePrices"), selectedSources);
                 Map<String, Object> sourceWeights = filterSourceMap(fusedDetail.get("sourceWeights"), selectedSources);
+                Map<String, Object> sourceDq = filterSourceMap(fusedDetail.get("sourceDq"), selectedSources);
                 data.put("symbol", normalizeResponseSymbol(
                         String.valueOf(fusedDetail.getOrDefault("stdSymbol", priceData.getSymbol())),
                         symbol));
                 data.put("sourcePrices", sourcePrices);
                 data.put("sourceWeights", sourceWeights);
-                data.put("confidence", fusedDetail.get("confidence"));
+                // 仅当调用方显式指定 sources 时，按所选源重算置信度（avgDq×coverage），使数据质量评估随源数量动态调整；
+                // 未指定时沿用 collector 计算的全局置信度，不改变既有口径。融合价始终采用全局值（系统口径不变）。
+                boolean explicitSelection = sources != null && !sources.isBlank();
+                data.put("confidence", explicitSelection
+                        ? recomputeConfidence(selectedSources, sourcePrices, sourceDq)
+                        : fusedDetail.get("confidence"));
                 enrichSourceSelection(data, selectedSources, sourcePrices);
             }
         }
@@ -180,6 +189,38 @@ public class MarketV2Controller {
             }
         }
         return filtered;
+    }
+
+    /**
+     * 按所选源重算置信度：{@code confidence = avgDq(已连通的所选源) × coverage}，
+     * 其中 {@code coverage = 已连通所选源数 / 所选源数}。口径与 collector 的
+     * {@code FusionPriceEngine}（{@code avgDq × coverage}）一致，从而保证：
+     * <ul>
+     *   <li>选中全部源且全部连通时，重算值等于全局置信度；</li>
+     *   <li>选中较少源或部分源失联时，置信度随之下降，真实反映数据质量。</li>
+     * </ul>
+     * 逐源 dqScore 缺失（如 collector 尚未升级）时按 {@link #DQ_FALLBACK_SCORE} 兜底，避免误判为 0。
+     */
+    private BigDecimal recomputeConfidence(Set<String> selectedSources, Map<String, Object> sourcePrices,
+            Map<String, Object> sourceDq) {
+        if (selectedSources.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        List<String> connected = selectedSources.stream()
+                .filter(source -> toBigDecimal(sourcePrices.get(source)) != null)
+                .toList();
+        if (connected.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal dqSum = BigDecimal.ZERO;
+        for (String source : connected) {
+            BigDecimal dq = toBigDecimal(sourceDq.get(source));
+            dqSum = dqSum.add(dq == null ? DQ_FALLBACK_SCORE : dq);
+        }
+        BigDecimal avgDq = dqSum.divide(new BigDecimal(connected.size()), 8, java.math.RoundingMode.HALF_UP);
+        BigDecimal coverage = new BigDecimal(connected.size())
+                .divide(new BigDecimal(selectedSources.size()), 8, java.math.RoundingMode.HALF_UP);
+        return avgDq.multiply(coverage).setScale(4, java.math.RoundingMode.HALF_UP);
     }
 
     private void enrichSourceSelection(Map<String, Object> data, Set<String> selectedSources,

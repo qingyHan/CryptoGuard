@@ -126,6 +126,31 @@ class MonitorV2ControllerIntegrationTest {
     }
 
     @Test
+    @WithMockUser
+    void sourcesShouldSurfaceHeartbeatStalenessDiagnostics() throws Exception {
+        Map<String, Object> sourceHealth = new LinkedHashMap<>();
+        sourceHealth.put("activeSymbols", 4);
+        sourceHealth.put("degradedSymbols", 0);
+        sourceHealth.put("globalCoverage", 1.0d);
+        sourceHealth.put("minHealthyCoverage", 0.666d);
+        sourceHealth.put("sourceActiveSymbols", Map.of("okx", 4, "binance", 0));
+
+        when(valueOperations.get("monitor:source:health:global")).thenReturn(sourceHealth);
+        // okx 心跳新鲜 → 不 stale；binance 无心跳记录 → stale。
+        when(valueOperations.get("monitor:source:last_seen:okx")).thenReturn(System.currentTimeMillis());
+        when(valueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
+
+        mockMvc.perform(get("/api/v2/monitor/sources")
+                        .param("sources", "okx,binance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.connected").value(true))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.stale").value(false))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.connected").value(false))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.stale").value(true))
+                .andExpect(jsonPath("$.data.selectedSourceConnectivity.binance.lastSeenAgeMs").value(-1));
+    }
+
+    @Test
     void releaseGateShouldRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/v2/monitor/release-gate"))
                 .andExpect(status().isUnauthorized());

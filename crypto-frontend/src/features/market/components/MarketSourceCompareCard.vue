@@ -73,10 +73,10 @@
       </div>
       <div class="metric">
         <div class="label">
-          质量口径
+          置信度
         </div>
         <div class="value">
-          {{ formatPercent(stats.sourceCoverage ?? stats.confidence) }}
+          {{ formatPercent(stats.confidence) }}
         </div>
       </div>
       <div class="metric">
@@ -131,7 +131,25 @@
         align="right"
       >
         <template #default="{ row }">
-          {{ row.connected || row.available ? `${row.activeSymbols || 1} 个` : '离线' }}
+          <span v-if="row.connected || row.available" class="connectivity-cell">
+            <span>{{ row.activeSymbols || 1 }} 个</span>
+            <el-tag
+              v-if="row.stale"
+              type="warning"
+              size="small"
+              effect="plain"
+            >
+              心跳延迟
+            </el-tag>
+          </span>
+          <el-tag
+            v-else
+            type="info"
+            size="small"
+            effect="plain"
+          >
+            离线
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column
@@ -306,6 +324,13 @@ const formatSignedPercent = (value) => {
 .source-name {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+}
+
+.connectivity-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 

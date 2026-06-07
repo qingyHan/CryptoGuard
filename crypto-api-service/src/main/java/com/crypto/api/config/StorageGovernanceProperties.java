@@ -43,7 +43,36 @@ public class StorageGovernanceProperties {
     private String lakehouseParquetPath = "lakehouse/parquet";
 
     /**
-     * Docker 存储审计文件（JSON）
+     * 数据卷磁盘探测路径（跨平台磁盘风险主源）。
+     * <p>
+     * 默认探测容器/JVM 根文件系统 {@code /}——单机部署下即宿主/Docker VM 磁盘，
+     * 通过 {@code File.getTotalSpace()/getUsableSpace()} 取真实占用，任何设备/容器均可用，
+     * 替代仅 Windows 可生成的 Docker-WSL 审计文件，根治"换设备无数值"。
+     * </p>
+     */
+    private String dataVolumePath = "/";
+
+    /**
+     * Kafka 日志目录（可选）。配置后按目录大小统计 Kafka 占用；为空则不统计（不再伪造 0）。
+     */
+    private String kafkaLogDir = "";
+
+    /**
+     * 是否启用 Docker 审计文件 override（默认关闭）。
+     * <p>
+     * 关闭时一律以 {@link #dataVolumePath} 文件系统探测为权威源——避免仓库内陈旧的
+     * {@code docker-storage-latest.json} 覆盖真实卷占用导致误报。仅在 Windows 上有
+     * 新鲜审计文件且确需 Docker-WSL 精细遥测时再显式开启。
+     * </p>
+     */
+    private boolean dockerAuditOverrideEnabled = false;
+
+    /**
+     * Docker 存储审计文件（JSON）——可选增强。
+     * <p>
+     * 当 Windows 侧 {@code Collect-DockerDesktopWslUsage.ps1} 生成了该文件且可读时，
+     * 作为更精细的 Docker-WSL 遥测 override 叠加；缺失时自动退回 {@link #dataVolumePath} 卷探测。
+     * </p>
      */
     private String dockerAuditReportPath = "deploy/reports/docker-storage-latest.json";
 

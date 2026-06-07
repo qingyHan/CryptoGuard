@@ -85,7 +85,7 @@
           <strong>{{ storageRisk.auditStatus }}</strong>
         </div>
         <div class="risk-metric">
-          <span>Docker WSL 占用</span>
+          <span>数据卷磁盘占用</span>
           <strong>{{ formatStorageUsage(storageRisk.usedBytes, storageRisk.totalBytes) }}</strong>
         </div>
         <div class="risk-metric">
@@ -189,55 +189,21 @@
         <el-card shadow="never">
           <template #header>
             <div class="panel-title">
-              使用趋势
+              分层存储用量趋势
             </div>
           </template>
-          <el-table
-            :data="trendRows"
-            border
-            size="small"
+          <v-chart
+            v-if="trendHasData"
+            class="trend-chart"
+            :option="trendChartOption"
+            autoresize
+          />
+          <div
+            v-else
+            class="trend-empty"
           >
-            <el-table-column
-              label="时间"
-              min-width="160"
-            >
-              <template #default="{ row }">
-                {{ formatDateTimeText(row.ts) }}
-              </template>
-            </el-table-column>
-            <el-table-column
-              label="总占用"
-              min-width="130"
-            >
-              <template #default="{ row }">
-                {{ formatBytes(row.totalBytes) }}
-              </template>
-            </el-table-column>
-            <el-table-column
-              label="MySQL"
-              min-width="110"
-            >
-              <template #default="{ row }">
-                {{ formatBytes(row.mysqlBytes) }}
-              </template>
-            </el-table-column>
-            <el-table-column
-              label="CH"
-              min-width="110"
-            >
-              <template #default="{ row }">
-                {{ formatBytes(row.clickhouseBytes) }}
-              </template>
-            </el-table-column>
-            <el-table-column
-              label="Lakehouse"
-              min-width="120"
-            >
-              <template #default="{ row }">
-                {{ formatBytes(row.lakehouseBytes) }}
-              </template>
-            </el-table-column>
-          </el-table>
+            数据采集中……趋势按 5 分钟采样持久化，运行一段时间后回看本图。
+          </div>
         </el-card>
       </el-col>
     </el-row>
@@ -343,9 +309,24 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, VideoPlay, Delete } from '@element-plus/icons-vue'
+import VChart from 'vue-echarts'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent } from 'echarts/components'
 import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
 import { normalizeStorageRisk } from '@/utils/storageRisk'
+
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent])
+
+// 趋势图分层（不含「数据卷磁盘」——整盘容量与表级用量量级悬殊且语义不同，归属风险卡而非分层趋势）。
+const TREND_LAYERS = [
+  { name: 'MySQL', key: 'mysqlBytes', color: '#3b82f6' },
+  { name: 'ClickHouse', key: 'clickhouseBytes', color: '#10b981' },
+  { name: 'Kafka', key: 'kafkaBytes', color: '#f59e0b' },
+  { name: 'Lakehouse', key: 'lakehouseBytes', color: '#8b5cf6' }
+]
 import {
   getLifecyclePolicies,
   getStorageOverview,
@@ -377,12 +358,58 @@ const editorForm = reactive({
 const metricCards = computed(() => [
   { label: 'MySQL', value: overview.value.mysqlBytes || 0 },
   { label: 'ClickHouse', value: overview.value.clickhouseBytes || 0 },
-  { label: 'Kafka', value: overview.value.kafkaBytes || 0 },
+  // 数据卷磁盘占用（跨平台真实值）取代原 Kafka 卡——Kafka 字节在 api 侧不便携，常驻 0。
+  { label: '数据卷磁盘', value: overview.value.dockerWslBytes || 0 },
   { label: 'Lakehouse', value: overview.value.lakehouseBytes || 0 }
 ])
 const storageRisk = computed(() =>
   normalizeStorageRisk(overview.value.storageRisk || {}, overview.value || {})
 )
+
+const trendHasData = computed(() => trendRows.value.length >= 2)
+
+const trendChartOption = computed(() => {
+  const rows = trendRows.value
+  const times = rows.map(row => formatDateTimeText(row.ts))
+  return {
+    tooltip: {
+      trigger: 'axis',
+      formatter: (params) => {
+        if (!Array.isArray(params) || params.length === 0) return ''
+        const header = `<strong>${params[0].axisValue}</strong>`
+        const lines = params.map(p => `${p.marker}${p.seriesName}: ${formatBytes(p.value)}`)
+        return [header, ...lines].join('<br/>')
+      }
+    },
+    legend: { data: TREND_LAYERS.map(l => l.name), top: 0 },
+    grid: { left: 64, right: 16, top: 36, bottom: 52 },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: times,
+      axisLabel: { fontSize: 10, hideOverlap: true }
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { formatter: value => formatBytes(value) }
+    },
+    dataZoom: [
+      { type: 'inside' },
+      { type: 'slider', height: 16, bottom: 8 }
+    ],
+    series: TREND_LAYERS.map(layer => ({
+      name: layer.name,
+      type: 'line',
+      stack: 'usage',
+      smooth: true,
+      showSymbol: false,
+      areaStyle: { opacity: 0.25 },
+      lineStyle: { width: 1.5 },
+      itemStyle: { color: layer.color },
+      data: rows.map(row => Number(row[layer.key] || 0))
+    }))
+  }
+})
 
 const formatBytes = (value) => {
   const bytes = Number(value || 0)
@@ -427,7 +454,8 @@ const refreshAll = async () => {
     ])
     overview.value = overviewRes || {}
     policies.value = Array.isArray(policyRes) ? policyRes : []
-    trendRows.value = Array.isArray(trendRes) ? trendRes.slice(-20).reverse() : []
+    // 保持时间升序（折线图按时间从左到右），取最近 60 个采样点。
+    trendRows.value = Array.isArray(trendRes) ? trendRes.slice(-60) : []
     latestJob.value = overview.value.latestJob || {}
   } catch (error) {
     ElMessage.error(error?.message || '加载存储治理数据失败')
@@ -507,6 +535,23 @@ onMounted(() => {
 
 .metrics-row {
   width: 100%;
+}
+
+.trend-chart {
+  width: 100%;
+  height: 280px;
+}
+
+.trend-empty {
+  height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 24px;
+  color: #94a3b8;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .metric-card {

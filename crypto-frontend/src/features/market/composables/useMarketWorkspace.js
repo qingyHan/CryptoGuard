@@ -833,7 +833,9 @@ export function useMarketWorkspace() {
           diffPct,
           available,
           connected: Boolean(healthDetail.connected ?? sourceHealth.connectedSources.includes(source)),
-          activeSymbols: Number(healthDetail.activeSymbols || 0)
+          activeSymbols: Number(healthDetail.activeSymbols || 0),
+          stale: Boolean(healthDetail.stale),
+          lastSeenAgeMs: Number(healthDetail.lastSeenAgeMs ?? -1)
         }
       })
     } catch (error) {

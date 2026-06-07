@@ -76,7 +76,7 @@ describe('StorageGovernance view', () => {
     storageAdminApi.updateLifecyclePolicy.mockResolvedValue({})
   })
 
-  it('should render unknown storage risk summary from overview payload', async () => {
+  it('should render unknown storage risk only when data volume is unprobeable', async () => {
     storageAdminApi.getStorageOverview.mockResolvedValue({
       mysqlBytes: 0,
       clickhouseBytes: 0,
@@ -84,8 +84,8 @@ describe('StorageGovernance view', () => {
       lakehouseBytes: 0,
       storageRisk: {
         level: 'UNKNOWN',
-        reason: 'docker-audit-report-missing',
-        auditReportStatus: 'MISSING_FILE',
+        reason: 'data-volume-path-missing',
+        auditReportStatus: 'UNAVAILABLE',
         dockerWslUsedBytes: 0,
         dockerWslTotalBytes: 0,
         dockerWslUsageRate: 0
@@ -103,8 +103,83 @@ describe('StorageGovernance view', () => {
     expect(storageAdminApi.getStorageOverview).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('存储风险状态未知')
     expect(wrapper.text()).toContain('未知')
-    expect(wrapper.text()).toContain('MISSING_FILE')
-    expect(wrapper.text()).toContain('当前缺少 Docker 存储审计文件')
+    expect(wrapper.text()).toContain('UNAVAILABLE')
+    expect(wrapper.text()).toContain('配置的数据卷路径不存在')
+  })
+
+  it('should render the cross-platform data-volume metric card from dockerWslBytes', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      mysqlBytes: 1024,
+      clickhouseBytes: 2048,
+      kafkaBytes: 0,
+      lakehouseBytes: 0,
+      dockerWslBytes: 5368709120,
+      storageRisk: {
+        level: 'HEALTHY',
+        reason: 'within-threshold',
+        auditReportStatus: 'READY',
+        volumeSource: 'filesystem',
+        dockerWslUsedBytes: 5368709120,
+        dockerWslTotalBytes: 10737418240,
+        dockerWslUsageRate: 0.5,
+        warnRate: 0.7,
+        criticalRate: 0.85
+      },
+      latestJob: {}
+    })
+
+    const wrapper = shallowMount(StorageGovernance, {
+      global: {
+        stubs
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('数据卷磁盘')
+    expect(wrapper.text()).toContain('存储风险处于健康区间')
+    expect(wrapper.text()).toContain('正常')
+  })
+
+  it('should render the trend chart when at least two samples exist', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      mysqlBytes: 1024,
+      clickhouseBytes: 2048,
+      storageRisk: { level: 'HEALTHY', auditReportStatus: 'READY', dockerWslUsedBytes: 1, dockerWslTotalBytes: 10 },
+      latestJob: {}
+    })
+    storageAdminApi.getStorageUsageTrend.mockResolvedValue([
+      { ts: '2026-06-07T10:00:00', mysqlBytes: 100, clickhouseBytes: 200, kafkaBytes: 0, lakehouseBytes: 0, totalBytes: 300 },
+      { ts: '2026-06-07T10:05:00', mysqlBytes: 110, clickhouseBytes: 220, kafkaBytes: 0, lakehouseBytes: 0, totalBytes: 330 }
+    ])
+
+    const wrapper = shallowMount(StorageGovernance, {
+      global: {
+        stubs
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('分层存储用量趋势')
+    expect(wrapper.text()).not.toContain('数据采集中')
+  })
+
+  it('should show the collecting empty-state when trend has fewer than two samples', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      storageRisk: { level: 'HEALTHY', auditReportStatus: 'READY', dockerWslUsedBytes: 1, dockerWslTotalBytes: 10 },
+      latestJob: {}
+    })
+    storageAdminApi.getStorageUsageTrend.mockResolvedValue([
+      { ts: '2026-06-07T10:00:00', mysqlBytes: 100, clickhouseBytes: 200, totalBytes: 300 }
+    ])
+
+    const wrapper = shallowMount(StorageGovernance, {
+      global: {
+        stubs
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('数据采集中')
   })
 
   it('should render critical usage and thresholds when risk is critical', async () => {

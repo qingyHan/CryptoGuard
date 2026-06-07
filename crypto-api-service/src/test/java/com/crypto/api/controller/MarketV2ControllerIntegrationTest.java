@@ -94,6 +94,67 @@ class MarketV2ControllerIntegrationTest {
     }
 
     @Test
+    void getPriceShouldRecomputeConfidenceForSelectedSources() throws Exception {
+        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .symbol("BTC-USDT")
+                .price(new BigDecimal("63000"))
+                .changePercent(new BigDecimal("5.000000"))
+                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
+                .build());
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of(
+                        "okx", new BigDecimal("62990"),
+                        "binance", new BigDecimal("63010"),
+                        "bybit", new BigDecimal("70000")),
+                "sourceWeights", Map.of(
+                        "okx", new BigDecimal("1.0"),
+                        "binance", new BigDecimal("0.8"),
+                        "bybit", new BigDecimal("0.5")),
+                "sourceDq", Map.of(
+                        "okx", new BigDecimal("1.0"),
+                        "binance", new BigDecimal("0.8"),
+                        "bybit", new BigDecimal("0.5")),
+                "confidence", new BigDecimal("0.98")));
+
+        // 选中 okx+binance（均连通）→ avgDq=(1.0+0.8)/2=0.9, coverage=2/2=1.0 → confidence=0.9
+        mockMvc.perform(get("/api/v2/market/price")
+                        .param("symbol", "btcusdt")
+                        .param("sources", "okx,binance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.confidence").value(0.9))
+                .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990))
+                .andExpect(jsonPath("$.data.sourcePrices.binance").value(63010))
+                .andExpect(jsonPath("$.data.sourcePrices.bybit").doesNotExist())
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(2))
+                .andExpect(jsonPath("$.data.sourceCoverage").value(1.0));
+    }
+
+    @Test
+    void getPriceShouldLowerConfidenceWhenSelectedSourceMissing() throws Exception {
+        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .symbol("BTC-USDT")
+                .price(new BigDecimal("63000"))
+                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
+                .build());
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of("okx", new BigDecimal("62990")),
+                "sourceWeights", Map.of("okx", new BigDecimal("1.0")),
+                "sourceDq", Map.of("okx", new BigDecimal("1.0")),
+                "confidence", new BigDecimal("0.98")));
+
+        // 选中 okx+binance，但 binance 无报价（失联）→ 1 连通 / 2 所选，avgDq=1.0, coverage=0.5 → confidence=0.5
+        mockMvc.perform(get("/api/v2/market/price")
+                        .param("symbol", "btcusdt")
+                        .param("sources", "okx,binance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.confidence").value(0.5))
+                .andExpect(jsonPath("$.data.connectedSourceCount").value(1))
+                .andExpect(jsonPath("$.data.sourceCoverage").value(0.5));
+    }
+
+    @Test
     void getPriceShouldReturnHttp404WhenSymbolMissing() throws Exception {
         when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(null);
 

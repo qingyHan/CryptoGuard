@@ -97,6 +97,36 @@ class FusionPriceEngineTest {
         assertTrue(payload.containsKey("confidence"));
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    void updateFusedMarketStateShouldPublishPerSourceDqInFusedPayload() {
+        Map<String, Object> okxQuote = Map.of(
+                "price", new BigDecimal("100"),
+                "dqScore", new BigDecimal("1.0"));
+        Map<String, Object> binanceQuote = Map.of(
+                "price", new BigDecimal("101"),
+                "dqScore", new BigDecimal("0.8"));
+
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn(null);
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn(null);
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(3))).thenCallRealMethod();
+
+        engine.updateFusedMarketState("BTC-USDT");
+
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(valueOperations).set(eq("market:fused:BTC-USDT"), payloadCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
+        Map<String, Object> fusedPayload = payloadCaptor.getValue();
+        Map<String, BigDecimal> sourceDq = (Map<String, BigDecimal>) fusedPayload.get("sourceDq");
+        assertNotNull(sourceDq, "fused payload 应包含逐源 dqScore");
+        assertEquals(2, sourceDq.size());
+        assertEquals(0, new BigDecimal("1.0").compareTo(sourceDq.get("okx")));
+        assertEquals(0, new BigDecimal("0.8").compareTo(sourceDq.get("binance")));
+    }
+
     @Test
     void testDynamicTrustWeightFusion() {
         Map<String, Object> okxQuote = Map.of(

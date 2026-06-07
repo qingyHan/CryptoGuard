@@ -610,6 +610,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             payload.put("fusedPrice", toBigDecimal(map.get("fusedPrice")));
             payload.put("sourcePrices", normalizeDecimalMap(map.get("sourcePrices")));
             payload.put("sourceWeights", normalizeDecimalMap(map.get("sourceWeights")));
+            payload.put("sourceDq", normalizeDecimalMap(map.get("sourceDq")));
             payload.put("confidence", toBigDecimal(map.get("confidence")));
             Object ts = map.get("timestamp");
             payload.put("timestamp", ts == null ? DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtc()) : ts);
@@ -624,6 +625,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         fallback.put("fusedPrice", priceData.getPrice());
         fallback.put("sourcePrices", Map.of());
         fallback.put("sourceWeights", Map.of());
+        fallback.put("sourceDq", Map.of());
         fallback.put("confidence", BigDecimal.ZERO);
         fallback.put("timestamp", DateTimeUtil.formatUtcInstant(DateTimeUtil.nowUtc()));
         return fallback;

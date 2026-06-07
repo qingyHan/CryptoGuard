@@ -112,9 +112,12 @@ public class FusionPriceEngine {
 
         Map<String, BigDecimal> sourcePrices  = new ConcurrentHashMap<>();
         Map<String, BigDecimal> sourceWeights = new ConcurrentHashMap<>();
+        // 逐源数据质量分：供 api 侧在「按所选源重算置信度」时计算 avgDq，无需回读 market:source:* 键。
+        Map<String, BigDecimal> sourceDq      = new ConcurrentHashMap<>();
         for (SourceHealthService.SourceQuote q : quotes) {
             sourcePrices.put(q.source(), q.price());
             sourceWeights.put(q.source(), q.weight());
+            sourceDq.put(q.source(), q.dqScore());
         }
 
         Instant timestamp = Instant.now();
@@ -123,6 +126,7 @@ public class FusionPriceEngine {
         fusedPayload.put("fusedPrice",    fusedPrice);
         fusedPayload.put("sourcePrices",  sourcePrices);
         fusedPayload.put("sourceWeights", sourceWeights);
+        fusedPayload.put("sourceDq",      sourceDq);
         fusedPayload.put("confidence",    confidence);
         fusedPayload.put("timestamp",     timestamp.toString());
 
