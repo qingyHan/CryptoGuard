@@ -187,8 +187,9 @@
             </div>
             <div class="message-bubble-wrapper">
               <div class="message-bubble loading-bubble">
-                <span class="pulse-text">大模型大脑决策思考中，执行 ReAct 工具检索...</span>
+                <span class="pulse-text">{{ loadingStage }}</span>
                 <div class="dot-flashing"></div>
+                <span class="elapsed-badge font-mono">{{ loadingElapsed }}s</span>
               </div>
             </div>
           </div>
@@ -250,7 +251,7 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, computed } from 'vue'
+import { ref, watch, nextTick, computed, onUnmounted } from 'vue'
 import {
   sendChatMessage,
   listChatSessions,
@@ -300,6 +301,40 @@ const messagesContainer = ref(null)
 // F8：长时 ReAct 推理的中止控制器 + 输入草稿持久化
 const chatAbort = ref(null)
 const DRAFT_KEY = 'copilot:chat:draft'
+
+// F5（轻量版）：推理进行中的阶段提示 + 已耗时计时，消除"只有 spinner 像卡死"的观感。
+// 后端为一次性返回（非真流式），此处用通用阶段文案 + 真实计时，不虚构"当前正在调用某工具"。
+const LOADING_STAGES = [
+  '正在理解你的问题…',
+  '正在检索项目内行情 / 告警 / 链上证据…',
+  '正在多步推理与交叉验证…',
+  '正在综合生成结论…'
+]
+const loadingElapsed = ref(0)
+const loadingStageIndex = ref(0)
+const loadingStage = computed(() => LOADING_STAGES[loadingStageIndex.value])
+let loadingTimer = null
+
+watch(loading, (isLoading) => {
+  if (loadingTimer) {
+    clearInterval(loadingTimer)
+    loadingTimer = null
+  }
+  if (isLoading) {
+    loadingElapsed.value = 0
+    loadingStageIndex.value = 0
+    loadingTimer = setInterval(() => {
+      loadingElapsed.value += 1
+      // 每约 3s 推进一个阶段，封顶在最后一个，避免误导性"完成"
+      const next = Math.floor(loadingElapsed.value / 3)
+      loadingStageIndex.value = Math.min(next, LOADING_STAGES.length - 1)
+    }, 1000)
+  }
+})
+
+onUnmounted(() => {
+  if (loadingTimer) clearInterval(loadingTimer)
+})
 
 // 斜杠建议状态
 const showSuggestions = ref(false)
@@ -1156,6 +1191,14 @@ const formatTimeOnly = (t) => {
     border: 1px solid rgba(255, 255, 255, 0.04);
     border-radius: 8px;
     padding: 10px;
+    /* F5（轻量版）：展开推理链时逐步骤淡入，模拟"推理逐步揭示" */
+    animation: stepReveal 0.32s ease both;
+    &:nth-child(1) { animation-delay: 0.02s; }
+    &:nth-child(2) { animation-delay: 0.1s; }
+    &:nth-child(3) { animation-delay: 0.18s; }
+    &:nth-child(4) { animation-delay: 0.26s; }
+    &:nth-child(5) { animation-delay: 0.34s; }
+    &:nth-child(n + 6) { animation-delay: 0.42s; }
 
     .step-card-header {
       font-size: 11px;
@@ -1223,6 +1266,15 @@ const formatTimeOnly = (t) => {
     font-size: 12px;
     color: #a78bfa;
     animation: textPulse 1.5s infinite ease-in-out;
+  }
+
+  .elapsed-badge {
+    margin-left: auto;
+    font-size: 10px;
+    color: #64748b;
+    background: rgba(148, 163, 184, 0.1);
+    border-radius: 999px;
+    padding: 2px 8px;
   }
 }
 
@@ -1471,6 +1523,11 @@ const formatTimeOnly = (t) => {
 @keyframes textPulse {
   0%, 100% { opacity: 0.7; }
   50% { opacity: 1; }
+}
+
+@keyframes stepReveal {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes dotFlashing {
