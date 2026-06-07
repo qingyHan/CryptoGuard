@@ -61,13 +61,13 @@ def _store_with(conn: FakeConn) -> ChatSessionStore:
 async def test_upsert_session_executes_insert_on_conflict():
     conn = FakeConn()
     store = _store_with(conn)
-    await store.upsert_session("sess-1", "BTC-USDT", 42)
+    await store.upsert_session("sess-1", "BTC-USDT", 42, "诊断 ETH 巨鲸")
     assert len(conn.execute_calls) == 1
     sql, args = conn.execute_calls[0]
     assert "cog_chat_session" in sql
     assert "ON CONFLICT" in sql
-    # 入参顺序：session_id, user_id, symbol
-    assert args == ("sess-1", 42, "BTC-USDT")
+    # 入参顺序：session_id, user_id, symbol, title
+    assert args == ("sess-1", 42, "BTC-USDT", "诊断 ETH 巨鲸")
 
 
 @pytest.mark.asyncio

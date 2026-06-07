@@ -117,22 +117,28 @@ class ChatSessionStore:
         logger.info("Chat 会话持久化表 DDL 初始化完成")
 
     async def upsert_session(
-        self, session_id: str, symbol: Optional[str], user_id: Optional[int] = None
+        self,
+        session_id: str,
+        symbol: Optional[str],
+        user_id: Optional[int] = None,
+        title: Optional[str] = None,
     ) -> None:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             await conn.execute(
                 f"""
-                INSERT INTO {_SESSION_TABLE} (session_id, user_id, symbol)
-                VALUES ($1, $2, $3)
+                INSERT INTO {_SESSION_TABLE} (session_id, user_id, symbol, title)
+                VALUES ($1, $2, $3, $4)
                 ON CONFLICT (session_id) DO UPDATE
                     SET symbol = COALESCE(EXCLUDED.symbol, {_SESSION_TABLE}.symbol),
                         user_id = COALESCE({_SESSION_TABLE}.user_id, EXCLUDED.user_id),
+                        title = COALESCE({_SESSION_TABLE}.title, EXCLUDED.title),
                         updated_at = now()
                 """,
                 session_id,
                 user_id,
                 symbol,
+                title,
             )
 
     async def add_message(

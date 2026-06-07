@@ -131,13 +131,15 @@ export const trackKpiEvent = (payload) => {
  * 转发 Python Sidecar /agent/chat（有状态：Sidecar 自动持久化会话/消息/步骤）。
  *
  * @param {Object} data { sessionId, symbol, message }
+ * @param {AbortSignal} [signal] 可选中止信号，支持用户取消长时 ReAct 推理
  * @returns {Promise<Object>} 归一化后的 agent 消息 { messageId, sessionId, sender, content, steps[] }
  */
-export const sendChatMessage = async (data) => {
+export const sendChatMessage = async (data, signal) => {
   const res = await request({
     url: '/v2/cognition/chat',
     method: 'post',
-    data
+    data,
+    signal
   })
   return normalizeAgentResponse(_unwrap(res))
 }

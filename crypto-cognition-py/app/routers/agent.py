@@ -85,7 +85,9 @@ async def chat(req: AgentChatRequest) -> AgentResponse:
     store = get_session_store()
     session_id = req.session_id or str(uuid.uuid4())
 
-    await store.upsert_session(session_id, req.symbol, req.user_id)
+    # 首条消息截断为会话标题（ON CONFLICT 保留既有标题，故仅首次生效）
+    title = (req.query or "").strip().replace("\n", " ")[:40] or None
+    await store.upsert_session(session_id, req.symbol, req.user_id, title)
     history = await store.get_history(session_id)  # 本次提问之前的上下文
     await store.add_message(session_id, "user", req.query)
 

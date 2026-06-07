@@ -28,10 +28,12 @@
               <div class="session-item-body">
                 <div class="session-item-title">
                   <el-icon class="icon"><ChatLineRound /></el-icon>
-                  <span class="symbol-badge font-mono">{{ sess.symbol || 'BTC-USDT' }}</span>
+                  <span class="session-title-text">{{ sess.title || sess.symbol || 'BTC-USDT' }}</span>
                 </div>
-                <div class="session-item-time">
-                  {{ formatDateTime(sess.createdAt) }}
+                <div class="session-item-meta">
+                  <span class="symbol-badge font-mono">{{ sess.symbol || 'BTC-USDT' }}</span>
+                  <span v-if="sess.messageCount" class="msg-count">{{ sess.messageCount }} 条</span>
+                  <span class="session-item-time">{{ formatDateTime(sess.updatedAt || sess.createdAt) }}</span>
                 </div>
               </div>
               <el-button
@@ -216,15 +218,24 @@
               type="textarea"
               :rows="3"
               placeholder="输入消息，键入 '/' 触发快捷风控编译与反事实实验指令..."
-              @keydown.enter.prevent="handleSendMessage"
+              @keydown.enter.exact.prevent="handleSendMessage"
               @input="handleInput"
               class="chat-input-field"
             />
             <div class="input-actions">
-              <span class="tips font-mono">Enter 发送</span>
+              <span class="tips font-mono">Enter 发送 · Shift+Enter 换行</span>
               <el-button
+                v-if="loading"
+                type="danger"
+                plain
+                @click="handleStopGeneration"
+                class="send-btn"
+              >
+                ⏹️ 中止
+              </el-button>
+              <el-button
+                v-else
                 type="primary"
-                :loading="loading"
                 @click="handleSendMessage"
                 class="send-btn"
               >
@@ -286,6 +297,9 @@ const currentSymbol = ref('BTC-USDT')
 const messages = ref([])
 const inputMessage = ref('')
 const messagesContainer = ref(null)
+// F8：长时 ReAct 推理的中止控制器 + 输入草稿持久化
+const chatAbort = ref(null)
+const DRAFT_KEY = 'copilot:chat:draft'
 
 // 斜杠建议状态
 const showSuggestions = ref(false)
@@ -307,6 +321,10 @@ watch(visible, (isOpen) => {
   if (isOpen) {
     // 入口归一化：告警侧传入的 BTCUSDT(无连字符) → BTC-USDT，对齐选择器与后端工具契约
     currentSymbol.value = normalizeSymbol(props.preseededSymbol) || 'BTC-USDT'
+    // F8：恢复未发送草稿（preseed 优先级更高）
+    if (!props.preseededMessage) {
+      inputMessage.value = readDraft()
+    }
     loadSessions().then(() => {
       if (props.preseededMessage) {
         handlePreseedMessage(props.preseededMessage)
@@ -317,11 +335,34 @@ watch(visible, (isOpen) => {
   }
 })
 
+const readDraft = () => {
+  try {
+    return localStorage.getItem(DRAFT_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+const writeDraft = (val) => {
+  try {
+    if (val) localStorage.setItem(DRAFT_KEY, val)
+    else localStorage.removeItem(DRAFT_KEY)
+  } catch {
+    /* localStorage 不可用时静默降级 */
+  }
+}
+
 const resetState = () => {
+  // 中止进行中的推理，避免关闭后回包写入已销毁状态
+  if (chatAbort.value) {
+    chatAbort.value.abort()
+    chatAbort.value = null
+  }
   messages.value = []
   activeSessionId.value = ''
-  inputMessage.value = ''
+  // 注意：不清空 inputMessage —— 草稿已持久化，下次打开自动恢复（F8）
   showSuggestions.value = false
+  loading.value = false
 }
 
 // 加载历史会话
@@ -409,6 +450,8 @@ const handleSendMessage = async () => {
   loading.value = true
   showSuggestions.value = false
   inputMessage.value = ''
+  writeDraft('') // 已发送，清空持久化草稿
+  const wasNewSession = !activeSessionId.value // F9：仅新会话才需全量刷新列表
 
   // 1. 本地立即压入 User 消息
   const tempUserMsg = {
@@ -524,36 +567,55 @@ const handleSendMessage = async () => {
     }
   }
 
-  // 3. 多轮标准 ReAct 推理调用后端大脑
+  // 3. 多轮标准 ReAct 推理调用后端大脑（可中止）
+  chatAbort.value = new AbortController()
   try {
     // sendChatMessage 已在 API 层解包+归一化，直接返回前端 agent 消息
     const reply = await sendChatMessage({
       sessionId: activeSessionId.value,
       symbol: currentSymbol.value,
       message: content
-    })
+    }, chatAbort.value.signal)
     messages.value.push(reply)
     if (reply.sessionId) {
       activeSessionId.value = reply.sessionId
     }
-    loadSessions()
+    // F9：仅新会话才刷新列表（拿到 title/messageCount）；既有会话避免每条消息全量重拉
+    if (wasNewSession) loadSessions()
     scrollToBottom()
   } catch (err) {
-    console.error('发送聊天失败:', err)
-    messages.value.push({
-      messageId: 'err-' + Date.now(),
-      sender: 'agent',
-      content: `❌ **推理大脑执行故障**:\n\n> 智能决策模块在 Thought-Action-Observation 闭环计算中由于底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
-      createdAt: new Date().toISOString()
-    })
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
+      // 用户主动中止：留一条轻量提示，不当作故障
+      messages.value.push({
+        messageId: 'aborted-' + Date.now(),
+        sender: 'system',
+        content: '⏹️ 已中止本次推理。',
+        createdAt: new Date().toISOString()
+      })
+    } else {
+      console.error('发送聊天失败:', err)
+      messages.value.push({
+        messageId: 'err-' + Date.now(),
+        sender: 'agent',
+        content: `❌ **推理大脑执行故障**:\n\n> 智能决策模块在 Thought-Action-Observation 闭环计算中由于底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
+        createdAt: new Date().toISOString()
+      })
+    }
     scrollToBottom()
   } finally {
     loading.value = false
+    chatAbort.value = null
   }
+}
+
+// F8：中止进行中的推理
+const handleStopGeneration = () => {
+  if (chatAbort.value) chatAbort.value.abort()
 }
 
 // 监听用户输入以触发斜杠提示
 const handleInput = (val) => {
+  writeDraft(val) // F8：实时持久化草稿
   if (val.trim() === '/') {
     showSuggestions.value = true
   } else if (!val.includes('/')) {
@@ -750,22 +812,44 @@ const formatTimeOnly = (t) => {
         display: flex;
         align-items: center;
         gap: 6px;
-        color: #cbd5e1;
+        color: #e2e8f0;
 
         .icon {
           font-size: 14px;
+          flex-shrink: 0;
         }
 
-        .symbol-badge {
+        .session-title-text {
           font-size: 12px;
-          font-weight: 700;
+          font-weight: 600;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
       }
 
-      .session-item-time {
-        font-size: 10px;
-        color: #64748b;
-        font-family: monospace;
+      .session-item-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+
+        .symbol-badge {
+          font-size: 10px;
+          font-weight: 700;
+          color: #a78bfa;
+        }
+
+        .msg-count {
+          font-size: 10px;
+          color: #64748b;
+        }
+
+        .session-item-time {
+          font-size: 10px;
+          color: #64748b;
+          font-family: monospace;
+        }
       }
     }
 
