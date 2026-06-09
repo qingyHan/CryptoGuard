@@ -25,7 +25,7 @@ export const getUserProfile = () => {
  */
 export const login = async (username, password) => {
   const res = await request({
-    url: '/v2/auth/login',
+    url: '/auth/login',
     method: 'post',
     data: { username, password }
   })
@@ -47,7 +47,7 @@ export const login = async (username, password) => {
  */
 export const fetchMe = async () => {
   const res = await request({
-    url: '/v2/auth/me',
+    url: '/auth/me',
     method: 'get'
   })
   
@@ -65,7 +65,7 @@ export const logout = async () => {
   const refreshToken = getRefreshToken()
   try {
     await request({
-      url: '/v2/auth/logout',
+      url: '/auth/logout',
       method: 'post',
       data: { refreshToken }
     })
@@ -85,7 +85,7 @@ export const refreshToken = async () => {
   }
   
   const res = await request({
-    url: '/v2/auth/refresh',
+    url: '/auth/refresh',
     method: 'post',
     data: { refreshToken: currentRefreshToken }
   })

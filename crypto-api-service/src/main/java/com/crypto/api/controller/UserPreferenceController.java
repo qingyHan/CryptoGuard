@@ -22,7 +22,7 @@ import java.util.Map;
  * 用户偏好配置接口
  */
 @RestController
-@RequestMapping("/api/v2/user/preferences")
+@RequestMapping({"/api/user/preferences", "/api/v2/user/preferences"})
 public class UserPreferenceController {
 
     private final UserSymbolPreferenceService userSymbolPreferenceService;

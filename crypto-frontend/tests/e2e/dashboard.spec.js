@@ -203,12 +203,12 @@ const mockDashboardApis = async (page) => {
   await page.route('**/api/v2/auth/me**', (r) => ok(r, authProfile))
   await page.route('**/api/alerts/unread/count**', (r) => ok(r, unreadAlertCount))
   await page.route('**/api/v2/user/symbols**', (r) => ok(r, userSymbolsData))
-  await page.route('**/api/v2/market/list**', (r) => ok(r, marketListData))
-  await page.route('**/api/v2/market/kline**', (r) => ok(r, klineData))
-  await page.route('**/api/v2/monitor/dq/trend**', (r) => ok(r, dqTrendData))
-  await page.route('**/api/v2/monitor/dq**', (r) => ok(r, dqData))
-  await page.route('**/api/v2/monitor/sources/trend**', (r) => ok(r, sourceTrendData))
-  await page.route('**/api/v2/monitor/sources**', (r) => ok(r, sourceHealthData))
+  await page.route('**/api/market/list**', (r) => ok(r, marketListData))
+  await page.route('**/api/market/kline**', (r) => ok(r, klineData))
+  await page.route('**/api/monitor/dq/trend**', (r) => ok(r, dqTrendData))
+  await page.route('**/api/monitor/dq**', (r) => ok(r, dqData))
+  await page.route('**/api/monitor/sources/trend**', (r) => ok(r, sourceTrendData))
+  await page.route('**/api/monitor/sources**', (r) => ok(r, sourceHealthData))
   await page.route('**/api/monitor/overview**', (r) => ok(r, overviewData))
   await page.route('**/api/alerts**', (r) => ok(r, alertsData))
 }
@@ -289,8 +289,8 @@ test.describe('Dashboard 首页仪表盘', () => {
 
     page.on('request', (req) => {
       const url = req.url()
-      if (url.includes('/api/v2/market/list')) marketListRequests += 1
-      if (url.includes('/api/v2/market/kline')) klineRequests += 1
+      if (url.includes('/api/market/list')) marketListRequests += 1
+      if (url.includes('/api/market/kline')) klineRequests += 1
     })
 
     await page.goto('/dashboard')
@@ -335,8 +335,8 @@ test.describe('Dashboard 首页仪表盘', () => {
 
     page.on('request', (req) => {
       const url = req.url()
-      if (url.includes('/api/v2/market/list')) marketListRequests += 1
-      if (url.includes('/api/v2/market/kline')) klineRequests += 1
+      if (url.includes('/api/market/list')) marketListRequests += 1
+      if (url.includes('/api/market/kline')) klineRequests += 1
     })
 
     await page.goto('/dashboard')

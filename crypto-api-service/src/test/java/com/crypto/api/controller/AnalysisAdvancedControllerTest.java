@@ -28,7 +28,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class AnalysisV2ControllerTest {
+class AnalysisAdvancedControllerTest {
 
     @Test
     void attributionShouldThrowNotFoundWhenRunIsMissing() {
@@ -39,7 +39,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(persistenceService.canAccessRun("missing-run")).thenReturn(false);
@@ -60,7 +60,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(dqIncidentMonitorService.getCurrentSnapshot()).thenReturn(new DqIncidentMonitorService.DqIncidentSnapshot(
@@ -135,7 +135,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
@@ -174,7 +174,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
@@ -215,7 +215,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
@@ -257,7 +257,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(modelOutcomeRecommendationService.recommend("BTC-USDT", 72, List.of(
@@ -337,7 +337,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
@@ -358,7 +358,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(dqIncidentMonitorService.getCurrentSnapshot()).thenReturn(new DqIncidentMonitorService.DqIncidentSnapshot(
@@ -416,7 +416,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 72)).thenReturn(
@@ -446,7 +446,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         ModelGateMonitorService.ModelGateSnapshot gate = new ModelGateMonitorService.ModelGateSnapshot(
@@ -538,7 +538,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         ModelVersionRegistry.PhysicalModelRegistryEntry entry =
@@ -580,7 +580,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         ModelVersionRegistry.PhysicalModelRegistryEntry target =
@@ -625,7 +625,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 onChainAnalyticsRepository, dqIncidentMonitorService,
                 modelOutcomeRecommendationService, modelGateMonitorService);
@@ -672,7 +672,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(analysisService.getMultiTimeframeConfluence("BTC-USDT")).thenReturn(Map.of(
@@ -702,7 +702,7 @@ class AnalysisV2ControllerTest {
         DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
         ModelOutcomeRecommendationService modelOutcomeRecommendationService = mock(ModelOutcomeRecommendationService.class);
         ModelGateMonitorService modelGateMonitorService = mock(ModelGateMonitorService.class);
-        AnalysisV2Controller controller = new AnalysisV2Controller(
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
                 analysisService, backtestRunStore, persistenceService, clickHouseRepository,
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         when(analysisService.getRealtimeRiskDecision("BTC-USDT", new BigDecimal("10000"), 1.0d)).thenReturn(Map.of(

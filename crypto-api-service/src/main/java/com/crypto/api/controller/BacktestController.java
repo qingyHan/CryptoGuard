@@ -12,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
 import java.util.ArrayList;
@@ -28,7 +27,6 @@ import java.util.Map;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/backtest")
 public class BacktestController {
 
     private final BacktestService backtestService;
@@ -43,7 +41,7 @@ public class BacktestController {
     /**
      * 执行MACD策略回测
      */
-    @PostMapping("/macd")
+    @PostMapping("/api/backtest/macd")
     public ApiResponse<BacktestResult> runMACDBacktest(@Valid @RequestBody BacktestParams params) {
         List<KlineData> klines = loadHistoricalKlines(params);
         if (klines == null || klines.isEmpty()) {
@@ -57,7 +55,7 @@ public class BacktestController {
     /**
      * 执行RSI策略回测
      */
-    @PostMapping("/rsi")
+    @PostMapping("/api/backtest/rsi")
     public ApiResponse<BacktestResult> runRSIBacktest(@Valid @RequestBody BacktestParams params) {
         List<KlineData> klines = loadHistoricalKlines(params);
         if (klines == null || klines.isEmpty()) {
@@ -71,7 +69,7 @@ public class BacktestController {
     /**
      * 获取可用的回测策略列表
      */
-    @GetMapping("/strategies")
+    @GetMapping({"/api/backtest/strategies", "/api/backtests/strategies"})
     public ApiResponse<List<Map<String, String>>> getAvailableStrategies() {
         List<Map<String, String>> strategies = List.of(
                 Map.of("id", "macd", "name", "MACD Cross Strategy",

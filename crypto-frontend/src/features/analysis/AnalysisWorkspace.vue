@@ -88,7 +88,7 @@
               <div class="pipeline-label">最近写入</div>
               <div class="pipeline-value">{{ formatAgeSeconds(pipelineSnapshot.clickhouseLastWriteTime) }}</div>
               <div class="pipeline-meta">
-                <span>全链路状态由 `/v2/monitor/pipeline` 提供</span>
+                <span>全链路状态由 `/monitor/pipeline` 提供</span>
               </div>
             </div>
           </div>

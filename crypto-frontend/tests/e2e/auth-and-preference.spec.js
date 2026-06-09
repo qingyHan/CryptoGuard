@@ -155,10 +155,10 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
         selectedSymbols: state.selectedSymbols
       })
     }
-    if (path.endsWith('/api/v2/market/list')) {
+    if (path.endsWith('/api/market/list')) {
       return ok(route, state.selectedSymbols.map(toMarketRow))
     }
-    if (path.endsWith('/api/v2/market/price')) {
+    if (path.endsWith('/api/market/price')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
       return ok(route, {
         symbol,
@@ -167,7 +167,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
         timestamp: Date.now()
       })
     }
-    if (path.endsWith('/api/v2/market/spread')) {
+    if (path.endsWith('/api/market/spread')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
       return ok(route, {
         stdSymbol: symbol,
@@ -186,7 +186,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
         timestamp: Date.now()
       })
     }
-    if (path.endsWith('/api/v2/market/kline')) {
+    if (path.endsWith('/api/market/kline')) {
       return ok(route, klineRows())
     }
     if (path.endsWith('/api/symbol-config/page')) {

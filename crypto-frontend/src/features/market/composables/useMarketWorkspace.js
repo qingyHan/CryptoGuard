@@ -25,7 +25,8 @@ use([
 ])
 import { ElMessage } from 'element-plus'
 import { useAppStore, useMarketStore } from '@/stores'
-import { getMarketDataV2, getMarketKlineV2, getMarketPriceV2, getMarketSpreadV2, getSourceHealthV2 } from '@/api/market'
+import { getMarketList, getMarketKline, getMarketPrice, getMarketSpread } from '@/api/market'
+import { getSourceHealth } from '@/api/monitor'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { clearPriceFlashFlags, mergeRealtimePriceUpdate } from '@/utils/marketRealtime'
 import { resolveMarketRefreshPlan } from '@/utils/marketRefreshPolicy'
@@ -673,7 +674,7 @@ export function useMarketWorkspace() {
 
       // 首先尝试从后端获取
       try {
-        const response = await getMarketDataV2()
+        const response = await getMarketList()
         if (Array.isArray(response)) {
           data = response
         } else if (response && typeof response === 'object') {
@@ -765,7 +766,7 @@ export function useMarketWorkspace() {
 
   const loadSourceHealth = async () => {
     try {
-      const data = unwrapApiData(await getSourceHealthV2(normalizedSelectedSources.value)) || {}
+      const data = unwrapApiData(await getSourceHealth(normalizedSelectedSources.value)) || {}
       const connected = Array.isArray(data.connectedSources)
         ? data.connectedSources.map(source => String(source).toLowerCase())
         : []
@@ -795,8 +796,8 @@ export function useMarketWorkspace() {
       const symbol = compareSymbol.value
       const sources = normalizedSelectedSources.value
       const [fusedResp, spreadResp] = await Promise.all([
-        getMarketPriceV2(symbol, 'fused', sources),
-        getMarketSpreadV2(symbol, sources)
+        getMarketPrice(symbol, 'fused', sources),
+        getMarketSpread(symbol, sources)
       ])
       const fusedData = unwrapApiData(fusedResp) || {}
       const spreadData = unwrapApiData(spreadResp) || {}
@@ -860,15 +861,15 @@ export function useMarketWorkspace() {
       let klineList = []
 
       // 首先尝试从后端获取
-      // 注意：后端 /api/v2/market/kline 返回结构是 ApiResponse<Map>，data 字段是
+      // 注意：后端 /api/market/kline 返回结构是 ApiResponse<Map>，data 字段是
       //   { symbol, interval, source, count, data: [<klines>] }
       // request.js 拦截器已剥到 ApiResponse 一层，所以这里 response.data 是上面的 Map，
       // 真正的 K线数组在 response.data.data。下面统一兜底 3 种历史形态：
-      //   ① response.data.data        ← 当前 v2 正解
+      //   ① response.data.data        ← 当前统一 API 正解
       //   ② response.data 是 array    ← 旧版/某些 v1 接口
       //   ③ response 本身是 array     ← 极端兼容情况
       try {
-        const response = await getMarketKlineV2(currentSymbol.value, klineInterval.value, 'fused', 100)
+        const response = await getMarketKline(currentSymbol.value, klineInterval.value, 'fused', 100)
         const inner = response?.data
         if (inner && Array.isArray(inner.data)) {
           klineList = inner.data

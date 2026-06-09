@@ -5,7 +5,7 @@
  * 1. 登录后进入市场行情页面 (/market)
  * 2. "实时行情" 标题可见
  * 3. 行情列表渲染 BTC-USDT / ETH-USDT 两个交易对
- * 4. 点击某行触发 K 线数据请求（GET /api/v2/market/kline）
+ * 4. 点击某行触发 K 线数据请求（GET /api/market/kline）
  * 5. 页面上的 K 线图区域（canvas 或图表容器）可见
  *
  * @author Qingyang Han
@@ -164,24 +164,24 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
     }
 
     // Market data list
-    if (path.endsWith('/api/v2/market/list')) {
+    if (path.endsWith('/api/market/list')) {
       return ok(route, marketRows)
     }
 
     // Fused price
-    if (path.endsWith('/api/v2/market/price')) {
+    if (path.endsWith('/api/market/price')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
       return ok(route, { symbol, source: 'fused', price: 40_150, timestamp: Date.now() })
     }
 
     // K-line data
-    if (path.endsWith('/api/v2/market/kline')) {
+    if (path.endsWith('/api/market/kline')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
       return ok(route, generateKlines().map(k => ({ ...k, symbol })))
     }
 
     // Spread
-    if (path.endsWith('/api/v2/market/spread')) {
+    if (path.endsWith('/api/market/spread')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
       return ok(route, {
         stdSymbol: symbol,
@@ -230,7 +230,7 @@ test('clicking a symbol row triggers kline API request', async ({ page }) => {
 
   // Intercept the kline request before clicking
   const klineRequest = page.waitForResponse(
-    (res) => res.url().includes('/api/v2/market/kline')
+    (res) => res.url().includes('/api/market/kline')
   )
 
   // Click the first BTC-USDT occurrence (row or card)
@@ -292,7 +292,7 @@ test('market page keeps 10-second fallback polling when websocket is unavailable
   let marketListRequestCount = 0
 
   page.on('request', (request) => {
-    if (request.url().includes('/api/v2/market/list')) {
+    if (request.url().includes('/api/market/list')) {
       marketListRequestCount += 1
     }
   })
@@ -316,7 +316,7 @@ test('market page stops fallback polling after auto refresh is paused', async ({
   let marketListRequestCount = 0
 
   page.on('request', (request) => {
-    if (request.url().includes('/api/v2/market/list')) {
+    if (request.url().includes('/api/market/list')) {
       marketListRequestCount += 1
     }
   })
@@ -342,7 +342,7 @@ test('market page resumes fallback polling after auto refresh is re-enabled', as
   let marketListRequestCount = 0
 
   page.on('request', (request) => {
-    if (request.url().includes('/api/v2/market/list')) {
+    if (request.url().includes('/api/market/list')) {
       marketListRequestCount += 1
     }
   })
@@ -374,7 +374,7 @@ test('market page prefers websocket pushes over 10-second fallback polling when 
   let marketListRequestCount = 0
 
   page.on('request', (request) => {
-    if (request.url().includes('/api/v2/market/list')) {
+    if (request.url().includes('/api/market/list')) {
       marketListRequestCount += 1
     }
   })

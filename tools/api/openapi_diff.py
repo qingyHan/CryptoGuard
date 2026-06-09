@@ -39,12 +39,22 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def collect_operations(openapi: dict[str, Any]) -> dict[OperationKey, dict[str, Any]]:
+def collect_operations(
+    openapi: dict[str, Any],
+    path_prefixes: set[str] | None = None,
+    excluded_paths: set[str] | None = None,
+) -> dict[OperationKey, dict[str, Any]]:
     operations: dict[OperationKey, dict[str, Any]] = {}
+    path_prefixes = path_prefixes or set()
+    excluded_paths = excluded_paths or set()
     paths = openapi.get("paths") or {}
     if not isinstance(paths, dict):
         return operations
     for path, path_item in paths.items():
+        if path in excluded_paths:
+            continue
+        if path_prefixes and not any(path.startswith(prefix) for prefix in path_prefixes):
+            continue
         if not isinstance(path_item, dict):
             continue
         for method, operation in path_item.items():
@@ -152,10 +162,30 @@ def main() -> int:
         action="store_true",
         help="Exit non-zero on risky changes as well as breaking changes.",
     )
+    parser.add_argument(
+        "--path-prefix",
+        action="append",
+        default=[],
+        help="Only compare paths starting with this prefix. Can be passed multiple times.",
+    )
+    parser.add_argument(
+        "--exclude-path",
+        action="append",
+        default=[],
+        help="Exclude an exact OpenAPI path from the comparison. Can be passed multiple times.",
+    )
     args = parser.parse_args()
 
-    base = collect_operations(load_json(args.base))
-    head = collect_operations(load_json(args.head))
+    base = collect_operations(
+        load_json(args.base),
+        path_prefixes=set(args.path_prefix),
+        excluded_paths=set(args.exclude_path),
+    )
+    head = collect_operations(
+        load_json(args.head),
+        path_prefixes=set(args.path_prefix),
+        excluded_paths=set(args.exclude_path),
+    )
     report = classify(base, head)
     print_report(report)
 

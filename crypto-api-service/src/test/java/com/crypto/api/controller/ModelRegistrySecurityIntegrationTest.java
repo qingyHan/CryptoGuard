@@ -36,7 +36,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = AnalysisV2Controller.class)
+@WebMvcTest(controllers = AnalysisAdvancedController.class)
 @Import(SecurityConfig.class)
 @SuppressWarnings("null")
 class ModelRegistrySecurityIntegrationTest {
@@ -94,7 +94,23 @@ class ModelRegistrySecurityIntegrationTest {
     @Test
     @WithMockUser(roles = "USER")
     void modelRegistryMutationShouldRejectRegularUser() throws Exception {
-        mockMvc.perform(post("/api/v2/analysis/model/registry/promote")
+        mockMvc.perform(post("/api/analysis/model/registry/promote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "role":"canary",
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-20260430"
+                                }
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void unversionedModelRegistryMutationShouldRejectRegularUser() throws Exception {
+        mockMvc.perform(post("/api/analysis/model/registry/promote")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -110,6 +126,48 @@ class ModelRegistrySecurityIntegrationTest {
     @Test
     @WithMockUser(roles = "OPS")
     void modelRegistryMutationShouldAllowOps() throws Exception {
+        mockSuccessfulPromotion();
+
+        mockMvc.perform(post("/api/analysis/model/registry/promote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "role":"canary",
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-20260430",
+                                  "operator":"mlops",
+                                  "reason":"outcome gate passed"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.action").value("PROMOTE"))
+                .andExpect(jsonPath("$.data.target.status").value("ACTIVE"));
+    }
+
+    @Test
+    @WithMockUser(roles = "OPS")
+    void unversionedModelRegistryMutationShouldAllowOps() throws Exception {
+        mockSuccessfulPromotion();
+
+        mockMvc.perform(post("/api/analysis/model/registry/promote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "role":"canary",
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-20260430",
+                                  "operator":"mlops",
+                                  "reason":"outcome gate passed"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.action").value("PROMOTE"))
+                .andExpect(jsonPath("$.data.target.status").value("ACTIVE"));
+    }
+
+    private void mockSuccessfulPromotion() {
         ModelVersionRegistry.PhysicalModelRegistryEntry target =
                 new ModelVersionRegistry.PhysicalModelRegistryEntry(
                         "canary",
@@ -134,21 +192,5 @@ class ModelRegistrySecurityIntegrationTest {
                         "outcome gate passed",
                         "mlops",
                         null));
-
-        mockMvc.perform(post("/api/v2/analysis/model/registry/promote")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "role":"canary",
-                                  "modelName":"dl-v1",
-                                  "modelVersion":"dl-v1.real-20260430",
-                                  "operator":"mlops",
-                                  "reason":"outcome gate passed"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.action").value("PROMOTE"))
-                .andExpect(jsonPath("$.data.target.status").value("ACTIVE"));
     }
 }

@@ -5,7 +5,7 @@ import request from '@/utils/request'
  */
 export const listRiskConfigs = () => {
   return request({
-    url: '/v2/risk/configs',
+    url: '/risk/configs',
     method: 'get'
   })
 }
@@ -15,7 +15,7 @@ export const listRiskConfigs = () => {
  */
 export const saveRiskConfig = (payload = {}) => {
   return request({
-    url: '/v2/risk/configs',
+    url: '/risk/configs',
     method: 'post',
     data: payload
   })
@@ -26,7 +26,7 @@ export const saveRiskConfig = (payload = {}) => {
  */
 export const deleteRiskConfig = (id) => {
   return request({
-    url: `/v2/risk/configs/${id}`,
+    url: `/risk/configs/${id}`,
     method: 'delete'
   })
 }

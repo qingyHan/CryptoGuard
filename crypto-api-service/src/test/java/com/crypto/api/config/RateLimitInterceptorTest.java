@@ -97,6 +97,23 @@ class RateLimitInterceptorTest {
         assertEquals(429, response.getStatus());
     }
 
+    @Test
+    void shouldClassifyUnversionedBacktestsRunsAsHeavyEndpoint() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/backtests/runs");
+        request.setRemoteAddr("10.0.0.2");
+        MockHttpServletResponse response;
+
+        for (int i = 0; i < 20; i++) {
+            response = new MockHttpServletResponse();
+            assertTrue(interceptor.preHandle(request, response, new Object()));
+        }
+
+        response = new MockHttpServletResponse();
+        boolean allowed = interceptor.preHandle(request, response, new Object());
+        assertFalse(allowed);
+        assertEquals(429, response.getStatus());
+    }
+
     @SuppressWarnings({"unchecked", "null"})
     @Test
     void shouldAllowFirstGeneralRequestWhenRedisDown() throws Exception {

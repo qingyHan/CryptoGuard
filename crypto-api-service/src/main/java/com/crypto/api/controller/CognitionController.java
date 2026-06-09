@@ -61,7 +61,7 @@ import java.util.Optional;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/v2/cognition")
+@RequestMapping("/api/cognition")
 public class CognitionController {
 
     private final WhyEngineService whyEngineService;

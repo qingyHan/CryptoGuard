@@ -42,10 +42,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = MonitorV2Controller.class)
+@WebMvcTest(controllers = MonitorController.class)
 @Import(SecurityConfig.class)
 @SuppressWarnings("null")
-class MonitorV2ControllerIntegrationTest {
+class MonitorControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -113,7 +113,7 @@ class MonitorV2ControllerIntegrationTest {
 
         when(valueOperations.get("monitor:source:health:global")).thenReturn(sourceHealth);
 
-        mockMvc.perform(get("/api/v2/monitor/sources")
+        mockMvc.perform(get("/api/monitor/sources")
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
@@ -140,7 +140,7 @@ class MonitorV2ControllerIntegrationTest {
         when(valueOperations.get("monitor:source:last_seen:okx")).thenReturn(System.currentTimeMillis());
         when(valueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
 
-        mockMvc.perform(get("/api/v2/monitor/sources")
+        mockMvc.perform(get("/api/monitor/sources")
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.selectedSourceConnectivity.okx.connected").value(true))
@@ -152,7 +152,7 @@ class MonitorV2ControllerIntegrationTest {
 
     @Test
     void releaseGateShouldRequireAuthentication() throws Exception {
-        mockMvc.perform(get("/api/v2/monitor/release-gate"))
+        mockMvc.perform(get("/api/monitor/release-gate"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -312,7 +312,7 @@ class MonitorV2ControllerIntegrationTest {
                         List.of()),
                 List.of()));
 
-        mockMvc.perform(get("/api/v2/monitor/release-gate"))
+        mockMvc.perform(get("/api/monitor/release-gate"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.status").value("PASS"))
@@ -335,6 +335,13 @@ class MonitorV2ControllerIntegrationTest {
 
     @Test
     @WithMockUser
+    void legacyV2MonitorRouteShouldBeRetired() throws Exception {
+        mockMvc.perform(get("/api/v2/monitor/release-gate"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @WithMockUser
     void freshnessShouldSerializeLastDataTimeAsUtcInstant() throws Exception {
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(Map.of(
                 "trade_details",
@@ -345,7 +352,7 @@ class MonitorV2ControllerIntegrationTest {
                         12L,
                         "HEALTHY")));
 
-        mockMvc.perform(get("/api/v2/monitor/freshness"))
+        mockMvc.perform(get("/api/monitor/freshness"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.trade_details.lastDataTime").value("2026-04-16T20:00:00Z"))
@@ -373,7 +380,7 @@ class MonitorV2ControllerIntegrationTest {
                 1_776_420_300_000L,
                 List.of(Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L))));
 
-        mockMvc.perform(get("/api/v2/monitor/dq/remediation"))
+        mockMvc.perform(get("/api/monitor/dq/remediation"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.active").value(true))
@@ -406,7 +413,7 @@ class MonitorV2ControllerIntegrationTest {
                         List.of(),
                         1_776_420_000_000L));
 
-        mockMvc.perform(get("/api/v2/monitor/dq/autonomy"))
+        mockMvc.perform(get("/api/monitor/dq/autonomy"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.ready").value(true))
@@ -426,7 +433,7 @@ class MonitorV2ControllerIntegrationTest {
                         "exchange", "BYBIT",
                         "pauseExchange", true)));
 
-        mockMvc.perform(get("/api/v2/monitor/dq/remediation/history").param("limit", "10"))
+        mockMvc.perform(get("/api/monitor/dq/remediation/history").param("limit", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data[0].changeType").value("ACTIVATED"))
@@ -453,7 +460,7 @@ class MonitorV2ControllerIntegrationTest {
                         1_776_420_000_000L,
                         1_776_420_300_000L));
 
-        mockMvc.perform(post("/api/v2/monitor/dq/remediation/manual")
+        mockMvc.perform(post("/api/monitor/dq/remediation/manual")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -490,7 +497,7 @@ class MonitorV2ControllerIntegrationTest {
                         1_776_420_000_000L,
                         1_776_420_600_000L));
 
-        mockMvc.perform(post("/api/v2/monitor/dq/incident/ack")
+        mockMvc.perform(post("/api/monitor/dq/incident/ack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

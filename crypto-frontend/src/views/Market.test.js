@@ -6,11 +6,14 @@ import Market from '@/features/market/MarketWorkspace.vue'
 import { useMarketStore } from '@/stores'
 
 const marketApi = vi.hoisted(() => ({
-  getMarketDataV2: vi.fn(),
-  getMarketKlineV2: vi.fn(),
-  getMarketPriceV2: vi.fn(),
-  getMarketSpreadV2: vi.fn(),
-  getSourceHealthV2: vi.fn()
+  getMarketList: vi.fn(),
+  getMarketKline: vi.fn(),
+  getMarketPrice: vi.fn(),
+  getMarketSpread: vi.fn()
+}))
+
+const monitorApi = vi.hoisted(() => ({
+  getSourceHealth: vi.fn()
 }))
 
 const preferenceApi = vi.hoisted(() => ({
@@ -29,6 +32,7 @@ const websocketApi = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/market', () => marketApi)
+vi.mock('@/api/monitor', () => monitorApi)
 vi.mock('@/api/userPreference', () => preferenceApi)
 vi.mock('@/utils/websocket', () => websocketApi)
 vi.mock('@/features/market/composables/useKlineOverlays', () => ({
@@ -114,7 +118,7 @@ const stubs = {
 }
 
 function mockHappyPath() {
-  marketApi.getMarketDataV2.mockResolvedValue([
+  marketApi.getMarketList.mockResolvedValue([
     {
       symbol: 'BTC-USDT',
       lastPrice: 100,
@@ -128,7 +132,7 @@ function mockHappyPath() {
       volume24h: 800
     }
   ])
-  marketApi.getMarketKlineV2.mockResolvedValue({
+  marketApi.getMarketKline.mockResolvedValue({
     data: [
       {
         openTime: '2026-04-17T00:00:00Z',
@@ -140,7 +144,7 @@ function mockHappyPath() {
       }
     ]
   })
-  marketApi.getMarketPriceV2.mockResolvedValue({
+  marketApi.getMarketPrice.mockResolvedValue({
     symbol: 'BTC-USDT',
     source: 'fused',
     price: 100,
@@ -157,7 +161,7 @@ function mockHappyPath() {
     },
     timestamp: '2026-04-17T00:00:00Z'
   })
-  marketApi.getMarketSpreadV2.mockResolvedValue({
+  marketApi.getMarketSpread.mockResolvedValue({
     symbol: 'BTC-USDT',
     spread: 0.2,
     spreadPercent: 0.2,
@@ -168,7 +172,7 @@ function mockHappyPath() {
     },
     timestamp: '2026-04-17T00:00:00Z'
   })
-  marketApi.getSourceHealthV2.mockResolvedValue({
+  monitorApi.getSourceHealth.mockResolvedValue({
     status: 'HEALTHY',
     selectedSourceCoverage: 1,
     connectedSources: ['okx', 'binance', 'bybit'],
@@ -247,19 +251,19 @@ describe('Market view', () => {
     expect(wrapper.text()).toContain('下次同步')
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('ETH-USDT', expect.any(Function))
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(10_000)
     await flushPromises()
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(170_000)
     await flushPromises()
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(2)
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledTimes(2)
     expect(websocketApi.unsubscribeFromPriceUpdate).not.toHaveBeenCalled()
   })
@@ -271,14 +275,14 @@ describe('Market view', () => {
     })
 
     expect(wrapper.text()).toContain('下次轮询')
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
     expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(10_000)
     await flushPromises()
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(2)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
   })
 
   it('should refresh market data without tearing down live price subscriptions', async () => {
@@ -293,7 +297,7 @@ describe('Market view', () => {
     await wrapper.vm.refreshData({ silent: true })
     await flushPromises()
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(2)
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledTimes(2)
     expect(websocketApi.unsubscribeFromPriceUpdate).not.toHaveBeenCalled()
   })

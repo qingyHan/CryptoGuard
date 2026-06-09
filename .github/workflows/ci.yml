@@ -25,6 +25,38 @@ jobs:
       - name: API service full test suite
         run: mvn -pl crypto-api-service -am test
 
+      - name: Market OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-market-head.json
+          python3 tools/api/openapi_diff.py \
+            --base plandoc/api/assets/openapi-current.json \
+            --head crypto-api-service/target/openapi-market-head.json \
+            --path-prefix /api/market \
+            --path-prefix /api/v2/market \
+            --exclude-path /api/v2/market/mappings \
+            --fail-on-risky
+
+      - name: Analysis OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-analysis-head.json
+          python3 tools/api/openapi_diff.py \
+            --base plandoc/api/assets/openapi-current.json \
+            --head crypto-api-service/target/openapi-analysis-head.json \
+            --path-prefix /api/analysis \
+            --path-prefix /api/v2/analysis \
+            --fail-on-risky
+
+      - name: Backtests OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-backtests-head.json
+          python3 tools/api/openapi_diff.py \
+            --base plandoc/api/assets/openapi-current.json \
+            --head crypto-api-service/target/openapi-backtests-head.json \
+            --path-prefix /api/backtest \
+            --path-prefix /api/backtests \
+            --path-prefix /api/v2/backtests \
+            --fail-on-risky
+
       - name: Collector unit tests
         run: mvn -pl crypto-collector -am test
 
@@ -124,3 +156,8 @@ jobs:
 
       - name: Training script syntax
         run: python -m py_compile tools/model/train_signal_model.py tools/model/generate_signal_model.py
+
+      - name: API diff script gate
+        run: |
+          python -m py_compile tools/api/openapi_diff.py
+          python tools/api/openapi_diff.py --base plandoc/api/assets/openapi-current.json --head plandoc/api/assets/openapi-current.json --fail-on-risky

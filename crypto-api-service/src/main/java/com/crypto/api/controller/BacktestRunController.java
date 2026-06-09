@@ -33,12 +33,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 回测接口 v2
+ * 回测运行接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/v2/backtests")
-public class BacktestV2Controller {
+@RequestMapping({"/api/backtests", "/api/v2/backtests"})
+public class BacktestRunController {
 
     /** runId 格式：32 位十六进制（UUID 去横线） */
     private static final java.util.regex.Pattern RUN_ID_PATTERN =
@@ -57,7 +57,7 @@ public class BacktestV2Controller {
     /** Counts how many backtest runs failed with an exception. */
     private final Counter backtestRunFailureCounter;
 
-    public BacktestV2Controller(BacktestService backtestService,
+    public BacktestRunController(BacktestService backtestService,
             BacktestDataService backtestDataService,
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
@@ -140,7 +140,7 @@ public class BacktestV2Controller {
         } catch (Exception e) {
             backtestRunFailureCounter.increment();
             timerSample.stop(backtestRunTimer);
-            log.error("create v2 backtest run failed", e);
+            log.error("create backtest run failed", e);
             throw e instanceof RuntimeException runtimeException
                     ? runtimeException
                     : new RuntimeException("回测执行失败，请检查参数后重试", e);

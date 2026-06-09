@@ -18,7 +18,7 @@ import java.util.Map;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v2/lineage")
+@RequestMapping({"/api/lineage", "/api/v2/lineage"})
 public class DataLineageController {
 
     private final RuntimeLineageService runtimeLineageService;

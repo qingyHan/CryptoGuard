@@ -43,10 +43,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = BacktestV2Controller.class)
-@Import({ SecurityConfig.class, BacktestV2ControllerIntegrationTest.TestConfig.class })
+@WebMvcTest(controllers = BacktestRunController.class)
+@Import({ SecurityConfig.class, BacktestRunControllerIntegrationTest.TestConfig.class })
 @SuppressWarnings("null")
-class BacktestV2ControllerIntegrationTest {
+class BacktestRunControllerIntegrationTest {
 
     @TestConfiguration
     static class TestConfig {
@@ -101,7 +101,27 @@ class BacktestV2ControllerIntegrationTest {
     void createRunShouldReturnHttp400WhenHistoricalDataIsMissing() throws Exception {
         when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
 
-        mockMvc.perform(post("/api/v2/backtests/runs")
+        mockMvc.perform(post("/api/backtests/runs")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "symbol":"BTC-USDT",
+                                  "startTime":1713830400000,
+                                  "endTime":1713834000000,
+                                  "initialCash":10000
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message").value("No historical data found for the specified period"));
+    }
+
+    @Test
+    void createRunShouldAlsoServeUnversionedBacktestsFacade() throws Exception {
+        when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any())).thenReturn(List.of());
+
+        mockMvc.perform(post("/api/backtests/runs")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -119,7 +139,16 @@ class BacktestV2ControllerIntegrationTest {
 
     @Test
     void getRunShouldReturnHttp400ForInvalidRunIdFormat() throws Exception {
-        mockMvc.perform(get("/api/v2/backtests/runs/not-valid")
+        mockMvc.perform(get("/api/backtests/runs/not-valid")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message").value("invalid runId format"));
+    }
+
+    @Test
+    void getRunShouldAlsoServeUnversionedBacktestsFacade() throws Exception {
+        mockMvc.perform(get("/api/backtests/runs/not-valid")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(40001))
@@ -130,7 +159,7 @@ class BacktestV2ControllerIntegrationTest {
     void getRunShouldReturnHttp404WhenRunIsMissing() throws Exception {
         when(persistenceService.canAccessRun("1234567890abcdef1234567890abcdef")).thenReturn(false);
 
-        mockMvc.perform(get("/api/v2/backtests/runs/1234567890abcdef1234567890abcdef")
+        mockMvc.perform(get("/api/backtests/runs/1234567890abcdef1234567890abcdef")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(40002))

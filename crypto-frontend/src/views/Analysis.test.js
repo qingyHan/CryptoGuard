@@ -10,7 +10,7 @@ const analysisApi = vi.hoisted(() => ({
   getCorrelationAnalysis: vi.fn(),
   getQualityReport: vi.fn(),
   getPipelineStatus: vi.fn(),
-  getBacktestAttributionV2: vi.fn(),
+  getBacktestAttribution: vi.fn(),
   getModelSignals: vi.fn(),
   getModelDrift: vi.fn(),
   getModelOutcomes: vi.fn(),
@@ -344,7 +344,7 @@ function mockHappyPath() {
       ]
     }
   })
-  analysisApi.getBacktestAttributionV2.mockResolvedValue({ data: null })
+  analysisApi.getBacktestAttribution.mockResolvedValue({ data: null })
   marketApi.getKlineData.mockResolvedValue({
     data: [
       { openTime: '2026-04-20T00:00:00Z', close: 100 },

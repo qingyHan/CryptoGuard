@@ -25,7 +25,7 @@ import java.util.Map;
  * 管理端存储治理接口
  */
 @RestController
-@RequestMapping("/api/v2/admin")
+@RequestMapping({"/api/admin", "/api/v2/admin"})
 public class AdminStorageController {
 
     private final StorageGovernanceService storageGovernanceService;

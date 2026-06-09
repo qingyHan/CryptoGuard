@@ -119,18 +119,18 @@ export const getCorrelationAnalysis = (symbols, hours = 24) => {
 }
 
 /**
- * v2: 获取回测归因分析
+ * 获取回测归因分析
  * @param {string} runId - 回测运行ID
  */
-export const getBacktestAttributionV2 = (runId) => {
+export const getBacktestAttribution = (runId) => {
   return request({
-    url: `/v2/analysis/attribution/${runId}`,
+    url: `/analysis/attribution/${runId}`,
     method: 'get'
   })
 }
 
 /**
- * v2: 获取模型信号
+ * 获取模型信号
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  * @param {number} limit - 返回条数
@@ -138,28 +138,28 @@ export const getBacktestAttributionV2 = (runId) => {
  */
 export const getModelSignals = (symbol, model = '', limit = 120, timeframe = '1m') => {
   return request({
-    url: '/v2/analysis/model/signals',
+    url: '/analysis/model/signals',
     method: 'get',
     params: { symbol, model, limit, timeframe }
   })
 }
 
 /**
- * v2: 获取模型漂移
+ * 获取模型漂移
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  * @param {number} limit - 返回条数
  */
 export const getModelDrift = (symbol, model = '', limit = 48) => {
   return request({
-    url: '/v2/analysis/model/drift',
+    url: '/analysis/model/drift',
     method: 'get',
     params: { symbol, model, limit }
   })
 }
 
 /**
- * v2: 获取模型信号后验评估
+ * 获取模型信号后验评估
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  * @param {number} horizonMinutes - 评估窗口（分钟，可选）
@@ -167,14 +167,14 @@ export const getModelDrift = (symbol, model = '', limit = 48) => {
  */
 export const getModelOutcomes = (symbol, model = '', horizonMinutes = undefined, limit = 120) => {
   return request({
-    url: '/v2/analysis/model/outcomes',
+    url: '/analysis/model/outcomes',
     method: 'get',
     params: { symbol, model, horizonMinutes, limit }
   })
 }
 
 /**
- * v2: 获取模型后验聚合评分卡
+ * 获取模型后验聚合评分卡
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  * @param {number} recentHours - 最近统计窗口（小时）
@@ -182,199 +182,199 @@ export const getModelOutcomes = (symbol, model = '', horizonMinutes = undefined,
  */
 export const getModelOutcomeScorecard = (symbol, model = '', recentHours = 72, limit = 12) => {
   return request({
-    url: '/v2/analysis/model/scorecard',
+    url: '/analysis/model/scorecard',
     method: 'get',
     params: { symbol, model, recentHours, limit }
   })
 }
 
 /**
- * v2: 获取模型治理快照（Champion/Challenger + 物理 Registry）
+ * 获取模型治理快照（Champion/Challenger + 物理 Registry）
  * @param {string} symbol - 交易对
  * @param {number} recentHours - 最近统计窗口（小时）
  */
 export const getModelGovernance = (symbol, recentHours = 72) => {
   return request({
-    url: '/v2/analysis/model/governance',
+    url: '/analysis/model/governance',
     method: 'get',
     params: { symbol, recentHours }
   })
 }
 
 /**
- * v2: 审批模型产物，进入可晋升状态
+ * 审批模型产物，进入可晋升状态
  * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
  */
 export const approveModelArtifact = (payload = {}) => {
   return request({
-    url: '/v2/analysis/model/registry/approve',
+    url: '/analysis/model/registry/approve',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 晋升模型产物为当前角色 ACTIVE 版本
+ * 晋升模型产物为当前角色 ACTIVE 版本
  * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
  */
 export const promoteModelArtifact = (payload = {}) => {
   return request({
-    url: '/v2/analysis/model/registry/promote',
+    url: '/analysis/model/registry/promote',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 回滚模型产物为当前角色 ACTIVE 版本
+ * 回滚模型产物为当前角色 ACTIVE 版本
  * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
  */
 export const rollbackModelArtifact = (payload = {}) => {
   return request({
-    url: '/v2/analysis/model/registry/rollback',
+    url: '/analysis/model/registry/rollback',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 获取多时间框架共振分析
+ * 获取多时间框架共振分析
  * @param {string} symbol - 交易对
  */
 export const getTimeframeConfluence = (symbol) => {
   return request({
-    url: '/v2/analysis/timeframe/confluence',
+    url: '/analysis/timeframe/confluence',
     method: 'get',
     params: { symbol }
   })
 }
 
 /**
- * v2: 获取实时风控决策
+ * 获取实时风控决策
  * @param {string} symbol - 交易对
  * @param {Object} params - { accountEquity, riskPct }
  */
 export const getRiskDecision = (symbol, params = {}) => {
   return request({
-    url: '/v2/analysis/risk/decision',
+    url: '/analysis/risk/decision',
     method: 'get',
     params: { symbol, ...params }
   })
 }
 
 /**
- * v2: 获取链上交易所流向证据
+ * 获取链上交易所流向证据
  * @param {string} symbol - 交易对
  * @param {Object} params - { recentHours, limit }
  */
 export const getOnChainExchangeFlow = (symbol, params = {}) => {
   return request({
-    url: '/v2/analysis/onchain/exchange-flow',
+    url: '/analysis/onchain/exchange-flow',
     method: 'get',
     params: { symbol, ...params }
   })
 }
 
 /**
- * v2: 获取数据质量报告（跨交易对汇总）
+ * 获取数据质量报告（跨交易对汇总）
  * @param {Object} params - 查询参数 { symbols, range }
  */
 export const getQualityReport = (params = {}) => {
   return request({
-    url: '/v2/analysis/quality-report',
+    url: '/analysis/quality-report',
     method: 'get',
     params
   })
 }
 
 /**
- * v2: 获取 DQ 隔离事件明细
+ * 获取 DQ 隔离事件明细
  * @param {Object} params - 查询参数 { symbol, exchange, reasonCode, limit }
  */
 export const getDqQuarantine = (params = {}) => {
   return request({
-    url: '/v2/analysis/dq/quarantine',
+    url: '/analysis/dq/quarantine',
     method: 'get',
     params
   })
 }
 
 /**
- * v2: 人工确认当前 DQ incident
+ * 人工确认当前 DQ incident
  * @param {Object} payload - { operator, note, ticketId, holdMs }
  */
 export const acknowledgeDqIncident = (payload = {}) => {
   return request({
-    url: '/v2/monitor/dq/incident/ack',
+    url: '/monitor/dq/incident/ack',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 应用人工 DQ remediation override
+ * 应用人工 DQ remediation override
  * @param {Object} payload - { operator, note, ticketId, exchange, suppressedSymbols, forceLoadShedding, pauseExchange, holdMs }
  */
 export const applyManualDqOverride = (payload = {}) => {
   return request({
-    url: '/v2/monitor/dq/remediation/manual',
+    url: '/monitor/dq/remediation/manual',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 释放人工 DQ remediation override
+ * 释放人工 DQ remediation override
  * @param {Object} payload - { operator, note, ticketId }
  */
 export const releaseManualDqOverride = (payload = {}) => {
   return request({
-    url: '/v2/monitor/dq/remediation/manual/release',
+    url: '/monitor/dq/remediation/manual/release',
     method: 'post',
     data: payload
   })
 }
 
 /**
- * v2: 获取 DQ 自治闭环状态
+ * 获取 DQ 自治闭环状态
  */
 export const getDqAutonomyStatus = () => {
   return request({
-    url: '/v2/monitor/dq/autonomy',
+    url: '/monitor/dq/autonomy',
     method: 'get'
   })
 }
 
 /**
- * v2: 获取因子分析（特征重要性排名）
+ * 获取因子分析（特征重要性排名）
  * @param {string} symbol - 交易对
  * @param {string} model - 模型名称（可选）
  */
 export const getFactorAnalysis = (symbol, model = '') => {
   return request({
-    url: '/v2/analysis/factors',
+    url: '/analysis/factors',
     method: 'get',
     params: { symbol, model }
   })
 }
 
 /**
- * v2: 获取数据流管道状态
+ * 获取数据流管道状态
  */
 export const getPipelineStatus = () => {
   return request({
-    url: '/v2/monitor/pipeline',
+    url: '/monitor/pipeline',
     method: 'get'
   })
 }
 
 /**
- * v2: 获取最近回测运行历史
+ * 获取最近回测运行历史
  * @param {number} limit - 返回条数
  */
 export const getRecentBacktestRuns = (limit = 20) => {
   return request({
-    url: '/v2/analysis/backtest/runs/recent',
+    url: '/analysis/backtest/runs/recent',
     method: 'get',
     params: { limit }
   })

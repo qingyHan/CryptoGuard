@@ -99,7 +99,7 @@ bybit:
 # 交易所符号映射中心
 symbol-mapping:
   enabled: ${SYMBOL_MAPPING_ENABLED:true}
-  api-url: ${SYMBOL_MAPPING_API_URL:http://localhost:8080/api/v2/market/mappings}
+  api-url: ${SYMBOL_MAPPING_API_URL:http://localhost:8080/api/market/mappings}
   refresh-interval-ms: ${SYMBOL_MAPPING_REFRESH_MS:60000}
   connect-timeout-ms: ${SYMBOL_MAPPING_CONNECT_TIMEOUT_MS:3000}
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}

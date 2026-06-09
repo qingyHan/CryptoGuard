@@ -62,7 +62,7 @@ const normalizeStoredMessage = (m) => ({
  */
 export const getWhyAnalysis = (alertId) => {
   return request({
-    url: `/v2/cognition/why/${alertId}`,
+    url: `/cognition/why/${alertId}`,
     method: 'get'
   })
 }
@@ -75,7 +75,7 @@ export const getWhyAnalysis = (alertId) => {
  */
 export const submitFeedback = (feedback) => {
   return request({
-    url: '/v2/cognition/feedback',
+    url: '/cognition/feedback',
     method: 'post',
     data: feedback
   })
@@ -88,7 +88,7 @@ export const submitFeedback = (feedback) => {
  */
 export const getKpiReport = () => {
   return request({
-    url: '/v2/cognition/kpi',
+    url: '/cognition/kpi',
     method: 'get'
   })
 }
@@ -107,7 +107,7 @@ export const getKpiReport = () => {
 export const trackKpiEvent = (payload) => {
   // KPI 埋点是辅助路径，失败时不打扰用户主流程
   return request({
-    url: '/v2/cognition/kpi/event',
+    url: '/cognition/kpi/event',
     method: 'post',
     data: {
       eventType: payload.eventType,
@@ -136,7 +136,7 @@ export const trackKpiEvent = (payload) => {
  */
 export const sendChatMessage = async (data, signal) => {
   const res = await request({
-    url: '/v2/cognition/chat',
+    url: '/cognition/chat',
     method: 'post',
     data,
     signal
@@ -152,7 +152,7 @@ export const sendChatMessage = async (data, signal) => {
  */
 export const listChatSessions = async () => {
   const res = await request({
-    url: '/v2/cognition/chat/sessions',
+    url: '/cognition/chat/sessions',
     method: 'get'
   })
   return _unwrap(res) ?? []
@@ -166,7 +166,7 @@ export const listChatSessions = async () => {
  */
 export const getChatSessionMessages = async (sessionId) => {
   const res = await request({
-    url: `/v2/cognition/chat/sessions/${sessionId}/messages`,
+    url: `/cognition/chat/sessions/${sessionId}/messages`,
     method: 'get'
   })
   return (_unwrap(res) ?? []).map(normalizeStoredMessage)
@@ -180,7 +180,7 @@ export const getChatSessionMessages = async (sessionId) => {
  */
 export const deleteChatSession = (sessionId) => {
   return request({
-    url: `/v2/cognition/chat/sessions/${sessionId}`,
+    url: `/cognition/chat/sessions/${sessionId}`,
     method: 'delete'
   })
 }
@@ -193,7 +193,7 @@ export const deleteChatSession = (sessionId) => {
  */
 export const compileCepRule = (data) => {
   return request({
-    url: '/v2/cognition/cep/compile',
+    url: '/cognition/cep/compile',
     method: 'post',
     data
   })
@@ -207,7 +207,7 @@ export const compileCepRule = (data) => {
  */
 export const dryRunCepRule = (data) => {
   return request({
-    url: '/v2/cognition/cep/dryrun',
+    url: '/cognition/cep/dryrun',
     method: 'post',
     data
   })
@@ -221,7 +221,7 @@ export const dryRunCepRule = (data) => {
  */
 export const replaySandbox = (data) => {
   return request({
-    url: '/v2/cognition/sandbox/replay',
+    url: '/cognition/sandbox/replay',
     method: 'post',
     data
   })

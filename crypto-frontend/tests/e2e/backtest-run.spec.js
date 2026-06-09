@@ -4,7 +4,7 @@
  * 覆盖用户完整回测流程：
  * 1. 登录后进入回测页面
  * 2. 参数配置表单可见且可交互
- * 3. 提交 MACD 回测 → POST /api/v2/backtests/runs 拦截并返回 mock
+ * 3. 提交 MACD 回测 → POST /api/backtests/runs 拦截并返回 mock
  * 4. 回测结果摘要（收益率、夏普率、交易次数）渲染到页面
  * 5. 权益曲线区域（equity chart）可见
  *
@@ -37,7 +37,7 @@ const ok = (route, data) =>
     body: JSON.stringify({ code: 200, message: 'Success', data })
   })
 
-/** Mock run-ID returned for every POST /api/v2/backtests/runs */
+/** Mock run-ID returned for every POST /api/backtests/runs */
 const MOCK_RUN_ID = 'e2e-run-abc123'
 
 /** Equity curve data (20 points) */
@@ -98,8 +98,8 @@ const setupBacktestMocks = async (page) => {
         maxSelectable: 20
       })
     }
-    // POST /api/v2/backtests/runs → return mock runId + summary
-    if (path.endsWith('/api/v2/backtests/runs') && method === 'POST') {
+    // POST /api/backtests/runs → return mock runId + summary
+    if (path.endsWith('/api/backtests/runs') && method === 'POST') {
       return ok(route, {
         runId: MOCK_RUN_ID,
         status: 'COMPLETED',
@@ -118,20 +118,20 @@ const setupBacktestMocks = async (page) => {
         dataVersion: 'v2'
       })
     }
-    // GET /api/v2/backtests/runs/:runId
-    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+$/) && method === 'GET') {
+    // GET /api/backtests/runs/:runId
+    if (path.match(/\/api\/backtests\/runs\/[^/]+$/) && method === 'GET') {
       return ok(route, mockBacktestResult)
     }
-    // GET /api/v2/backtests/runs/:runId/equity
-    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+\/equity$/)) {
+    // GET /api/backtests/runs/:runId/equity
+    if (path.match(/\/api\/backtests\/runs\/[^/]+\/equity$/)) {
       return ok(route, mockEquity)
     }
-    // GET /api/v2/backtests/runs/:runId/trades
-    if (path.match(/\/api\/v2\/backtests\/runs\/[^/]+\/trades$/)) {
+    // GET /api/backtests/runs/:runId/trades
+    if (path.match(/\/api\/backtests\/runs\/[^/]+\/trades$/)) {
       return ok(route, mockTrades)
     }
     // Strategies list
-    if (path.endsWith('/backtest/strategies')) {
+    if (path.endsWith('/backtests/strategies')) {
       return ok(route, ['MACD', 'RSI', 'BOLLINGER', 'KDJ'])
     }
 
@@ -174,9 +174,9 @@ test('submitting backtest POST request shows result card with key metrics', asyn
   const runButton = page.getByRole('button', { name: /回测|运行|开始/i })
   await expect(runButton).toBeVisible({ timeout: 8_000 })
 
-  // Intercept the POST to /api/v2/backtests/runs
+  // Intercept the POST to /api/backtests/runs
   const runRequest = page.waitForResponse(
-    (res) => res.url().includes('/api/v2/backtests/runs') && res.request().method() === 'POST'
+    (res) => res.url().includes('/api/backtests/runs') && res.request().method() === 'POST'
   )
 
   await runButton.click()
@@ -200,7 +200,7 @@ test('backtest result equity chart section is rendered after run', async ({ page
   await expect(runButton).toBeVisible({ timeout: 8_000 })
 
   const runRequest = page.waitForResponse(
-    (res) => res.url().includes('/api/v2/backtests/runs') && res.request().method() === 'POST'
+    (res) => res.url().includes('/api/backtests/runs') && res.request().method() === 'POST'
   )
 
   await runButton.click()

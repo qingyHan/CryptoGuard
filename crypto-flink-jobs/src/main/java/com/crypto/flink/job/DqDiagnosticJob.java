@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * 从 Kafka 的 `crypto-trades-dq-quarantine` 主题实时消费被隔离的低质量交易数据，
  * 按交易对与数据源进行 5秒 Tumbling 窗口聚合统计。
- * 随后，通过高并发异步 I/O (Async I/O) 调用 API 服务的智能因果自愈诊断接口 (/api/v2/cognition/diagnose) 进行归因。
+ * 随后，通过高并发异步 I/O (Async I/O) 调用 API 服务的智能因果自愈诊断接口 (/api/cognition/diagnose) 进行归因。
  * 如果大模型诊断失败或超时，自动无缝降级到本地规则引擎计算诊断与自愈建议。
  * 最终，将智能诊断数据批量存入 ClickHouse ads_dq_diagnosis 表。
  * </p>
@@ -62,7 +62,7 @@ public class DqDiagnosticJob {
         String kafkaStartingOffsets = params.get("kafka.starting.offsets", "latest");
         String clickhouseUrl = params.get("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
-        String diagnoseApiUrl = params.get("diagnose.api.url", "http://api-service:8080/api/v2/cognition/diagnose");
+        String diagnoseApiUrl = params.get("diagnose.api.url", "http://api-service:8080/api/cognition/diagnose");
         boolean debugPrintEnabled = params.getBoolean("debug.print.enabled", false);
 
         log.info("DqDiagnosticJob 正在启动: kafkaServers={}, diagnoseApiUrl={}", kafkaServers, diagnoseApiUrl);

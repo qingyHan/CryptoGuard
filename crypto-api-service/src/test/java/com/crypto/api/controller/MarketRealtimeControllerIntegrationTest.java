@@ -30,10 +30,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = MarketV2Controller.class)
+@WebMvcTest(controllers = MarketRealtimeController.class)
 @Import(SecurityConfig.class)
 @SuppressWarnings("null")
-class MarketV2ControllerIntegrationTest {
+class MarketRealtimeControllerIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -78,7 +78,7 @@ class MarketV2ControllerIntegrationTest {
                 "sourceWeights", Map.of("okx", new BigDecimal("1")),
                 "confidence", new BigDecimal("0.98")));
 
-        mockMvc.perform(get("/api/v2/market/price")
+        mockMvc.perform(get("/api/market/price")
                         .param("symbol", "btcusdt")
                         .param("source", "mystery"))
                 .andExpect(status().isOk())
@@ -91,6 +91,30 @@ class MarketV2ControllerIntegrationTest {
 
         verify(marketDataService).getRealtimePrice("btcusdt", "mystery");
         verify(marketDataService).getFusedTicker("btcusdt");
+    }
+
+    @Test
+    void getPriceShouldAlsoServeUnversionedMarketFacade() throws Exception {
+        when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(MarketDataDTO.PriceData.builder()
+                .symbol("BTC-USDT")
+                .price(new BigDecimal("63000"))
+                .changePercent(new BigDecimal("5.000000"))
+                .updateTime(Instant.parse("2026-04-16T19:30:00Z"))
+                .build());
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of("okx", new BigDecimal("62990")),
+                "sourceWeights", Map.of("okx", new BigDecimal("1")),
+                "confidence", new BigDecimal("0.98")));
+
+        mockMvc.perform(get("/api/market/price")
+                        .param("symbol", "btcusdt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.source").value("fused"))
+                .andExpect(jsonPath("$.data.timestamp").value("2026-04-16T19:30:00Z"))
+                .andExpect(jsonPath("$.data.sourcePrices.okx").value(62990));
     }
 
     @Test
@@ -118,7 +142,7 @@ class MarketV2ControllerIntegrationTest {
                 "confidence", new BigDecimal("0.98")));
 
         // 选中 okx+binance（均连通）→ avgDq=(1.0+0.8)/2=0.9, coverage=2/2=1.0 → confidence=0.9
-        mockMvc.perform(get("/api/v2/market/price")
+        mockMvc.perform(get("/api/market/price")
                         .param("symbol", "btcusdt")
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
@@ -145,7 +169,7 @@ class MarketV2ControllerIntegrationTest {
                 "confidence", new BigDecimal("0.98")));
 
         // 选中 okx+binance，但 binance 无报价（失联）→ 1 连通 / 2 所选，avgDq=1.0, coverage=0.5 → confidence=0.5
-        mockMvc.perform(get("/api/v2/market/price")
+        mockMvc.perform(get("/api/market/price")
                         .param("symbol", "btcusdt")
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
@@ -158,7 +182,7 @@ class MarketV2ControllerIntegrationTest {
     void getPriceShouldReturnHttp404WhenSymbolMissing() throws Exception {
         when(marketDataService.getRealtimePrice("btcusdt", "fused")).thenReturn(null);
 
-        mockMvc.perform(get("/api/v2/market/price")
+        mockMvc.perform(get("/api/market/price")
                         .param("symbol", "btcusdt"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001))
@@ -183,7 +207,7 @@ class MarketV2ControllerIntegrationTest {
                         .build()))
                 .build());
 
-        mockMvc.perform(get("/api/v2/market/kline")
+        mockMvc.perform(get("/api/market/kline")
                         .param("symbol", "BTCUSDT")
                         .param("source", "unsupported")
                         .param("interval", "1m"))
@@ -196,6 +220,42 @@ class MarketV2ControllerIntegrationTest {
     }
 
     @Test
+    void getKlineShouldAlsoServeUnversionedMarketFacadeWithOneMinuteDefault() throws Exception {
+        when(marketDataService.getKlineData(any())).thenReturn(MarketDataDTO.KlineResponse.builder()
+                .symbol("BTC-USDT")
+                .interval("1m")
+                .count(0)
+                .data(java.util.List.of())
+                .build());
+
+        mockMvc.perform(get("/api/market/kline")
+                        .param("symbol", "BTCUSDT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.interval").value("1m"))
+                .andExpect(jsonPath("$.data.source").value("fused"));
+
+        verify(marketDataService).getKlineData(org.mockito.ArgumentMatchers.argThat(request ->
+                "BTCUSDT".equals(request.getSymbol())
+                        && "1m".equals(request.getInterval())
+                        && Integer.valueOf(100).equals(request.getLimit())));
+    }
+
+    @Test
+    void listShouldAlsoServeUnversionedMarketFacade() throws Exception {
+        when(marketDataService.getMarketDataList()).thenReturn(java.util.List.of(MarketDataDTO.builder()
+                .symbol("BTC-USDT")
+                .price(new BigDecimal("63000"))
+                .build()));
+
+        mockMvc.perform(get("/api/market/list"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data[0].symbol").value("BTC-USDT"));
+    }
+
+    @Test
     void getSpreadShouldReturnCanonicalSymbolFromFusedPayload() throws Exception {
         when(marketDataService.getFusedTicker("ethusdt")).thenReturn(Map.of(
                 "stdSymbol", "ETH-USDT",
@@ -204,7 +264,7 @@ class MarketV2ControllerIntegrationTest {
                         "binance", new BigDecimal("3040")),
                 "timestamp", "2026-04-16T19:35:00"));
 
-        mockMvc.perform(get("/api/v2/market/spread")
+        mockMvc.perform(get("/api/market/spread")
                         .param("symbol", "ethusdt"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
@@ -226,7 +286,7 @@ class MarketV2ControllerIntegrationTest {
                         "bybit", new BigDecimal("500")),
                 "timestamp", "2026-04-16T19:35:00Z"));
 
-        mockMvc.perform(get("/api/v2/market/spread")
+        mockMvc.perform(get("/api/market/spread")
                         .param("symbol", "btcusdt")
                         .param("sources", "okx,binance"))
                 .andExpect(status().isOk())
@@ -241,10 +301,28 @@ class MarketV2ControllerIntegrationTest {
     }
 
     @Test
+    void getSpreadShouldAlsoServeUnversionedMarketFacade() throws Exception {
+        when(marketDataService.getFusedTicker("btcusdt")).thenReturn(Map.of(
+                "stdSymbol", "BTC-USDT",
+                "sourcePrices", Map.of(
+                        "okx", new BigDecimal("100"),
+                        "binance", new BigDecimal("102")),
+                "timestamp", "2026-04-16T19:35:00Z"));
+
+        mockMvc.perform(get("/api/market/spread")
+                        .param("symbol", "btcusdt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.highSourcePrice").value(102))
+                .andExpect(jsonPath("$.data.lowSourcePrice").value(100));
+    }
+
+    @Test
     void getSpreadShouldReturnHttp404WhenNoFusedTickerExists() throws Exception {
         when(marketDataService.getFusedTicker("ethusdt")).thenReturn(Map.of());
 
-        mockMvc.perform(get("/api/v2/market/spread")
+        mockMvc.perform(get("/api/market/spread")
                         .param("symbol", "ethusdt"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(30001))

@@ -70,7 +70,7 @@ class SymbolMappingControllerIntegrationTest {
 
     @Test
     void mappingsShouldRequireAuthentication() throws Exception {
-        mockMvc.perform(get("/api/v2/market/mappings"))
+        mockMvc.perform(get("/api/market/mappings"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -93,7 +93,7 @@ class SymbolMappingControllerIntegrationTest {
         page.setRecords(List.of(dim));
         when(instrumentDimMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(page);
 
-        mockMvc.perform(get("/api/v2/market/mappings")
+        mockMvc.perform(get("/api/market/mappings")
                         .param("current", "0")
                         .param("size", "999")
                         .param("enabledOnly", "false"))

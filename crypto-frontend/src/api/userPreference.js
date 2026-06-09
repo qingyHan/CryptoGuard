@@ -7,7 +7,7 @@ const unwrapData = (res) => res?.data ?? res
  */
 export const getUserSymbolPreferences = () => {
   return request({
-    url: '/v2/user/symbols',
+    url: '/user/symbols',
     method: 'get'
   }).then(unwrapData)
 }
@@ -18,7 +18,7 @@ export const getUserSymbolPreferences = () => {
  */
 export const updateUserSymbolPreferences = (symbols) => {
   return request({
-    url: '/v2/user/symbols',
+    url: '/user/symbols',
     method: 'put',
     data: { symbols }
   }).then(unwrapData)
@@ -29,7 +29,7 @@ export const updateUserSymbolPreferences = (symbols) => {
  */
 export const addCustomUserSymbolPreference = (symbol, quoteCurrency) => {
   return request({
-    url: '/v2/user/preferences/symbols/custom',
+    url: '/user/preferences/symbols/custom',
     method: 'post',
     data: { symbol, quoteCurrency }
   }).then(unwrapData)
@@ -40,7 +40,7 @@ export const addCustomUserSymbolPreference = (symbol, quoteCurrency) => {
  */
 export const getUserSupportedQuoteCurrencies = () => {
   return request({
-    url: '/v2/user/preferences/symbols/quote-currencies',
+    url: '/user/preferences/symbols/quote-currencies',
     method: 'get'
   }).then(unwrapData)
 }

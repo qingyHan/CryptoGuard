@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * 回测数据加载服务
  *
- * <p>将 BacktestV2Controller 中的数据查询与转换逻辑（SQL + Bar 聚合）下沉至此服务层，
+ * <p>将回测 Controller 中的数据查询与转换逻辑（SQL + Bar 聚合）下沉至此服务层，
  * 遵循 A1 架构约定：Controller 只负责请求校验与响应组装，数据访问逻辑不出现在 Controller 中。</p>
  *
  * <h3>职责</h3>

@@ -83,7 +83,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
 
     @Test
     void getUserPreferenceShouldRequireAuthentication() throws Exception {
-        mockMvc.perform(get("/api/v2/user/preferences/symbols"))
+        mockMvc.perform(get("/api/user/preferences/symbols"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -94,7 +94,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
                 "availableSymbols", List.of(),
                 "maxSelectable", 20));
 
-        mockMvc.perform(get("/api/v2/user/preferences/symbols")
+        mockMvc.perform(get("/api/user/preferences/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
@@ -108,7 +108,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
                 .thenReturn(List.of("BTC-USDT", "SOL-USDT"));
 
-        mockMvc.perform(put("/api/v2/user/preferences/symbols")
+        mockMvc.perform(put("/api/user/preferences/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbols\":[\"BTC-USDT\",\"SOL-USDT\"]}"))
@@ -124,7 +124,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
                 .thenThrow(new IllegalArgumentException("交易对列表包含无效 symbol"));
 
-        mockMvc.perform(put("/api/v2/user/preferences/symbols")
+        mockMvc.perform(put("/api/user/preferences/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbols\":[\"BAD-SYMBOL\"]}"))
@@ -135,7 +135,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
 
     @Test
     void addCustomSymbolShouldRequireAuthentication() throws Exception {
-        mockMvc.perform(post("/api/v2/user/preferences/symbols/custom")
+        mockMvc.perform(post("/api/user/preferences/symbols/custom")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbol\":\"DOGEUSDT\",\"quoteCurrency\":\"USDT\"}"))
                 .andExpect(status().isUnauthorized());
@@ -149,7 +149,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
                         "selectedSymbols", List.of("BTC-USDT", "DOGE-USDT"),
                         "maxSelectable", 20));
 
-        mockMvc.perform(post("/api/v2/user/preferences/symbols/custom")
+        mockMvc.perform(post("/api/user/preferences/symbols/custom")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbol\":\"DOGEUSDT\",\"quoteCurrency\":\"USDT\"}"))
@@ -167,7 +167,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
                 "availableSymbols", List.of(),
                 "maxSelectable", 20));
 
-        mockMvc.perform(get("/api/v2/user/symbols")
+        mockMvc.perform(get("/api/user/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
@@ -179,7 +179,7 @@ class UserPreferenceAndSymbolConfigIntegrationTest {
         when(userSymbolPreferenceService.replaceUserSymbols(anyLong(), anyLong(), anyList()))
                 .thenThrow(new IllegalArgumentException("最多只能选择 20 个交易对"));
 
-        mockMvc.perform(put("/api/v2/user/symbols")
+        mockMvc.perform(put("/api/user/symbols")
                         .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbols\":[\"BTC-USDT\"]}"))

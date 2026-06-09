@@ -251,6 +251,15 @@ class LegacyControllerContractIntegrationTest {
                 .andExpect(content().string(not(containsString("backtest-sensitive-stack"))));
     }
 
+    @Test
+    void backtestsStrategiesShouldServeUnversionedPluralFacade() throws Exception {
+        mockMvc.perform(get("/api/backtests/strategies"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data[0].id").value("macd"))
+                .andExpect(jsonPath("$.data[1].id").value("rsi"));
+    }
+
     private String validBacktestPayload() {
         return """
                 {

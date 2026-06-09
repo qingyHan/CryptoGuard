@@ -6,12 +6,15 @@ import DashboardOptimized from '@/features/dashboard/DashboardWorkspace.vue'
 import { useAppStore } from '@/stores'
 
 const marketApi = vi.hoisted(() => ({
-  getMarketDataV2: vi.fn(),
-  getMarketKlineV2: vi.fn(),
-  getDqV2: vi.fn(),
-  getDqTrendV2: vi.fn(),
-  getSourceHealthV2: vi.fn(),
-  getSourceTrendV2: vi.fn(),
+  getMarketList: vi.fn(),
+  getMarketKline: vi.fn()
+}))
+
+const monitorApi = vi.hoisted(() => ({
+  getDq: vi.fn(),
+  getDqTrend: vi.fn(),
+  getSourceHealth: vi.fn(),
+  getSourceTrend: vi.fn(),
   getDataFlowOverview: vi.fn()
 }))
 
@@ -26,6 +29,7 @@ const websocketApi = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/market', () => marketApi)
+vi.mock('@/api/monitor', () => monitorApi)
 vi.mock('@/api/alert', () => alertApi)
 vi.mock('@/utils/websocket', () => websocketApi)
 
@@ -75,24 +79,24 @@ const stubs = {
 }
 
 function mockApiHappyPath() {
-  marketApi.getMarketDataV2.mockResolvedValue([
+  marketApi.getMarketList.mockResolvedValue([
     { symbol: 'BTC-USDT', lastPrice: 100, change24h: 1.25, volume24h: 1000 },
     { symbol: 'ETH-USDT', lastPrice: 200, change24h: -0.5, volume24h: 500 }
   ])
-  marketApi.getMarketKlineV2.mockResolvedValue({
+  marketApi.getMarketKline.mockResolvedValue({
     data: [
       { openTime: '2026-04-17T00:00:00Z', open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 },
       { openTime: '2026-04-17T00:01:00Z', open: 1.5, high: 2.2, low: 1.2, close: 2.0, volume: 12 }
     ]
   })
-  marketApi.getDqV2.mockResolvedValue({
+  monitorApi.getDq.mockResolvedValue({
     avgScore: 0.98,
     missingRate: 0.01,
     outlierRate: 0.02,
     coverage: 0.99
   })
-  marketApi.getDqTrendV2.mockResolvedValue([])
-  marketApi.getSourceHealthV2.mockResolvedValue({
+  monitorApi.getDqTrend.mockResolvedValue([])
+  monitorApi.getSourceHealth.mockResolvedValue({
     globalCoverage: 0.99,
     degradedSymbols: 0,
     healthySymbols: 2,
@@ -100,8 +104,8 @@ function mockApiHappyPath() {
     expectedSources: 3,
     status: 'RUNNING'
   })
-  marketApi.getSourceTrendV2.mockResolvedValue([])
-  marketApi.getDataFlowOverview.mockResolvedValue({
+  monitorApi.getSourceTrend.mockResolvedValue([])
+  monitorApi.getDataFlowOverview.mockResolvedValue({
     kafka: {
       messagesReceived: 100,
       messagesPerSecond: 10,
@@ -137,7 +141,7 @@ async function mountDashboard({
 } = {}) {
   mockApiHappyPath()
   if (overviewOverride) {
-    marketApi.getDataFlowOverview.mockResolvedValue(overviewOverride)
+    monitorApi.getDataFlowOverview.mockResolvedValue(overviewOverride)
   }
   websocketApi.getConnectionStatus.mockReturnValue(websocketOnline)
   websocketApi.subscribeToPriceUpdate.mockImplementation((symbol, callback) => {
@@ -192,18 +196,18 @@ describe('Dashboard view', () => {
 
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('ETH-USDT', expect.any(Function))
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(10_000)
     await flushPromises()
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(20_000)
     await flushPromises()
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(2)
 
     await vi.advanceTimersByTimeAsync(30_000)
     await flushPromises()
@@ -217,14 +221,14 @@ describe('Dashboard view', () => {
       subscribeReturn: false
     })
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(1)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(10_000)
     await flushPromises()
 
-    expect(marketApi.getMarketDataV2).toHaveBeenCalledTimes(2)
-    expect(marketApi.getMarketKlineV2).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketList).toHaveBeenCalledTimes(2)
+    expect(marketApi.getMarketKline).toHaveBeenCalledTimes(2)
   })
 
   it('should apply realtime BTC price updates to the dashboard core card', async () => {

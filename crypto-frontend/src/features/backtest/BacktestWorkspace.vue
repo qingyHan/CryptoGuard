@@ -30,7 +30,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createBacktestRunV2, getBacktestRunV2, getAvailableStrategies } from '@/api/backtest'
+import { createBacktestRun, getBacktestRun, getAvailableStrategies } from '@/api/backtest'
 import { PageShell } from '@/components/layout'
 import BacktestRunHistoryPanel from '@/components/BacktestRunHistoryPanel.vue'
 import BacktestConfigPanel from './components/BacktestConfigPanel.vue'
@@ -119,7 +119,7 @@ const runBacktest = async () => {
       }
     }
 
-    const runResp = await createBacktestRunV2(params)
+    const runResp = await createBacktestRun(params)
     const runId = runResp?.runId || runResp?.data?.runId
     if (!runId) {
       ElMessage.error(runResp?.message || '回测创建失败')
@@ -127,7 +127,7 @@ const runBacktest = async () => {
     }
 
     currentRunId.value = runId
-    const detailResp = await getBacktestRunV2(runId)
+    const detailResp = await getBacktestRun(runId)
     const result = normalizeBacktestResponse(detailResp)
     if (!result) {
       ElMessage.error(detailResp?.message || '回测失败')

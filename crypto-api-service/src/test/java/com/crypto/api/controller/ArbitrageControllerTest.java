@@ -19,11 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class ArbitrageV2ControllerTest {
+class ArbitrageControllerTest {
 
     @Test
     void controllerShouldExposeStableAndLegacyBasePaths() {
-        RequestMapping mapping = ArbitrageV2Controller.class.getAnnotation(RequestMapping.class);
+        RequestMapping mapping = ArbitrageController.class.getAnnotation(RequestMapping.class);
 
         assertNotNull(mapping);
         assertTrue(Arrays.asList(mapping.value()).contains("/api/arbitrage"));
@@ -33,7 +33,7 @@ class ArbitrageV2ControllerTest {
     @Test
     void opportunitiesShouldExposeMergedSummaryLeadersAndItems() {
         AnalysisService analysisService = mock(AnalysisService.class);
-        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ArbitrageController controller = new ArbitrageController(analysisService);
         ReflectionTestUtils.setField(controller, "independentJobEnabled", true);
         ReflectionTestUtils.setField(controller, "mainlineAlertEnabled", true);
         ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
@@ -94,7 +94,7 @@ class ArbitrageV2ControllerTest {
     @Test
     void opportunitiesShouldNotMergeSameSourceEventsWithinTolerance() {
         AnalysisService analysisService = mock(AnalysisService.class);
-        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ArbitrageController controller = new ArbitrageController(analysisService);
         ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
 
         when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
@@ -130,7 +130,7 @@ class ArbitrageV2ControllerTest {
     @Test
     void opportunitiesShouldKeepCrossSourceEventsOutsideMergeTolerance() {
         AnalysisService analysisService = mock(AnalysisService.class);
-        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ArbitrageController controller = new ArbitrageController(analysisService);
         ReflectionTestUtils.setField(controller, "mergeTimeToleranceSeconds", 60L);
 
         when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of(
@@ -164,7 +164,7 @@ class ArbitrageV2ControllerTest {
     @Test
     void opportunitiesShouldExposeEnablementIndependentlyFromRecentData() {
         AnalysisService analysisService = mock(AnalysisService.class);
-        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ArbitrageController controller = new ArbitrageController(analysisService);
         ReflectionTestUtils.setField(controller, "independentJobEnabled", true);
         ReflectionTestUtils.setField(controller, "mainlineAlertEnabled", false);
         when(analysisService.getArbitrageAlerts(null, null, null, 24, 1000)).thenReturn(List.of());
@@ -185,7 +185,7 @@ class ArbitrageV2ControllerTest {
     @Test
     void opportunitiesShouldUseUtcWindowForLast24hSummary() {
         AnalysisService analysisService = mock(AnalysisService.class);
-        ArbitrageV2Controller controller = new ArbitrageV2Controller(analysisService);
+        ArbitrageController controller = new ArbitrageController(analysisService);
         LocalDateTime within24h = DateTimeUtil.nowUtc().minusHours(23);
         LocalDateTime outside24h = DateTimeUtil.nowUtc().minusHours(25);
 

@@ -8,7 +8,7 @@ import {
   getCorrelationAnalysis,
   getQualityReport,
   getPipelineStatus,
-  getBacktestAttributionV2,
+  getBacktestAttribution,
   getModelSignals,
   getModelDrift,
   getModelOutcomes,
@@ -610,7 +610,7 @@ export function useAnalysisWorkbench() {  // 状态
     }
     attributionLoading.value = true
     try {
-      const res = await getBacktestAttributionV2(id)
+      const res = await getBacktestAttribution(id)
       const data = res?.data || res
       if (!data) {
         ElMessage.warning('未找到回测归因数据')

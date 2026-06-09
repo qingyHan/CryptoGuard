@@ -190,8 +190,8 @@ async function fetchLineage() {
   loadError.value = ''
   try {
     const [nodesRes, linksRes] = await Promise.all([
-      request.get('/v2/lineage/nodes'),
-      request.get('/v2/lineage/links')
+      request.get('/lineage/nodes'),
+      request.get('/lineage/links')
     ])
     nodes.value = unwrapList(nodesRes)
     links.value = unwrapList(linksRes)

@@ -95,13 +95,12 @@ services:
       test:
         [
           "CMD",
-          "mysqladmin",
-          "ping",
-          "-h",
-          "localhost",
+          "mysql",
           "-u",
           "root",
           "-p${MYSQL_ROOT_PASSWORD}",
+          "-e",
+          "SELECT 1",
         ]
       interval: 10s
       timeout: 5s
@@ -148,7 +147,7 @@ services:
     command: >
       sh -c "
         echo '[mysql-migrator] waiting for mysql...' &&
-        until mysqladmin ping -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} --silent; do sleep 2; done &&
+        until mysql -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} -e 'SELECT 1' >/dev/null 2>&1; do sleep 2; done &&
         echo '[mysql-migrator] applying schema init.sql' &&
         mysql -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} < /migrations/init.sql &&
         /bin/sh /migrations/99-init-app-user.sh &&
@@ -412,8 +411,8 @@ services:
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       COLLECTOR_CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://localhost:5173,http://localhost:3000,http://localhost:80"
       # 容器内访问 API 服务（用于符号映射）
-      SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/v2/market/mappings
-      SYMBOL_MAPPING_AUTH_URL: http://crypto-api:8080/api/v2/auth/login
+      SYMBOL_MAPPING_API_URL: http://crypto-api:8080/api/market/mappings
+      SYMBOL_MAPPING_AUTH_URL: http://crypto-api:8080/api/auth/login
       SYMBOL_MAPPING_AUTH_USERNAME: admin
       SYMBOL_MAPPING_AUTH_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD:-}
       # Binance 在部分区域存在访问限制，主备端点可自动回退

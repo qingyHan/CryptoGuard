@@ -1,5 +1,19 @@
 import request from '@/utils/request'
 
+export {
+  getDataFlowOverview,
+  getKafkaStats,
+  getFlinkJobs,
+  getClickHouseStats,
+  getRedisStats,
+  getThroughputHistory,
+  getLatency,
+  getDq,
+  getDqTrend,
+  getSourceHealth,
+  getSourceTrend
+} from './monitor'
+
 // 简单的内存缓存
 const cache = new Map()
 const CACHE_TTL = 5000 // 5秒缓存
@@ -46,10 +60,10 @@ export const getMarketData = async (params) => {
 }
 
 /**
- * v2: 获取市场数据列表（融合价格口径）
+ * 获取市场数据列表（融合价格口径）
  */
-export const getMarketDataV2 = async (params) => {
-  const cacheKey = `market_data_v2_${JSON.stringify(params || {})}`
+export const getMarketList = async (params) => {
+  const cacheKey = `market_data_${JSON.stringify(params || {})}`
   const cached = getCached(cacheKey)
   if (cached) {
     return Promise.resolve(cached)
@@ -57,7 +71,7 @@ export const getMarketDataV2 = async (params) => {
 
   try {
     const data = await request({
-      url: '/v2/market/list',
+      url: '/market/list',
       method: 'get',
       params
     })
@@ -65,84 +79,11 @@ export const getMarketDataV2 = async (params) => {
     return data
   } catch (error) {
     if (cached) {
-      console.warn('Market data v2 request failed, using cached data')
+      console.warn('Market data request failed, using cached data')
       return cached
     }
     throw error
   }
-}
-
-/**
- * 获取数据流监控概览
- */
-export const getDataFlowOverview = async () => {
-  try {
-    const data = await request({
-      url: '/monitor/overview',
-      method: 'get',
-      timeout: 10000 // 10秒超时
-    })
-    
-    // 确保返回标准格式
-    if (!data || typeof data !== 'object') {
-      throw new Error('监控概览接口返回空数据')
-    }
-    
-    return data
-  } catch (error) {
-    console.warn('Failed to get data flow overview:', error)
-    throw error
-  }
-}
-
-/**
- * 获取Kafka统计
- */
-export const getKafkaStats = () => {
-  return request({
-    url: '/monitor/kafka/stats',
-    method: 'get'
-  })
-}
-
-/**
- * 获取Flink作业状态
- */
-export const getFlinkJobs = () => {
-  return request({
-    url: '/monitor/flink/jobs',
-    method: 'get'
-  })
-}
-
-/**
- * 获取ClickHouse统计
- */
-export const getClickHouseStats = () => {
-  return request({
-    url: '/monitor/clickhouse/stats',
-    method: 'get'
-  })
-}
-
-/**
- * 获取Redis统计
- */
-export const getRedisStats = () => {
-  return request({
-    url: '/monitor/redis/stats',
-    method: 'get'
-  })
-}
-
-/**
- * 获取吞吐量历史数据
- */
-export const getThroughputHistory = () => {
-  return request({
-    url: '/monitor/throughput',
-    method: 'get'
-  })
 }
 
 /**
@@ -193,11 +134,11 @@ export const getMarketOverview = () => {
 }
 
 /**
- * v2: 获取市场概览统计
+ * 获取市场概览统计（融合口径）
  */
-export const getMarketOverviewV2 = () => {
+export const getMarketOverviewFused = () => {
   return request({
-    url: '/v2/market/overview',
+    url: '/market/overview',
     method: 'get'
   })
 }
@@ -233,91 +174,38 @@ export const getRealTimePrice = (symbol) => {
 export const getRealtimePrice = getRealTimePrice
 
 /**
- * v2: 获取多源价格
+ * 获取多源价格
  */
 const normalizeSourcesParam = (sources) => (
   Array.isArray(sources) && sources.length > 0 ? sources.join(',') : undefined
 )
 
-export const getMarketPriceV2 = (symbol, source = 'fused', sources = []) => {
+export const getMarketPrice = (symbol, source = 'fused', sources = []) => {
   return request({
-    url: '/v2/market/price',
+    url: '/market/price',
     method: 'get',
     params: { symbol, source, sources: normalizeSourcesParam(sources) }
   })
 }
 
 /**
- * v2: 获取多源K线
+ * 获取多源K线
  */
-export const getMarketKlineV2 = (symbol, interval = '1m', source = 'fused', limit = 100) => {
+export const getMarketKline = (symbol, interval = '1m', source = 'fused', limit = 100) => {
   return request({
-    url: '/v2/market/kline',
+    url: '/market/kline',
     method: 'get',
     params: { symbol, interval, source, limit }
   })
 }
 
 /**
- * v2: 获取多源价差
+ * 获取多源价差
  */
-export const getMarketSpreadV2 = (symbol, sources = []) => {
+export const getMarketSpread = (symbol, sources = []) => {
   return request({
-    url: '/v2/market/spread',
+    url: '/market/spread',
     method: 'get',
     params: { symbol, sources: normalizeSourcesParam(sources) }
-  })
-}
-
-/**
- * v2: 监控延迟
- */
-export const getLatencyV2 = () => {
-  return request({
-    url: '/v2/monitor/latency',
-    method: 'get'
-  })
-}
-
-/**
- * v2: 数据质量指标
- */
-export const getDqV2 = () => {
-  return request({
-    url: '/v2/monitor/dq',
-    method: 'get'
-  })
-}
-
-/**
- * v2: 获取DQ趋势
- */
-export const getDqTrendV2 = (limit = 60) => {
-  return request({
-    url: '/v2/monitor/dq/trend',
-    method: 'get',
-    params: { limit }
-  })
-}
-
-/**
- * v2: 多源覆盖率健康指标
- */
-export const getSourceHealthV2 = (sources = []) => {
-  return request({
-    url: '/v2/monitor/sources',
-    method: 'get',
-    params: { sources: normalizeSourcesParam(sources) }
-  })
-}
-
-/**
- * v2: 多源覆盖率趋势
- */
-export const getSourceTrendV2 = (limit = 60) => {
-  return request({
-    url: '/v2/monitor/sources/trend',
-    method: 'get',
-    params: { limit }
   })
 }

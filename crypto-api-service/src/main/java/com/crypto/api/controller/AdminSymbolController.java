@@ -21,7 +21,7 @@ import java.util.Map;
  * 管理端交易对目录接口
  */
 @RestController
-@RequestMapping("/api/v2/admin/symbols")
+@RequestMapping({"/api/admin/symbols", "/api/v2/admin/symbols"})
 public class AdminSymbolController {
 
     private final SymbolConfigService symbolConfigService;

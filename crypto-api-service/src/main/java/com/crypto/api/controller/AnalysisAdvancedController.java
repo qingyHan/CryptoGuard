@@ -32,11 +32,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分析接口 v2
+ * 分析增强接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
  */
 @RestController
-@RequestMapping("/api/v2/analysis")
-public class AnalysisV2Controller {
+@RequestMapping({"/api/analysis", "/api/v2/analysis"})
+public class AnalysisAdvancedController {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -50,7 +50,7 @@ public class AnalysisV2Controller {
     private final ModelGateMonitorService modelGateMonitorService;
 
     @Autowired
-    public AnalysisV2Controller(AnalysisService analysisService,
+    public AnalysisAdvancedController(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
             ClickHouseRepository clickHouseRepository,
@@ -68,7 +68,7 @@ public class AnalysisV2Controller {
         this.modelGateMonitorService = modelGateMonitorService;
     }
 
-    public AnalysisV2Controller(AnalysisService analysisService,
+    public AnalysisAdvancedController(AnalysisService analysisService,
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
             ClickHouseRepository clickHouseRepository,

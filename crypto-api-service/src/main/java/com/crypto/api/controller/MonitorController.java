@@ -25,11 +25,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 监控接口 v2
+ * 统一监控接口。
  */
 @RestController
-@RequestMapping("/api/v2/monitor")
-public class MonitorV2Controller {
+@RequestMapping("/api/monitor")
+public class MonitorController {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final DataFlowMonitorController dataFlowMonitorController;
@@ -44,7 +44,7 @@ public class MonitorV2Controller {
     /** 源心跳过期阈值，与 collector {@code collector.source-health.health-stale-ms} 默认值对齐。 */
     private static final long SOURCE_HEARTBEAT_STALE_MS = 180_000L;
 
-    public MonitorV2Controller(RedisTemplate<String, Object> redisTemplate,
+    public MonitorController(RedisTemplate<String, Object> redisTemplate,
             DataFlowMonitorController dataFlowMonitorController,
             ClickHouseRepository clickHouseRepository,
             LatencyMonitorService latencyMonitorService,

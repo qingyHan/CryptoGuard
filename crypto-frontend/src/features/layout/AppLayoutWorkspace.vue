@@ -11,12 +11,53 @@
       >
         <div class="logo-icon">
           <svg
-            viewBox="0 0 24 24"
-            width="32"
-            height="32"
-            fill="currentColor"
+            viewBox="0 0 40 40"
+            width="24"
+            height="24"
+            fill="none"
           >
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+            <defs>
+              <linearGradient
+                id="logoMarkGrad"
+                x1="0"
+                y1="0"
+                x2="1"
+                y2="1"
+              >
+                <stop
+                  offset="0"
+                  stop-color="#60a5fa"
+                />
+                <stop
+                  offset="1"
+                  stop-color="#f5a524"
+                />
+              </linearGradient>
+            </defs>
+            <!-- 盾牌（Guard）轮廓 -->
+            <path
+              d="M20 3 L33 9.5 V20 C33 28.4 27.2 34.7 20 37 C12.8 34.7 7 28.4 7 20 V9.5 Z"
+              fill="none"
+              stroke="url(#logoMarkGrad)"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+            <!-- 内部行情信号折线 -->
+            <polyline
+              points="11,22.5 15,22.5 17.5,15 21,26 24,19.5 29,19.5"
+              fill="none"
+              stroke="url(#logoMarkGrad)"
+              stroke-width="2.2"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <!-- 异常检测节点（琥珀） -->
+            <circle
+              cx="17.5"
+              cy="15"
+              r="2"
+              fill="#f5a524"
+            />
           </svg>
         </div>
         <transition name="fade">
@@ -407,19 +448,33 @@ onUnmounted(() => {
   width: 40px;
   height: 40px;
   min-width: 40px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  border-radius: 11px;
+  /* 玻璃质感托盘：深色渐变 + 蓝→琥珀描边，衬托渐变盾牌标 */
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgba(96, 165, 250, 0.22), transparent 60%),
+    linear-gradient(135deg, rgba(37, 99, 235, 0.18), rgba(245, 165, 36, 0.10));
+  border: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+  box-shadow:
+    0 4px 14px rgba(37, 99, 235, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.logo:hover .logo-icon {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 18px rgba(245, 165, 36, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .logo-icon svg {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
+  filter: drop-shadow(0 0 5px rgba(96, 165, 250, 0.35));
 }
 
 .logo-text {
@@ -430,10 +485,11 @@ onUnmounted(() => {
 }
 
 .logo-title {
+  font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
   color: #ffffff;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.3px;
 }
 
 .logo-subtitle {

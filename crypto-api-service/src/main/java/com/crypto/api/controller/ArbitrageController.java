@@ -30,7 +30,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping({"/api/arbitrage", "/api/v2/arbitrage"})
-public class ArbitrageV2Controller {
+public class ArbitrageController {
 
     private final AnalysisService analysisService;
 

@@ -1,6 +1,7 @@
 import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useAppStore, useMarketStore } from '@/stores'
-import { getMarketDataV2, getMarketKlineV2, getDqV2, getDqTrendV2, getSourceHealthV2, getSourceTrendV2 } from '@/api/market'
+import { getMarketList, getMarketKline } from '@/api/market'
+import { getDq, getDqTrend, getSourceHealth, getSourceTrend } from '@/api/monitor'
 import { getAlerts } from '@/api/alert'
 import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
@@ -209,7 +210,7 @@ export function useDashboardWorkspace() {
 
       // 首先尝试从后端获取
       try {
-        const res = await getMarketDataV2()
+        const res = await getMarketList()
         if (Array.isArray(res)) {
           dataList = res
         } else if (res && Array.isArray(res.data)) {
@@ -324,7 +325,7 @@ export function useDashboardWorkspace() {
 
       // 首先尝试从后端获取
       try {
-        const res = await getMarketKlineV2(selectedSymbol.value, priceInterval.value, 'fused', 100)
+        const res = await getMarketKline(selectedSymbol.value, priceInterval.value, 'fused', 100)
         if (res) {
           if (Array.isArray(res)) {
             klineList = res
@@ -442,7 +443,7 @@ export function useDashboardWorkspace() {
   // 更新数据流统计 - 从后端获取真实数据
   const updateDataFlowStats = async () => {
     try {
-      const { getDataFlowOverview } = await import('@/api/market')
+      const { getDataFlowOverview } = await import('@/api/monitor')
       const overview = await getDataFlowOverview()
 
       if (overview) {
@@ -519,7 +520,7 @@ export function useDashboardWorkspace() {
 
       // 获取DQ指标
       try {
-        const dq = await getDqV2()
+        const dq = await getDq()
         if (dq) {
           dqStats.avgScore = Number(dq.avgScore || 0)
           dqStats.missingRate = Number(dq.missingRate || 0)
@@ -532,7 +533,7 @@ export function useDashboardWorkspace() {
 
       // 获取多源覆盖率健康指标
       try {
-        const health = await getSourceHealthV2()
+        const health = await getSourceHealth()
         if (health) {
           sourceHealth.globalCoverage = Number(health.globalCoverage || 0)
           sourceHealth.degradedSymbols = Number(health.degradedSymbols || 0)
@@ -558,7 +559,7 @@ export function useDashboardWorkspace() {
 
   const loadDqTrend = async () => {
     try {
-      const res = await getDqTrendV2(60)
+      const res = await getDqTrend(60)
       const rows = Array.isArray(res) ? res : (res?.data || [])
       if (rows.length > 0) {
         const normalized = rows.map(row => ({
@@ -574,7 +575,7 @@ export function useDashboardWorkspace() {
 
   const loadSourceTrend = async () => {
     try {
-      const res = await getSourceTrendV2(60)
+      const res = await getSourceTrend(60)
       const rows = Array.isArray(res) ? res : (res?.data || [])
       if (rows.length > 0) {
         const normalized = rows.map(row => ({

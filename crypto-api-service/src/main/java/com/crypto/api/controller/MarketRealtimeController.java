@@ -8,7 +8,6 @@ import com.crypto.api.service.MarketDataService;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,22 +22,21 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 行情接口 v2
+ * 行情实时接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
  */
 @RestController
-@RequestMapping("/api/v2/market")
-public class MarketV2Controller {
+public class MarketRealtimeController {
 
     private final MarketDataService marketDataService;
 
     /** 逐源 dqScore 缺失时的兜底值，与 collector {@code FusionPriceEngine.DQ_FALLBACK_SCORE} 对齐。 */
     private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
 
-    public MarketV2Controller(MarketDataService marketDataService) {
+    public MarketRealtimeController(MarketDataService marketDataService) {
         this.marketDataService = marketDataService;
     }
 
-    @GetMapping("/price")
+    @GetMapping({"/api/market/price", "/api/v2/market/price"})
     public ApiResponse<Map<String, Object>> getPrice(
             @RequestParam String symbol,
             @RequestParam(defaultValue = "fused") String source,
@@ -78,17 +76,17 @@ public class MarketV2Controller {
         return ApiResponse.success(data);
     }
 
-    @GetMapping("/list")
+    @GetMapping({"/api/market/list", "/api/v2/market/list"})
     public ApiResponse<List<MarketDataDTO>> list() {
         return ApiResponse.success(marketDataService.getMarketDataList());
     }
 
-    @GetMapping("/overview")
+    @GetMapping("/api/v2/market/overview")
     public ApiResponse<Map<String, Object>> overview() {
         return ApiResponse.success(marketDataService.getMarketOverview());
     }
 
-    @GetMapping("/kline")
+    @GetMapping({"/api/market/kline", "/api/v2/market/kline"})
     public ApiResponse<Map<String, Object>> getKline(
             @RequestParam String symbol,
             @RequestParam(defaultValue = "1m") String interval,
@@ -110,7 +108,7 @@ public class MarketV2Controller {
         return ApiResponse.success(data);
     }
 
-    @GetMapping("/spread")
+    @GetMapping({"/api/market/spread", "/api/v2/market/spread"})
     public ApiResponse<Map<String, Object>> getSpread(
             @RequestParam String symbol,
             @RequestParam(required = false) String sources) {

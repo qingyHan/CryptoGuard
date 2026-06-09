@@ -169,7 +169,7 @@ public final class KafkaTopics {
                         "OnChainTransferEvent JSON",
                         "onchain",
                         List.of("ExternalOnChainSource"),
-                        List.of("ExternalOnChainEtl", "AnalysisV2Controller"),
+                        List.of("ExternalOnChainEtl", "AnalysisAdvancedController"),
                         TopicLifecycle.EXTERNAL_ACCEPTANCE)
         );
     }

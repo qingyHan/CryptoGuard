@@ -90,7 +90,7 @@ class AdminControllerContractIntegrationTest {
                         false,
                         "symbol 不存在"));
 
-        mockMvc.perform(post("/api/v2/admin/symbols/validate")
+        mockMvc.perform(post("/api/admin/symbols/validate")
                         .with(authenticatedContext(1001L, 1L, "ROLE_ADMIN"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -109,7 +109,7 @@ class AdminControllerContractIntegrationTest {
         when(storageGovernanceService.updatePolicy(anyLong(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(null);
 
-        mockMvc.perform(put("/api/v2/admin/lifecycle/policies/7")
+        mockMvc.perform(put("/api/admin/lifecycle/policies/7")
                         .with(authenticatedContext(1001L, 1L, "ROLE_OPS"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -127,7 +127,7 @@ class AdminControllerContractIntegrationTest {
     void lifecycleJobDetailShouldReturnHttp404WhenJobIsMissing() throws Exception {
         when(storageGovernanceService.getJob("job-404")).thenReturn(null);
 
-        mockMvc.perform(get("/api/v2/admin/lifecycle/jobs/job-404")
+        mockMvc.perform(get("/api/admin/lifecycle/jobs/job-404")
                         .with(authenticatedContext(1001L, 1L, "ROLE_ADMIN")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(10002))

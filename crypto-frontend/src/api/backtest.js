@@ -20,11 +20,7 @@ import request from '@/utils/request'
  * @param {number} params.signalPeriod - MACD信号线周期，默认9
  */
 export const runMACDBacktest = (params) => {
-  return request({
-    url: '/backtest/macd',
-    method: 'post',
-    data: params
-  })
+  return runBacktestWithPreset(params, 'MACD')
 }
 
 /**
@@ -42,11 +38,7 @@ export const runMACDBacktest = (params) => {
  * @param {number} params.overboughtThreshold - 超买阈值，默认70
  */
 export const runRSIBacktest = (params) => {
-  return request({
-    url: '/backtest/rsi',
-    method: 'post',
-    data: params
-  })
+  return runBacktestWithPreset(params, 'RSI')
 }
 
 /**
@@ -54,60 +46,64 @@ export const runRSIBacktest = (params) => {
  */
 export const getAvailableStrategies = () => {
   return request({
-    url: '/backtest/strategies',
+    url: '/backtests/strategies',
     method: 'get'
   })
 }
 
 /**
- * v2: 创建回测运行
+ * 创建回测运行
  */
-export const createBacktestRunV2 = (params) => {
+export const createBacktestRun = (params) => {
   return request({
-    url: '/v2/backtests/runs',
+    url: '/backtests/runs',
     method: 'post',
     data: params
   })
 }
 
 /**
- * v2: 获取回测运行详情
+ * 获取回测运行详情
  */
-export const getBacktestRunV2 = (runId) => {
+export const getBacktestRun = (runId) => {
   return request({
-    url: `/v2/backtests/runs/${runId}`,
+    url: `/backtests/runs/${runId}`,
     method: 'get'
   })
 }
 
 /**
- * v2: 获取回测运行交易明细
+ * 获取回测运行交易明细
  */
-export const getBacktestRunTradesV2 = (runId) => {
+export const getBacktestRunTrades = (runId) => {
   return request({
-    url: `/v2/backtests/runs/${runId}/trades`,
+    url: `/backtests/runs/${runId}/trades`,
     method: 'get'
   })
 }
 
 /**
- * v2: 获取回测运行权益曲线
+ * 获取回测运行权益曲线
  */
-export const getBacktestRunEquityV2 = (runId) => {
+export const getBacktestRunEquity = (runId) => {
   return request({
-    url: `/v2/backtests/runs/${runId}/equity`,
+    url: `/backtests/runs/${runId}/equity`,
     method: 'get'
   })
 }
 
 /**
- * v2: 便捷执行回测（创建运行 + 拉取结果）
+ * 便捷执行回测（创建运行 + 拉取结果）
  */
-export const runBacktestV2 = async (params) => {
-  const run = await createBacktestRunV2(params)
+export const runBacktest = async (params) => {
+  const run = await createBacktestRun(params)
   const runId = run?.runId || run?.data?.runId
   if (!runId) {
     return run
   }
-  return getBacktestRunV2(runId)
+  return getBacktestRun(runId)
+}
+
+const runBacktestWithPreset = async (params, strategyType) => {
+  return runBacktest({ ...params, strategyType })
 }

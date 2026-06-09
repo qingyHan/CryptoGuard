@@ -169,33 +169,33 @@ export const updateCandidateSymbolStatus = (symbol, enabled) => {
 }
 
 /**
- * v2 管理员目录：全量交易对目录
+ * 管理员目录：全量交易对目录
  */
 export const getAdminSymbolCatalog = (params = {}) => {
   return request({
-    url: '/v2/admin/symbols/catalog',
+    url: '/admin/symbols/catalog',
     method: 'get',
     params
   })
 }
 
 /**
- * v2 管理员目录：交易对校验
+ * 管理员目录：交易对校验
  */
 export const validateAdminSymbol = (symbol, quoteCurrency) => {
   return request({
-    url: '/v2/admin/symbols/validate',
+    url: '/admin/symbols/validate',
     method: 'post',
     data: { symbol, quoteCurrency }
   })
 }
 
 /**
- * v2 管理员目录：交易所交易对同步
+ * 管理员目录：交易所交易对同步
  */
 export const syncAdminSymbols = (payload = {}) => {
   return request({
-    url: '/v2/admin/symbols/sync',
+    url: '/admin/symbols/sync',
     method: 'post',
     data: payload
   })

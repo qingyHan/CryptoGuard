@@ -15,10 +15,10 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 交易所符号映射接口（v2）
+ * 交易所符号映射接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
  */
 @RestController
-@RequestMapping("/api/v2/market")
+@RequestMapping({"/api/market", "/api/v2/market"})
 public class SymbolMappingController {
     private static final long DEFAULT_PAGE = 1L;
     private static final long DEFAULT_SIZE = 100L;

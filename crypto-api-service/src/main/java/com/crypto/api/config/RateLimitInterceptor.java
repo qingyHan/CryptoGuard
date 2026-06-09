@@ -139,9 +139,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             "/api/v2/auth/login", "/api/v2/auth/register", "/api/auth/login", "/api/auth/register");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/v2/backtests/runs", "/api/v2/backtests/runs/**",
+            "/api/backtests/runs", "/api/backtests/runs/**",
             "/api/backtest/runs", "/api/backtest/runs/**",
             "/api/backtest/run", "/api/backtest/run/**",
             "/api/backtest/macd", "/api/backtest/rsi",
+            "/api/replay/**",
             "/api/v2/replay/**");
 
     private Tier classifyTier(String uri) {

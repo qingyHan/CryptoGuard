@@ -7,7 +7,7 @@
  * 暴露：
  *   - WhyDrawer            因果叙事抽屉（点击告警的"为什么"按钮触发）
  *   - EvidenceCard         证据节点卡片（被 WhyDrawer 复用）
- *   - ChatPanel            多轮对话面板（call /api/v2/cognition/chat）
+ *   - ChatPanel            多轮对话面板（call /api/cognition/chat）
  *   - DynamicViewRenderer  view_spec DSL → 动态图表渲染
  */
 export { default as WhyDrawer } from './components/WhyDrawer.vue'

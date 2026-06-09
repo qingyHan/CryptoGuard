@@ -12,7 +12,7 @@ import java.util.Objects;
 /**
  * 回测绩效指标统一计算器。
  *
- * <p>V1 BacktestService 和 V2 TradingStrategyRegistry 策略都必须经由这里计算指标，
+ * <p>遗留回测流程和策略注册表流程都必须经由这里计算指标，
  * 避免最大回撤、夏普、Sortino、Calmar、Profit Factor 等口径分叉。</p>
  */
 public final class BacktestMetricsCalculator {

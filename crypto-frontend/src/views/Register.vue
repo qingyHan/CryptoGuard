@@ -127,7 +127,7 @@ const handleRegister = async () => {
   loading.value = true
   try {
     const res = await request({
-      url: '/v2/auth/register',
+      url: '/auth/register',
       method: 'post',
       data: {
         username: form.username,
