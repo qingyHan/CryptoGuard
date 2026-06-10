@@ -131,7 +131,7 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="channel" label="渠道" width="140" />
+      <el-table-column prop="channel" label="渠道" width="184" show-overflow-tooltip />
       <el-table-column prop="routingReason" label="原因" min-width="160" />
       <el-table-column prop="createdAt" label="时间" min-width="150">
         <template #default="{ row }">

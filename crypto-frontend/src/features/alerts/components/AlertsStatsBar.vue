@@ -18,44 +18,40 @@
       会出现 总预警=0 但 未读=29 / 严重=1 的语义矛盾（筛选清空 list 时）。
       改用 severityCounts 四档累加，保证与 未读 / 待处理 / 严重高中低 同口径。
     -->
-    <div class="stat-item">
-      <span class="stat-label">总预警</span>
-      <span class="stat-value">{{ totalAlertsCount }}</span>
-    </div>
-    <div class="stat-item">
-      <span class="stat-label">本页</span>
-      <span class="stat-value muted">{{ pagination.total }}</span>
-    </div>
-    <div class="stat-item">
-      <span class="stat-label">未读</span>
-      <span class="stat-value warning">{{ unreadCount }}</span>
-    </div>
-    <div class="stat-item">
-      <span class="stat-label">今日新增</span>
-      <span class="stat-value highlight">{{ todayAlerts }}</span>
-    </div>
-    <div class="stat-item">
-      <span class="stat-label">待处理</span>
-      <span class="stat-value warning">{{ lifecycleCounts.OPEN }}</span>
-    </div>
-    <div class="stat-item">
-      <span class="stat-label">已降噪</span>
-      <span class="stat-value muted">{{ suppressedCount }}</span>
-    </div>
-    <el-button
-      type="primary"
-      size="default"
-      class="chat-trigger-btn"
-      @click="$emit('open-chat')"
-    >
-      💬 智能协同大脑
-    </el-button>
+    <div class="stats-right">
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="stat-label">总预警</span>
+          <span class="stat-value">{{ totalAlertsCount }}</span>
+        </div>
+        <div class="metric-item">
+          <span class="stat-label">本页</span>
+          <span class="stat-value muted">{{ pagination.total }}</span>
+        </div>
+        <div class="metric-item">
+          <span class="stat-label">未读</span>
+          <span class="stat-value warning">{{ unreadCount }}</span>
+        </div>
+        <div class="metric-item">
+          <span class="stat-label">今日新增</span>
+          <span class="stat-value highlight">{{ todayAlerts }}</span>
+        </div>
+        <div class="metric-item">
+          <span class="stat-label">待处理</span>
+          <span class="stat-value warning">{{ lifecycleCounts.OPEN }}</span>
+        </div>
+        <div class="metric-item">
+          <span class="stat-label">已降噪</span>
+          <span class="stat-value muted">{{ suppressedCount }}</span>
+        </div>
+      </div>
 
-    <div class="stat-item severity-stat">
-      <span class="severity-tag critical">严重 {{ severityCounts.CRITICAL }}</span>
-      <span class="severity-tag high">高 {{ severityCounts.HIGH }}</span>
-      <span class="severity-tag medium">中 {{ severityCounts.MEDIUM }}</span>
-      <span class="severity-tag low">低 {{ severityCounts.LOW }}</span>
+      <div class="severity-stat">
+        <span class="severity-tag critical">严重 {{ severityCounts.CRITICAL }}</span>
+        <span class="severity-tag high">高 {{ severityCounts.HIGH }}</span>
+        <span class="severity-tag medium">中 {{ severityCounts.MEDIUM }}</span>
+        <span class="severity-tag low">低 {{ severityCounts.LOW }}</span>
+      </div>
     </div>
   </div>
 </template>
@@ -110,27 +106,63 @@ const totalAlertsCount = computed(() => {
 /* 顶部统计条：克制配色（白底 + 细边），紧凑高密度 */
 .alert-stats-bar {
   display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-3) var(--space-5);
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   margin-bottom: var(--space-5);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-xs);
+  min-height: 96px;
+  overflow: hidden;
 }
 
 .stat-item {
+  flex: 0 0 240px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+  border-right: 1px solid var(--color-border-light);
+}
+
+.stats-right {
+  margin-left: auto;
   display: flex;
-  align-items: baseline;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 118px);
+}
+
+.metric-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
   gap: var(--space-2);
+  padding: var(--space-5) var(--space-2) var(--space-5) var(--space-4);
+  border-right: 1px solid var(--color-border-light);
+}
+
+.metric-item:first-child {
+  border-left: 1px solid var(--color-border-light);
 }
 
 .stat-label {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
 .stat-value {
@@ -153,28 +185,18 @@ const totalAlertsCount = computed(() => {
   color: var(--color-text-tertiary);
 }
 
-/* 智能协同大脑按钮：紫色 cognition token，保留品牌识别度 */
-.chat-trigger-btn {
-  margin-left: auto;
-  background: var(--color-cognition) !important;
-  border-color: var(--color-cognition) !important;
-  color: var(--color-text-inverse) !important;
-  font-weight: var(--font-weight-semibold) !important;
-  box-shadow: 0 1px 3px rgba(139, 92, 246, 0.3) !important;
-
-  &:hover {
-    background: #7c3aed !important;
-    border-color: #7c3aed !important;
-    box-shadow: 0 4px 8px rgba(139, 92, 246, 0.4) !important;
-  }
-}
-
 .severity-stat {
-  gap: var(--space-3);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  min-width: max-content;
 }
 
 .severity-tag {
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
   font-weight: var(--font-weight-semibold);
@@ -204,12 +226,19 @@ const totalAlertsCount = computed(() => {
 
 @media (max-width: 900px) {
   .alert-stats-bar {
-    flex-wrap: wrap;
-    gap: var(--space-4);
+    min-height: 88px;
   }
 
-  .chat-trigger-btn {
-    margin-left: 0;
+  .stat-item {
+    flex-basis: 200px;
+  }
+
+  .metrics-grid {
+    grid-template-columns: repeat(6, 104px);
+  }
+
+  .severity-stat {
+    padding-right: var(--space-4);
   }
 }
 </style>

@@ -7,6 +7,13 @@
   <link rel="icon" href="/favicon.ico">
 
   <!--
+    [WS 修复] sockjs-client 依赖 Node 全局 `global`，浏览器/Vite 环境无此变量，
+    会致 import('sockjs-client') 抛 "global is not defined" → 实时通道恒降级为 HTTP 轮询。
+    在任何模块执行前补浏览器侧 global 垫片，根治降级。
+  -->
+  <script>window.global = window;</script>
+
+  <!--
     字体加载策略（Editorial / Bloomberg-Terminal 灵感）：
     • IBM Plex Serif      —— 页面 H1（带衬线、严肃报刊感）
     • IBM Plex Sans       —— UI 正文（工业精致、与中文思源黑体衔接顺滑）

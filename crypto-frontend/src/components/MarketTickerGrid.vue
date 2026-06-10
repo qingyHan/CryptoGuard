@@ -76,20 +76,24 @@
             </div>
 
             <!--
-              真实 sparkline：基于 24h 高/低/开/收 4 点合成简明趋势线。
-              没有完整 priceHistory 时不再用硬编码 polygon 假动画（会出现拼接断崖），
-              改为根据 lastPrice/open24h 投影出一段平滑曲线；显示意图：方向 + 区间。
+              迷你行情波形：仍基于真实 24h open/high/low/last 四点，
+              但渲染为平滑样条曲线（替代生硬折线）+ 渐变填充 + 辉光 + 扫光动效 +
+              末端"最新价"脉冲点，营造实时律动感；无数据时退化为静态基线（不造假动画）。
             -->
-            <div class="mini-chart">
-              <svg viewBox="0 0 200 32" preserveAspectRatio="none" class="spark-svg" aria-hidden="true">
+            <div class="mini-chart" :class="changeDir(item)">
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none" class="spark-svg" aria-hidden="true">
                 <defs>
                   <linearGradient :id="`gradUp-${item.symbol}`" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="rgba(16,185,129,0.35)" />
+                    <stop offset="0%" stop-color="rgba(16,185,129,0.30)" />
                     <stop offset="100%" stop-color="rgba(16,185,129,0)" />
                   </linearGradient>
                   <linearGradient :id="`gradDown-${item.symbol}`" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="rgba(239,68,68,0.35)" />
+                    <stop offset="0%" stop-color="rgba(239,68,68,0.30)" />
                     <stop offset="100%" stop-color="rgba(239,68,68,0)" />
+                  </linearGradient>
+                  <linearGradient :id="`stroke-${item.symbol}`" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" :stop-color="changeDir(item) === 'up' ? '#34d399' : '#f87171'" />
+                    <stop offset="100%" :stop-color="changeDir(item) === 'up' ? '#059669' : '#dc2626'" />
                   </linearGradient>
                 </defs>
                 <path
@@ -98,14 +102,21 @@
                   stroke="none"
                 />
                 <path
+                  class="spark-line"
                   :d="sparkLinePath(item)"
                   fill="none"
-                  :stroke="changeDir(item) === 'up' ? '#10b981' : '#ef4444'"
-                  stroke-width="1.4"
+                  :stroke="`url(#stroke-${item.symbol})`"
+                  stroke-width="2"
                   stroke-linejoin="round"
                   stroke-linecap="round"
                 />
               </svg>
+              <span v-if="hasSpark(item)" class="spark-sheen"></span>
+              <span
+                v-if="hasSpark(item)"
+                class="spark-dot"
+                :style="{ top: endpointTop(item) }"
+              ></span>
             </div>
 
             <div class="card-action" @click.stop="emit('view-detail', item.symbol)">
@@ -169,20 +180,50 @@ function _samplePoints(item) {
   return [open, (open + high) / 2, high, low, last]
 }
 
-function _toPath(points, includeArea) {
-  if (!points) {
-    return includeArea
-      ? 'M0,16 L200,16 L200,32 L0,32 Z'
-      : 'M0,16 L200,16'
-  }
+// viewBox 0..200 × 0..40，曲线在 y[6,34] 区间，末端留白便于脉冲点显示
+const X_COORDS = [4, 52, 100, 148, 196]
+const Y_TOP = 6
+const Y_BOTTOM = 34
+
+function _coords(points) {
   const max = Math.max(...points)
   const min = Math.min(...points)
   const range = max - min || 1
-  const xs = [0, 50, 100, 150, 200]
-  const ys = points.map((p) => 4 + (1 - (p - min) / range) * 24)
-  const line = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x},${ys[i].toFixed(2)}`).join(' ')
+  return points.map((p, i) => ({
+    x: X_COORDS[i],
+    y: Y_TOP + (1 - (p - min) / range) * (Y_BOTTOM - Y_TOP)
+  }))
+}
+
+// Catmull-Rom → 三次贝塞尔，得到平滑样条（替代生硬折线）
+function _smoothLine(pts) {
+  let d = `M${pts[0].x},${pts[0].y.toFixed(2)}`
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i]
+    const p1 = pts[i]
+    const p2 = pts[i + 1]
+    const p3 = pts[i + 2] || p2
+    const c1x = p1.x + (p2.x - p0.x) / 6
+    const c1y = p1.y + (p2.y - p0.y) / 6
+    const c2x = p2.x - (p3.x - p1.x) / 6
+    const c2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C${c1x.toFixed(2)},${c1y.toFixed(2)} ${c2x.toFixed(2)},${c2y.toFixed(2)} ${p2.x},${p2.y.toFixed(2)}`
+  }
+  return d
+}
+
+function _toPath(points, includeArea) {
+  if (!points) {
+    return includeArea ? 'M4,20 L196,20 L196,40 L4,40 Z' : 'M4,20 L196,20'
+  }
+  const pts = _coords(points)
+  const line = _smoothLine(pts)
   if (!includeArea) return line
-  return `${line} L200,32 L0,32 Z`
+  return `${line} L${X_COORDS[X_COORDS.length - 1]},40 L${X_COORDS[0]},40 Z`
+}
+
+function hasSpark(item) {
+  return _samplePoints(item) != null
 }
 
 function sparkLinePath(item) {
@@ -190,6 +231,14 @@ function sparkLinePath(item) {
 }
 function sparkAreaPath(item) {
   return _toPath(_samplePoints(item), true)
+}
+
+// 末端"最新价"脉冲点的垂直位置（百分比），与曲线收盘点对齐
+function endpointTop(item) {
+  const points = _samplePoints(item)
+  if (!points) return '50%'
+  const last = _coords(points)[points.length - 1]
+  return `${(last.y / 40 * 100).toFixed(1)}%`
 }
 </script>
 
@@ -351,20 +400,78 @@ function sparkAreaPath(item) {
   color: #10b981;
 }
 
-/* ---- 迷你趋势线（基于真实 open/high/low/last 四点）---- */
+/* ---- 迷你行情波形（真实 4 点 → 平滑样条 + 辉光 + 扫光 + 脉冲点）---- */
 .mini-chart {
-  height: 32px;
+  height: 44px;
   margin-bottom: 10px;
-  background: #f8fafc;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
   position: relative;
+  background:
+    linear-gradient(180deg, rgba(248, 250, 252, 0) 0%, rgba(241, 245, 249, 0.7) 100%),
+    repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.06) 0 1px, transparent 1px 24px);
 }
+.mini-chart.up   { box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.10); }
+.mini-chart.down { box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.10); }
 
 .spark-svg {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* 曲线辉光 + 入场绘制 */
+.spark-line {
+  filter: drop-shadow(0 1px 3px rgba(15, 23, 42, 0.18));
+  stroke-dasharray: 320;
+  stroke-dashoffset: 320;
+  animation: sparkDraw 1.1s var(--ease-out, ease-out) forwards;
+}
+
+/* 扫光：一束高光从左到右循环掠过，营造"实时流动"感 */
+.spark-sheen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40%;
+  height: 100%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-120%) skewX(-12deg);
+  animation: sparkSheen 3.6s ease-in-out infinite;
+}
+
+/* 末端最新价脉冲点 */
+.spark-dot {
+  position: absolute;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.mini-chart.up .spark-dot   { background: #10b981; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); animation: sparkPulseUp 1.8s infinite; }
+.mini-chart.down .spark-dot { background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: sparkPulseDown 1.8s infinite; }
+
+@keyframes sparkDraw { to { stroke-dashoffset: 0; } }
+@keyframes sparkSheen {
+  0% { transform: translateX(-120%) skewX(-12deg); }
+  55%, 100% { transform: translateX(320%) skewX(-12deg); }
+}
+@keyframes sparkPulseUp {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+@keyframes sparkPulseDown {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spark-line { animation: none; stroke-dashoffset: 0; }
+  .spark-sheen, .spark-dot { animation: none; }
 }
 
 /* ---- 底部操作按钮 ---- */

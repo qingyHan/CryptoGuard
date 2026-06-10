@@ -6,6 +6,17 @@
       - 通知路由面板、表格、3 个抽屉都在主体内
   -->
   <PageShell>
+    <template #actions>
+      <el-button
+        type="primary"
+        class="alerts-copilot-action"
+        :icon="ChatDotRound"
+        @click="handleOpenChat"
+      >
+        智能协同大脑
+      </el-button>
+    </template>
+
     <template #meta>
       <AlertsStatsBar
         :ws-connected="wsConnected"
@@ -16,7 +27,6 @@
         :lifecycle-counts="lifecycleCounts"
         :suppressed-count="suppressedCount"
         :severity-counts="severityCounts"
-        @open-chat="handleOpenChat"
       />
     </template>
 
@@ -83,6 +93,7 @@ import {
   retryFailedAlertNotifications
 } from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ChatDotRound } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores'
 import { PageShell } from '@/components/layout'
 import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
@@ -399,4 +410,25 @@ onMounted(() => {
 
 <style scoped>
 /* PageShell 已统一处理 padding / 背景 / 间距 */
+.alerts-copilot-action {
+  margin-top: 34px;
+  background: var(--color-cognition) !important;
+  border-color: var(--color-cognition) !important;
+  color: var(--color-text-inverse) !important;
+  font-weight: var(--font-weight-semibold) !important;
+  box-shadow: 0 4px 10px rgba(139, 92, 246, 0.26) !important;
+}
+
+.alerts-copilot-action:hover,
+.alerts-copilot-action:focus {
+  background: #7c3aed !important;
+  border-color: #7c3aed !important;
+  box-shadow: 0 6px 14px rgba(139, 92, 246, 0.34) !important;
+}
+
+@media (max-width: 768px) {
+  .alerts-copilot-action {
+    margin-top: 0;
+  }
+}
 </style>

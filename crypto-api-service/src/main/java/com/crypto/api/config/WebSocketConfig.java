@@ -155,6 +155,9 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     || dest.startsWith("/topic/arbitrage")
                     || dest.startsWith("/topic/dq")
                     || dest.startsWith("/topic/notification")
+                    // /topic/system：系统级广播（WebSocketPushService 推送），此前 ACL 漏配
+                    // 导致客户端订阅被拒 → STOMP ERROR 帧拆毁整条实时连接。
+                    || dest.startsWith("/topic/system")
                     || dest.startsWith("/topic/public/");
         }
         return false;

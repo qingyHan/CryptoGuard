@@ -6,13 +6,24 @@ cd "${ROOT_DIR}"
 
 MODE="${1:-up}"
 
-FRONTEND_URL="${FRONTEND_URL:-http://localhost:38000}"
-FRONTEND_HEALTH_URL="${FRONTEND_HEALTH_URL:-${FRONTEND_URL}/health}"
-API_HEALTH_URL="${API_HEALTH_URL:-http://localhost:18080/actuator/health}"
-API_LOGIN_URL="${API_LOGIN_URL:-http://localhost:18080/api/auth/login}"
-PYTHON_HEALTH_URL="${PYTHON_HEALTH_URL:-http://localhost:18090/health}"
-FLINK_UI_URL="${FLINK_UI_URL:-http://localhost:18081}"
-CLICKHOUSE_HEALTH_URL="${CLICKHOUSE_HEALTH_URL:-http://localhost:18123/ping}"
+FRONTEND_MODE="${FRONTEND_MODE:-npm}"
+FRONTEND_HOST="${FRONTEND_HOST:-0.0.0.0}"
+FRONTEND_NPM_PORT="${FRONTEND_NPM_PORT:-3000}"
+FRONTEND_NPM_PID_FILE="${FRONTEND_NPM_PID_FILE:-${ROOT_DIR}/tmp/frontend-vite.pid}"
+FRONTEND_NPM_LOG_FILE="${FRONTEND_NPM_LOG_FILE:-${ROOT_DIR}/tmp/frontend-vite.log}"
+
+if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+  FRONTEND_URL="${FRONTEND_URL:-http://127.0.0.1:${FRONTEND_NPM_PORT}}"
+  FRONTEND_HEALTH_URL="${FRONTEND_HEALTH_URL:-${FRONTEND_URL}/}"
+else
+  FRONTEND_URL="${FRONTEND_URL:-http://127.0.0.1:38000}"
+  FRONTEND_HEALTH_URL="${FRONTEND_HEALTH_URL:-${FRONTEND_URL}/health}"
+fi
+API_HEALTH_URL="${API_HEALTH_URL:-http://127.0.0.1:18080/actuator/health}"
+API_LOGIN_URL="${API_LOGIN_URL:-${FRONTEND_URL}/api/auth/login}"
+PYTHON_HEALTH_URL="${PYTHON_HEALTH_URL:-http://127.0.0.1:18090/health}"
+FLINK_UI_URL="${FLINK_UI_URL:-http://127.0.0.1:18081}"
+CLICKHOUSE_HEALTH_URL="${CLICKHOUSE_HEALTH_URL:-http://127.0.0.1:18123/ping}"
 READY_TIMEOUT_SECONDS="${READY_TIMEOUT_SECONDS:-240}"
 
 INFRA_SERVICES=(
@@ -34,8 +45,11 @@ APP_SERVICES=(
   crypto-api
   crypto-cognition-py
   crypto-collector
-  crypto-frontend
 )
+
+if [[ "${FRONTEND_MODE}" == "docker" ]]; then
+  APP_SERVICES+=(crypto-frontend)
+fi
 
 CORE_SERVICES=(
   "${INFRA_SERVICES[@]}"
@@ -60,6 +74,16 @@ warn() {
 die() {
   printf '\033[1;31m[local-minimal][error]\033[0m %s\n' "$*" >&2
   exit 1
+}
+
+validate_frontend_mode() {
+  case "${FRONTEND_MODE}" in
+    npm|docker)
+      ;;
+    *)
+      die "FRONTEND_MODE 只能是 npm 或 docker，当前值：${FRONTEND_MODE}"
+      ;;
+  esac
 }
 
 compose_cmd() {
@@ -245,31 +269,228 @@ build_jars() {
   mvn -DskipTests package
 }
 
-build_frontend() {
-  if [[ "${SKIP_FRONTEND_BUILD:-false}" == "true" ]]; then
-    warn "SKIP_FRONTEND_BUILD=true，跳过前端构建。"
+ensure_frontend_npm_dependencies() {
+  command -v npm >/dev/null 2>&1 || die "找不到 npm，无法启动本机前端。请先安装 Node.js/npm。"
+
+  if [[ -x crypto-frontend/node_modules/.bin/vite ]]; then
+    log "前端 npm 依赖已存在，跳过安装。"
     return 0
   fi
 
-  command -v npm >/dev/null 2>&1 || die "找不到 npm。请先安装 Node.js/npm，或设置 SKIP_FRONTEND_BUILD=true 使用已有 crypto-frontend/dist。"
-  log "构建前端静态资源..."
+  log "安装/修复前端 npm 依赖（使用官方 npm registry）..."
   (
     cd crypto-frontend
-    if [[ "${SKIP_FRONTEND_INSTALL:-false}" == "true" ]]; then
-      warn "SKIP_FRONTEND_INSTALL=true，跳过 npm ci。"
-    elif [[ "${FORCE_FRONTEND_INSTALL:-false}" == "true" || ! -d node_modules ]]; then
-      if ! npm ci; then
-        if [[ -d node_modules ]]; then
-          warn "npm ci 失败，但 node_modules 仍存在，继续使用现有依赖构建。"
-        else
-          die "npm ci 失败且 node_modules 不存在，无法构建前端。"
-        fi
-      fi
-    else
-      log "检测到 crypto-frontend/node_modules，跳过 npm ci。设置 FORCE_FRONTEND_INSTALL=true 可强制重装。"
+    npm install \
+      --registry=https://registry.npmjs.org \
+      --replace-registry-host=always \
+      --no-audit \
+      --no-fund \
+      --fetch-retries=5 \
+      --fetch-retry-mintimeout=20000 \
+      --fetch-retry-maxtimeout=120000
+  )
+
+  [[ -x crypto-frontend/node_modules/.bin/vite ]] || die "npm install 后仍找不到 node_modules/.bin/vite，请查看 npm 输出。"
+}
+
+prepare_frontend_docker_build() {
+  if [[ "${FRONTEND_REBUILD:-false}" != "true" && -f crypto-frontend/dist/index.html ]]; then
+    log "检测到 crypto-frontend/dist，直接用于前端镜像。设置 FRONTEND_REBUILD=true 可强制重建。"
+    return 0
+  fi
+
+  command -v npm >/dev/null 2>&1 || die "找不到 npm，且 crypto-frontend/dist 不存在，无法构建前端。"
+  log "构建前端 dist..."
+  if (
+    cd crypto-frontend
+    if [[ ! -x node_modules/.bin/vite ]]; then
+      npm ci \
+        --registry=https://registry.npmjs.org \
+        --replace-registry-host=always \
+        --fetch-retries=5 \
+        --fetch-retry-mintimeout=20000 \
+        --fetch-retry-maxtimeout=120000
     fi
     npm run build
-  )
+  ); then
+    return 0
+  fi
+
+  if [[ -f crypto-frontend/dist/index.html ]]; then
+    warn "前端重建失败，但已有 crypto-frontend/dist，继续使用现有静态资源启动。"
+    return 0
+  fi
+
+  die "前端构建失败，且 crypto-frontend/dist 不存在。"
+}
+
+prepare_frontend() {
+  if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+    ensure_frontend_npm_dependencies
+    return 0
+  fi
+
+  prepare_frontend_docker_build
+}
+
+frontend_npm_pid() {
+  [[ -f "${FRONTEND_NPM_PID_FILE}" ]] || return 1
+  sed -n '1p' "${FRONTEND_NPM_PID_FILE}"
+}
+
+frontend_npm_is_running() {
+  local pid
+  pid="$(frontend_npm_pid 2>/dev/null || true)"
+  [[ -n "${pid}" ]] || return 1
+  kill -0 "${pid}" >/dev/null 2>&1
+}
+
+stop_frontend_npm() {
+  local pid
+  local attempt
+
+  pid="$(frontend_npm_pid 2>/dev/null || true)"
+  if [[ -n "${pid}" ]] && kill -0 "${pid}" >/dev/null 2>&1; then
+    log "停止 npm 前端进程：PID ${pid}"
+    kill "${pid}" >/dev/null 2>&1 || true
+    for attempt in 1 2 3 4 5; do
+      if ! kill -0 "${pid}" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    if kill -0 "${pid}" >/dev/null 2>&1; then
+      kill -9 "${pid}" >/dev/null 2>&1 || true
+    fi
+  fi
+
+  rm -f "${FRONTEND_NPM_PID_FILE}"
+  stop_frontend_port_pids_if_ours >/dev/null 2>&1 || true
+}
+
+frontend_port_pids() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -tiTCP:"${FRONTEND_NPM_PORT}" -sTCP:LISTEN 2>/dev/null || true
+  fi
+}
+
+frontend_pid_is_ours() {
+  local pid="$1"
+  local command_line
+
+  command_line="$(ps -p "${pid}" -o command= 2>/dev/null || true)"
+  [[ "${command_line}" == *"${ROOT_DIR}/crypto-frontend"* || "${command_line}" == *"npm run dev"* || "${command_line}" == *"node_modules/.bin/vite"* ]]
+}
+
+stop_frontend_port_pids_if_ours() {
+  local pid
+  local stopped=false
+
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] || continue
+    if ! frontend_pid_is_ours "${pid}"; then
+      return 1
+    fi
+  done < <(frontend_port_pids)
+
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] || continue
+    warn "清理残留 npm 前端监听进程：PID ${pid}"
+    kill "${pid}" >/dev/null 2>&1 || true
+    stopped=true
+  done < <(frontend_port_pids)
+
+  if [[ "${stopped}" == "true" ]]; then
+    sleep 2
+  fi
+  return 0
+}
+
+start_frontend_npm() {
+  local pids
+  local pid
+
+  ensure_frontend_npm_dependencies
+  mkdir -p "$(dirname "${FRONTEND_NPM_PID_FILE}")" "$(dirname "${FRONTEND_NPM_LOG_FILE}")"
+
+  if wait_http "${FRONTEND_HEALTH_URL}" "npm 前端" 5; then
+    pid="$(frontend_port_pids | head -n 1)"
+    [[ -n "${pid}" ]] && printf '%s\n' "${pid}" > "${FRONTEND_NPM_PID_FILE}"
+    if frontend_npm_is_running; then
+      log "复用已启动的 npm 前端进程：PID $(frontend_npm_pid)"
+    else
+      log "检测到 ${FRONTEND_URL} 已可访问，复用当前监听进程。"
+    fi
+    return 0
+  fi
+
+  stop_frontend_npm
+
+  pids="$(frontend_port_pids)"
+  if [[ -n "${pids}" ]]; then
+    if stop_frontend_port_pids_if_ours; then
+      pids="$(frontend_port_pids)"
+    fi
+    if [[ -n "${pids}" ]]; then
+      die "端口 ${FRONTEND_NPM_PORT} 已被占用，但 ${FRONTEND_URL} 无法访问。占用 PID：${pids}"
+    fi
+  fi
+
+  log "启动 npm 前端：${FRONTEND_URL}"
+  : > "${FRONTEND_NPM_LOG_FILE}"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - \
+      "${ROOT_DIR}/crypto-frontend" \
+      "${FRONTEND_NPM_LOG_FILE}" \
+      "$(command -v npm)" \
+      "${FRONTEND_HOST}" \
+      "${FRONTEND_NPM_PORT}" \
+      "${FRONTEND_NPM_PID_FILE}" <<'PY' >/dev/null
+import os
+import subprocess
+import sys
+
+frontend_dir, log_path, npm_bin, host, port, pid_file = sys.argv[1:]
+os.makedirs(os.path.dirname(log_path), exist_ok=True)
+os.makedirs(os.path.dirname(pid_file), exist_ok=True)
+
+log = open(log_path, "ab", buffering=0)
+process = subprocess.Popen(
+    [npm_bin, "run", "dev", "--", "--host", host, "--port", port],
+    cwd=frontend_dir,
+    stdin=subprocess.DEVNULL,
+    stdout=log,
+    stderr=subprocess.STDOUT,
+    start_new_session=True,
+    close_fds=True,
+)
+
+with open(pid_file, "w", encoding="utf-8") as fh:
+    fh.write(f"{process.pid}\n")
+PY
+  elif command -v setsid >/dev/null 2>&1; then
+    (
+      cd crypto-frontend
+      setsid npm run dev -- --host "${FRONTEND_HOST}" --port "${FRONTEND_NPM_PORT}" > "${FRONTEND_NPM_LOG_FILE}" 2>&1 &
+      printf '%s\n' "$!" > "${FRONTEND_NPM_PID_FILE}"
+    )
+  else
+    (
+      cd crypto-frontend
+      nohup npm run dev -- --host "${FRONTEND_HOST}" --port "${FRONTEND_NPM_PORT}" > "${FRONTEND_NPM_LOG_FILE}" 2>&1 &
+      printf '%s\n' "$!" > "${FRONTEND_NPM_PID_FILE}"
+    )
+  fi
+
+  if wait_http "${FRONTEND_HEALTH_URL}" "npm 前端" 90; then
+    pid="$(frontend_port_pids | head -n 1)"
+    [[ -n "${pid}" ]] && printf '%s\n' "${pid}" > "${FRONTEND_NPM_PID_FILE}"
+    return 0
+  fi
+
+  warn "npm 前端日志：${FRONTEND_NPM_LOG_FILE}"
+  tail -120 "${FRONTEND_NPM_LOG_FILE}" || true
+  die "npm 前端未在 90s 内就绪。"
 }
 
 stop_heavy_services() {
@@ -480,6 +701,11 @@ start_core_services() {
 
   log "启动应用层服务..."
   compose up -d --build "${APP_SERVICES[@]}"
+
+  if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+    compose stop crypto-frontend >/dev/null 2>&1 || true
+    start_frontend_npm
+  fi
 }
 
 submit_flink_jobs() {
@@ -522,12 +748,61 @@ verify_ready() {
   }
 
   wait_http "${FRONTEND_HEALTH_URL}" "前端" 90 || {
-    compose logs --tail=120 crypto-frontend || true
+    if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+      tail -120 "${FRONTEND_NPM_LOG_FILE}" || true
+    else
+      compose logs --tail=120 crypto-frontend || true
+    fi
     die "前端未在 90s 内就绪。"
   }
 
   wait_http "${PYTHON_HEALTH_URL}" "Python AI" 90 || warn "Python AI 暂未就绪；页面和登录已继续校验。"
   wait_http "${CLICKHOUSE_HEALTH_URL}" "ClickHouse" 60 || warn "ClickHouse 暂未通过 HTTP ping。"
+}
+
+verify_frontend_page() {
+  local index_file
+  local asset
+  local asset_path
+  local asset_failed=false
+
+  index_file="$(mktemp)"
+  if ! curl -fsS --max-time 10 "${FRONTEND_URL}/" -o "${index_file}"; then
+    rm -f "${index_file}"
+    die "前端首页无法打开：${FRONTEND_URL}/"
+  fi
+
+  if ! grep -q '</html>' "${index_file}"; then
+    rm -f "${index_file}"
+    die "前端首页返回内容不完整。"
+  fi
+
+  while IFS= read -r asset; do
+    asset_path="${asset#src=\"}"
+    asset_path="${asset_path#href=\"}"
+    asset_path="${asset_path%\"}"
+    case "${asset_path}" in
+      /assets/*|/src/*)
+        if ! curl -fsS --max-time 10 "${FRONTEND_URL}${asset_path}" >/dev/null; then
+          warn "前端静态资源不可访问：${asset_path}"
+          asset_failed=true
+        fi
+        ;;
+      /favicon*|/manifest*)
+        if ! curl -fsS --max-time 10 "${FRONTEND_URL}${asset_path}" >/dev/null; then
+          warn "前端可选资源不可访问：${asset_path}"
+        fi
+        ;;
+    esac
+  done < <(grep -Eo 'src="[^"]+"|href="[^"]+"' "${index_file}")
+
+  rm -f "${index_file}"
+
+  if [[ "${asset_failed}" == "true" ]]; then
+    die "前端首页存在不可访问的静态资源。"
+  fi
+
+  log "前端首页和静态资源校验通过：${FRONTEND_URL}/"
 }
 
 verify_login() {
@@ -545,7 +820,7 @@ verify_login() {
     "${API_LOGIN_URL}" 2>&1 || true)"
 
   if printf '%s' "${response}" | grep -q '"accessToken"'; then
-    log "默认管理员登录校验通过：${username} / ${password}"
+    log "默认管理员同源登录校验通过：${username} / ${password}"
     return 0
   fi
 
@@ -567,7 +842,9 @@ maybe_open_frontend() {
 
 print_status() {
   local password
+  local frontend_pid
   password="$(env_get APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD 2>/dev/null || printf 'admin123456')"
+  frontend_pid="$(frontend_npm_pid 2>/dev/null || true)"
 
   log "当前核心服务状态："
   compose ps "${CORE_SERVICES[@]}" || true
@@ -586,29 +863,39 @@ print_status() {
   密码:   ${password}
 
 说明：
-  - 脚本会先构建前端 dist，再构建镜像，避免 crypto-frontend 容器缺静态资源。
+  - 当前前端模式：${FRONTEND_MODE}
+  - npm 前端 PID：${frontend_pid:-未记录}
+  - npm 前端日志：${FRONTEND_NPM_LOG_FILE}
   - 如果本地 MySQL 数据卷的旧 root 密码与 .env 不一致，脚本会保留数据并自动同步密码后重试。
   - 如果要使用真实 Copilot/Why-Engine LLM，请编辑 .env 中的 LLM_PRIMARY_BASE_URL / LLM_PRIMARY_MODEL / LLM_PRIMARY_API_KEY 后重新运行本脚本。
 EOF
 }
 
 down_stack() {
+  if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+    stop_frontend_npm
+  fi
   log "停止本项目 compose 服务（保留数据卷）..."
   compose down
 }
 
 logs_stack() {
+  if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+    warn "npm 前端日志文件：${FRONTEND_NPM_LOG_FILE}"
+  fi
   compose logs -f "${CORE_SERVICES[@]}"
 }
 
 run_up() {
+  validate_frontend_mode
   ensure_container_runtime
   ensure_env
-  build_frontend
+  prepare_frontend
   build_jars
   stop_heavy_services
   start_core_services
   verify_ready
+  verify_frontend_page
   verify_login
   submit_flink_jobs
   maybe_open_frontend
@@ -619,27 +906,50 @@ case "${MODE}" in
   up)
     run_up
     ;;
+  frontend)
+    validate_frontend_mode
+    [[ "${FRONTEND_MODE}" == "npm" ]] || die "frontend 模式只支持 FRONTEND_MODE=npm。"
+    ensure_env
+    start_frontend_npm
+    verify_frontend_page
+    verify_login
+    print_status
+    ;;
+  stop-frontend)
+    stop_frontend_npm
+    ;;
   submit-flink)
+    validate_frontend_mode
     ensure_container_runtime
     ensure_env
     submit_flink_jobs
     ;;
   check)
+    validate_frontend_mode
     ensure_container_runtime
     ensure_env
     verify_ready
+    verify_frontend_page
     verify_login
     print_status
     ;;
   ps)
+    validate_frontend_mode
     ensure_container_runtime
     compose ps
+    if [[ "${FRONTEND_MODE}" == "npm" ]]; then
+      printf '\nnpm 前端：%s\n' "${FRONTEND_URL}"
+      printf 'PID：%s\n' "$(frontend_npm_pid 2>/dev/null || printf '未记录')"
+      printf '日志：%s\n' "${FRONTEND_NPM_LOG_FILE}"
+    fi
     ;;
   logs)
+    validate_frontend_mode
     ensure_container_runtime
     logs_stack
     ;;
   down)
+    validate_frontend_mode
     ensure_container_runtime
     down_stack
     ;;
@@ -647,6 +957,8 @@ case "${MODE}" in
     cat <<'EOF'
 用法：
   ./scripts/local-minimal-up.sh              # 构建并启动本地最小完整系统，并校验页面/API/登录
+  ./scripts/local-minimal-up.sh frontend     # 只启动/复用 npm 前端，并校验页面和登录
+  ./scripts/local-minimal-up.sh stop-frontend # 只停止 npm 前端
   ./scripts/local-minimal-up.sh check        # 只校验前端、API 和默认管理员登录
   ./scripts/local-minimal-up.sh submit-flink # 只重新提交核心 Flink 作业
   ./scripts/local-minimal-up.sh ps           # 查看容器状态
@@ -654,10 +966,10 @@ case "${MODE}" in
   ./scripts/local-minimal-up.sh down         # 停止服务，保留数据卷
 
 可选：
+  FRONTEND_MODE=npm ./scripts/local-minimal-up.sh      # 默认：后端用 compose，前端用 npm/Vite，端口 3000
+  FRONTEND_MODE=docker ./scripts/local-minimal-up.sh   # 可选：前端仍使用 compose/Nginx，端口 38000
   SKIP_MAVEN_BUILD=true ./scripts/local-minimal-up.sh
-  FORCE_FRONTEND_INSTALL=true ./scripts/local-minimal-up.sh
-  SKIP_FRONTEND_INSTALL=true ./scripts/local-minimal-up.sh
-  SKIP_FRONTEND_BUILD=true ./scripts/local-minimal-up.sh
+  FRONTEND_REBUILD=true ./scripts/local-minimal-up.sh
   SKIP_FLINK_SUBMIT=true ./scripts/local-minimal-up.sh
   OPEN_BROWSER=true ./scripts/local-minimal-up.sh
 EOF

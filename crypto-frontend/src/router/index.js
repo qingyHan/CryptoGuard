@@ -49,7 +49,7 @@ const routes = [
       //   icon        —— 侧栏图标
       //   module      —— 顶层模块归类，用于将来面包屑分组（可选）
       {
-        path: '/dashboard',
+        path: 'dashboard',
         name: 'Dashboard',
         component: () => import('@/views/Dashboard.vue'),
         meta: {
@@ -60,7 +60,7 @@ const routes = [
         }
       },
       {
-        path: '/market',
+        path: 'market',
         name: 'Market',
         component: () => import('@/views/Market.vue'),
         meta: {
@@ -71,7 +71,7 @@ const routes = [
         }
       },
       {
-        path: '/alerts',
+        path: 'alerts',
         name: 'Alerts',
         component: () => import('@/views/Alerts.vue'),
         meta: {
@@ -82,7 +82,7 @@ const routes = [
         }
       },
       {
-        path: '/arbitrage',
+        path: 'arbitrage',
         name: 'ArbitrageWorkbench',
         component: () => import('@/views/ArbitrageWorkbench.vue'),
         meta: {
@@ -93,7 +93,7 @@ const routes = [
         }
       },
       {
-        path: '/strategies',
+        path: 'strategies',
         name: 'Strategies',
         component: () => import('@/views/Strategies.vue'),
         meta: {
@@ -104,7 +104,7 @@ const routes = [
         }
       },
       {
-        path: '/analysis',
+        path: 'analysis',
         name: 'Analysis',
         component: () => import('@/views/Analysis.vue'),
         meta: {
@@ -115,7 +115,7 @@ const routes = [
         }
       },
       {
-        path: '/dq-quarantine',
+        path: 'dq-quarantine',
         name: 'DqQuarantineWorkbench',
         component: () => import('@/views/DqQuarantineWorkbench.vue'),
         meta: {
@@ -126,7 +126,7 @@ const routes = [
         }
       },
       {
-        path: '/backtest',
+        path: 'backtest',
         name: 'Backtest',
         component: () => import('@/views/Backtest.vue'),
         meta: {
@@ -137,7 +137,7 @@ const routes = [
         }
       },
       {
-        path: '/symbol-management',
+        path: 'symbol-management',
         name: 'SymbolManagement',
         component: () => import('@/views/SymbolManagement.vue'),
         meta: {
@@ -148,7 +148,7 @@ const routes = [
         }
       },
       {
-        path: '/storage-governance',
+        path: 'storage-governance',
         name: 'StorageGovernance',
         component: () => import('@/views/StorageGovernance.vue'),
         meta: {
@@ -159,7 +159,7 @@ const routes = [
         }
       },
       {
-        path: '/data-lineage',
+        path: 'data-lineage',
         name: 'DataLineage',
         component: () => import('@/views/DataLineage.vue'),
         meta: {

@@ -80,6 +80,18 @@ const resolvedDescription = computed(() => props.description || route?.meta?.des
   padding: var(--space-6) var(--space-6) var(--space-8);
   min-height: 100%;
   background: var(--color-bg-page);
+  /* 路由切换入场淡入：纯 CSS animation，挂载即播放，与路由/Vue transition 解耦，
+     不会阻塞视图挂载（替代此前会假死的 <transition mode="out-in">）。 */
+  animation: page-shell-in 0.26s var(--ease-out, ease) both;
+}
+
+@keyframes page-shell-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-shell { animation: none; }
 }
 
 .page-header {

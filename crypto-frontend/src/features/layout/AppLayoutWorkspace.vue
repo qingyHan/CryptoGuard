@@ -181,15 +181,12 @@
       <GlobalRealtimeBanner />
 
       <!-- 主体内容 -->
+      <!-- 路由出口：使用最朴素的 <router-view/>，由 vue-router 直接驱动组件切换。
+           之前包了 <transition mode="out-in">，在异步路由组件下会出现“离场过渡未完成→
+           新视图永不挂载”的假死（点击导航右侧不刷新，仅刷新页面才生效）。入场淡入改为
+           PageShell 自身的 CSS animation 实现，与路由切换解耦，不会再阻塞视图挂载。 -->
       <el-main class="layout-main">
-        <router-view v-slot="{ Component }">
-          <transition
-            name="fade-slide"
-            mode="out-in"
-          >
-            <component :is="Component" />
-          </transition>
-        </router-view>
+        <router-view />
       </el-main>
     </el-container>
   </el-container>
@@ -260,7 +257,7 @@ const allMenuRoutes = [
   },
   {
     path: '/analysis',
-    meta: { title: '数据分析', icon: PieChart }
+    meta: { title: '深度分析', icon: PieChart }
   },
   {
     path: '/dq-quarantine',
@@ -720,21 +717,6 @@ onUnmounted(() => {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
-}
-
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition: all 0.3s ease;
-}
-
-.fade-slide-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-10px);
 }
 
 /* 菜单样式覆盖 */

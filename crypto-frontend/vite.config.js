@@ -46,12 +46,12 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:18080',
+        target: 'http://127.0.0.1:18080',
         changeOrigin: true
         // 注意：后端Controller已使用 /api 前缀，无需 rewrite
       },
       '/ws': {
-        target: 'ws://localhost:18080',
+        target: 'ws://127.0.0.1:18080',
         ws: true,
         changeOrigin: true
       }

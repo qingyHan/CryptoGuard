@@ -1,14 +1,21 @@
 <template>
   <PageShell>
+    <template #title>
+      <span class="page-title-with-status">
+        <span>套利监控</span>
+        <span
+          class="title-live-indicator"
+          :class="{ 'is-live': wsConnected }"
+          :aria-label="wsConnected ? '实时链路: LIVE' : '实时链路: OFFLINE'"
+        >
+          <span class="title-live-dot" />
+          <span>{{ wsConnected ? 'LIVE' : 'OFFLINE' }}</span>
+        </span>
+      </span>
+    </template>
+
     <template #meta>
       <div class="stats-bar">
-        <RealtimeStatusCard
-          class="stat-card live"
-          :active="wsConnected"
-          :connected="wsConnected"
-          variant="card"
-          compact
-        />
         <div class="stat-card">
           <div class="stat-label">24h 唯一机会</div>
           <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
@@ -219,7 +226,6 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
-import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 import { formatDateTime } from '@/utils/datetime'
@@ -460,9 +466,47 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 /* PageShell 统一外边距；stats-bar 改为与全站 StatBar 一致的克制白底卡片 */
+.page-title-with-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.title-live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  transform: translateY(2px);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  color: #64748b;
+  line-height: 1;
+}
+
+.title-live-indicator.is-live {
+  color: #059669;
+}
+
+.title-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #94a3b8;
+  box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.14);
+}
+
+.title-live-indicator.is-live .title-live-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16);
+}
+
 .stats-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -470,16 +514,12 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-width: 0;
   padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-light);
   box-shadow: var(--shadow-xs);
-}
-
-.stat-card.live {
-  background: var(--color-brand-50);
-  border-color: var(--color-brand-200);
 }
 
 .stat-card.highlight {
@@ -497,6 +537,7 @@ onUnmounted(() => {
 .stat-label {
   font-size: 12px;
   color: #64748b;
+  white-space: nowrap;
 }
 
 .stat-value {
@@ -504,16 +545,44 @@ onUnmounted(() => {
   font-size: 22px;
   font-weight: 700;
   color: #1e293b;
+  white-space: nowrap;
 }
 
 .stat-value.compact {
   font-size: 14px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .stat-subtle {
   margin-top: 4px;
   font-size: 11px;
   color: #64748b;
+  white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .stats-bar {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .page-title-with-status {
+    align-items: flex-end;
+    gap: 12px;
+  }
+
+  .stats-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .stats-bar {
+    grid-template-columns: 1fr;
+  }
 }
 
 .top-panels {
