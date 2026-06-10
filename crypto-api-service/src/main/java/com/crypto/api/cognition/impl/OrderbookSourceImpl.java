@@ -15,9 +15,12 @@ import java.util.*;
 /**
  * 盘口深度快照数据源的 SPI 接口实现类。
  * <p>
- * 真实的历史高频盘口快照在数据仓库中通常极为庞大而不作完整持久化。
- * 本实现通过 MarketDataService 获取标的当前最新的融合成交价，
- * 采用量化波动模型，实时动态生成高拟真度的 10 档买卖委托单深度分布，为前端看板渲染提供 100% 逼真度的数据流。
+ * <b>重要：本实现返回的是合成（模拟）盘口，并非真实挂单簿。</b>
+ * 真实历史高频盘口快照体量庞大、目前未做完整持久化，因此本实现以 MarketDataService 获取的
+ * 实时融合成交价为中心，用随机模型对称地生成 10 档买卖盘。由于买卖两侧按相同规则镜像生成，
+ * 据此推导的"盘口失衡 / 价差"并不反映真实微观结构。返回结果会带 {@code synthetic=true} 标记，
+ * 证据图据此把节点标为 {@link com.crypto.cognition.evidence.model.DataProvenance#SYNTHETIC}，
+ * 叙事层与前端必须如实披露其为模拟数据。后续应接入真实盘口（落 ClickHouse）替换本实现。
  * </p>
  *
  * @author Antigravity
@@ -105,8 +108,11 @@ public class OrderbookSourceImpl implements OrderbookSource {
             depthMap.put("basePrice", round(baseVal, 6));
             depthMap.put("symbol", symbol);
             depthMap.put("timestamp", Instant.now().toEpochMilli());
+            // 自我声明：本盘口为合成数据，供下游（证据图/叙事/前端）如实标注，避免把模拟当观测
+            depthMap.put("synthetic", true);
+            depthMap.put("provenance", "SYNTHETIC");
 
-            log.info("成功生成交易对 [{}] 10 档深度盘口快照", symbol);
+            log.info("生成交易对 [{}] 10 档【合成】盘口快照（非真实挂单簿）", symbol);
             return depthMap;
 
         } catch (Exception e) {

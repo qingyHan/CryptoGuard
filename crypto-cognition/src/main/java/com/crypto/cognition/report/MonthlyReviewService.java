@@ -161,7 +161,7 @@ public class MonthlyReviewService {
         }
 
         try {
-            String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/review/monthly";
+            String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/review/monthly";
             log.info("向 Python 认知引擎发起月度认知复盘请求: {}", targetUrl);
 
             MonthlyReviewRequestDto requestDto = MonthlyReviewRequestDto.builder()

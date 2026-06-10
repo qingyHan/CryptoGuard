@@ -11,6 +11,7 @@ from app.llm.schemas import (
     LlmPurpose,
     LlmRequest,
     LlmResponse,
+    ToolCall,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "LlmResponse",
     "LlmPurpose",
     "FallbackStrategy",
+    "ToolCall",
 ]

@@ -6,6 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 import App from './App.vue'
 import router from './router'
+import { reportFrontendError } from '@/utils/errorReporter'
 import '@/assets/styles/global.css'
 
 const app = createApp(App)
@@ -17,15 +18,9 @@ if (import.meta.env.DEV) {
   }
 }
 
-// [H-W9] 全局错误兜底：Vue 内异常、未捕获 promise rejection、window onerror 统一收敛
-const reportFrontendError = (scope, error, extra) => {
-  try {
-    // 当前阶段先 console.warn + 兼容性 ElMessage；接入 Sentry 时改为 dispatch
-    // eslint-disable-next-line no-console
-    console.warn(`[FrontendError][${scope}]`, error, extra || '')
-    // 避免在生产 silent；可选 ElMessage.warning('系统出现异常，请刷新重试')
-  } catch (_) { /* noop */ }
-}
+// [H-W9] 全局错误兜底：Vue 内异常、未捕获 promise rejection、window onerror 统一收敛。
+// 上报通道实现见 @/utils/errorReporter（去重/节流 + 有界缓冲 + Sentry/beacon 可插拔下游，
+// 默认不外发任何数据）。
 
 app.config.errorHandler = (err, instance, info) => {
   reportFrontendError('vue', err, info)

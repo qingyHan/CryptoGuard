@@ -50,9 +50,6 @@ public class SecurityConfig {
                                 "/api/auth/login",
                                 "/api/auth/register",
                                 "/api/auth/refresh",
-                                "/api/v2/auth/login",
-                                "/api/v2/auth/register",
-                                "/api/v2/auth/refresh",
                                 "/ws/**",
                                 "/actuator/health",
                                 "/actuator/info",
@@ -73,28 +70,23 @@ public class SecurityConfig {
                                 "/swagger-ui.html").permitAll();
                         }
 
-                        authz.requestMatchers(HttpMethod.GET, "/api/market/mappings", "/api/v2/market/mappings").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/market/**", "/api/v2/market/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/backtest/strategies", "/api/backtests/strategies").permitAll()
+                        authz.requestMatchers(HttpMethod.GET, "/api/market/mappings").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/market/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/backtests/strategies").permitAll()
 
                         // Protected endpoints
                         .requestMatchers(HttpMethod.GET, "/api/monitor/**").authenticated()
                         .requestMatchers("/api/symbol-config/**").hasRole("ADMIN")
-                        .requestMatchers("/api/admin/storage/**", "/api/admin/lifecycle/**",
-                                "/api/v2/admin/storage/**", "/api/v2/admin/lifecycle/**")
+                        .requestMatchers("/api/admin/storage/**", "/api/admin/lifecycle/**")
                         .hasAnyRole("ADMIN", "OPS")
-                        .requestMatchers("/api/admin/symbols/**", "/api/v2/admin/symbols/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**").hasAnyRole("ADMIN", "OPS")
-                        .requestMatchers(HttpMethod.POST, "/api/v2/analysis/model/registry/**").hasAnyRole("ADMIN", "OPS")
-                        .requestMatchers("/api/user/symbols/**", "/api/v2/user/symbols/**").authenticated()
-                        .requestMatchers("/api/user/preferences/**", "/api/v2/user/preferences/**").authenticated()
+                        .requestMatchers("/api/user/symbols/**").authenticated()
+                        .requestMatchers("/api/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/backtest/**").authenticated()
-                        .requestMatchers("/api/backtests/**", "/api/v2/backtests/**", "/api/v2/analysis/**",
-                                "/api/cognition/**").authenticated()
-                        .requestMatchers("/api/auth/logout", "/api/auth/me",
-                                "/api/v2/auth/logout", "/api/v2/auth/me").authenticated()
+                        .requestMatchers("/api/backtests/**", "/api/cognition/**").authenticated()
+                        .requestMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                         .anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex

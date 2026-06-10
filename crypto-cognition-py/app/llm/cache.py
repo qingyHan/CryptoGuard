@@ -27,6 +27,11 @@ def compute_cache_key(req: LlmRequest, model_hint: str = "") -> str:
         "purpose": req.purpose.value,
         "prompt": req.prompt,
         "system": req.system_prompt or "",
+        # messages/tools 必须进 key：工具调用场景里 prompt 恒为空，仅靠 prompt 会让不同步骤
+        # 撞同一 key 而错误命中缓存。messages 逐步增长，天然区分每一步。
+        "messages": req.messages or "",
+        "tools": [t.get("function", {}).get("name") for t in (req.tools or [])],
+        "tool_choice": req.tool_choice or "",
         "model_hint": model_hint,
         "temperature": round(req.temperature, 3),
         "max_tokens": req.max_tokens,

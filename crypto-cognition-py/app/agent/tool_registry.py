@@ -74,8 +74,29 @@ class ToolRegistry:
             )
         return out
 
+    def as_openai_tools(self) -> list[dict[str, Any]]:
+        """以 OpenAI function-calling 格式返回工具定义（tools 参数）。
+
+        每个工具形如 {"type":"function","function":{"name","description","parameters"}}，
+        parameters 直接复用工具自带的 input_schema（JSON Schema）。
+        """
+        out: list[dict[str, Any]] = []
+        for name in self.list_names():
+            s = self._tools[name].schema()
+            out.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": s.name,
+                        "description": s.description,
+                        "parameters": s.input_schema or {"type": "object", "properties": {}},
+                    },
+                }
+            )
+        return out
+
     def describe_for_prompt(self) -> str:
-        """为 ReAct prompt 生成简洁的工具说明字符串"""
+        """为 ReAct prompt 生成简洁的工具说明字符串（保留：兜底/调试用）"""
         lines = []
         for name in self.list_names():
             s = self._tools[name].schema()

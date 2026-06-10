@@ -20,7 +20,7 @@ import java.util.Map;
  * Realtime execution risk configuration APIs.
  */
 @RestController
-@RequestMapping({"/api/risk/configs", "/api/v2/risk/configs"})
+@RequestMapping("/api/risk/configs")
 public class RiskConfigController {
 
     private final RiskConfigService riskConfigService;

@@ -38,6 +38,14 @@ public class EvidenceNode {
     /** 与触发事件的相关度评分，取值 [0, 1]，越高越相关 */
     private float relevanceScore;
 
+    /**
+     * 数据来源等级：标注本节点是真实观测、推导还是合成数据。
+     * 默认 {@link DataProvenance#OBSERVED}，合成数据源（如模拟盘口）需显式置为 SYNTHETIC，
+     * 以便叙事层给出免责说明、前端渲染"模拟数据"标记。
+     */
+    @Builder.Default
+    private DataProvenance provenance = DataProvenance.OBSERVED;
+
     /** 创建时间 */
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

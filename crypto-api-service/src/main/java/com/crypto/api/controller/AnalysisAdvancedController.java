@@ -32,10 +32,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分析增强接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
+ * 分析增强接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
  */
 @RestController
-@RequestMapping({"/api/analysis", "/api/v2/analysis"})
+@RequestMapping("/api/analysis")
 public class AnalysisAdvancedController {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();

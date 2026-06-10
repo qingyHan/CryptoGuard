@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from app.sandbox.replay import ReplayRequest, ReplayResult, get_replay_service
 
 logger = logging.getLogger("app.routers.sandbox")
-router = APIRouter(prefix="/api/v1/cognition/sandbox", tags=["sandbox"])
+router = APIRouter(prefix="/api/cognition/sandbox", tags=["sandbox"])
 
 
 @router.post("/replay", response_model=ReplayResult)

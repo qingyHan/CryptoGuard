@@ -5,7 +5,7 @@
     容器  : 见 Dockerfile CMD
 
 [3.1.0] main.py 仅负责 app 装配（router 注册 + 生命周期 + 全局异常）。
-具体端点定义全部下沉到 app/routers/*（health / agent / caselib / sandbox / legacy_v1）。
+具体端点定义全部下沉到 app/routers/*（health / agent / caselib / sandbox / cognition_core）。
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 from app.routers import agent as router_agent
 from app.routers import caselib as router_caselib
 from app.routers import health as router_health
-from app.routers import legacy_v1 as router_legacy
+from app.routers import cognition_core as router_cognition_core
 from app.routers import sandbox as router_sandbox
 from app.settings import get_settings
 
@@ -74,7 +74,7 @@ app.include_router(router_health.router)
 app.include_router(router_agent.router)
 app.include_router(router_caselib.router)
 app.include_router(router_sandbox.router)
-app.include_router(router_legacy.router)  # v1 兼容端点（why/cep/review/ops）
+app.include_router(router_cognition_core.router)  # cognition 核心端点（why/cep/review/ops）
 
 
 @app.exception_handler(Exception)

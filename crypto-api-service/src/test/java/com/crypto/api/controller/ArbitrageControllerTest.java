@@ -22,12 +22,13 @@ import static org.mockito.Mockito.when;
 class ArbitrageControllerTest {
 
     @Test
-    void controllerShouldExposeStableAndLegacyBasePaths() {
+    void controllerShouldExposeOnlyUnversionedBasePath() {
         RequestMapping mapping = ArbitrageController.class.getAnnotation(RequestMapping.class);
 
         assertNotNull(mapping);
         assertTrue(Arrays.asList(mapping.value()).contains("/api/arbitrage"));
-        assertTrue(Arrays.asList(mapping.value()).contains("/api/v2/arbitrage"));
+        // 版本号已彻底移除：控制器只应暴露无版本基路径，不得再有任何 /api/v2 别名
+        assertEquals(1, mapping.value().length, "must not expose any versioned alias");
     }
 
     @Test

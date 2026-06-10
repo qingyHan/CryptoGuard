@@ -61,7 +61,7 @@ class RateLimitInterceptorTest {
 
     @Test
     void shouldBlockAuthEndpointAfterLimit() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("192.168.1.1");
         MockHttpServletResponse response;
 
@@ -82,7 +82,7 @@ class RateLimitInterceptorTest {
 
     @Test
     void shouldBlockHeavyEndpointAfterLimit() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/backtest/run");
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/backtests/runs");
         request.setRemoteAddr("10.0.0.1");
         MockHttpServletResponse response;
 
@@ -136,7 +136,7 @@ class RateLimitInterceptorTest {
         when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
                 .thenThrow(new RuntimeException("Redis connection refused"));
 
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("203.0.113.10");
 
         for (int i = 0; i < 10; i++) {
@@ -170,11 +170,11 @@ class RateLimitInterceptorTest {
 
     @Test
     void shouldUseXForwardedForHeader() throws Exception {
-        MockHttpServletRequest request1 = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest request1 = new MockHttpServletRequest("POST", "/api/auth/login");
         request1.setRemoteAddr("10.0.0.1");
         request1.addHeader("X-Forwarded-For", "203.0.113.50, 10.0.0.1");
 
-        MockHttpServletRequest request2 = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest request2 = new MockHttpServletRequest("POST", "/api/auth/login");
         request2.setRemoteAddr("10.0.0.1");
         request2.addHeader("X-Forwarded-For", "198.51.100.99");
 
@@ -193,7 +193,7 @@ class RateLimitInterceptorTest {
     @Test
     void shouldIsolateTierCounters() throws Exception {
         // Exhaust AUTH limit
-        MockHttpServletRequest authReq = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest authReq = new MockHttpServletRequest("POST", "/api/auth/login");
         authReq.setRemoteAddr("192.168.1.1");
         for (int i = 0; i < 10; i++) {
             interceptor.preHandle(authReq, new MockHttpServletResponse(), new Object());
@@ -210,7 +210,7 @@ class RateLimitInterceptorTest {
 
     @Test
     void shouldReturnJsonErrorBody() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v2/auth/login");
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("10.0.0.2");
 
         for (int i = 0; i < 11; i++) {

@@ -18,10 +18,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 认证接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
+ * 认证接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
  */
 @RestController
-@RequestMapping({"/api/auth", "/api/v2/auth"})
+@RequestMapping("/api/auth")
 public class AuthController {
 
     private final AuthService authService;

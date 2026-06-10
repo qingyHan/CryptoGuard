@@ -1,10 +1,13 @@
-"""Agent Orchestrator — ReAct 推理闭环
+"""Agent Orchestrator — 原生 function-calling 推理闭环
 
 设计原则：
-- 单进程内的 ReAct 循环（Thought / Action / Observation）
-- 严格步数上限（默认 8）+ token 预算上限（默认 30k/会话）
-- 失控/超限 → 强制 final_answer + 降级模板提示
-- 所有 LLM 调用经 LlmGateway（自动 fallback / cache / budget）
+- 用 OpenAI 兼容的【原生 tool-calling】（tools + tool_choice）驱动推理，模型直接返回结构化
+  tool_calls，不再用正则去解析自由文本里的 Thought/Action/Action Input（旧实现脆弱、要靠
+  单引号替换等容错硬救）。
+- 【增量 messages】：每轮只追加 assistant(tool_calls) + tool(result)，不再每步把整段 prompt
+  重渲染，长会话 token 成本显著下降。
+- 仍保留：步数上限（默认 8）+ token 预算（默认 30k/会话）+ 单工具超时 + 项目证据兜底 +
+  viewSpec 合成 + 会话隔离。所有 LLM 调用经 LlmGateway（自动 fallback / cache / budget）。
 
 未来演进：可平移到 LangGraph StateGraph；当前手写更可控、更易调试。
 """
@@ -13,10 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 import uuid
-from collections import deque
 from typing import Any, Optional
 
 from app.agent.schemas import (
@@ -38,41 +39,23 @@ from app.settings import get_settings
 logger = logging.getLogger("app.agent.orchestrator")
 
 
-REACT_SYSTEM_PROMPT = """\
+NATIVE_SYSTEM_PROMPT = """\
 You are an autonomous crypto market analyst embedded inside the CryptoGuard project.
 Your value is project-grounded reasoning, not generic API Q&A.
 
 Mandatory behavior:
 - Before giving a market, risk, alert, arbitrage, data-quality, or operations answer, call at least one project data tool.
 - Prefer evidence from query_kline, query_alerts, query_arbitrage_events, compute_feature_snapshot, get_model_prediction, and build_evidence_graph.
+- Use the provided tools via native function-calling. Do NOT describe tool calls in prose; emit real tool calls.
+- When you have enough evidence, call the `final_answer` tool with your answer text. Do NOT answer in free text.
 - In the final answer, explicitly distinguish observed project data from inference.
-- If project data is missing, say what was missing and what tool/query failed or returned empty.
-
-Output STRICT format per step:
-Thought: <your reasoning about what to do next>
-Action: <tool_name>
-Action Input: <valid JSON args for the tool>
-
-When ready to answer the user, call the special tool `final_answer` with the answer text.
-Do NOT include explanations outside the Thought/Action/Action Input format.
-
-You can use these tools:
-{tools_block}
-
-Conversation so far:
-{history_block}
-
-User's new question (symbol: {symbol}):
-{query}
+- If project data is missing, say what was missing and which tool/query failed or returned empty.
 """
 
 
 class AgentOrchestrator:
-    """ReAct 推理调度器"""
+    """原生 function-calling 推理调度器"""
 
-    THOUGHT_RE = re.compile(r"Thought\s*:\s*(.+?)(?=\n\s*Action\s*:|\Z)", re.DOTALL | re.IGNORECASE)
-    ACTION_RE = re.compile(r"Action\s*:\s*([a-zA-Z_][a-zA-Z0-9_]*)", re.IGNORECASE)
-    ACTION_INPUT_RE = re.compile(r"Action\s*Input\s*:\s*(\{.*?\}|\[.*?\])", re.DOTALL | re.IGNORECASE)
     GROUNDING_ACTIONS = (
         ("query_kline", lambda symbol: {"symbol": symbol, "timeframe": "1m", "limit": 120}),
         ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
@@ -86,7 +69,8 @@ class AgentOrchestrator:
         self._max_steps = s.agent.agent_max_steps
         self._token_budget = s.agent.agent_token_budget_per_session
         self._tool_timeout = s.agent.agent_tool_timeout_seconds
-        self._context_window_steps = s.agent.agent_context_window_steps
+        # 历史消息保留条数（复用上下文窗口配置；至少 2 条，避免丢掉最近往返）
+        self._history_limit = max(2, s.agent.agent_context_window_steps)
 
     async def run(
         self,
@@ -99,26 +83,21 @@ class AgentOrchestrator:
         steps: list[ChatStep] = []
         used_tokens = 0
         start_ts = time.perf_counter()
-
-        history_block = self._format_history(chat_history or [])
-        tools_block = self._registry.describe_for_prompt()
-
-        # 拼初始 prompt
-        # running_context 仅保留最近 N 步（deque maxlen），防止长会话 prompt 无界膨胀爆 token
-        recent_steps: deque[str] = deque(maxlen=max(1, self._context_window_steps))
         truncated = False
         fallback_reason: Optional[str] = None
 
+        tools = self._registry.as_openai_tools()
+        # 增量 messages：system + 历史(仅 user/assistant 文本) + 本轮问题；后续每步只追加
+        messages: list[dict[str, Any]] = [{"role": "system", "content": NATIVE_SYSTEM_PROMPT}]
+        for m in (chat_history or [])[-self._history_limit:]:
+            role = m.role.value if isinstance(m.role, ChatRole) else str(m.role)
+            if role not in ("user", "assistant"):
+                role = "user"
+            messages.append({"role": role, "content": m.content})
+        messages.append({"role": "user", "content": f"(symbol: {symbol})\n{query}"})
+
         for step_idx in range(self._max_steps):
             step_start = time.perf_counter()
-            prompt = REACT_SYSTEM_PROMPT.format(
-                tools_block=tools_block,
-                history_block=history_block,
-                symbol=symbol,
-                query=query,
-            )
-            if recent_steps:
-                prompt += "\n\n=== Prior steps in this session ===\n" + "".join(recent_steps)
 
             # token budget guard
             if used_tokens > self._token_budget:
@@ -128,8 +107,9 @@ class AgentOrchestrator:
 
             llm_req = LlmRequest(
                 purpose=LlmPurpose.AGENT_REASONER,
-                prompt=prompt,
-                system_prompt="Output only Thought/Action/Action Input or final_answer call. No prose.",
+                messages=messages,
+                tools=tools,
+                tool_choice="auto",
                 max_tokens=1500,
                 temperature=0.2,
                 correlation_id=correlation_id,
@@ -149,70 +129,80 @@ class AgentOrchestrator:
 
             used_tokens += resp.total_tokens
 
-            # 解析 LLM 输出
-            thought = self._safe_match(self.THOUGHT_RE, resp.text)
-            action_name = self._safe_match(self.ACTION_RE, resp.text)
-            action_input_raw = self._safe_match(self.ACTION_INPUT_RE, resp.text)
-            action_input: dict[str, Any] = {}
-            if action_input_raw:
-                try:
-                    action_input = json.loads(action_input_raw)
-                except Exception:
-                    # 容错：尝试把单引号转双引号
-                    try:
-                        action_input = json.loads(action_input_raw.replace("'", '"'))
-                    except Exception:
-                        action_input = {"_raw": action_input_raw}
-
-            if not action_name:
-                # LLM 没遵守格式 → 试着把整段当作 final answer
-                fallback_reason = "no_action_in_output"
+            # 模型未发起工具调用 → 用自然语言直接作答，视作最终答案
+            if not resp.tool_calls:
+                answer_text = (resp.text or "").strip()
                 steps.append(
                     ChatStep(
                         step_index=step_idx,
-                        thought=thought,
+                        thought=None,
                         action_name=None,
-                        observation=resp.text[:1000],
+                        observation=answer_text[:1000],
                         is_final=True,
                         latency_ms=int((time.perf_counter() - step_start) * 1000),
                     )
                 )
-                break
+                return self._success_response(
+                    session_id, answer_text or "(empty)", steps, used_tokens, start_ts, correlation_id, symbol
+                )
 
-            # 执行工具（带单工具超时保护）
-            observation = await self._dispatch(action_name, action_input)
-            is_final = action_name == "final_answer" and observation.success
-
-            step = ChatStep(
-                step_index=step_idx,
-                thought=thought,
-                action_name=action_name,
-                action_input=action_input,
-                observation=observation.result if observation.success else {"error": observation.error},
-                is_final=is_final,
-                latency_ms=int((time.perf_counter() - step_start) * 1000),
-            )
-            steps.append(step)
-
-            # 更新 running_context（让 LLM 知道前面发生了什么）；超窗的早期步骤自动出队
-            recent_steps.append(
-                f"\nStep {step_idx}:\n"
-                f"  Thought: {thought or '(none)'}\n"
-                f"  Action: {action_name}\n"
-                f"  Observation: {json.dumps(step.observation, default=str)[:600]}\n"
+            # 把本轮 assistant 的 tool_calls 追加进 messages（后续 tool 消息按同一 id 回灌）
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": resp.text or None,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {"name": tc.name, "arguments": json.dumps(tc.arguments, default=str)},
+                        }
+                        for tc in resp.tool_calls
+                    ],
+                }
             )
 
-            if is_final:
-                answer = action_input.get("answer", "") if isinstance(action_input, dict) else ""
-                return AgentResponse(
-                    session_id=session_id,
-                    answer=answer or "(empty)",
-                    steps=steps,
-                    total_tokens=used_tokens,
-                    total_latency_ms=int((time.perf_counter() - start_ts) * 1000),
-                    correlation_id=correlation_id,
-                    is_template_fallback=False,
-                    view_spec=self._synthesize_view_spec(steps, symbol),
+            # 逐个执行本轮工具调用（一轮可并行多个）
+            for tc in resp.tool_calls:
+                if tc.name == "final_answer":
+                    answer = tc.arguments.get("answer", "") if isinstance(tc.arguments, dict) else ""
+                    steps.append(
+                        ChatStep(
+                            step_index=step_idx,
+                            thought=resp.text or None,
+                            action_name="final_answer",
+                            action_input=tc.arguments,
+                            observation={"answer": answer},
+                            is_final=True,
+                            latency_ms=int((time.perf_counter() - step_start) * 1000),
+                        )
+                    )
+                    return self._success_response(
+                        session_id, answer or "(empty)", steps, used_tokens, start_ts, correlation_id, symbol
+                    )
+
+                args = tc.arguments if isinstance(tc.arguments, dict) else {}
+                observation = await self._dispatch(tc.name, args)
+                obs_payload = observation.result if observation.success else {"error": observation.error}
+                steps.append(
+                    ChatStep(
+                        step_index=step_idx,
+                        thought=resp.text or None,
+                        action_name=tc.name,
+                        action_input=args,
+                        observation=obs_payload,
+                        is_final=False,
+                        latency_ms=int((time.perf_counter() - step_start) * 1000),
+                    )
+                )
+                # 工具结果回灌（OpenAI 要求每个 tool_call_id 都配一条 tool 消息）
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.name,
+                        "content": json.dumps(obs_payload, default=str)[:2000],
+                    }
                 )
 
         if not steps or fallback_reason in {"llm_template_fallback", "all_llm_failed"}:
@@ -252,18 +242,27 @@ class AgentOrchestrator:
                 error=f"tool_timeout: exceeded {self._tool_timeout}s",
             )
 
-    @staticmethod
-    def _safe_match(pattern: re.Pattern, text: str) -> Optional[str]:
-        m = pattern.search(text or "")
-        return m.group(1).strip() if m else None
-
-    @staticmethod
-    def _format_history(history: list[ChatMessage], limit: int = 6) -> str:
-        if not history:
-            return "(no prior messages)"
-        tail = history[-limit:]
-        lines = [f"[{m.role.value}] {m.content}" for m in tail]
-        return "\n".join(lines)
+    def _success_response(
+        self,
+        session_id: str,
+        answer: str,
+        steps: list[ChatStep],
+        used_tokens: int,
+        start_ts: float,
+        correlation_id: str,
+        symbol: str,
+    ) -> AgentResponse:
+        """成功完成（拿到 final_answer 或自然语言作答）时的统一响应构造。"""
+        return AgentResponse(
+            session_id=session_id,
+            answer=answer,
+            steps=steps,
+            total_tokens=used_tokens,
+            total_latency_ms=int((time.perf_counter() - start_ts) * 1000),
+            correlation_id=correlation_id,
+            is_template_fallback=False,
+            view_spec=self._synthesize_view_spec(steps, symbol),
+        )
 
     async def _collect_grounding_steps(self, symbol: str, start_index: int = 0) -> list[ChatStep]:
         steps: list[ChatStep] = []

@@ -92,7 +92,7 @@ public class CepRuleCompiler {
         String rawJson = null;
         if (cognitionProperties.isEnabled()) {
             try {
-                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/cep/compile";
+                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/cep/compile";
                 log.info("代理请求 Python FastAPI CEP 编译端点: {}", targetUrl);
 
                 CepCompileRequestDto requestDto = CepCompileRequestDto.builder()

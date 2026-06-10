@@ -131,7 +131,7 @@ public class WhyEngineService {
                 return templateNarrative.fallback(graph, correlationId, "Python engine disabled by configuration");
             }
 
-            String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/why/analyze";
+            String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/why/analyze";
             log.info("代理请求 Python FastAPI 端点: {}", targetUrl);
 
             WhyRequestDto requestDto = WhyRequestDto.builder()

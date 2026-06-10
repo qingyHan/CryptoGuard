@@ -137,7 +137,7 @@ class WhyEngineServiceTest {
         verify(httpClient).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
         HttpRequest capturedRequest = requestCaptor.getValue();
         assertEquals("POST", capturedRequest.method());
-        assertEquals("http://localhost:8000/api/v1/cognition/why/analyze", capturedRequest.uri().toString());
+        assertEquals("http://localhost:8000/api/cognition/why/analyze", capturedRequest.uri().toString());
     }
 
     @Test

@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequiredArgsConstructor
-@RequestMapping({"/api/arbitrage", "/api/v2/arbitrage"})
+@RequestMapping("/api/arbitrage")
 public class ArbitrageController {
 
     private final AnalysisService analysisService;

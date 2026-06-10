@@ -215,7 +215,7 @@ public class NarrativeReportService {
 
         if (cognitionProperties.isEnabled()) {
             try {
-                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/v1/cognition/report/aggregate";
+                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/report/aggregate";
                 log.info("代理请求 Python FastAPI 报告聚合端点: {}", targetUrl);
 
                 ReportAggregateRequestDto requestDto = ReportAggregateRequestDto.builder()

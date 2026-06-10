@@ -54,7 +54,7 @@ class MarketOpenApiContractTest {
     }
 
     @Test
-    void marketOpenApiShouldExposeUnversionedFacadeAndDeprecateLegacyV2Routes() throws Exception {
+    void marketOpenApiShouldExposeUnversionedFacadeAndDropAllVersionedRoutes() throws Exception {
         MvcResult result = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/market/price'].get").exists())
@@ -62,20 +62,18 @@ class MarketOpenApiContractTest {
                 .andExpect(jsonPath("$.paths['/api/market/list'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/market/spread'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/market/overview'].get").exists())
-                .andExpect(jsonPath("$.paths['/api/v2/market/price'].get.deprecated").value(true))
-                .andExpect(jsonPath("$.paths['/api/v2/market/price'].get['x-successor-path']").value("/api/market/price"))
-                .andExpect(jsonPath("$.paths['/api/v2/market/kline'].get.deprecated").value(true))
-                .andExpect(jsonPath("$.paths['/api/v2/market/kline'].get['x-successor-path']").value("/api/market/kline"))
-                .andExpect(jsonPath("$.paths['/api/v2/market/list'].get.deprecated").value(true))
-                .andExpect(jsonPath("$.paths['/api/v2/market/list'].get['x-successor-path']").value("/api/market/list"))
-                .andExpect(jsonPath("$.paths['/api/v2/market/overview'].get.deprecated").value(true))
-                .andExpect(jsonPath("$.paths['/api/v2/market/overview'].get['x-successor-path']").value("/api/market/overview"))
-                .andExpect(jsonPath("$.paths['/api/v2/market/spread'].get.deprecated").value(true))
-                .andExpect(jsonPath("$.paths['/api/v2/market/spread'].get['x-successor-path']").value("/api/market/spread"))
+                // canonical（无版本）路径不得被弃用
                 .andExpect(jsonPath("$.paths['/api/market/price'].get.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/market/kline'].get.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/market/list'].get.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/market/spread'].get.deprecated").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/market/overview'].get.deprecated").doesNotExist())
+                // 版本号已彻底移除：任何 /api/v2/market/* 别名都不应再出现在 OpenAPI 规格里
+                .andExpect(jsonPath("$.paths['/api/v2/market/price']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v2/market/kline']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v2/market/list']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v2/market/overview']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/v2/market/spread']").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/market/mappings']").doesNotExist())
                 .andReturn();
 

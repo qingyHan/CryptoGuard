@@ -1,26 +1,23 @@
 package com.crypto.api.controller;
 
 import com.crypto.api.dto.ApiResponse;
-import com.crypto.api.dto.BacktestParams;
-import com.crypto.api.dto.BacktestResult;
-import com.crypto.api.exception.BusinessException;
-import com.crypto.api.repository.ClickHouseRepository;
-import com.crypto.api.service.BacktestService;
-import com.crypto.common.entity.KlineData;
-import com.crypto.common.utils.SymbolUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import jakarta.validation.Valid;
-import java.util.ArrayList;
+
 import java.util.List;
 import java.util.Map;
 
 /**
- * 策略回测Controller
- * 提供交易策略的历史数据回测功能
+ * 回测策略目录 Controller。
+ * <p>
+ * 仅暴露"可用策略列表"这一静态目录端点。实际回测执行统一由
+ * {@link BacktestRunController}（{@code POST /api/backtests/runs}）承载。
+ * </p>
+ *
+ * <p>历史说明：早期的单数便捷端点 {@code /api/backtest/macd}、{@code /api/backtest/rsi}
+ * 已随接口规范化（单数 backtest → 复数 backtests）彻底移除，前端只调用
+ * {@code /api/backtests/*} 规范路径。</p>
  *
  * @author Qingyang Han
  * @since 1.0.0
@@ -29,47 +26,10 @@ import java.util.Map;
 @RestController
 public class BacktestController {
 
-    private final BacktestService backtestService;
-    private final ClickHouseRepository clickHouseRepository;
-
-    public BacktestController(BacktestService backtestService,
-            ClickHouseRepository clickHouseRepository) {
-        this.backtestService = backtestService;
-        this.clickHouseRepository = clickHouseRepository;
-    }
-
     /**
-     * 执行MACD策略回测
+     * 获取可用的回测策略列表。
      */
-    @PostMapping("/api/backtest/macd")
-    public ApiResponse<BacktestResult> runMACDBacktest(@Valid @RequestBody BacktestParams params) {
-        List<KlineData> klines = loadHistoricalKlines(params);
-        if (klines == null || klines.isEmpty()) {
-            throw BusinessException.badRequest("指定时间范围内没有历史数据");
-        }
-
-        BacktestResult result = backtestService.runMACDBacktest(klines, params);
-        return ApiResponse.success(result);
-    }
-
-    /**
-     * 执行RSI策略回测
-     */
-    @PostMapping("/api/backtest/rsi")
-    public ApiResponse<BacktestResult> runRSIBacktest(@Valid @RequestBody BacktestParams params) {
-        List<KlineData> klines = loadHistoricalKlines(params);
-        if (klines == null || klines.isEmpty()) {
-            throw BusinessException.badRequest("指定时间范围内没有历史数据");
-        }
-
-        BacktestResult result = backtestService.runRSIBacktest(klines, params);
-        return ApiResponse.success(result);
-    }
-
-    /**
-     * 获取可用的回测策略列表
-     */
-    @GetMapping({"/api/backtest/strategies", "/api/backtests/strategies"})
+    @GetMapping("/api/backtests/strategies")
     public ApiResponse<List<Map<String, String>>> getAvailableStrategies() {
         List<Map<String, String>> strategies = List.of(
                 Map.of("id", "macd", "name", "MACD Cross Strategy",
@@ -82,36 +42,5 @@ public class BacktestController {
                         "description", "基于KDJ指标的交易策略"));
 
         return ApiResponse.success(strategies);
-    }
-
-    /**
-     * 将 symbol 转换为数据库格式（如 BTCUSDT -> BTC-USDT）
-     */
-    private String normalizeSymbol(String symbol) {
-        return SymbolUtils.normalizeSymbol(symbol);
-    }
-
-    /**
-     * 从ClickHouse加载历史K线数据
-     * 只映射KlineData实体类中存在的字段
-     */
-    private List<KlineData> loadHistoricalKlines(BacktestParams params) {
-        String dbSymbol = normalizeSymbol(params.getSymbol());
-        String interval = params.getInterval() == null || params.getInterval().isBlank()
-                ? "1m"
-                : params.getInterval().trim();
-
-        log.info("加载历史K线数据: symbol={}, interval={}, start={}, end={}",
-                dbSymbol, interval, params.getStartTime(), params.getEndTime());
-
-        List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(
-                dbSymbol,
-                interval,
-                com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(params.getStartTime()),
-                com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(params.getEndTime()),
-                null);
-        List<KlineData> ordered = new ArrayList<>(klines);
-        ordered.sort(java.util.Comparator.comparing(KlineData::getOpenTime));
-        return ordered;
     }
 }

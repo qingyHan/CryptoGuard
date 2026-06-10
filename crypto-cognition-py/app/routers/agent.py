@@ -28,7 +28,7 @@ from app.agent import (
 from app.agent.session_store import get_session_store
 
 logger = logging.getLogger("app.routers.agent")
-router = APIRouter(prefix="/api/v1/cognition/agent", tags=["agent"])
+router = APIRouter(prefix="/api/cognition/agent", tags=["agent"])
 
 
 class _Base(BaseModel):

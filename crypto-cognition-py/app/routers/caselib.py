@@ -21,7 +21,7 @@ from pydantic.alias_generators import to_camel
 from app.caselib import get_case_library_service
 
 logger = logging.getLogger("app.routers.caselib")
-router = APIRouter(prefix="/api/v1/cognition/caselib", tags=["caselib"])
+router = APIRouter(prefix="/api/cognition/caselib", tags=["caselib"])
 
 
 class _Base(BaseModel):

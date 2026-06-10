@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 行情实时接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
+ * 行情实时接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
  */
 @RestController
 public class MarketRealtimeController {
@@ -36,7 +36,7 @@ public class MarketRealtimeController {
         this.marketDataService = marketDataService;
     }
 
-    @GetMapping({"/api/market/price", "/api/v2/market/price"})
+    @GetMapping("/api/market/price")
     public ApiResponse<Map<String, Object>> getPrice(
             @RequestParam String symbol,
             @RequestParam(defaultValue = "fused") String source,
@@ -76,17 +76,15 @@ public class MarketRealtimeController {
         return ApiResponse.success(data);
     }
 
-    @GetMapping({"/api/market/list", "/api/v2/market/list"})
+    @GetMapping("/api/market/list")
     public ApiResponse<List<MarketDataDTO>> list() {
         return ApiResponse.success(marketDataService.getMarketDataList());
     }
 
-    @GetMapping("/api/v2/market/overview")
-    public ApiResponse<Map<String, Object>> overview() {
-        return ApiResponse.success(marketDataService.getMarketOverview());
-    }
+    // 注：/api/market/overview 由 MarketDataController#getMarketOverview() 提供（行为一致）。
+    // 此处原本是 /api/v2/market/overview 的冗余别名，去版本化后会与之冲突，故移除。
 
-    @GetMapping({"/api/market/kline", "/api/v2/market/kline"})
+    @GetMapping("/api/market/kline")
     public ApiResponse<Map<String, Object>> getKline(
             @RequestParam String symbol,
             @RequestParam(defaultValue = "1m") String interval,
@@ -108,7 +106,7 @@ public class MarketRealtimeController {
         return ApiResponse.success(data);
     }
 
-    @GetMapping({"/api/market/spread", "/api/v2/market/spread"})
+    @GetMapping("/api/market/spread")
     public ApiResponse<Map<String, Object>> getSpread(
             @RequestParam String symbol,
             @RequestParam(required = false) String sources) {

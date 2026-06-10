@@ -36,12 +36,27 @@ class FallbackStrategy(str, Enum):
     SECONDARY_ONLY = "secondary_only"  # 跳过主直接用次
 
 
+class ToolCall(BaseModel):
+    """模型发起的一次原生工具调用（OpenAI function-calling）。"""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class LlmRequest(BaseModel):
     """统一 LLM 调用请求。"""
 
     purpose: LlmPurpose
-    prompt: str
+    prompt: str = ""
     system_prompt: Optional[str] = None
+    # 原生 messages 数组：提供时覆盖 prompt/system_prompt 拼装，用于多轮 / 工具调用场景，
+    # 避免每步把整段 prompt 重渲染（增量追加 assistant/tool 消息即可）。
+    messages: Optional[list[dict[str, Any]]] = None
+    # 原生 function-calling 工具定义（OpenAI 格式：{"type":"function","function":{...}}）。
+    tools: Optional[list[dict[str, Any]]] = None
+    # "auto" / "none" / "required" 或具体工具名；缺省 None（提供 tools 时客户端默认 auto）。
+    tool_choice: Optional[str] = None
     max_tokens: int = Field(default=2000, ge=1, le=200_000)
     temperature: float = Field(default=0.3, ge=0.0, le=2.0)
     response_format: Optional[str] = Field(default=None, description='可设置 "json"')
@@ -69,6 +84,8 @@ class LlmResponse(BaseModel):
     fallback_reason: Optional[str] = None
     request_ts: float = Field(default_factory=lambda: time.time())
     is_template: bool = False
+    # 模型本轮发起的原生工具调用（空表示模型直接用 text 作答）。
+    tool_calls: list[ToolCall] = Field(default_factory=list)
 
     @property
     def total_tokens(self) -> int:

@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 用户交易对自定义接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
+ * 用户交易对自定义接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
  */
 @RestController
-@RequestMapping({"/api/user/symbols", "/api/v2/user/symbols"})
+@RequestMapping("/api/user/symbols")
 public class UserSymbolController {
 
     private final UserSymbolPreferenceService userSymbolPreferenceService;

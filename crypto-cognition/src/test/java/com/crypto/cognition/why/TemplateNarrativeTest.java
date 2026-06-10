@@ -135,6 +135,37 @@ class TemplateNarrativeTest {
     }
 
     @Test
+    @DisplayName("fallback — 引用的合成盘口节点会被如实标注为模拟数据（去水分护栏）")
+    void testSyntheticNodeDisclosedInSummary() {
+        String correlationId = "why-synthetic-123";
+        EvidenceGraph graph = new EvidenceGraph("g-syn", "evt-555", "MARKET_EVENT", "BTC");
+        graph.addNode(EvidenceNode.builder().nodeId("trigger-evt-555").nodeType(NodeType.MARKET_EVENT).relevanceScore(1.0f).build());
+        // 合成盘口节点（被引为驱动因子）：必须在摘要里披露其为模拟数据
+        graph.addNode(EvidenceNode.builder().nodeId("orderbook-syn").nodeType(NodeType.ORDERBOOK_SNAPSHOT)
+                .relevanceScore(0.7f).provenance(DataProvenance.SYNTHETIC).build());
+
+        WhyResponse response = narrative.fallback(graph, correlationId, "synthetic disclosure test");
+
+        assertTrue(response.getSummary().contains("[orderbook-syn]"), "应引用盘口节点");
+        assertTrue(response.getSummary().contains("模拟数据"), "合成盘口必须被披露为模拟数据");
+        assertTrue(response.getSummary().contains("盘口快照"), "应点名是哪类数据为合成");
+        assertTrue(linter.verify(response, graph));
+    }
+
+    @Test
+    @DisplayName("fallback — 全部为真实观测数据时不出现模拟数据免责")
+    void testObservedNodesNoSyntheticDisclaimer() {
+        String correlationId = "why-observed-123";
+        EvidenceGraph graph = new EvidenceGraph("g-obs", "evt-556", "MARKET_EVENT", "ETH");
+        graph.addNode(EvidenceNode.builder().nodeId("trigger-evt-556").nodeType(NodeType.MARKET_EVENT).relevanceScore(1.0f).build());
+        graph.addNode(EvidenceNode.builder().nodeId("kline-real").nodeType(NodeType.KLINE_SNAPSHOT).relevanceScore(0.9f).build());
+
+        WhyResponse response = narrative.fallback(graph, correlationId, "observed only test");
+
+        assertFalse(response.getSummary().contains("模拟数据"), "真实观测数据不应出现模拟免责");
+    }
+
+    @Test
     @DisplayName("fallback — 低相关度噪声节点被排除且不影响叙事生成")
     void testNoiseNodesExcludedFromFallback() {
         String correlationId = "why-noise-123";

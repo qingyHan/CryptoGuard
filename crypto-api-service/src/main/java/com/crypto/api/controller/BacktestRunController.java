@@ -33,11 +33,11 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 回测运行接口。无版本路径是稳定入口，/api/v2 路径仅作兼容保留。
+ * 回测运行接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
  */
 @Slf4j
 @RestController
-@RequestMapping({"/api/backtests", "/api/v2/backtests"})
+@RequestMapping("/api/backtests")
 public class BacktestRunController {
 
     /** runId 格式：32 位十六进制（UUID 去横线） */

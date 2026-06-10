@@ -1,8 +1,10 @@
-"""v1 兼容路由 — Why / CEP / 月度复盘 / Ops 诊断
+"""Cognition 核心路由 — Why / CEP / 月度复盘 / Ops 诊断
 
 [3.1.0] 端点定义收敛：原先这些端点直挂在 main.py（@app.post），与 agent/caselib/
 sandbox/health 的 APIRouter 风格不一致。此处统一收敛为 APIRouter，main.py 仅负责装配。
-路径与行为保持不变（Java api-service 网关依赖这些 /api/v1/cognition/* 路径）。
+路径行为不变（Java api-service 网关依赖这些 /api/cognition/* 路径）。
+
+[版本号收敛] 项目已彻底去除接口版本号前缀（v1、v2）；本模块前缀统一为 /api/cognition。
 
 [2026-06-08] 退役孤儿的多智能体 federate 链路（前端无消费者、operator/risk 带 mock
 兜底值）：删除 /agent/federate 端点与 coordinating/operator/risk/analyst 四智能体，
@@ -29,8 +31,8 @@ from app.schemas import (
 )
 from app.why_engine.why_service import get_why_engine_service
 
-logger = logging.getLogger("app.routers.legacy_v1")
-router = APIRouter(prefix="/api/v1/cognition", tags=["v1-compat"])
+logger = logging.getLogger("app.routers.cognition_core")
+router = APIRouter(prefix="/api/cognition", tags=["cognition"])
 
 # 模块级单例（与原 main.py 行为一致）
 _why_service = get_why_engine_service()

@@ -28,7 +28,6 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -78,52 +77,28 @@ class BacktestsOpenApiContractTest {
     }
 
     @Test
-    void backtestsOpenApiShouldExposeUnversionedFacadeAndDeprecateLegacyRoutes() throws Exception {
+    void backtestsOpenApiShouldExposeOnlyCanonicalRoutesWithNoLegacyOrDeprecation() throws Exception {
         MvcResult result = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
+                // canonical（复数）路径存在
                 .andExpect(jsonPath("$.paths['/api/backtests/runs'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/trades'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/equity'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/strategies'].get").exists())
+                // canonical 不被弃用
                 .andExpect(jsonPath("$.paths['/api/backtests/runs'].post.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}'].get.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/backtests/strategies'].get.deprecated").doesNotExist())
+                // 旧单数 /api/backtest/* 便捷端点已彻底移除，不应出现在规格里
+                .andExpect(jsonPath("$.paths['/api/backtest/macd']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/backtest/rsi']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/api/backtest/strategies']").doesNotExist())
                 .andReturn();
-
-        for (EndpointSpec spec : EndpointSpec.backtestsSpecs()) {
-            String operation = "$.paths['" + spec.legacyPath() + "']." + spec.method();
-            mockMvc.perform(get("/v3/api-docs"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath(operation + ".deprecated").value(true))
-                    .andExpect(jsonPath(operation + "['x-successor-path']").value(spec.targetPath()));
-        }
 
         Path output = Path.of("target", "openapi-backtests-head.json");
         Files.createDirectories(output.getParent());
         Files.writeString(output, result.getResponse().getContentAsString(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
-    }
-
-    private record EndpointSpec(String method, String legacyPath, String targetPath) {
-
-        static List<EndpointSpec> backtestsSpecs() {
-            return List.of(
-                    post("/api/v2/backtests/runs", "/api/backtests/runs"),
-                    getSpec("/api/v2/backtests/runs/{runId}", "/api/backtests/runs/{runId}"),
-                    getSpec("/api/v2/backtests/runs/{runId}/trades", "/api/backtests/runs/{runId}/trades"),
-                    getSpec("/api/v2/backtests/runs/{runId}/equity", "/api/backtests/runs/{runId}/equity"),
-                    post("/api/backtest/macd", "/api/backtests/runs"),
-                    post("/api/backtest/rsi", "/api/backtests/runs"),
-                    getSpec("/api/backtest/strategies", "/api/backtests/strategies"));
-        }
-
-        private static EndpointSpec getSpec(String legacyPath, String targetPath) {
-            return new EndpointSpec("get", legacyPath, targetPath);
-        }
-
-        private static EndpointSpec post(String legacyPath, String targetPath) {
-            return new EndpointSpec("post", legacyPath, targetPath);
-        }
     }
 
     @SpringBootApplication(exclude = SecurityAutoConfiguration.class)

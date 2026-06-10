@@ -31,7 +31,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -89,7 +88,7 @@ class AnalysisOpenApiContractTest {
     }
 
     @Test
-    void analysisOpenApiShouldExposeUnversionedFacadeAndDeprecateLegacyV2Routes() throws Exception {
+    void analysisOpenApiShouldExposeUnversionedFacadeAndDropAllVersionedRoutes() throws Exception {
         MvcResult result = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -109,16 +108,13 @@ class AnalysisOpenApiContractTest {
             assertTrue(paths.has(classicPath), "missing classic analysis path: " + classicPath);
         }
 
-        for (EndpointSpec spec : EndpointSpec.analysisV2FacadeSpecs()) {
-            assertTrue(paths.has(spec.targetPath()), "missing target path: " + spec.targetPath());
+        // 版本号已彻底移除：canonical（无版本）路径存在且未被弃用；旧 /api/v2 别名必须不复存在
+        for (EndpointSpec spec : EndpointSpec.analysisCanonicalSpecs()) {
+            assertTrue(paths.has(spec.targetPath()), "missing canonical path: " + spec.targetPath());
             assertFalse(paths.path(spec.targetPath()).path(spec.method()).path("deprecated").asBoolean(false),
-                    "target path must not be deprecated: " + spec.targetPath());
-
-            JsonNode legacyOperation = paths.path(spec.legacyPath()).path(spec.method());
-            assertTrue(!legacyOperation.isMissingNode(), "missing legacy path: " + spec.legacyPath());
-            assertTrue(legacyOperation.path("deprecated").asBoolean(false),
-                    "legacy path must be deprecated: " + spec.legacyPath());
-            assertEquals(spec.targetPath(), legacyOperation.path("x-successor-path").asText());
+                    "canonical path must not be deprecated: " + spec.targetPath());
+            assertFalse(paths.has(spec.legacyPath()),
+                    "versioned alias must be fully removed from spec: " + spec.legacyPath());
         }
 
         Path output = Path.of("target", "openapi-analysis-head.json");
@@ -128,7 +124,7 @@ class AnalysisOpenApiContractTest {
 
     private record EndpointSpec(String method, String legacyPath, String targetPath) {
 
-        static List<EndpointSpec> analysisV2FacadeSpecs() {
+        static List<EndpointSpec> analysisCanonicalSpecs() {
             return List.of(
                     get("/api/v2/analysis/factors", "/api/analysis/factors"),
                     get("/api/v2/analysis/backtest/runs/recent", "/api/analysis/backtest/runs/recent"),

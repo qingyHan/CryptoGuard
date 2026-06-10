@@ -205,6 +205,8 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.ORDERBOOK_SNAPSHOT)
                     .payload(toJsonString(orderbook))
                     .relevanceScore(0.7f)
+                    // 数据源可在返回体内自我声明 synthetic=true（如模拟盘口），据此标注来源等级
+                    .provenance(provenanceOf(orderbook))
                     .createdAt(LocalDateTime.now())
                     .build());
         }
@@ -422,5 +424,28 @@ public class EvidenceGraphBuilder {
             log.error("JSON 序列化失败: {}", e.getMessage());
             return "{}";
         }
+    }
+
+    /**
+     * 从数据源返回体推断证据来源等级：数据源可在 payload 里自我声明 {@code synthetic=true}
+     * 或 {@code provenance=DERIVED/SYNTHETIC} 来标注自身可信等级；缺省视为真实观测（OBSERVED）。
+     */
+    private DataProvenance provenanceOf(Map<String, Object> source) {
+        if (source == null || source.isEmpty()) {
+            return DataProvenance.OBSERVED;
+        }
+        Object synthetic = source.get("synthetic");
+        if (synthetic instanceof Boolean b && b) {
+            return DataProvenance.SYNTHETIC;
+        }
+        Object provenance = source.get("provenance");
+        if (provenance instanceof String s) {
+            try {
+                return DataProvenance.valueOf(s.trim().toUpperCase());
+            } catch (IllegalArgumentException ignored) {
+                // 未知取值按观测处理，避免因脏数据中断图构建
+            }
+        }
+        return DataProvenance.OBSERVED;
     }
 }

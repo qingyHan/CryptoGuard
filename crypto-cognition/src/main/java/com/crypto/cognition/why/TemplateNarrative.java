@@ -1,5 +1,6 @@
 package com.crypto.cognition.why;
 
+import com.crypto.cognition.evidence.model.DataProvenance;
 import com.crypto.cognition.evidence.model.EvidenceGraph;
 import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.crypto.cognition.evidence.model.NodeType;
@@ -138,6 +139,21 @@ public class TemplateNarrative {
                     .postOutcomePct(0.0) // 本地模板默认设为 0.0
                     .similarity(node.getRelevanceScore())
                     .build());
+        }
+
+        // 数据来源免责：若被引用的驱动/反证节点中含合成数据（如模拟盘口），如实披露，
+        // 避免把"模拟"当成"观测"误导用户。这是去合成水分的最后一道护栏。
+        // 注意：免责句本身也必须带 [node_id] 引用，否则会被 CitationLinter 判为"缺失引用"。
+        List<EvidenceNode> syntheticNodes = java.util.stream.Stream.concat(driverNodes.stream(), counterNodes.stream())
+                .filter(n -> n.getProvenance() == DataProvenance.SYNTHETIC)
+                .distinct()
+                .collect(Collectors.toList());
+        if (!syntheticNodes.isEmpty()) {
+            String refs = syntheticNodes.stream()
+                    .map(n -> String.format("%s [%s]", getChineseNodeTypeName(n.getNodeType()), n.getNodeId()))
+                    .collect(Collectors.joining("、"));
+            summaryBuilder.append(String.format(
+                    "其中 %s 为系统合成的模拟数据、非真实观测，相关推断仅供参考。", refs));
         }
 
         log.debug("本地回退降级 WhyResponse 构建完成，关联的节点引用合规。");

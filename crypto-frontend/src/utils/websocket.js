@@ -7,7 +7,7 @@
  */
 
 // [C-08 修复] accessToken 不再从 localStorage 读取，统一通过 request.js 的内存 getter 获取
-import { getAccessToken as getAccessTokenFromAuth } from './request'
+import { getAccessToken as getAccessTokenFromAuth, ensureAccessToken } from './request'
 
 const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT || '/ws'
 // [M-W2] @stomp/stompjs 的 reconnectDelay 是固定值；后端宕机时会形成 3s 高频重连风暴。
@@ -106,13 +106,24 @@ function buildSockJsUrl() {
 export async function initWebSocket() {
   // [H-W7] 引用计数 ++，复用既有连接
   connectRefCount = Math.max(0, connectRefCount) + 1
-  return new Promise((resolve) => {
-    // 如果已经连接，直接返回
-    if (isConnected && stompClient) {
-      resolve(true)
-      return
-    }
 
+  // 已连接：直接复用，无需重建
+  if (isConnected && stompClient) {
+    return true
+  }
+
+  // [WS-RACE 修复] accessToken 是内存态：刷新页面后要等 refresh 往返才会被填充。
+  // 旧实现用同步 getAccessToken()，在 token 尚未就绪时立刻 resolve(false) 降级到
+  // HTTP 轮询——表现为"刷新页面后实时通道总是降级、需要再刷一次才恢复"。这里先
+  // await ensureAccessToken() 完成静默续签（命中内存直接返回，否则用 refresh_token
+  // 续签一次），再判断是否真的缺凭据，从根上消除这个竞态。
+  try {
+    await ensureAccessToken()
+  } catch (e) {
+    console.warn('[WebSocket] ensureAccessToken failed:', e && e.message)
+  }
+
+  return new Promise((resolve) => {
     const token = getAccessToken()
     if (!token) {
       console.warn('[WebSocket] Missing access token, skip authenticated socket connection')
@@ -184,10 +195,16 @@ export async function initWebSocket() {
             }
           },
           onWebSocketClose: () => {
-            // [M-W2] 每次关闭累加 attempt，下次 activate 时 nextBackoffDelay() 会读到更大的延迟
+            // [M-W2] 每次关闭累加 attempt，放大下一次重连延迟
             reconnectAttempt = Math.min(8, reconnectAttempt + 1)
             if (isConnected) {
               isConnected = false
+              // [M-W2 修复] @stomp/stompjs 调度自动重连时只读取 client.reconnectDelay 这个字段，
+              // 不会重新调用我们传入的 nextBackoffDelay()。旧实现里它在构造时被求值一次后就固定了，
+              // 所谓"指数回退"从未生效。这里把新的退避延迟显式写回 client，回退才真正起作用。
+              if (stompClient) {
+                stompClient.reconnectDelay = nextBackoffDelay()
+              }
               emitEvent('disconnect')
               return
             }
