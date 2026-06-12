@@ -24,9 +24,12 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
     private static final String ATTR_START = "audit_start_time";
 
     private final AuditLogPersistService auditLogPersistService;
+    private final ClientIpResolver clientIpResolver;
 
-    public ApiAuditLogInterceptor(AuditLogPersistService auditLogPersistService) {
+    public ApiAuditLogInterceptor(AuditLogPersistService auditLogPersistService,
+                                  ClientIpResolver clientIpResolver) {
         this.auditLogPersistService = auditLogPersistService;
+        this.clientIpResolver = clientIpResolver;
     }
 
     @Override
@@ -84,15 +87,8 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
-        }
-        String real = request.getHeader("X-Real-IP");
-        if (real != null && !real.isBlank()) {
-            return real;
-        }
-        return request.getRemoteAddr();
+        // [P1-7/S1] 与限流共用可信代理边界，审计记录的客户端 IP 同样防 XFF 伪造
+        return clientIpResolver.resolve(request);
     }
 
     private String stringAttribute(HttpServletRequest request, String name) {

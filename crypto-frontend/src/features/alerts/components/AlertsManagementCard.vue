@@ -201,8 +201,11 @@
                   <el-dropdown-item command="mark-read" v-if="!row.isRead">
                     <el-icon><Check /></el-icon> 标为已读
                   </el-dropdown-item>
+                  <el-dropdown-item command="view-chart">
+                    <el-icon><TrendCharts /></el-icon> 在K线看这一刻
+                  </el-dropdown-item>
                   <el-dropdown-item command="start-chat">
-                    <el-icon><ChatDotRound /></el-icon> 协作对话
+                    <el-icon><ChatDotRound /></el-icon> 让 Copilot 解释
                   </el-dropdown-item>
                   <el-dropdown-item
                     command="resolve"
@@ -243,6 +246,7 @@ import {
   Check,
   ChatDotRound,
   CircleCheck,
+  TrendCharts,
 } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
@@ -289,7 +293,8 @@ const emit = defineEmits([
   'view-why',
   'resolve',
   'delete',
-  'start-chat'
+  'start-chat',
+  'view-chart'
 ])
 
 /**
@@ -303,6 +308,9 @@ function handleRowCommand(command, row) {
       break
     case 'start-chat':
       emit('start-chat', row)
+      break
+    case 'view-chart':
+      emit('view-chart', row)
       break
     case 'resolve':
       emit('resolve', row.id)

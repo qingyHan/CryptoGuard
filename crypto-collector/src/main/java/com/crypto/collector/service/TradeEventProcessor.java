@@ -67,6 +67,26 @@ public class TradeEventProcessor {
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
     /** [H-C2] Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
     private final AtomicLong kafkaSendFailureCount   = new AtomicLong(0);
+
+    /**
+     * [P0-1 可观测性] 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
+     * 端到端延迟链的第一段（后续段：Flink KafkaSource 自带 currentEmitEventTimeLag、
+     * API http_server_requests 直方图、WS ws_push_event_time_lag_ms）。
+     * 经 setter 可选注入（手工构造的测试无 MeterRegistry 时静默跳过）。
+     */
+    private volatile io.micrometer.core.instrument.DistributionSummary eventTimeLagSummary;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMeterRegistry(io.micrometer.core.instrument.MeterRegistry meterRegistry) {
+        if (meterRegistry != null) {
+            this.eventTimeLagSummary = io.micrometer.core.instrument.DistributionSummary
+                    .builder("collector.event.time.lag.ms")
+                    .description("Collector egress lag: kafka-send time minus exchange event time (ms)")
+                    .publishPercentileHistogram()
+                    .maximumExpectedValue(60_000.0)
+                    .register(meterRegistry);
+        }
+    }
     private final AtomicLong lastKafkaFailureLogTs   = new AtomicLong(0);
     private static final long KAFKA_FAILURE_LOG_INTERVAL_MS = 10_000L;
     private final AtomicLong lastRedisFailureLogTs   = new AtomicLong(0);
@@ -410,6 +430,15 @@ public class TradeEventProcessor {
             if (runId != null && !runId.isBlank()) {
                 mb.setHeader("x-leadership-run-id", runId);
             }
+            // [P0-1] 出口事件时间滞后（发送发起时刻口径，不含 broker ack 往返）
+            io.micrometer.core.instrument.DistributionSummary lagSummary = eventTimeLagSummary;
+            if (lagSummary != null && tradeEvent.getEventTime() != null && tradeEvent.getEventTime() > 0) {
+                long lagMs = System.currentTimeMillis() - tradeEvent.getEventTime();
+                if (lagMs >= 0) {
+                    lagSummary.record(lagMs);
+                }
+            }
+
             kafkaTemplate.send(mb.build()).whenComplete((result, ex) -> {
                 if (ex != null) {
                     handleKafkaSendFailure(symbol, source, json, ex);

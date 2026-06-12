@@ -20,6 +20,7 @@ from app.agent.tools.get_model_prediction import GetModelPredictionTool
 from app.agent.tools.get_now import GetNowTool
 from app.agent.tools.query_alerts import QueryAlertsTool
 from app.agent.tools.query_arbitrage import QueryArbitrageEventsTool
+from app.agent.tools.query_funding_rate import QueryFundingRateTool
 from app.agent.tools.query_kline import QueryKlineTool
 from app.agent.tools.recall_cases import RecallSimilarCasesTool
 
@@ -38,6 +39,7 @@ class ToolRegistry:
             QueryKlineTool(),
             QueryAlertsTool(),
             QueryArbitrageEventsTool(),
+            QueryFundingRateTool(),
             FetchOnChainNearTool(),
             RecallSimilarCasesTool(),
             BuildEvidenceGraphTool(),

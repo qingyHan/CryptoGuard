@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = { UserPreferenceController.class, UserSymbolController.class, SymbolConfigController.class })
-@Import(SecurityConfig.class)
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
 @SuppressWarnings("null")
 class UserPreferenceAndSymbolConfigIntegrationTest {
 

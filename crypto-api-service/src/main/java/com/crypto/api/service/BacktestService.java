@@ -67,17 +67,16 @@ public class BacktestService {
             List<KlineData> window = klines.subList(0, i + 1);
             MACDResult macd = calculateSimplifiedMACD(window);
             KlineData currentKline = klines.get(i);
-            BigDecimal currentPrice = currentKline.getClose();
             long timestamp = DateTimeUtil.utcDateTimeToTimestamp(currentKline.getOpenTime());
 
-            engine.recordEquity(timestamp, currentPrice);
             String signal = macd.getSignalType();
-            engine.processSignal(signal, "MACD " + signal, currentPrice, timestamp);
+            engine.onBar(timestamp, currentKline.getOpen(), currentKline.getClose(),
+                    signal, "MACD " + signal);
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 
@@ -131,13 +130,13 @@ public class BacktestService {
             }
 
             long timestamp = toEpochMillis(currentKline);
-            engine.recordEquity(timestamp, currentPrice);
-            engine.processSignal(signal, "MACD " + signal, currentPrice, timestamp);
+            engine.onBar(timestamp, currentKline.getOpen(), currentPrice,
+                    signal, "MACD " + signal);
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 
@@ -157,10 +156,7 @@ public class BacktestService {
             List<KlineData> window = klines.subList(0, i + 1);
             double rsi = calculateSimplifiedRSI(window, 14);
             KlineData currentKline = klines.get(i);
-            BigDecimal currentPrice = currentKline.getClose();
             long timestamp = DateTimeUtil.utcDateTimeToTimestamp(currentKline.getOpenTime());
-
-            engine.recordEquity(timestamp, currentPrice);
 
             String signal;
             String label;
@@ -174,12 +170,12 @@ public class BacktestService {
                 signal = "HOLD";
                 label = "HOLD";
             }
-            engine.processSignal(signal, label, currentPrice, timestamp);
+            engine.onBar(timestamp, currentKline.getOpen(), currentKline.getClose(), signal, label);
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 
@@ -233,7 +229,6 @@ public class BacktestService {
             double rsi = avgLoss == 0 ? 100.0 : (100.0 - (100.0 / (1.0 + (avgGain / avgLoss))));
 
             long timestamp = toEpochMillis(currentKline);
-            engine.recordEquity(timestamp, currentPrice);
 
             String signal;
             String label;
@@ -247,12 +242,12 @@ public class BacktestService {
                 signal = "HOLD";
                 label = "HOLD";
             }
-            engine.processSignal(signal, label, currentPrice, timestamp);
+            engine.onBar(timestamp, currentKline.getOpen(), currentPrice, signal, label);
         }
 
         engine.closePosition(series.get(series.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 
@@ -286,8 +281,6 @@ public class BacktestService {
             double price = currentPrice.doubleValue();
             long timestamp = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
-            engine.recordEquity(timestamp, currentPrice);
-
             String signal;
             String label;
             if (price <= lower) {
@@ -300,12 +293,12 @@ public class BacktestService {
                 signal = "HOLD";
                 label = "HOLD";
             }
-            engine.processSignal(signal, label, currentPrice, timestamp);
+            engine.onBar(timestamp, current.getOpen(), currentPrice, signal, label);
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 
@@ -342,8 +335,6 @@ public class BacktestService {
             BigDecimal currentPrice = current.getClose();
             long timestamp = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
-            engine.recordEquity(timestamp, currentPrice);
-
             String signal;
             String label;
             if (j < 20) {
@@ -356,12 +347,12 @@ public class BacktestService {
                 signal = "HOLD";
                 label = "HOLD";
             }
-            engine.processSignal(signal, label, currentPrice, timestamp);
+            engine.onBar(timestamp, current.getOpen(), currentPrice, signal, label);
         }
 
         engine.closePosition(klines.get(klines.size() - 1).getClose());
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
         return engine.getResult();
     }
 

@@ -57,13 +57,13 @@ export COGNITION_API_TOKEN=...     # X-Internal-Token，可选
 
 | 资源 | 后端路径前缀 | 主方法 |
 |------|------------|--------|
-| `client.why`     | `/api/v1/cognition/why`     | `analyze` |
-| `client.agent`   | `/api/v1/cognition/agent`   | `chat`, `federate`, `list_tools` |
-| `client.caselib` | `/api/v1/cognition/caselib` | `index`, `recall`, `backfill` |
-| `client.cep`     | `/api/v1/cognition/cep`     | `compile` |
-| `client.ops`     | `/api/v1/cognition/ops`     | `diagnose` |
-| `client.sandbox` | `/api/v1/cognition/sandbox` | `replay` |
-| `client.review`  | `/api/v1/cognition/review`  | `monthly` |
+| `client.why`     | `/api/cognition/why`     | `analyze` |
+| `client.agent`   | `/api/cognition/agent`   | `chat`, `list_tools` |
+| `client.caselib` | `/api/cognition/caselib` | `index`, `recall`, `backfill` |
+| `client.cep`     | `/api/cognition/cep`     | `compile` |
+| `client.ops`     | `/api/cognition/ops`     | `diagnose` |
+| `client.sandbox` | `/api/cognition/sandbox` | `replay` |
+| `client.review`  | `/api/cognition/review`  | `monthly` |
 | `client.health`  | `/health`                   | exec |
 
 ## 示例

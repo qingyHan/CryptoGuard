@@ -105,6 +105,17 @@ public final class KafkaTopics {
      */
     public static final String CRYPTO_ONCHAIN_TRANSFERS = "crypto-onchain-transfers";
 
+    /**
+     * 盘口深度快照主题 (depth)
+     * <p>
+     * <strong>Payload:</strong> {@link com.crypto.common.entity.DepthEvent} JSON（top-N 部分簿）<br>
+     * <strong>Producer:</strong> DepthCollectorService（部分深度推流）<br>
+     * <strong>Consumer:</strong> 流动性指标/ClickHouse 持久化作业（后续）。
+     * 最新快照另直写 Redis 供 API OrderbookSource 即时读取。
+     * </p>
+     */
+    public static final String CRYPTO_DEPTH = "crypto-depth";
+
     public static List<TopicContract> contracts() {
         return List.of(
                 new TopicContract(
@@ -170,7 +181,15 @@ public final class KafkaTopics {
                         "onchain",
                         List.of("ExternalOnChainSource"),
                         List.of("ExternalOnChainEtl", "AnalysisAdvancedController"),
-                        TopicLifecycle.EXTERNAL_ACCEPTANCE)
+                        TopicLifecycle.EXTERNAL_ACCEPTANCE),
+                new TopicContract(
+                        CRYPTO_DEPTH,
+                        "v1.depth-event",
+                        "DepthEvent JSON",
+                        "market",
+                        List.of("DepthCollectorService"),
+                        List.of("DepthLiquidityJob"),
+                        TopicLifecycle.OPTIONAL)
         );
     }
 

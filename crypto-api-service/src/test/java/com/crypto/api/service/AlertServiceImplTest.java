@@ -228,4 +228,51 @@ class AlertServiceImplTest {
                 .message("unit test")
                 .build();
     }
+
+    /**
+     * [P1-1] 套利工作台项必须把 Flink 输出的成本分解 metadata
+     * （netSpreadPct/grossSpreadPct/roundTripCost/各腿费率）映射为 *_pct 字段，
+     * 供前端渲染"毛 − 成本 = 净"瀑布。roundTripCost 等为小数比例 → ×100 转 %。
+     */
+    @Test
+    void arbitrageWorkbenchItemExposesCostBreakdown() {
+        AlertRecord arb = AlertRecord.builder()
+                .alertId("arb-1")
+                .alertType(AlertType.ARBITRAGE_OPPORTUNITY)
+                .severity(AlertSeverity.MEDIUM)
+                .symbol("BTC-USDT")
+                .changePercent(BigDecimal.valueOf(0.25)) // 净价差% 兜底
+                .triggerTime(DateTimeUtil.nowUtc())
+                .metadata(Map.ofEntries(
+                        Map.entry("minExchange", "okx"),
+                        Map.entry("maxExchange", "binance"),
+                        Map.entry("minPrice", 60000.0),
+                        Map.entry("maxPrice", 60300.0),
+                        Map.entry("netSpreadPct", 0.25),
+                        Map.entry("grossSpreadPct", 0.5),
+                        Map.entry("roundTripCost", 0.0025), // 小数 → 0.25%
+                        Map.entry("buyLegFee", 0.001),      // → 0.1%
+                        Map.entry("sellLegFee", 0.001),     // → 0.1%
+                        Map.entry("slippageBuffer", 0.0005), // → 0.05%
+                        Map.entry("confidence", 0.7)))
+                .build();
+        AlertRecordPO po = AlertRecordPO.fromDTO(arb);
+        po.setTenantId(1L);
+        when(alertRecordMapper.selectList(any())).thenReturn(List.of(po));
+
+        List<Map<String, Object>> items = alertService.getArbitrageWorkbenchItems(
+                "BTC-USDT", null, null, 24, 50);
+
+        assertEquals(1, items.size());
+        Map<String, Object> item = items.get(0);
+        assertEquals(0.25, ((Number) item.get("net_spread_pct")).doubleValue(), 1e-9);
+        assertEquals(0.5, ((Number) item.get("gross_spread_pct")).doubleValue(), 1e-9);
+        assertEquals(0.25, ((Number) item.get("round_trip_cost_pct")).doubleValue(), 1e-9);
+        assertEquals(0.1, ((Number) item.get("buy_leg_fee_pct")).doubleValue(), 1e-9);
+        assertEquals(0.1, ((Number) item.get("sell_leg_fee_pct")).doubleValue(), 1e-9);
+        assertEquals(0.05, ((Number) item.get("slippage_buffer_pct")).doubleValue(), 1e-9);
+        assertEquals(0.7, ((Number) item.get("confidence")).doubleValue(), 1e-9);
+        // spread_pct 维持净价差语义（前端排序/展示真实可套利空间）
+        assertEquals(0.25, ((Number) item.get("spread_pct")).doubleValue(), 1e-9);
+    }
 }

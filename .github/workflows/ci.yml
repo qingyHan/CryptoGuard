@@ -25,36 +25,51 @@ jobs:
       - name: API service full test suite
         run: mvn -pl crypto-api-service -am test
 
+      # 契约门禁：base = 版本库内按域基线（crypto-api-service/api-baseline/，刷新流程见其 README），
+      # head = 同名 *OpenApiContractTest 刚生成的当前代码快照。API 无版本号（v1/v2 已彻底移除）。
       - name: Market OpenAPI scoped diff gate
         run: |
           test -f crypto-api-service/target/openapi-market-head.json
           python3 tools/api/openapi_diff.py \
-            --base plandoc/api/assets/openapi-current.json \
+            --base crypto-api-service/api-baseline/openapi-market-baseline.json \
             --head crypto-api-service/target/openapi-market-head.json \
             --path-prefix /api/market \
-            --path-prefix /api/v2/market \
-            --exclude-path /api/v2/market/mappings \
             --fail-on-risky
 
       - name: Analysis OpenAPI scoped diff gate
         run: |
           test -f crypto-api-service/target/openapi-analysis-head.json
           python3 tools/api/openapi_diff.py \
-            --base plandoc/api/assets/openapi-current.json \
+            --base crypto-api-service/api-baseline/openapi-analysis-baseline.json \
             --head crypto-api-service/target/openapi-analysis-head.json \
             --path-prefix /api/analysis \
-            --path-prefix /api/v2/analysis \
             --fail-on-risky
 
       - name: Backtests OpenAPI scoped diff gate
         run: |
           test -f crypto-api-service/target/openapi-backtests-head.json
           python3 tools/api/openapi_diff.py \
-            --base plandoc/api/assets/openapi-current.json \
+            --base crypto-api-service/api-baseline/openapi-backtests-baseline.json \
             --head crypto-api-service/target/openapi-backtests-head.json \
-            --path-prefix /api/backtest \
             --path-prefix /api/backtests \
-            --path-prefix /api/v2/backtests \
+            --fail-on-risky
+
+      - name: Cognition OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-cognition-head.json
+          python3 tools/api/openapi_diff.py \
+            --base crypto-api-service/api-baseline/openapi-cognition-baseline.json \
+            --head crypto-api-service/target/openapi-cognition-head.json \
+            --path-prefix /api/cognition \
+            --fail-on-risky
+
+      - name: Monitor OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-monitor-head.json
+          python3 tools/api/openapi_diff.py \
+            --base crypto-api-service/api-baseline/openapi-monitor-baseline.json \
+            --head crypto-api-service/target/openapi-monitor-head.json \
+            --path-prefix /api/monitor \
             --fail-on-risky
 
       - name: Collector unit tests
@@ -128,6 +143,12 @@ jobs:
       - name: Pytest (unit, external services skipped)
         run: python -m pytest
 
+      - name: SDK install and smoke tests
+        working-directory: crypto-cognition-sdk
+        run: |
+          pip install -e ".[dev]"
+          python -m pytest tests/ -q
+
   script-gates:
     name: Script syntax smoke
     runs-on: windows-latest
@@ -160,4 +181,4 @@ jobs:
       - name: API diff script gate
         run: |
           python -m py_compile tools/api/openapi_diff.py
-          python tools/api/openapi_diff.py --base plandoc/api/assets/openapi-current.json --head plandoc/api/assets/openapi-current.json --fail-on-risky
+          python tools/api/openapi_diff.py --base crypto-api-service/api-baseline/openapi-market-baseline.json --head crypto-api-service/api-baseline/openapi-market-baseline.json --fail-on-risky

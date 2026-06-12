@@ -130,6 +130,7 @@
           </div>
         </div>
         <div class="header-right">
+          <LinkHealthIndicator />
           <div class="header-time">
             <el-icon><Clock /></el-icon>
             <span>{{ currentTime }}</span>
@@ -197,6 +198,7 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import GlobalRealtimeBanner from '@/components/GlobalRealtimeBanner.vue'
+import LinkHealthIndicator from '@/components/LinkHealthIndicator.vue'
 import { useAppStore } from '@/stores'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { getUnreadCount } from '@/api/alert'

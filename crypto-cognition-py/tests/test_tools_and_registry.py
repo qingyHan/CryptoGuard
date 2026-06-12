@@ -16,6 +16,7 @@ async def test_registry_has_all_default_tools():
         "query_kline",
         "query_alerts",
         "query_arbitrage_events",
+        "query_funding_rate",
         "fetch_onchain_near",
         "recall_similar_cases",
         "build_evidence_graph",

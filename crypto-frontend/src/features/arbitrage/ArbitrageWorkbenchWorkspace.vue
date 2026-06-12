@@ -33,9 +33,9 @@
           <div class="stat-value">{{ formatCount(summary.active_symbols) }}</div>
         </div>
         <div class="stat-card" :class="netProfitClass">
-          <div class="stat-label">估算净利润</div>
+          <div class="stat-label">平均净价差</div>
           <div class="stat-value">{{ formatPercent(netProfitPct) }}</div>
-          <div class="stat-subtle">均价差 {{ formatPercent(summary.avg_spread_pct) }} − 费率 {{ formatPercent(FEE_RATE_PCT) }}</div>
+          <div class="stat-subtle">逐机会扣除真实往返成本后均值</div>
         </div>
         <div class="stat-card subtle">
           <div class="stat-label">套利频率</div>
@@ -173,16 +173,30 @@
           </template>
         </el-table-column>
         <el-table-column prop="route" label="套利路线" width="180" />
-        <el-table-column prop="spread_pct" label="名义价差" width="120" sortable>
+        <el-table-column label="成本分解" min-width="240">
           <template #default="{ row }">
-            <span class="spread-value">{{ formatPercent(row.spread_pct) }}</span>
+            <div v-if="hasCostBreakdown(row)" class="cost-waterfall">
+              <span class="wf-gross">毛 {{ formatPercent(grossPctOf(row)) }}</span>
+              <span class="wf-op">−</span>
+              <span class="wf-cost" :title="costTooltip(row)">成本 {{ formatPercent(costPctOf(row)) }}</span>
+              <span class="wf-op">=</span>
+              <span class="wf-net" :class="getNetProfitClass(row)">净 {{ formatPercent(netPctOf(row)) }}</span>
+            </div>
+            <div v-else class="cost-waterfall is-estimated" title="该来源无真实成本分解，成本为估算值">
+              <span class="wf-net" :class="getNetProfitClass(row)">净 {{ formatPercent(netPctOf(row)) }}</span>
+              <span class="wf-tag">估算</span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="净利润" width="120" sortable :sort-method="sortByNetProfit">
+        <el-table-column label="净价差" width="110" sortable :sort-method="sortByNetProfit">
           <template #default="{ row }">
-            <span :class="getNetProfitClass(row.spread_pct)">
-              {{ formatPercent(calcNetProfit(row.spread_pct)) }}
-            </span>
+            <span :class="getNetProfitClass(row)">{{ formatPercent(netPctOf(row)) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="置信度" width="100">
+          <template #default="{ row }">
+            <span v-if="confidenceOf(row) !== null">{{ (confidenceOf(row) * 100).toFixed(0) }}%</span>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column prop="duration_ms" label="持续时间" width="110">
@@ -229,6 +243,17 @@ import SymbolSelector from '@/components/SymbolSelector.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 import { formatDateTime } from '@/utils/datetime'
+import {
+  numOrNull,
+  grossPctOf,
+  costPctOf,
+  netPctOf,
+  confidenceOf,
+  hasCostBreakdown,
+  costTooltip,
+  pctOrNull,
+  scaleToPct
+} from './arbitrageCost'
 
 const loading = ref(false)
 const items = ref([])
@@ -246,8 +271,6 @@ const sourceBreakdown = ref({
 const liveEventAt = ref(0)
 const wsConnected = ref(getConnectionStatus())
 
-const FEE_RATE_PCT = 0.20 // 双边手续费估算 (Binance/OKX Maker+Taker ~0.1%*2)
-
 const queryForm = reactive({
   symbol: '',
   exchange: '',
@@ -255,12 +278,13 @@ const queryForm = reactive({
   recentHours: 24
 })
 
-// 净利润 = 名义价差 - 双边手续费
-const calcNetProfit = (spreadPct) => {
-  return Math.max(0, Number(spreadPct || 0) - FEE_RATE_PCT)
-}
-
-const netProfitPct = computed(() => calcNetProfit(summary.value.avg_spread_pct))
+// 平均净价差：逐行取真实净价差后求均值（避免对汇总值再减一次费率的双重扣减）
+const netProfitPct = computed(() => {
+  const rows = items.value || []
+  if (!rows.length) return 0
+  const sum = rows.reduce((acc, row) => acc + netPctOf(row), 0)
+  return sum / rows.length
+})
 
 const netProfitClass = computed(() => {
   const net = netProfitPct.value
@@ -277,15 +301,15 @@ const formatFrequency = computed(() => {
   return `${(freq * 24).toFixed(1)} 次/天`
 })
 
-const getNetProfitClass = (spreadPct) => {
-  const net = calcNetProfit(spreadPct)
+const getNetProfitClass = (row) => {
+  const net = netPctOf(row)
   if (net > 0.3) return 'profit-high'
   if (net > 0) return 'profit-low'
   return 'profit-negative'
 }
 
 const sortByNetProfit = (a, b) => {
-  return calcNetProfit(a.spread_pct) - calcNetProfit(b.spread_pct)
+  return netPctOf(a) - netPctOf(b)
 }
 
 const hasFilters = computed(() =>
@@ -410,7 +434,15 @@ const mergeLiveItem = (item) => {
     low_price: item.lowPrice || item.low_price,
     spread_pct: normalizeSpreadPct(item),
     duration_ms: item.durationMs ?? item.duration_ms ?? null,
-    exchange_count: item.exchangeCount ?? item.exchange_count ?? null
+    exchange_count: item.exchangeCount ?? item.exchange_count ?? null,
+    // [P1-1] 成本分解：WS 事件 camelCase → 统一 snake_case；roundTripCost 等为小数比例 → %
+    net_spread_pct: pctOrNull(item.net_spread_pct ?? item.netSpreadPct),
+    gross_spread_pct: pctOrNull(item.gross_spread_pct ?? item.grossSpreadPct),
+    round_trip_cost_pct: scaleToPct(item.round_trip_cost_pct, item.roundTripCost),
+    buy_leg_fee_pct: scaleToPct(item.buy_leg_fee_pct, item.buyLegFee),
+    sell_leg_fee_pct: scaleToPct(item.sell_leg_fee_pct, item.sellLegFee),
+    slippage_buffer_pct: scaleToPct(item.slippage_buffer_pct, item.slippageBuffer),
+    confidence: numOrNull(item.confidence)
   }
   const eventKey = `${normalized.symbol}:${normalized.detected_at}:${normalized.route}`
   const deduped = items.value.filter(existing =>
@@ -723,6 +755,46 @@ onUnmounted(() => {
 .profit-negative {
   color: #94a3b8;
   font-weight: 400;
+}
+
+.cost-waterfall {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-waterfall .wf-gross {
+  color: #0369a1;
+  font-weight: 600;
+}
+
+.cost-waterfall .wf-cost {
+  color: #b45309;
+  cursor: help;
+  border-bottom: 1px dashed #d6b48a;
+}
+
+.cost-waterfall .wf-op {
+  color: #94a3b8;
+}
+
+.cost-waterfall .wf-net {
+  font-weight: 700;
+}
+
+.cost-waterfall.is-estimated .wf-tag {
+  font-size: 11px;
+  color: #94a3b8;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.muted {
+  color: #cbd5e1;
 }
 
 @media (max-width: 768px) {

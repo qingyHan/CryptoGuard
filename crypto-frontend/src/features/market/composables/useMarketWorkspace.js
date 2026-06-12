@@ -24,6 +24,7 @@ use([
   LegendComponent
 ])
 import { ElMessage } from 'element-plus'
+import { useRoute } from 'vue-router'
 import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketList, getMarketKline, getMarketPrice, getMarketSpread } from '@/api/market'
 import { getSourceHealth } from '@/api/monitor'
@@ -49,6 +50,7 @@ import { useKlineOverlays } from './useKlineOverlays'
 export function useMarketWorkspace() {
   const appStore = useAppStore()
   const marketStore = useMarketStore()
+  const route = useRoute()
   const PRICE_FLASH_RESET_MS = 1000
 
   const marketData = ref([])
@@ -1021,12 +1023,33 @@ export function useMarketWorkspace() {
     }
   })
 
+  // [P1-6] 从告警跳转：?symbol=&at=&alertId= → 预选交易对并提示告警时刻。
+  // 必须在 loadUserSymbolPreferences() 之后调用——后者会把不在自选列表里的当前symbol重置掉。
+  const applyRouteFocus = () => {
+    const qSymbol = normalizeSymbol(route?.query?.symbol)
+    if (qSymbol) {
+      // 确保告警交易对在自选列表中，避免被偏好加载逻辑重置
+      if (!userSelectedSymbols.value.includes(qSymbol)) {
+        userSelectedSymbols.value = [qSymbol, ...userSelectedSymbols.value]
+      }
+      currentSymbol.value = qSymbol
+    }
+    const rawAt = route?.query?.at
+    if (rawAt) {
+      const ts = Number(rawAt)
+      if (!Number.isNaN(ts) && ts > 0) {
+        ElMessage.info(`已定位 ${qSymbol || currentSymbol.value} 在 ${formatDateTime(new Date(ts), { showDate: true, showSeconds: true })} 的告警时刻`)
+      }
+    }
+  }
+
   onMounted(async () => {
     try {
       onWebSocketEvent('connect', handleWebSocketConnect)
       onWebSocketEvent('disconnect', handleWebSocketDisconnect)
       wsConnected.value = getConnectionStatus()
       await Promise.all([loadUserSymbolPreferences(), loadSupportedQuoteCurrencies()])
+      applyRouteFocus()
       await loadSourceHealth()
       await refreshData()
       fetchKlineData()

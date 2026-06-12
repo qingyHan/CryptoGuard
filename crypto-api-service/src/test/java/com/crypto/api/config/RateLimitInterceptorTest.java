@@ -225,4 +225,27 @@ class RateLimitInterceptorTest {
         assertTrue(body.contains("429"));
         assertTrue(body.contains("AUTH"));
     }
+
+    /**
+     * [P1-7/S1 安全回归] 直连（remoteAddr 非可信代理）时伪造的 X-Forwarded-For 必须被忽略，
+     * 否则攻击者每次换一个假 XFF 即可无限绕过基于 IP 的 AUTH 限流。
+     * 这里 remoteAddr 固定为同一个公网 IP，但每次带不同伪造 XFF——限流必须按 remoteAddr 计数并最终触发。
+     */
+    @Test
+    void spoofedXffOnDirectConnection_doesNotBypassRateLimit() throws Exception {
+        String attackerIp = "203.0.113.77"; // 公网、非可信代理
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
+            req.setRemoteAddr(attackerIp);
+            req.addHeader("X-Forwarded-For", "10.1.1." + i); // 每次伪造不同 XFF
+            assertTrue(interceptor.preHandle(req, new MockHttpServletResponse(), new Object()),
+                    "request " + i + " within limit");
+        }
+        // 第 11 次仍是同一 remoteAddr：尽管 XFF 又换了一个，必须被限流拦截
+        MockHttpServletRequest blocked = new MockHttpServletRequest("POST", "/api/auth/login");
+        blocked.setRemoteAddr(attackerIp);
+        blocked.addHeader("X-Forwarded-For", "10.9.9.9");
+        assertFalse(interceptor.preHandle(blocked, new MockHttpServletResponse(), new Object()),
+                "spoofed XFF must not reset the per-IP counter");
+    }
 }

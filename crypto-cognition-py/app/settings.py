@@ -157,6 +157,22 @@ class WhyEngineSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
 
+class FundingSettings(BaseSettings):
+    """资金费率/期现基差数据源（Binance USDⓈ-M 期货公开 REST）。"""
+
+    # premiumIndex 给出 markPrice / indexPrice / lastFundingRate / nextFundingTime
+    base_url: str = Field(
+        default="https://fapi.binance.com",
+        validation_alias=AliasChoices("FUNDING_BASE_URL", "COGNITION_FUNDING_BASE_URL"),
+    )
+    timeout_seconds: float = Field(
+        default=6.0,
+        validation_alias=AliasChoices("FUNDING_TIMEOUT_SECONDS",),
+    )
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
+
+
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
@@ -172,6 +188,7 @@ class Settings:
         self.observability = ObservabilitySettings()
         self.agent = AgentSettings()
         self.why_engine = WhyEngineSettings()
+        self.funding = FundingSettings()
 
     @property
     def is_prod(self) -> bool:

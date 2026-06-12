@@ -764,16 +764,33 @@ public class AlertServiceImpl implements AlertService {
 
         BigDecimal lowPrice = toBigDecimal(metadata.get("minPrice"));
         BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
-        double spreadPct = toDouble(metadata.get("spreadPct"));
-        if (spreadPct <= 0.0d && alertRecord.getChangePercent() != null) {
-            spreadPct = alertRecord.getChangePercent().doubleValue();
+
+        // [P1-1] 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
+        // roundTripCost/buyLegFee/sellLegFee（小数比例）。changePercent 兜底=净价差%（无 metadata 的旧行）。
+        double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
+        if (netSpreadPct <= 0.0d && alertRecord.getChangePercent() != null) {
+            netSpreadPct = alertRecord.getChangePercent().doubleValue();
         }
+        double grossSpreadPct = toDouble(metadata.get("grossSpreadPct"));
+        double roundTripCostPct = toDouble(metadata.get("roundTripCost")) * 100.0;
+        double buyLegFeePct = toDouble(metadata.get("buyLegFee")) * 100.0;
+        double sellLegFeePct = toDouble(metadata.get("sellLegFee")) * 100.0;
+        double slippageBufferPct = toDouble(metadata.get("slippageBuffer")) * 100.0;
 
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("symbol", alertRecord.getSymbol());
         item.put("route", lowExchange + " -> " + highExchange);
-        item.put("spread_pct", spreadPct);
+        // spread_pct 维持"净价差%"语义（topSymbols/topRoutes 据此排序与展示真实可套利空间）
+        item.put("spread_pct", netSpreadPct);
         item.put("spread", toBigDecimal(metadata.get("spread")));
+        // 成本瀑布分解（前端机会卡片：毛价差 − 往返成本 = 净价差）
+        item.put("net_spread_pct", netSpreadPct);
+        item.put("gross_spread_pct", grossSpreadPct > 0.0d ? grossSpreadPct : null);
+        item.put("round_trip_cost_pct", roundTripCostPct > 0.0d ? roundTripCostPct : null);
+        item.put("buy_leg_fee_pct", buyLegFeePct > 0.0d ? buyLegFeePct : null);
+        item.put("sell_leg_fee_pct", sellLegFeePct > 0.0d ? sellLegFeePct : null);
+        item.put("slippage_buffer_pct", slippageBufferPct > 0.0d ? slippageBufferPct : null);
+        item.put("confidence", metadata.containsKey("confidence") ? toDouble(metadata.get("confidence")) : null);
         item.put("duration_ms", toNullableLong(metadata.get("durationMs")));
         item.put("high_exchange", highExchange);
         item.put("high_price", highPrice);

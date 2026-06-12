@@ -59,10 +59,10 @@ curl http://localhost:8090/health
 curl http://localhost:8090/ready
 
 # 5. 列出可用工具
-curl http://localhost:8090/api/v1/cognition/agent/tools | jq
+curl http://localhost:8090/api/cognition/agent/tools | jq
 
 # 6. 一次 Agent 推理（需要先启动 Java 端）
-curl -X POST http://localhost:8090/api/v1/cognition/agent/run \
+curl -X POST http://localhost:8090/api/cognition/agent/run \
   -H 'Content-Type: application/json' \
   -d '{"symbol":"BTC-USDT","query":"BTC 今早为什么跳水？"}' | jq
 ```
@@ -102,16 +102,16 @@ docker logs -f crypto-cognition-py
 | `GET /health` | Liveness |
 | `GET /ready` | Readiness（含依赖检查） |
 | `GET /metrics` | Prometheus 指标 |
-| `POST /api/v1/cognition/why/analyze` | Why-Engine 因果叙事 |
-| `POST /api/v1/cognition/agent/run` | Agent ReAct 推理 |
-| `GET /api/v1/cognition/agent/tools` | 列出全部工具签名 |
-| `POST /api/v1/cognition/cep/compile` | NL → CEP 编译 |
-| `POST /api/v1/cognition/caselib/index` | Case Library 索引 |
-| `POST /api/v1/cognition/caselib/recall` | Case Library 召回 |
-| `POST /api/v1/cognition/caselib/backfill` | Case Library 回填走势标签 |
-| `POST /api/v1/cognition/sandbox/replay` | Counterfactual Replay |
-| `POST /api/v1/cognition/review/monthly` | 月度个人决策复盘 |
-| `POST /api/v1/cognition/ops/diagnose` | 运维故障归因 |
+| `POST /api/cognition/why/analyze` | Why-Engine 因果叙事 |
+| `POST /api/cognition/agent/run` | Agent ReAct 推理 |
+| `GET /api/cognition/agent/tools` | 列出全部工具签名 |
+| `POST /api/cognition/cep/compile` | NL → CEP 编译 |
+| `POST /api/cognition/caselib/index` | Case Library 索引 |
+| `POST /api/cognition/caselib/recall` | Case Library 召回 |
+| `POST /api/cognition/caselib/backfill` | Case Library 回填走势标签 |
+| `POST /api/cognition/sandbox/replay` | Counterfactual Replay |
+| `POST /api/cognition/review/monthly` | 月度个人决策复盘 |
+| `POST /api/cognition/ops/diagnose` | 运维故障归因 |
 
 ## 7. 工程纪律
 

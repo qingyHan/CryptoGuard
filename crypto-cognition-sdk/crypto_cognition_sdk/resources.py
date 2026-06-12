@@ -1,12 +1,12 @@
 """Resource 层 — 每个子领域一个类，对应 FastAPI router
 
-  WhyResource     → /api/v1/cognition/why/*
-  AgentResource   → /api/v1/cognition/agent/*
-  CaseLibResource → /api/v1/cognition/caselib/*
-  CepResource     → /api/v1/cognition/cep/*
-  OpsResource     → /api/v1/cognition/ops/*
-  SandboxResource → /api/v1/cognition/sandbox/*
-  ReviewResource  → /api/v1/cognition/review/*
+  WhyResource     → /api/cognition/why/*
+  AgentResource   → /api/cognition/agent/*
+  CaseLibResource → /api/cognition/caselib/*
+  CepResource     → /api/cognition/cep/*
+  OpsResource     → /api/cognition/ops/*
+  SandboxResource → /api/cognition/sandbox/*
+  ReviewResource  → /api/cognition/review/*
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from crypto_cognition_sdk.models import (
     AgentMessage,
     CaseRecord,
     EvidenceNode,
-    FederatedAgentResponse,
     WhyResponse,
 )
 from crypto_cognition_sdk.transport import HttpTransport
@@ -44,13 +43,13 @@ class WhyResource(_BaseResource):
         :param correlation_id: 追踪 ID
         """
         body = {"trigger": trigger, "ranked_nodes": ranked_nodes or [], "correlation_id": correlation_id}
-        data = await self._t.request("POST", "/api/v1/cognition/why/analyze", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/why/analyze", json_body=body)
         return WhyResponse.model_validate(data)
 
 
 # ─────────────────────────────────────────────────────────────────
 class AgentResource(_BaseResource):
-    """ReAct Agent + Multi-Agent 联邦"""
+    """Agent 推理（原生 tool-calling 单循环）"""
 
     async def chat(
         self,
@@ -66,27 +65,11 @@ class AgentResource(_BaseResource):
             "sessionId": session_id,
             "chatHistory": [],
         }
-        data = await self._t.request("POST", "/api/v1/cognition/agent/run", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/agent/run", json_body=body)
         return AgentMessage.model_validate(data)
 
-    async def federate(
-        self,
-        user_id: int,
-        symbol: str,
-        query: str,
-        position_size: float,
-    ) -> FederatedAgentResponse:
-        body = {
-            "userId": user_id,
-            "symbol": symbol,
-            "query": query,
-            "positionSize": position_size,
-        }
-        data = await self._t.request("POST", "/api/v1/cognition/agent/federate", json_body=body)
-        return FederatedAgentResponse.model_validate(data)
-
     async def list_tools(self) -> list[dict[str, Any]]:
-        data = await self._t.request("GET", "/api/v1/cognition/agent/tools")
+        data = await self._t.request("GET", "/api/cognition/agent/tools")
         return data if isinstance(data, list) else data.get("tools", [])
 
 
@@ -109,7 +92,7 @@ class CaseLibResource(_BaseResource):
             "message": message,
             "triggerTime": trigger_time,
         }
-        data = await self._t.request("POST", "/api/v1/cognition/caselib/index", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/caselib/index", json_body=body)
         return data.get("case_id") or data.get("caseId") or ""
 
     async def recall(
@@ -125,7 +108,7 @@ class CaseLibResource(_BaseResource):
             "k": k,
             "symbolFilter": symbol_filter,
         }
-        data = await self._t.request("POST", "/api/v1/cognition/caselib/recall", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/caselib/recall", json_body=body)
         rows = data.get("cases", []) if isinstance(data, dict) else data
         return [CaseRecord.model_validate(r) for r in rows]
 
@@ -146,7 +129,7 @@ class CaseLibResource(_BaseResource):
             "maxDrawdown2h": max_drawdown_2h,
             "newStatus": new_status,
         }
-        data = await self._t.request("POST", "/api/v1/cognition/caselib/backfill", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/caselib/backfill", json_body=body)
         return bool(data.get("updated", False))
 
 
@@ -156,7 +139,7 @@ class CepResource(_BaseResource):
 
     async def compile(self, natural_language: str, default_symbol: str = "BTCUSDT") -> str:
         body = {"naturalLanguage": natural_language, "defaultSymbol": default_symbol}
-        data = await self._t.request("POST", "/api/v1/cognition/cep/compile", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/cep/compile", json_body=body)
         return data.get("compiled_rule_json") or data.get("compiledRuleJson") or ""
 
 
@@ -166,7 +149,7 @@ class OpsResource(_BaseResource):
 
     async def diagnose(self, jvm_metrics_json: str, git_log_json: str) -> str:
         body = {"jvmMetricsJson": jvm_metrics_json, "gitLogJson": git_log_json}
-        data = await self._t.request("POST", "/api/v1/cognition/ops/diagnose", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/ops/diagnose", json_body=body)
         return data.get("diagnosis_markdown") or data.get("diagnosisMarkdown") or ""
 
 
@@ -185,7 +168,7 @@ class SandboxResource(_BaseResource):
             "targetTime": target_time,
             "excludeWhaleTxHash": exclude_whale_tx_hash,
         }
-        return await self._t.request("POST", "/api/v1/cognition/sandbox/replay", json_body=body)
+        return await self._t.request("POST", "/api/cognition/sandbox/replay", json_body=body)
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -207,5 +190,5 @@ class ReviewResource(_BaseResource):
             "verdictWinRate": verdict_win_rate,
             "decisionHistoryJson": decision_history_json,
         }
-        data = await self._t.request("POST", "/api/v1/cognition/review/monthly", json_body=body)
+        data = await self._t.request("POST", "/api/cognition/review/monthly", json_body=body)
         return data.get("report_markdown") or data.get("reportMarkdown") or ""

@@ -31,7 +31,6 @@ from crypto_cognition_sdk.models import (
     AgentMessage,
     CaseRecord,
     EvidenceNode,
-    FederatedAgentResponse,
     WhyResponse,
 )
 
@@ -47,6 +46,5 @@ __all__ = [
     "EvidenceNode",
     "CaseRecord",
     "AgentMessage",
-    "FederatedAgentResponse",
     "__version__",
 ]

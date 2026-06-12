@@ -1,4 +1,4 @@
-"""SDK 冒烟测试 — 用 respx mock 服务端，验证 7 个 Resource 全部能 round-trip"""
+"""SDK 冒烟测试 — 用 respx mock 服务端，验证全部 Resource 能 round-trip"""
 from __future__ import annotations
 
 import pytest
@@ -29,7 +29,7 @@ async def test_why_analyze_round_trip():
         "latencyMs": 500,
     }
     with respx.mock(base_url=BASE) as router:
-        route = router.post("/api/v1/cognition/why/analyze").mock(
+        route = router.post("/api/cognition/why/analyze").mock(
             return_value=httpx.Response(200, json=fake)
         )
         async with CognitionClient(base_url=BASE) as cli:
@@ -42,49 +42,37 @@ async def test_why_analyze_round_trip():
 
 
 @pytest.mark.asyncio
-async def test_agent_chat_and_federate():
+async def test_agent_chat_and_tools():
     with respx.mock(base_url=BASE) as router:
-        router.post("/api/v1/cognition/agent/run").mock(
+        router.post("/api/cognition/agent/run").mock(
             return_value=httpx.Response(200, json={
                 "messageId": "m1", "sessionId": "s1", "sender": "agent",
                 "content": "Hello", "steps": [],
             })
         )
-        router.post("/api/v1/cognition/agent/federate").mock(
-            return_value=httpx.Response(200, json={
-                "symbol": "BTC", "marketTrend": "BEARISH", "confidence": 0.8,
-                "currentExposure": 50000, "valueAtRisk5pct": 2500,
-                "maxHistoricalDrawdown": -0.15, "riskVerdict": "HIGH",
-                "actionType": "REDUCE", "signature": "abc", "timestamp": 1,
-                "consolidatedAnalysisMarkdown": "report",
-            })
-        )
-        router.get("/api/v1/cognition/agent/tools").mock(
+        router.get("/api/cognition/agent/tools").mock(
             return_value=httpx.Response(200, json=[{"name": "query_kline"}])
         )
         async with CognitionClient(base_url=BASE) as cli:
             msg = await cli.agent.chat(symbol="BTC", message="hi")
-            fed = await cli.agent.federate(user_id=1, symbol="BTC", query="?", position_size=1.0)
             tools = await cli.agent.list_tools()
         assert msg.content == "Hello"
-        assert fed.risk_verdict == "HIGH"
-        assert fed.market_trend == "BEARISH"
         assert tools == [{"name": "query_kline"}]
 
 
 @pytest.mark.asyncio
 async def test_caselib_round_trip():
     with respx.mock(base_url=BASE) as router:
-        router.post("/api/v1/cognition/caselib/index").mock(
+        router.post("/api/cognition/caselib/index").mock(
             return_value=httpx.Response(200, json={"case_id": "C123"})
         )
-        router.post("/api/v1/cognition/caselib/recall").mock(
+        router.post("/api/cognition/caselib/recall").mock(
             return_value=httpx.Response(200, json={
                 "cases": [{"caseId": "C1", "symbol": "BTC", "similarity": 0.92}],
                 "count": 1,
             })
         )
-        router.post("/api/v1/cognition/caselib/backfill").mock(
+        router.post("/api/cognition/caselib/backfill").mock(
             return_value=httpx.Response(200, json={"updated": True})
         )
         async with CognitionClient(base_url=BASE) as cli:
@@ -100,16 +88,16 @@ async def test_caselib_round_trip():
 @pytest.mark.asyncio
 async def test_cep_and_ops_and_sandbox_and_review():
     with respx.mock(base_url=BASE) as router:
-        router.post("/api/v1/cognition/cep/compile").mock(
+        router.post("/api/cognition/cep/compile").mock(
             return_value=httpx.Response(200, json={"compiled_rule_json": "{\"rule\":1}"})
         )
-        router.post("/api/v1/cognition/ops/diagnose").mock(
+        router.post("/api/cognition/ops/diagnose").mock(
             return_value=httpx.Response(200, json={"diagnosis_markdown": "# Root cause"})
         )
-        router.post("/api/v1/cognition/sandbox/replay").mock(
+        router.post("/api/cognition/sandbox/replay").mock(
             return_value=httpx.Response(200, json={"baseline": {}, "counterfactual": {}, "elapsedMs": 1234})
         )
-        router.post("/api/v1/cognition/review/monthly").mock(
+        router.post("/api/cognition/review/monthly").mock(
             return_value=httpx.Response(200, json={"report_markdown": "## June"})
         )
         async with CognitionClient(base_url=BASE) as cli:
@@ -127,7 +115,7 @@ async def test_cep_and_ops_and_sandbox_and_review():
 @pytest.mark.asyncio
 async def test_5xx_raises_api_error():
     with respx.mock(base_url=BASE) as router:
-        router.post("/api/v1/cognition/why/analyze").mock(
+        router.post("/api/cognition/why/analyze").mock(
             return_value=httpx.Response(500, text="boom")
         )
         async with CognitionClient(base_url=BASE, max_retries=0) as cli:

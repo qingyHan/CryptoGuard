@@ -13,6 +13,7 @@ import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.function.ArbitrageAnalysisFunction;
+import com.crypto.flink.function.ArbitrageCostModel;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.ClickHouseSink;
@@ -114,7 +115,7 @@ public class KlineAggregationJob {
                 .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
                 .keyBy(TradeEvent::getSymbol)
-                .process(new ArbitrageAnalysisFunction())
+                .process(new ArbitrageAnalysisFunction(ArbitrageCostModel.fromParameters(params)))
                 .uid("arbitrage-logic")
                 .name("Arbitrage & Filtering");
 

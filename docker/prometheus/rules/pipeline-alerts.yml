@@ -36,3 +36,31 @@ groups:
         annotations:
           summary: "Flink running jobs below expected"
           description: "Expected at least 7 core Flink jobs to be running."
+
+      # ── [P0-1] 端到端事件时间滞后告警 ───────────────────────────
+      - alert: CollectorEventTimeLagHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Collector egress event-time lag P99 > 10s"
+          description: "采集出口滞后（Kafka 发送时刻 − 交易所事件时间）持续偏高：交易所连接退化或入口队列积压。"
+
+      - alert: FlinkSourceEventTimeLagHigh
+        expr: max by (job_name) (flink_taskmanager_job_task_operator_currentEmitEventTimeLag) > 60000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Flink source emit event-time lag > 60s ({{ $labels.job_name }})"
+          description: "KafkaSource currentEmitEventTimeLag 持续偏高：作业积压（看 busyTimeMsPerSecond 定位背压算子）或上游断流。"
+
+      - alert: ApiHttpLatencyP99High
+        expr: histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{job="crypto-api"}[5m]))) > 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "crypto-api HTTP P99 latency > 3s"
+          description: "API P99 延迟持续超过 3s：排查重查询（HEAVY tier）、ClickHouse 压力或线程池饱和。"

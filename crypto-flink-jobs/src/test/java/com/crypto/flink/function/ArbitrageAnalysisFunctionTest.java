@@ -26,7 +26,11 @@ class ArbitrageAnalysisFunctionTest {
 
     private KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> newHarness()
             throws Exception {
-        ArbitrageAnalysisFunction function = new ArbitrageAnalysisFunction();
+        return newHarness(new ArbitrageAnalysisFunction());
+    }
+
+    private KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> newHarness(
+            ArbitrageAnalysisFunction function) throws Exception {
         KeyedProcessOperator<String, TradeEvent, TradeEvent> operator = new KeyedProcessOperator<>(function);
         KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(operator, TradeEvent::getSymbol, Types.STRING);
@@ -122,6 +126,76 @@ class ArbitrageAnalysisFunctionTest {
         Assertions.assertEquals(AlertSeverity.HIGH, alert.getSeverity());
         Assertions.assertEquals(0.75, alert.getChangePercent().doubleValue(), 1e-6);
         harness.close();
+    }
+
+    /**
+     * 按交易所配置费率：两所单腿费降到 0.025%（VIP 档），滑点 0.05%，
+     * 往返成本 = 0.025% + 0.025% + 0.05% = 0.10%。
+     * 同样的 0.15% 毛价差在默认费率下是亏损单（见 spreadBelowRoundTripCost_noAlert），
+     * 在低费率配置下净价差 = +0.05% → 应当触发。证明费率配置真实生效。
+     */
+    @Test
+    void perExchangeFees_lowerCost_turnsLosingSpreadIntoOpportunity() throws Exception {
+        ArbitrageCostModel cheap = new ArbitrageCostModel(
+                0.001,
+                java.util.Map.of("OKX", 0.00025, "BINANCE", 0.00025),
+                0.0005, 0.0, 0.005);
+        var harness = newHarness(new ArbitrageAnalysisFunction(cheap));
+        long t = 1000L;
+        harness.processElement(trade("OKX", "100", t), t);
+        harness.processElement(trade("BINANCE", "100.15", t + 1000), t + 1000);
+
+        var out = sideOutput(harness);
+        Assertions.assertNotNull(out);
+        Assertions.assertEquals(1, out.size());
+        AlertRecord alert = out.iterator().next().getValue();
+        // 净价差 = 0.15% − 0.10% = 0.05%
+        Assertions.assertEquals(0.05, alert.getChangePercent().doubleValue(), 1e-6);
+        Assertions.assertEquals(0.00025, ((Number) alert.getMetadata().get("buyLegFee")).doubleValue(), 1e-12);
+        Assertions.assertEquals(0.00025, ((Number) alert.getMetadata().get("sellLegFee")).doubleValue(), 1e-12);
+        Assertions.assertEquals(0.001, ((Number) alert.getMetadata().get("roundTripCost")).doubleValue(), 1e-12);
+        harness.close();
+    }
+
+    /** 未配置的交易所回落默认费率：仅给 OKX 低费率，BYBIT 走默认 0.1%。 */
+    @Test
+    void unconfiguredExchange_fallsBackToDefaultFee() throws Exception {
+        ArbitrageCostModel model = new ArbitrageCostModel(
+                0.001,
+                java.util.Map.of("OKX", 0.0002),
+                0.0005, 0.0, 0.005);
+        // 往返成本 = okx 0.02% + bybit 默认 0.1% + 滑点 0.05% = 0.17%
+        Assertions.assertEquals(0.0017, model.roundTripCost("okx", "BYBIT"), 1e-12);
+        // 大小写不敏感
+        Assertions.assertEquals(model.takerFee("OKX"), model.takerFee("okx"), 1e-12);
+    }
+
+    /** fromParameters 解析作业参数：按交易所前缀键 + 默认值回落。 */
+    @Test
+    void fromParameters_parsesPerExchangeKeys() {
+        org.apache.flink.util.ParameterTool params = org.apache.flink.util.ParameterTool.fromMap(java.util.Map.of(
+                "arbitrage.taker-fee.default", "0.0008",
+                "arbitrage.taker-fee.BINANCE", "0.00075",
+                "arbitrage.slippage-buffer", "0.0003",
+                "arbitrage.high-severity-net-spread", "0.004"));
+        ArbitrageCostModel model = ArbitrageCostModel.fromParameters(params);
+        Assertions.assertEquals(0.00075, model.takerFee("binance"), 1e-12);
+        Assertions.assertEquals(0.0008, model.takerFee("OKX"), 1e-12);
+        Assertions.assertEquals(0.00075 + 0.0008 + 0.0003, model.roundTripCost("BINANCE", "OKX"), 1e-12);
+        Assertions.assertEquals(0.004, model.highSeverityNetSpread(), 1e-12);
+        // 不传任何参数 → 与历史硬编码默认完全一致
+        ArbitrageCostModel defaults = ArbitrageCostModel.fromParameters(
+                org.apache.flink.util.ParameterTool.fromMap(java.util.Map.of()));
+        Assertions.assertEquals(0.0025, defaults.roundTripCost("A", "B"), 1e-12);
+    }
+
+    /** 非法费率（>10%）应拒绝，防止把 0.1 当 0.1% 填错单位。 */
+    @Test
+    void invalidRate_rejected() {
+        Assertions.assertThrows(IllegalArgumentException.class, () ->
+                new ArbitrageCostModel(0.15, java.util.Map.of(), 0.0005, 0.0, 0.005));
+        Assertions.assertThrows(IllegalArgumentException.class, () ->
+                new ArbitrageCostModel(0.001, java.util.Map.of("OKX", 0.2), 0.0005, 0.0, 0.005));
     }
 
     /**

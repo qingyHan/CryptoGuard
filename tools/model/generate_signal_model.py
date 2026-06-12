@@ -226,7 +226,7 @@ def main():
     print("\nbootstrap artifacts ready.")
     print("Next steps:")
     print("  1. Inspect baseline_weights.json + model_registry_manifest.json")
-    print("  2. (Optional) Register via POST /api/v2/analysis/model/registry/register")
+    print("  2. (Optional) Register via POST /api/analysis/model/registry/register")
     print("  3. Use tools/model/train_signal_model.py for production-quality training")
 
 

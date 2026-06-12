@@ -13,11 +13,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 单元测试：BacktestTradingEngine
  *
- * <p>覆盖核心交易逻辑：买入/卖出/平仓/手续费/滑点/收益率公式。</p>
+ * <p>覆盖核心交易逻辑：next-bar 成交/买入/卖出/平仓/手续费/滑点/收益率公式。</p>
  *
  * <h3>关键回归项</h3>
  * <ul>
  *   <li>D1 修复验证：returnRate 除以 positionCost 而非 initialCash</li>
+ *   <li>[N3 修复] 信号在产生 bar 只登记，下一根 bar 开盘价成交（消除同 bar 收盘价成交的前视偏差）</li>
+ *   <li>[N6 修复] closePosition 记入 Trade（FINAL CLOSE）并计入单笔收益统计</li>
  * </ul>
  */
 @DisplayName("BacktestTradingEngine")
@@ -45,13 +47,60 @@ class BacktestTradingEngineTest {
         return params(INITIAL_CASH, ZERO_FEE, 0, FULL_POSITION);
     }
 
-    // ─── tests ─────────────────────────────────────────────────────────────────
+    /** 简化 bar：open == close == price（信号登记与成交价位一目了然） */
+    private void bar(BacktestTradingEngine engine, long ts, String price, String signal) {
+        engine.onBar(ts, new BigDecimal(price), new BigDecimal(price), signal, signal);
+    }
+
+    // ─── next-bar 成交语义（N3）────────────────────────────────────────────────
 
     @Test
-    @DisplayName("初始状态：无交易，finalCapital=initialCash，trades 为空")
+    @DisplayName("[N3] 信号 bar 不成交，下一根 bar 的开盘价成交")
+    void signalFillsAtNextBarOpen_notSameBarClose() {
+        BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
+
+        // bar1: close=100, BUY 信号 → 仅登记，不成交
+        bar(engine, 1000L, "100", "BUY");
+        assertThat(engine.getResult().getTrades()).isEmpty();
+
+        // bar2: open=108 → 在 108 成交（而不是 bar1 的 100）
+        engine.onBar(2000L, new BigDecimal("108"), new BigDecimal("110"), "HOLD", "HOLD");
+        assertThat(engine.getResult().getTrades()).hasSize(1);
+        assertThat(engine.getResult().getTrades().get(0).getPrice())
+                .isEqualByComparingTo(new BigDecimal("108"));
+        assertThat(engine.getResult().getTrades().get(0).getTimestamp()).isEqualTo(2000L);
+    }
+
+    @Test
+    @DisplayName("[N3] 序列末尾的信号没有下一根 bar，被丢弃不成交")
+    void pendingSignalAtSeriesEnd_isDiscarded() {
+        BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
+        bar(engine, 1000L, "100", "HOLD");
+        bar(engine, 2000L, "101", "BUY"); // 最后一根 bar 上的信号
+
+        assertThat(engine.getResult().getTrades()).isEmpty();
+        assertThat(engine.getCash()).isEqualByComparingTo(INITIAL_CASH);
+    }
+
+    @Test
+    @DisplayName("[N3] open 缺失时回落到 close 成交")
+    void missingOpen_fallsBackToClose() {
+        BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
+        bar(engine, 1000L, "100", "BUY");
+        engine.onBar(2000L, null, new BigDecimal("107"), "HOLD", "HOLD");
+
+        assertThat(engine.getResult().getTrades()).hasSize(1);
+        assertThat(engine.getResult().getTrades().get(0).getPrice())
+                .isEqualByComparingTo(new BigDecimal("107"));
+    }
+
+    // ─── 交易循环 ──────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("初始状态：无信号无交易，资金曲线随 bar 记录")
     void noSignals_equityCurveRecorded() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
-        engine.recordEquity(1000L, new BigDecimal("50000"));
+        bar(engine, 1000L, "50000", "HOLD");
 
         BacktestResult result = engine.getResult();
         assertThat(result.getTrades()).isEmpty();
@@ -60,38 +109,29 @@ class BacktestTradingEngineTest {
     }
 
     @Test
-    @DisplayName("单次买入然后卖出 — 盈利路径，无手续费无滑点")
+    @DisplayName("买入→卖出 — 盈利路径，无手续费无滑点")
     void singleBuySell_profit_noFeeNoSlippage() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
 
-        long ts = 1_000L;
-        BigDecimal buyPrice = new BigDecimal("100");
-        BigDecimal sellPrice = new BigDecimal("120");
-
-        engine.processSignal("BUY", "BUY", buyPrice, ts);
-        engine.processSignal("SELL", "SELL", sellPrice, ts + 1);
+        bar(engine, 1000L, "100", "BUY");   // 登记 BUY
+        bar(engine, 2000L, "100", "SELL");  // 100 开盘成交 BUY；登记 SELL
+        bar(engine, 3000L, "120", "HOLD");  // 120 开盘成交 SELL
 
         BacktestResult result = engine.getResult();
         assertThat(result.getTrades()).hasSize(2);
-
-        // Profit = 10000 * 1.20 - 10000 * 1.00 = 2000 (approx, ignoring qty precision)
-        BigDecimal cashAfter = engine.getCash();
-        assertThat(cashAfter).isGreaterThan(INITIAL_CASH);
-
-        // returnRate = profit / positionCost (D1 fix). positionSize=1.0 so positionCost ≈ initialCash.
-        // In this case both divisors are equal (positionSize=1), so returnRate ≈ profit/initialCash.
+        assertThat(engine.getCash()).isGreaterThan(INITIAL_CASH);
         assertThat(engine.getReturns()).hasSize(1);
-        BigDecimal ret = engine.getReturns().get(0);
-        assertThat(ret).isGreaterThan(BigDecimal.ZERO);
+        assertThat(engine.getReturns().get(0)).isGreaterThan(BigDecimal.ZERO);
     }
 
     @Test
-    @DisplayName("单次买入然后卖出 — 亏损路径")
+    @DisplayName("买入→卖出 — 亏损路径")
     void singleBuySell_loss_noFeeNoSlippage() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
 
-        engine.processSignal("BUY", "BUY", new BigDecimal("120"), 1000L);
-        engine.processSignal("SELL", "SELL", new BigDecimal("100"), 2000L);
+        bar(engine, 1000L, "120", "BUY");
+        bar(engine, 2000L, "120", "SELL"); // 120 买入成交
+        bar(engine, 3000L, "100", "HOLD"); // 100 卖出成交
 
         assertThat(engine.getCash()).isLessThan(INITIAL_CASH);
         assertThat(engine.getReturns()).hasSize(1);
@@ -101,39 +141,33 @@ class BacktestTradingEngineTest {
     @Test
     @DisplayName("D1 修复验证：positionSize=0.5 时 returnRate 不被 initialCash 低估")
     void d1Fix_returnRateDividedByPositionCost_notInitialCash() {
-        // positionSize = 0.5: only half the capital is used for buying.
-        // Before fix: returnRate = profit / initialCash → underestimates by ~2×
-        // After fix:  returnRate = profit / positionCost → correct per-trade ROI
         BigDecimal positionSize = new BigDecimal("0.5");
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST",
                 params(INITIAL_CASH, ZERO_FEE, 0, positionSize));
 
-        BigDecimal buyPrice = new BigDecimal("100");
-        BigDecimal sellPrice = new BigDecimal("150"); // +50% gain on invested capital
-
-        engine.processSignal("BUY", "BUY", buyPrice, 1000L);
-        engine.processSignal("SELL", "SELL", sellPrice, 2000L);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "SELL"); // 100 买入
+        bar(engine, 3000L, "150", "HOLD"); // 150 卖出 → +50%
 
         assertThat(engine.getReturns()).hasSize(1);
         BigDecimal returnRate = engine.getReturns().get(0);
 
-        // With positionSize=0.5: invested = 5000, sell_value = 5000*1.5 = 7500, profit = 2500
-        // Correct returnRate = 2500 / 5000 = 0.5 (50%)
-        // Wrong   returnRate = 2500 / 10000 = 0.25 (25%) — the pre-fix bug
+        // invested = 5000, profit = 2500 → 正确 returnRate = 0.5；修复前 = 0.25
         assertThat(returnRate.setScale(4, RoundingMode.HALF_UP))
-                .isGreaterThan(new BigDecimal("0.40"))  // clearly above the pre-fix value
-                .isLessThan(new BigDecimal("0.60"));    // approximately 50%
+                .isGreaterThan(new BigDecimal("0.40"))
+                .isLessThan(new BigDecimal("0.60"));
     }
 
     @Test
     @DisplayName("手续费计算：买卖均收取手续费，总费用为正")
     void feeCalculation_totalFeesAccumulate() {
-        BigDecimal feeRate = new BigDecimal("0.001"); // 0.1%
+        BigDecimal feeRate = new BigDecimal("0.001");
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST",
                 params(INITIAL_CASH, feeRate, 0, FULL_POSITION));
 
-        engine.processSignal("BUY", "BUY", new BigDecimal("100"), 1000L);
-        engine.processSignal("SELL", "SELL", new BigDecimal("110"), 2000L);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "SELL");
+        bar(engine, 3000L, "110", "HOLD");
 
         assertThat(engine.getTotalFees()).isGreaterThan(BigDecimal.ZERO);
     }
@@ -141,54 +175,65 @@ class BacktestTradingEngineTest {
     @Test
     @DisplayName("滑点计算：买入价格抬高，卖出价格压低")
     void slippageCalculation_reducesProfit() {
-        // Without slippage
         BacktestTradingEngine engineNoSlip = new BacktestTradingEngine("NO_SLIP",
                 params(INITIAL_CASH, ZERO_FEE, 0, FULL_POSITION));
-        engineNoSlip.processSignal("BUY", "BUY", new BigDecimal("100"), 1000L);
-        engineNoSlip.processSignal("SELL", "SELL", new BigDecimal("110"), 2000L);
+        bar(engineNoSlip, 1000L, "100", "BUY");
+        bar(engineNoSlip, 2000L, "100", "SELL");
+        bar(engineNoSlip, 3000L, "110", "HOLD");
 
-        // With slippage (10 bps)
         BacktestTradingEngine engineSlip = new BacktestTradingEngine("WITH_SLIP",
                 params(INITIAL_CASH, ZERO_FEE, 10, FULL_POSITION));
-        engineSlip.processSignal("BUY", "BUY", new BigDecimal("100"), 1000L);
-        engineSlip.processSignal("SELL", "SELL", new BigDecimal("110"), 2000L);
+        bar(engineSlip, 1000L, "100", "BUY");
+        bar(engineSlip, 2000L, "100", "SELL");
+        bar(engineSlip, 3000L, "110", "HOLD");
 
-        // Slippage should reduce final cash
         assertThat(engineSlip.getCash()).isLessThan(engineNoSlip.getCash());
         assertThat(engineSlip.getTotalSlippage()).isGreaterThan(BigDecimal.ZERO);
     }
 
+    // ─── closePosition（N6）───────────────────────────────────────────────────
+
     @Test
-    @DisplayName("closePosition：末价平仓，持仓清零，资金更新")
-    void closePosition_clearHoldings_updateCash() {
+    @DisplayName("[N6] closePosition：末价平仓记入 FINAL CLOSE Trade 并计入 returns")
+    void closePosition_recordsFinalTradeAndReturn() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
-        engine.processSignal("BUY", "BUY", new BigDecimal("100"), 1000L);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "HOLD"); // 100 买入成交
 
         BigDecimal cashBeforeClose = engine.getCash();
         engine.closePosition(new BigDecimal("120"));
 
-        // After close, cash should increase (we sold at 120 > 100)
         assertThat(engine.getCash()).isGreaterThan(cashBeforeClose);
+        // 平仓是一笔真实卖出：进 Trade 列表（signal=FINAL CLOSE）+ returns
+        assertThat(engine.getResult().getTrades()).hasSize(2);
+        var closeTrade = engine.getResult().getTrades().get(1);
+        assertThat(closeTrade.getType()).isEqualTo("SELL");
+        assertThat(closeTrade.getSignal()).isEqualTo("FINAL CLOSE");
+        assertThat(closeTrade.getProfit()).isGreaterThan(BigDecimal.ZERO);
+        assertThat(engine.getReturns()).hasSize(1);
     }
 
     @Test
-    @DisplayName("closePosition：无持仓时调用是幂等的")
+    @DisplayName("closePosition：无持仓时调用是幂等的（不记 Trade）")
     void closePosition_noPosition_isIdempotent() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
         BigDecimal initialCashOut = engine.getCash();
 
-        engine.closePosition(new BigDecimal("100")); // no position, should be no-op
+        engine.closePosition(new BigDecimal("100"));
 
         assertThat(engine.getCash()).isEqualByComparingTo(initialCashOut);
+        assertThat(engine.getResult().getTrades()).isEmpty();
     }
 
+    // ─── 信号边沿 ──────────────────────────────────────────────────────────────
+
     @Test
-    @DisplayName("重复 BUY 信号不重复买入（信号去重）")
+    @DisplayName("重复 BUY 信号不重复买入（边沿检测）")
     void consecutiveBuySignals_onlyFirstBuyExecuted() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
-        engine.processSignal("BUY", "BUY", new BigDecimal("100"), 1000L);
-        // Second BUY without a SELL in between — should be ignored
-        engine.processSignal("BUY", "BUY", new BigDecimal("105"), 2000L);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "105", "BUY"); // 成交首个 BUY；连续 BUY 非边沿，不再登记
+        bar(engine, 3000L, "108", "BUY");
 
         BacktestResult result = engine.getResult();
         long buyCount = result.getTrades().stream().filter(t -> "BUY".equals(t.getType())).count();
@@ -199,13 +244,11 @@ class BacktestTradingEngineTest {
     @DisplayName("多次买卖循环 — returns 列表大小等于卖出次数")
     void multipleCycles_returnsListMatchesSellCount() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
-        BigDecimal[] prices = { new BigDecimal("100"), new BigDecimal("110"),
-                                 new BigDecimal("105"), new BigDecimal("115") };
-
-        engine.processSignal("BUY",  "BUY",  prices[0], 1000L);
-        engine.processSignal("SELL", "SELL", prices[1], 2000L);
-        engine.processSignal("BUY",  "BUY",  prices[2], 3000L);
-        engine.processSignal("SELL", "SELL", prices[3], 4000L);
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "SELL"); // 买入成交
+        bar(engine, 3000L, "110", "BUY");  // 卖出成交
+        bar(engine, 4000L, "105", "SELL"); // 买入成交
+        bar(engine, 5000L, "115", "HOLD"); // 卖出成交
 
         assertThat(engine.getReturns()).hasSize(2);
         assertThat(engine.getResult().getTrades()).hasSize(4); // 2 BUY + 2 SELL

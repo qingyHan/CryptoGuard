@@ -75,4 +75,25 @@ describe('Alerts section components', () => {
     expect(wrapper.emitted('clean-expired')).toHaveLength(1)
     expect(wrapper.emitted('load-alerts')).toHaveLength(1)
   })
+
+  it('[P1-6] row dropdown emits view-chart / start-chat with the row', () => {
+    const wrapper = shallowMount(AlertsManagementCard, {
+      props: {
+        queryForm: { symbol: '', alertType: '', severity: '', isRead: '', lifecycleStatus: '' },
+        selectedAlerts: [],
+        loading: false,
+        alertList: [],
+        pagination: { page: 1, size: 20, total: 0 },
+        hasActiveFilters: false
+      },
+      global: { stubs }
+    })
+
+    const row = { id: 7, symbol: 'ETH-USDT', alertId: 'a-7', triggerTime: 1717000000000 }
+    wrapper.vm.handleRowCommand('view-chart', row)
+    wrapper.vm.handleRowCommand('start-chat', row)
+
+    expect(wrapper.emitted('view-chart')[0][0]).toEqual(row)
+    expect(wrapper.emitted('start-chat')[0][0]).toEqual(row)
+  })
 })

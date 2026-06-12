@@ -104,6 +104,21 @@ symbol-mapping:
   connect-timeout-ms: ${SYMBOL_MAPPING_CONNECT_TIMEOUT_MS:3000}
   read-timeout-ms: ${SYMBOL_MAPPING_READ_TIMEOUT_MS:5000}
 
+# [P0-2] 盘口深度采集（旁路 trade 主链路，默认关闭）
+crypto:
+  collector:
+    depth:
+      enabled: ${COLLECTOR_DEPTH_ENABLED:false}
+      binance-ws-base-url: ${COLLECTOR_DEPTH_BINANCE_WS_BASE_URL:wss://stream.binance.com:9443}
+      levels: ${COLLECTOR_DEPTH_LEVELS:20}
+      update-speed-ms: ${COLLECTOR_DEPTH_UPDATE_SPEED_MS:100}
+      # 显式 symbol 列表（BASE-QUOTE，逗号分隔）；为空则取 SymbolMappingClient 的 binance 全集
+      symbols: ${COLLECTOR_DEPTH_SYMBOLS:}
+      max-streams-per-connection: ${COLLECTOR_DEPTH_MAX_STREAMS_PER_CONNECTION:50}
+      monitor-interval-ms: ${COLLECTOR_DEPTH_MONITOR_INTERVAL_MS:15000}
+      publish-kafka: ${COLLECTOR_DEPTH_PUBLISH_KAFKA:true}
+      snapshot-ttl-seconds: ${COLLECTOR_DEPTH_SNAPSHOT_TTL_SECONDS:30}
+
 collector:
   web:
     allowed-origins: ${COLLECTOR_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:80,http://localhost:38000}

@@ -6,6 +6,7 @@ import com.crypto.api.dto.Trade;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -14,14 +15,27 @@ import java.util.Objects;
  *
  * <p>遗留回测流程和策略注册表流程都必须经由这里计算指标，
  * 避免最大回撤、夏普、Sortino、Calmar、Profit Factor 等口径分叉。</p>
+ *
+ * <p><b>[N5 修复] 风险调整指标的收益序列口径</b>：Sharpe/Sortino 基于
+ * <i>资金曲线的逐 bar 收益</i>（等间隔周期收益）计算，年化因子
+ * {@code sqrt(每年期数)} 由回测实际跨度推算（加密市场 365 天/年）。
+ * 旧实现用"每笔交易收益"年化——交易间隔不规则，不同交易频率的策略之间
+ * Sharpe 不可比。空仓期收益为 0 会压低波动率，这是正确性质：现金期就是无波动。</p>
+ *
+ * <p><b>[N4 修复]</b> 原 InformationRatio 无基准收益、与 Sharpe 同构，
+ * 输出两个名字不同值相近的指标会误导使用者，已删除；待引入基准
+ * （如标的 buy-and-hold）后再以真口径恢复。</p>
  */
 public final class BacktestMetricsCalculator {
+
+    /** 加密市场全年连续交易 */
+    private static final double DAYS_PER_YEAR = 365.0;
 
     private BacktestMetricsCalculator() {
     }
 
     public static void apply(BacktestResult result, BigDecimal finalCash,
-            List<BigDecimal> returns, BigDecimal totalFees, BigDecimal totalSlippage) {
+            BigDecimal totalFees, BigDecimal totalSlippage) {
         BigDecimal initialCash = result.getEquityCurve().isEmpty()
                 ? BigDecimal.ZERO
                 : result.getEquityCurve().get(0).getEquity();
@@ -51,7 +65,7 @@ public final class BacktestMetricsCalculator {
         result.setLosingTrades((int) lossCount);
         result.setWinRate(sellCount > 0 ? (double) winCount / sellCount * 100 : 0.0);
 
-        if (returns != null && !returns.isEmpty()) {
+        if (sellCount > 0) {
             double avgProfit = result.getTrades().stream()
                     .filter(t -> "SELL".equalsIgnoreCase(t.getType()) && t.getProfit() != null
                             && t.getProfit().compareTo(BigDecimal.ZERO) > 0)
@@ -88,39 +102,37 @@ public final class BacktestMetricsCalculator {
         result.setMaxDrawdown(maxDrawdown.multiply(BigDecimal.valueOf(100)).doubleValue());
 
         double backtestDays = computeBacktestDays(result);
-        List<BigDecimal> safeReturns = returns == null ? List.of() : returns;
-        if (!safeReturns.isEmpty()) {
-            double avgReturn = safeReturns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
-            double stdDev = Math.sqrt(safeReturns.stream()
-                    .mapToDouble(r -> Math.pow(r.doubleValue() - avgReturn, 2))
+
+        // [N5] 等间隔周期收益序列：r_i = equity_i / equity_{i-1} − 1
+        List<Double> periodReturns = computePeriodReturns(result.getEquityCurve());
+        double annualizationFactor = annualizationFactor(periodReturns.size(), backtestDays);
+
+        if (!periodReturns.isEmpty()) {
+            double avgReturn = periodReturns.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+            double stdDev = Math.sqrt(periodReturns.stream()
+                    .mapToDouble(r -> Math.pow(r - avgReturn, 2))
                     .average()
                     .orElse(0.0));
-            double annualizationFactor = annualizationFactor(safeReturns.size(), backtestDays);
             result.setSharpeRatio(stdDev > 0 ? (avgReturn / stdDev) * annualizationFactor : 0.0);
-        } else {
-            result.setSharpeRatio(0.0);
-        }
 
-        if (backtestDays > 0 && backtestDays < 365 * 10) {
-            double totalReturnDecimal = result.getTotalReturn() / 100.0;
-            double annualizedDecimal = Math.pow(1.0 + totalReturnDecimal, 365.0 / backtestDays) - 1.0;
-            result.setAnnualizedReturn(annualizedDecimal * 100.0);
-        } else {
-            result.setAnnualizedReturn(result.getTotalReturn());
-        }
-
-        if (!safeReturns.isEmpty()) {
-            double avg = safeReturns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
-            double downside = safeReturns.stream()
-                    .mapToDouble(r -> Math.min(0.0, r.doubleValue()))
+            double downside = periodReturns.stream()
+                    .mapToDouble(r -> Math.min(0.0, r))
                     .map(r -> r * r)
                     .average()
                     .orElse(0.0);
             double downsideDev = Math.sqrt(downside);
-            double annualizationFactor = annualizationFactor(safeReturns.size(), backtestDays);
-            result.setSortinoRatio(downsideDev > 0 ? (avg / downsideDev) * annualizationFactor : 0.0);
+            result.setSortinoRatio(downsideDev > 0 ? (avgReturn / downsideDev) * annualizationFactor : 0.0);
         } else {
+            result.setSharpeRatio(0.0);
             result.setSortinoRatio(0.0);
+        }
+
+        if (backtestDays > 0 && backtestDays < 365 * 10) {
+            double totalReturnDecimal = result.getTotalReturn() / 100.0;
+            double annualizedDecimal = Math.pow(1.0 + totalReturnDecimal, DAYS_PER_YEAR / backtestDays) - 1.0;
+            result.setAnnualizedReturn(annualizedDecimal * 100.0);
+        } else {
+            result.setAnnualizedReturn(result.getTotalReturn());
         }
 
         double maxDd = result.getMaxDrawdown() / 100.0;
@@ -140,20 +152,25 @@ public final class BacktestMetricsCalculator {
                 .sum();
         result.setProfitFactor(grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : 0.0);
 
-        if (safeReturns.size() > 1) {
-            double meanReturn = safeReturns.stream().mapToDouble(BigDecimal::doubleValue).average().orElse(0.0);
-            double trackingError = Math.sqrt(safeReturns.stream()
-                    .mapToDouble(r -> Math.pow(r.doubleValue() - meanReturn, 2))
-                    .average()
-                    .orElse(0.0));
-            double annualizationFactor = annualizationFactor(safeReturns.size(), backtestDays);
-            result.setInformationRatio(trackingError > 0 ? (meanReturn / trackingError) * annualizationFactor : 0.0);
-        } else {
-            result.setInformationRatio(0.0);
-        }
-
         result.setTotalFees(totalFees == null ? 0.0 : totalFees.doubleValue());
         result.setTotalSlippage(totalSlippage == null ? 0.0 : totalSlippage.doubleValue());
+    }
+
+    /** 资金曲线逐 bar 简单收益；曲线 < 2 点时为空。 */
+    private static List<Double> computePeriodReturns(List<EquityPoint> curve) {
+        List<Double> returns = new ArrayList<>();
+        if (curve == null || curve.size() < 2) {
+            return returns;
+        }
+        for (int i = 1; i < curve.size(); i++) {
+            BigDecimal prev = curve.get(i - 1).getEquity();
+            BigDecimal curr = curve.get(i).getEquity();
+            if (prev != null && curr != null && prev.compareTo(BigDecimal.ZERO) > 0) {
+                returns.add(curr.divide(prev, 12, RoundingMode.HALF_UP)
+                        .subtract(BigDecimal.ONE).doubleValue());
+            }
+        }
+        return returns;
     }
 
     private static double computeBacktestDays(BacktestResult result) {
@@ -166,10 +183,11 @@ public final class BacktestMetricsCalculator {
         return (lastTs - firstTs) / (1000.0 * 60 * 60 * 24);
     }
 
-    private static double annualizationFactor(int returnCount, double backtestDays) {
-        double tradesPerYear = backtestDays > 0
-                ? returnCount * (365.0 / backtestDays)
-                : returnCount;
-        return Math.sqrt(Math.max(1.0, tradesPerYear));
+    /** sqrt(每年期数)：期数/天 × 365。回测跨度未知时退化为 sqrt(期数)。 */
+    private static double annualizationFactor(int periodCount, double backtestDays) {
+        double periodsPerYear = backtestDays > 0
+                ? periodCount * (DAYS_PER_YEAR / backtestDays)
+                : periodCount;
+        return Math.sqrt(Math.max(1.0, periodsPerYear));
     }
 }

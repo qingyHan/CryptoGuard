@@ -43,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = MonitorController.class)
-@Import(SecurityConfig.class)
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
 @SuppressWarnings("null")
 class MonitorControllerIntegrationTest {
 

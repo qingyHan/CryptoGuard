@@ -67,6 +67,14 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 前端令牌模型：`accessToken` 仅存内存（抗 XSS），`refreshToken` 存 `localStorage` 以支持刷新页面后静默续签。
 连接 WebSocket 前需确保 accessToken 就绪（`ensureAccessToken()`）。
 
+### 2.1 安全前提与约束（务必遵守）
+
+- **CSRF 关闭的前提**：`SecurityConfig` 关闭了 CSRF 防护。这是无状态 JWT 的标准做法，**成立的前提是令牌不通过 Cookie 自动随请求发送**——当前 `accessToken` 在内存、`refreshToken` 在 `localStorage`，由前端显式置于 `Authorization` 头，浏览器不会自动附带，故无 CSRF 面。
+  > ⚠️ **若未来把任一令牌改为 Cookie 存储（含 httpOnly），必须同步恢复 CSRF 防护**（如 `XSRF-TOKEN` 双提交），否则引入 CSRF 漏洞。
+- **客户端 IP 与可信代理边界**（限流/审计）：服务端经 [`ClientIpResolver`](src/main/java/com/crypto/api/config/ClientIpResolver.java) 解析真实 IP。仅当 TCP 对端落在 `crypto.security.trusted-proxies`（CIDR 列表，默认私网+回环）内时才采信 `X-Forwarded-For`/`X-Real-IP`；直连请求一律以 `remoteAddr` 为准，**伪造 XFF 无法绕过基于 IP 的限流**。
+  > 生产部署要点：应用端口不要直接暴露公网；若反向代理在公网固定 IP，把其 CIDR 配进 `crypto.security.trusted-proxies`。
+- **内部接口**：`/api/internal/**` 由 `InternalApiAuthInterceptor` 用 `X-Internal-Token` 常量时间比较鉴权（非 JWT），并依赖网络层（nginx/NetworkPolicy）限制可达性。
+
 ## 3. 公开 / 行情接口（GET 行情类免鉴权）
 
 ### 行情（`MarketRealtimeController` + `MarketDataController`，base `/api/market`）

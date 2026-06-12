@@ -55,11 +55,12 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
             BigDecimal price = current.getClose();
             long ts = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
-            engine.recordEquity(ts, price);
             SignalResult sr = computeSignal(klines, i);
-            if (sr != null && !HOLD.equals(sr.signal())) {
-                engine.processSignal(sr.signal(), sr.label(), price, ts);
-            }
+            // [N3 修复] 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
+            // HOLD 也透传给引擎以重置边沿——与 BacktestService 各回测路径口径统一。
+            engine.onBar(ts, current.getOpen(), price,
+                    sr == null ? HOLD : sr.signal(),
+                    sr == null ? "HOLD" : sr.label());
 
             onAfterBar(i, sr);
         }
@@ -181,7 +182,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
 
     protected void applyMetrics(BacktestTradingEngine engine) {
         BacktestMetricsCalculator.apply(engine.getResult(), engine.getCash(),
-                engine.getReturns(), engine.getTotalFees(), engine.getTotalSlippage());
+                engine.getTotalFees(), engine.getTotalSlippage());
 
         // 修复：SLF4J 仅支持 {} 占位符，{:.2f}/{:.4f} 会导致参数错位；改用 {} + 预格式化
         log.debug("[{}] Backtest done — trades={} winRate={}% return={}%",

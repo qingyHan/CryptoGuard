@@ -4,7 +4,14 @@ import com.crypto.api.dto.MarketDataDTO;
 import com.crypto.api.service.MarketDataService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OrderbookSource;
+import com.crypto.common.analytics.OrderBookAnalytics;
+import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.entity.DepthEvent;
+import com.crypto.common.entity.OrderBookLevel;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -13,14 +20,16 @@ import java.time.Instant;
 import java.util.*;
 
 /**
- * 盘口深度快照数据源的 SPI 接口实现类。
+ * 盘口深度快照数据源（SPI 实现）。
  * <p>
- * <b>重要：本实现返回的是合成（模拟）盘口，并非真实挂单簿。</b>
- * 真实历史高频盘口快照体量庞大、目前未做完整持久化，因此本实现以 MarketDataService 获取的
- * 实时融合成交价为中心，用随机模型对称地生成 10 档买卖盘。由于买卖两侧按相同规则镜像生成，
- * 据此推导的"盘口失衡 / 价差"并不反映真实微观结构。返回结果会带 {@code synthetic=true} 标记，
- * 证据图据此把节点标为 {@link com.crypto.cognition.evidence.model.DataProvenance#SYNTHETIC}，
- * 叙事层与前端必须如实披露其为模拟数据。后续应接入真实盘口（落 ClickHouse）替换本实现。
+ * <b>优先返回真实盘口</b>：从 Redis 读取 {@link com.crypto.common.entity.DepthEvent} 快照
+ * （由 collector 的 DepthCollectorService 通过 Binance 部分深度推流写入，key 见
+ * {@link RedisKeys#buildDepthSnapshotKey}）。命中且新鲜则 {@code provenance=OBSERVED}。
+ * </p>
+ * <p>
+ * <b>优雅降级</b>：未启用 depth 采集 / 快照缺失 / 已过期（超 {@code freshnessMs}）时，
+ * 回落到以实时融合成交价为中心的<u>合成</u> 10 档盘口，并明确标注 {@code synthetic=true}、
+ * {@code provenance=SYNTHETIC}，证据图与叙事层据此如实披露其为模拟数据，绝不冒充观测。
  * </p>
  *
  * @author Antigravity
@@ -30,75 +39,153 @@ import java.util.*;
 @Service
 public class OrderbookSourceImpl implements OrderbookSource {
 
+    /** 真实快照优先尝试的交易所顺序（与 DepthCollectorService 写入的 exchange 对齐）。 */
+    private static final List<String> PREFERRED_EXCHANGES = List.of("binance");
+
+    /** 流动性指标统计的中间价 ±1% 区间。 */
+    private static final BigDecimal ONE_PCT = new BigDecimal("0.01");
+
     private final MarketDataService marketDataService;
+    private final StringRedisTemplate stringRedisTemplate;
+    private final ObjectMapper objectMapper;
+    private final long freshnessMs;
     private final Random random = new Random();
 
-    public OrderbookSourceImpl(MarketDataService marketDataService) {
+    public OrderbookSourceImpl(MarketDataService marketDataService,
+                               StringRedisTemplate stringRedisTemplate,
+                               ObjectMapper objectMapper,
+                               @Value("${crypto.cognition.orderbook.freshness-ms:15000}") long freshnessMs) {
         this.marketDataService = marketDataService;
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.objectMapper = objectMapper;
+        this.freshnessMs = freshnessMs;
     }
 
-    /**
-     * 获取最邻近指定事件触发时刻的盘口深度快照。
-     *
-     * @param trigger 触发事件
-     * @return 包含买卖单深度列表的 Map 结构
-     */
     @Override
     public Map<String, Object> latestNear(MarketEvent trigger) {
         if (trigger == null) {
             log.warn("盘口深度快照抓取拦截：触发事件(MarketEvent)为 null");
             return Collections.emptyMap();
         }
-
         String symbol = trigger.getSymbol();
         if (symbol == null || symbol.isBlank()) {
             log.warn("盘口深度快照抓取拦截：交易对无效");
             return Collections.emptyMap();
         }
 
-        log.debug("开始抓取/模拟交易对 [{}] 的最新盘口深度快照", symbol);
+        // 1. 优先真实盘口
+        Map<String, Object> real = tryRealDepth(symbol);
+        if (real != null) {
+            return real;
+        }
 
+        // 2. 降级合成盘口（明确标注）
+        return syntheticDepth(symbol);
+    }
+
+    // ── 真实盘口 ────────────────────────────────────────────────────────────────
+
+    private Map<String, Object> tryRealDepth(String symbol) {
+        for (String exchange : PREFERRED_EXCHANGES) {
+            try {
+                String key = RedisKeys.buildDepthSnapshotKey(exchange, symbol);
+                String json = stringRedisTemplate.opsForValue().get(key);
+                if (json == null || json.isBlank()) {
+                    continue;
+                }
+                DepthEvent depth = objectMapper.readValue(json, DepthEvent.class);
+                if (depth == null || !depth.isValid()) {
+                    continue;
+                }
+                long asOf = depth.getEventTime() != null ? depth.getEventTime() : 0L;
+                long staleness = System.currentTimeMillis() - asOf;
+                if (asOf <= 0 || staleness > freshnessMs) {
+                    log.debug("交易对 [{}] 真实盘口已过期（staleness={}ms > {}ms），降级合成",
+                            symbol, staleness, freshnessMs);
+                    continue;
+                }
+
+                Map<String, Object> map = new HashMap<>();
+                map.put("bids", toPairs(depth.getBids()));
+                map.put("asks", toPairs(depth.getAsks()));
+                BigDecimal mid = depth.midPrice();
+                map.put("basePrice", mid != null ? mid.doubleValue() : null);
+                map.put("symbol", symbol);
+                map.put("exchange", exchange);
+                map.put("timestamp", asOf);
+                map.put("asOf", asOf);
+                map.put("staleness", Math.max(0, staleness));
+                map.put("synthetic", false);
+                map.put("provenance", "OBSERVED");
+                // [P1-4] 真实盘口才有意义的微观结构指标，供证据图/叙事引用真实流动性
+                map.put("liquidity", liquidityMetrics(depth));
+                log.debug("交易对 [{}] 命中真实盘口快照（{}，staleness={}ms）", symbol, exchange, staleness);
+                return map;
+            } catch (Exception e) {
+                log.warn("读取交易对 [{}] 真实盘口快照失败（{}），尝试下一来源/降级：{}",
+                        symbol, exchange, e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    /** 基于真实盘口计算微观结构指标（仅真实快照可信，合成盘口不产出）。 */
+    private Map<String, Object> liquidityMetrics(DepthEvent depth) {
+        Map<String, Object> m = new HashMap<>();
+        BigDecimal spread = OrderBookAnalytics.spread(depth);
+        BigDecimal relSpread = OrderBookAnalytics.relativeSpread(depth);
+        BigDecimal imbalance = OrderBookAnalytics.imbalance(depth, ONE_PCT);
+        BigDecimal bidDepth1pct = OrderBookAnalytics.depthWithin(depth, OrderBookAnalytics.Side.SELL, ONE_PCT);
+        BigDecimal askDepth1pct = OrderBookAnalytics.depthWithin(depth, OrderBookAnalytics.Side.BUY, ONE_PCT);
+        if (spread != null) m.put("spread", spread.doubleValue());
+        if (relSpread != null) m.put("relativeSpread", relSpread.doubleValue());
+        if (imbalance != null) m.put("imbalance1pct", imbalance.doubleValue());
+        m.put("bidDepth1pct", bidDepth1pct.doubleValue());
+        m.put("askDepth1pct", askDepth1pct.doubleValue());
+        return m;
+    }
+
+    /** OrderBookLevel 列表 → [[price, qty], ...]（保持交易所原序：bids 降序、asks 升序）。 */
+    private List<List<Double>> toPairs(List<OrderBookLevel> levels) {
+        List<List<Double>> pairs = new ArrayList<>();
+        if (levels == null) {
+            return pairs;
+        }
+        for (OrderBookLevel lv : levels) {
+            if (lv == null || lv.getPrice() == null || lv.getQuantity() == null) {
+                continue;
+            }
+            pairs.add(List.of(lv.getPrice().doubleValue(), lv.getQuantity().doubleValue()));
+        }
+        return pairs;
+    }
+
+    // ── 降级合成盘口（明确标注 SYNTHETIC）─────────────────────────────────────────
+
+    private Map<String, Object> syntheticDepth(String symbol) {
+        log.debug("交易对 [{}] 无可用真实盘口，生成【合成】快照（非真实挂单簿）", symbol);
         try {
-            // 1. 从市场行情服务获取实时融合成交价格
             MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol);
             BigDecimal basePrice;
-            if (priceData != null && priceData.getPrice() != null && priceData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
+            if (priceData != null && priceData.getPrice() != null
+                    && priceData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
                 basePrice = priceData.getPrice();
             } else {
-                // 容错兜底：若实时获取失败，则设定标准测试兜底价格 100.00
                 log.warn("未能获取交易对 [{}] 实时融合成交价，使用兜底值 100.00", symbol);
                 basePrice = new BigDecimal("100.00");
             }
 
-            // 2. 动态模拟生成 10 档买卖单
-            // 买单 (Bids): 价格低于成交价，逐级递减
-            // 卖单 (Asks): 价格高于成交价，逐级递增
             List<List<Double>> bids = new ArrayList<>();
             List<List<Double>> asks = new ArrayList<>();
-
             double baseVal = basePrice.doubleValue();
-
             for (int i = 1; i <= 10; i++) {
-                // 逐档价格计算：第 i 档偏离度 = 0.05% * i
-                double bidPrice = baseVal * (1.0 - 0.0005 * i);
-                double askPrice = baseVal * (1.0 + 0.0005 * i);
-
-                // 挂单量模拟：随着深度变深，挂单量呈现指数/随机波动（近处密，远处多或少）
-                // 基础挂单量：(11 - i) * (0.5 + random)
-                double bidQty = (11 - i) * (0.5 + random.nextDouble() * 1.5);
-                double askQty = (11 - i) * (0.5 + random.nextDouble() * 1.5);
-
-                // 价格精度保留 6 位小数
-                bidPrice = round(bidPrice, 6);
-                askPrice = round(askPrice, 6);
-                bidQty = round(bidQty, 4);
-                askQty = round(askQty, 4);
-
+                double bidPrice = round(baseVal * (1.0 - 0.0005 * i), 6);
+                double askPrice = round(baseVal * (1.0 + 0.0005 * i), 6);
+                double bidQty = round((11 - i) * (0.5 + random.nextDouble() * 1.5), 4);
+                double askQty = round((11 - i) * (0.5 + random.nextDouble() * 1.5), 4);
                 bids.add(List.of(bidPrice, bidQty));
                 asks.add(List.of(askPrice, askQty));
             }
-
-            // 对买单按价格降序排列 (最新买一最高)，卖单按价格升序排列 (最新卖一最低)
             bids.sort((o1, o2) -> Double.compare(o2.get(0), o1.get(0)));
             asks.sort((o1, o2) -> Double.compare(o1.get(0), o2.get(0)));
 
@@ -108,26 +195,17 @@ public class OrderbookSourceImpl implements OrderbookSource {
             depthMap.put("basePrice", round(baseVal, 6));
             depthMap.put("symbol", symbol);
             depthMap.put("timestamp", Instant.now().toEpochMilli());
-            // 自我声明：本盘口为合成数据，供下游（证据图/叙事/前端）如实标注，避免把模拟当观测
             depthMap.put("synthetic", true);
             depthMap.put("provenance", "SYNTHETIC");
-
-            log.info("生成交易对 [{}] 10 档【合成】盘口快照（非真实挂单簿）", symbol);
             return depthMap;
-
         } catch (Exception e) {
-            log.error("模拟交易对 [{}] 盘口深度快照发生异常：{}", symbol, e.getMessage(), e);
+            log.error("生成交易对 [{}] 合成盘口快照异常：{}", symbol, e.getMessage(), e);
             return Collections.emptyMap();
         }
     }
 
-    /**
-     * 辅助双精度舍入处理。
-     */
     private double round(double value, int places) {
         if (places < 0) throw new IllegalArgumentException();
-        BigDecimal bd = BigDecimal.valueOf(value);
-        bd = bd.setScale(places, RoundingMode.HALF_UP);
-        return bd.doubleValue();
+        return BigDecimal.valueOf(value).setScale(places, RoundingMode.HALF_UP).doubleValue();
     }
 }

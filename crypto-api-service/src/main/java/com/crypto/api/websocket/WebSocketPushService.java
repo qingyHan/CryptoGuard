@@ -32,8 +32,38 @@ public class WebSocketPushService {
 
     private final SimpMessagingTemplate messagingTemplate;
 
+    /**
+     * [P0-1 可观测性] WS 推送事件时间滞后：推送时刻 − 告警触发时间（事件时间）。
+     * 端到端延迟链的最后一段；经 setter 可选注入，无 MeterRegistry（部分测试上下文）时静默跳过。
+     */
+    private volatile io.micrometer.core.instrument.DistributionSummary pushLagSummary;
+
     public WebSocketPushService(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMeterRegistry(io.micrometer.core.instrument.MeterRegistry meterRegistry) {
+        if (meterRegistry != null) {
+            this.pushLagSummary = io.micrometer.core.instrument.DistributionSummary
+                    .builder("ws.push.event.time.lag.ms")
+                    .description("WebSocket push lag: push time minus alert trigger (event) time (ms)")
+                    .publishPercentileHistogram()
+                    .maximumExpectedValue(120_000.0)
+                    .register(meterRegistry);
+        }
+    }
+
+    private void recordPushLag(AlertRecord alertRecord) {
+        io.micrometer.core.instrument.DistributionSummary summary = pushLagSummary;
+        if (summary == null || alertRecord.getTriggerTime() == null) {
+            return;
+        }
+        long eventMs = com.crypto.common.utils.DateTimeUtil.utcDateTimeToTimestamp(alertRecord.getTriggerTime());
+        long lagMs = System.currentTimeMillis() - eventMs;
+        if (lagMs >= 0) {
+            summary.record(lagMs);
+        }
     }
 
     /**
@@ -51,6 +81,7 @@ public class WebSocketPushService {
         }
         try {
             messagingTemplate.convertAndSend("/topic/alerts", alertRecord);
+            recordPushLag(alertRecord);
 
             log.debug("推送预警到WebSocket：id={}，交易对={}，类型={}",
                     alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
@@ -77,6 +108,7 @@ public class WebSocketPushService {
         try {
             String destination = "/topic/alerts/" + symbol;
             messagingTemplate.convertAndSend(destination, alertRecord);
+            recordPushLag(alertRecord);
 
             log.debug("推送预警到WebSocket主题{}：id={}",
                     destination, alertRecord.getId());

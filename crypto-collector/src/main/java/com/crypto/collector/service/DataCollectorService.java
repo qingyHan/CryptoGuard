@@ -75,6 +75,17 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final BybitClientFactory        bybitClientFactory;
     private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
+
+    /**
+     * [P0-2] 旁路盘口深度采集（独立于 trade 链路，可经 crypto.collector.depth.enabled 开关）。
+     * 用 setter 可选注入，避免改动本类多个构造函数重载；仅用于注入 leadership fencing。
+     */
+    private DepthCollectorService depthCollectorService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDepthCollectorService(DepthCollectorService depthCollectorService) {
+        this.depthCollectorService = depthCollectorService;
+    }
     private CollectorLeadershipCoordinator leadershipCoordinator;
 
     @Value("${collector.source-health.reconnect-stale-ms:120000}")
@@ -355,6 +366,11 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         tradeEventProcessor.setLeadershipGate(
                 () -> leadershipActive.get() && collectorRuntimeActive.get(),
                 () -> leadershipCoordinator.getLeadershipRunId());
+        // [P0-2] depth 旁路与 trade 链路共享同一 leadership fencing，避免双写
+        if (depthCollectorService != null) {
+            depthCollectorService.setLeadershipGate(
+                    () -> leadershipActive.get() && collectorRuntimeActive.get());
+        }
         initializeSymbolPlan(false);
 
         // 配置同步并启动协调器

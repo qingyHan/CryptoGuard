@@ -14,12 +14,20 @@ mvn -pl crypto-api-service -am test
 mvn -pl crypto-collector -am test
 mvn -pl crypto-flink-jobs -am test
 
-echo "== API asset gate =="
+echo "== API contract gate (按域基线 vs 当前代码快照) =="
 python3 -m py_compile tools/api/openapi_diff.py
-python3 tools/api/openapi_diff.py \
-  --base plandoc/api/assets/openapi-current.json \
-  --head plandoc/api/assets/openapi-current.json \
-  --fail-on-risky
+for domain in market analysis backtests cognition monitor; do
+  head_file="crypto-api-service/target/openapi-${domain}-head.json"
+  if [ ! -f "$head_file" ]; then
+    echo "missing $head_file (由 *OpenApiContractTest 生成，上方 mvn test 应已产出)" >&2
+    exit 1
+  fi
+  python3 tools/api/openapi_diff.py \
+    --base "crypto-api-service/api-baseline/openapi-${domain}-baseline.json" \
+    --head "$head_file" \
+    --path-prefix "/api/${domain}" \
+    --fail-on-risky
+done
 
 echo "== Prometheus config gate =="
 if command -v podman >/dev/null 2>&1; then

@@ -54,6 +54,13 @@ public final class RedisKeys {
     public static final String VOLUME_MA_PREFIX = "crypto:volume:ma:";
 
     /**
+     * 盘口深度最新快照前缀
+     * 格式: market:depth:{exchange}:{symbol}
+     * 与 MarketDataServiceImpl 的 market:* 实时缓存族同前缀风格；DepthCollectorService 写、API 读。
+     */
+    public static final String DEPTH_SNAPSHOT_PREFIX = "market:depth:";
+
+    /**
      * 构建实时价格键
      *
      * @param symbol 交易对符号，不可为空
@@ -99,6 +106,20 @@ public final class RedisKeys {
             throw new IllegalArgumentException("period must not be blank");
         }
         return VOLUME_MA_PREFIX + symbol + ":" + period;
+    }
+
+    /**
+     * 构建盘口深度快照键（按交易所+归一化 symbol）。
+     *
+     * @param exchange 交易所（如 binance），不可为空
+     * @param symbol   归一化交易对（BASE-QUOTE），不可为空
+     */
+    public static String buildDepthSnapshotKey(String exchange, String symbol) {
+        validateSymbol(symbol);
+        if (exchange == null || exchange.isBlank()) {
+            throw new IllegalArgumentException("exchange must not be blank");
+        }
+        return DEPTH_SNAPSHOT_PREFIX + exchange + ":" + symbol;
     }
 
     private static void validateSymbol(String symbol) {

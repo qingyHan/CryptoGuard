@@ -43,20 +43,23 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
      * 跨交易所套利成本模型 —— 价差必须覆盖真实交易成本后仍有净利，才算"机会"。
      * 旧实现用裸价差 0.1% 触发，但 0.1% 价差扣掉双边 taker 费(≈0.2%)就已是净亏损，
      * 会把注定亏损的单子标成 confidence 0.9 的"机会"。这里改为：
-     *     净价差 = 毛价差 − 往返成本，  netSpread > MIN_NET_SPREAD 才触发。
+     *     净价差 = 毛价差 − 往返成本，  netSpread > minNetSpread 才触发。
+     * 费率/滑点/门槛由 ArbitrageCostModel 提供（按交易所可配，作业参数注入），
+     * 往返成本按"买入腿交易所 + 卖出腿交易所"分别取费率。
      */
-    /** 单腿 taker 手续费率（买入腿 + 卖出腿各一次），默认 0.1%/腿 */
-    private static final double TAKER_FEE_PER_LEG = 0.001;
-    /** 滑点缓冲（两腿合计）：按最新成交价撮合存在不确定性，默认 0.05% */
-    private static final double SLIPPAGE_BUFFER = 0.0005;
-    /** 往返总成本 = 买腿费 + 卖腿费 + 滑点 = 0.25% */
-    private static final double ROUND_TRIP_COST = 2 * TAKER_FEE_PER_LEG + SLIPPAGE_BUFFER;
-    /** 净价差最小触发门槛：扣完成本后还需 > 此值才算机会（防边际噪声抖动） */
-    private static final double MIN_NET_SPREAD = 0.0;
-    /** 净价差升级为 HIGH 严重度的门槛：0.5% 净利 */
-    private static final double HIGH_SEVERITY_NET_SPREAD = 0.005;
+    private final ArbitrageCostModel costModel;
+
     /** 价格数据过期时间（毫秒）：超过此时间的交易所报价视为陈旧 */
     private static final long MAX_STALE_TIME_MS = 10_000L;
+
+    /** 默认成本模型（与历史硬编码常量等价：0.1%/腿 + 0.05% 滑点） */
+    public ArbitrageAnalysisFunction() {
+        this(ArbitrageCostModel.defaults());
+    }
+
+    public ArbitrageAnalysisFunction(ArbitrageCostModel costModel) {
+        this.costModel = costModel;
+    }
 
     /**
      * 套利预警 SideOutput，类型统一为 {@link AlertRecord}，
@@ -107,14 +110,17 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
         }
 
         if (activeCount >= 2 && minPrice > 0 && minPrice != Double.MAX_VALUE) {
-            double grossSpread = (maxPrice - minPrice) / minPrice;
-            double netSpread   = grossSpread - ROUND_TRIP_COST;
+            double grossSpread   = (maxPrice - minPrice) / minPrice;
+            // 买入腿在低价所(minEx)、卖出腿在高价所(maxEx)，费率按腿分别取
+            double roundTripCost = costModel.roundTripCost(minEx, maxEx);
+            double netSpread     = grossSpread - roundTripCost;
             // 关键修正：只有"扣掉往返成本后仍有净利"才是真正可套利的机会
-            if (netSpread > MIN_NET_SPREAD) {
+            if (netSpread > costModel.minNetSpread()) {
                 if (!Boolean.TRUE.equals(arbitrageActiveState.value())) {
                     arbitrageActiveState.update(true);
                     AlertRecord alert = buildArbitrageAlert(
-                            symbol, grossSpread, netSpread, minEx, minPrice, maxEx, maxPrice,
+                            symbol, grossSpread, netSpread, roundTripCost,
+                            minEx, minPrice, maxEx, maxPrice,
                             trade.getPrice(), activeCount);
                     ctx.output(ARBITRAGE_ALERTS, alert);
                     log.info("套利机会: symbol={}, 毛价差={}, 净价差={}, low={}({}), high={}({})",
@@ -137,18 +143,19 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
     // ── 私有方法 ──────────────────────────────────────────────────────────────
 
     private AlertRecord buildArbitrageAlert(String symbol, double grossSpread, double netSpread,
+                                             double roundTripCost,
                                              String minEx, double minPrice,
                                              String maxEx, double maxPrice,
                                              BigDecimal currentPrice,
                                              int exchangeCount) {
         // 严重度按"净价差"分级（扣成本后的真实利润），而非毛价差
-        AlertSeverity severity = netSpread > HIGH_SEVERITY_NET_SPREAD
+        AlertSeverity severity = netSpread > costModel.highSeverityNetSpread()
                 ? AlertSeverity.HIGH : AlertSeverity.MEDIUM;
         // confidence 由净利空间推导：净利越厚、可信度越高（上限 0.95），不再恒为 0.9
         double confidence = Math.min(0.95, 0.6 + netSpread * 40);
         String message = String.format(
                 "套利机会！%s 净价差 %.2f%%（毛 %.2f%%，已扣成本 %.2f%%）[低:%s(%.2f), 高:%s(%.2f)]",
-                symbol, netSpread * 100, grossSpread * 100, ROUND_TRIP_COST * 100,
+                symbol, netSpread * 100, grossSpread * 100, roundTripCost * 100,
                 minEx, minPrice, maxEx, maxPrice);
 
         Map<String, Object> metadata = new HashMap<>();
@@ -156,9 +163,10 @@ public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, Trad
         metadata.put("grossSpreadPct",  grossSpread * 100);
         metadata.put("netSpread",       netSpread);
         metadata.put("netSpreadPct",    netSpread * 100);
-        metadata.put("roundTripCost",   ROUND_TRIP_COST);
-        metadata.put("takerFeePerLeg",  TAKER_FEE_PER_LEG);
-        metadata.put("slippageBuffer",  SLIPPAGE_BUFFER);
+        metadata.put("roundTripCost",   roundTripCost);
+        metadata.put("buyLegFee",       costModel.takerFee(minEx));
+        metadata.put("sellLegFee",      costModel.takerFee(maxEx));
+        metadata.put("slippageBuffer",  costModel.slippageBuffer());
         metadata.put("minExchange", minEx);
         metadata.put("minPrice",    minPrice);
         metadata.put("maxExchange", maxEx);

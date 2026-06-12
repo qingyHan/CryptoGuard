@@ -184,6 +184,11 @@ submit_all_jobs_once() {
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
     --parallelism 2 \
+    --arbitrage.taker-fee.default "${ARBITRAGE_TAKER_FEE_DEFAULT:-0.001}" \
+    --arbitrage.taker-fee.BINANCE "${ARBITRAGE_TAKER_FEE_BINANCE:-0.001}" \
+    --arbitrage.taker-fee.OKX "${ARBITRAGE_TAKER_FEE_OKX:-0.001}" \
+    --arbitrage.slippage-buffer "${ARBITRAGE_SLIPPAGE_BUFFER:-0.0005}" \
+    --arbitrage.high-severity-net-spread "${ARBITRAGE_HIGH_SEVERITY_NET_SPREAD:-0.005}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \

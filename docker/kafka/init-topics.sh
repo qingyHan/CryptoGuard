@@ -34,5 +34,7 @@ create_topic "crypto-market-stats" 3 604800000
 create_topic "crypto-arbitrage" 3 604800000
 # E-08: on-chain transfer evidence stream (14 days retention — replay/debug window)
 create_topic "crypto-onchain-transfers" 6 1209600000
+# P0-2: order-book depth snapshots (1 day retention — high-volume, snapshot also in Redis)
+create_topic "crypto-depth" 6 86400000
 
 echo "[kafka-topic-init] topics initialized successfully"

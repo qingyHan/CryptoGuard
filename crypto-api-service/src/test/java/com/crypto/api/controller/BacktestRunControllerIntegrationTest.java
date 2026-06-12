@@ -44,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = BacktestRunController.class)
-@Import({ SecurityConfig.class, BacktestRunControllerIntegrationTest.TestConfig.class })
+@Import({ SecurityConfig.class, BacktestRunControllerIntegrationTest.TestConfig.class, com.crypto.api.config.ClientIpResolver.class })
 @SuppressWarnings("null")
 class BacktestRunControllerIntegrationTest {
 

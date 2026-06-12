@@ -56,6 +56,7 @@
       @view-detail="viewDetail"
       @view-why="handleViewWhy"
       @start-chat="handleStartChat"
+      @view-chart="handleViewChart"
       @resolve="handleResolve"
       @delete="handleDelete"
     />
@@ -94,6 +95,7 @@ import {
 } from '@/api/alert'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { PageShell } from '@/components/layout'
 import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
@@ -104,6 +106,7 @@ import AlertsStatsBar from './components/AlertsStatsBar.vue'
 import { WhyDrawer, ChatPanel } from '@/features/copilot'
 
 const appStore = useAppStore()
+const router = useRouter()
 const wsConnected = computed(() => appStore.wsConnected)
 const wsReconnecting = computed(() => appStore.wsReconnecting)
 
@@ -171,6 +174,27 @@ const handleStartChat = (alert) => {
   currentChatSymbol.value = alert.symbol || 'BTCUSDT'
   currentChatMessage.value = `我想对预警 [${alert.ruleName || alert.alertType || '未命名预警'}] (${alert.symbol}) 进行深入的诊断。触发时的当前价格是 ${alert.currentPrice || '未知'}，指标异常涨跌幅是 ${alert.changePercent || '未知'}%。请帮我查询相关指标并提出应对策略。`
   chatPanelVisible.value = true
+}
+
+// [P1-6] 跳转到行情中心、定位告警触发时刻的 K 线
+const handleViewChart = (alert) => {
+  if (!alert?.symbol) {
+    ElMessage.warning('该预警缺少交易对，无法定位 K 线')
+    return
+  }
+  const query = { symbol: alert.symbol }
+  const at = alert.triggerTime
+  if (at) {
+    // 统一传毫秒时间戳，Market 视图据此定位/高亮
+    const ts = typeof at === 'number' ? at : new Date(at).getTime()
+    if (!Number.isNaN(ts)) {
+      query.at = String(ts)
+    }
+  }
+  if (alert.alertId) {
+    query.alertId = alert.alertId
+  }
+  router.push({ name: 'Market', query })
 }
 
 const hasActiveFilters = computed(() => {

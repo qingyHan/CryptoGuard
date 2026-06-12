@@ -83,20 +83,6 @@ class AgentMessage(_Base):
     created_at: Optional[datetime] = None
 
 
-class FederatedAgentResponse(_Base):
-    symbol: str
-    market_trend: str
-    confidence: float = 0.0
-    current_exposure: float = 0.0
-    value_at_risk_5pct: float = 0.0
-    max_historical_drawdown: float = 0.0
-    risk_verdict: str = ""
-    action_type: str = ""
-    signature: str = ""
-    timestamp: int = 0
-    consolidated_analysis_markdown: str = ""
-
-
 # ─────────────────────────────────────────────────────────────────
 # Case Library
 # ─────────────────────────────────────────────────────────────────

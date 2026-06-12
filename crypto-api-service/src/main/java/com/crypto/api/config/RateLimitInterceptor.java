@@ -41,6 +41,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate redisTemplate;
+    private final ClientIpResolver clientIpResolver;
     private final int authLimit;
     private final int heavyLimit;
     private final int generalLimit;
@@ -62,17 +63,19 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate) {
-        this(objectMapper, redisTemplate, 10, 20, 120);
+        this(objectMapper, redisTemplate, ClientIpResolver.withDefaultTrustedProxies(), 10, 20, 120);
     }
 
     @Autowired
     public RateLimitInterceptor(ObjectMapper objectMapper,
             StringRedisTemplate redisTemplate,
+            ClientIpResolver clientIpResolver,
             @Value("${crypto.rate-limit.auth-limit:20}") int authLimit,
             @Value("${crypto.rate-limit.heavy-limit:60}") int heavyLimit,
             @Value("${crypto.rate-limit.general-limit:600}") int generalLimit) {
         this.objectMapper = objectMapper;
         this.redisTemplate = redisTemplate;
+        this.clientIpResolver = clientIpResolver;
         this.authLimit = Math.max(1, authLimit);
         this.heavyLimit = Math.max(1, heavyLimit);
         this.generalLimit = Math.max(1, generalLimit);
@@ -165,15 +168,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
-        }
-        String real = request.getHeader("X-Real-IP");
-        if (real != null && !real.isBlank()) {
-            return real;
-        }
-        return request.getRemoteAddr();
+        // [P1-7/S1] 经 ClientIpResolver 应用可信代理边界，防 XFF 伪造绕过限流
+        return clientIpResolver.resolve(request);
     }
 
     private boolean isSkipped(String uri) {

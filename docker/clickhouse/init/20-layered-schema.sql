@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS ods_trade_raw (
     latency_ms UInt32 CODEC(T64, ZSTD(3)),
     dq_score Decimal(5, 4) CODEC(ZSTD(3)),
     raw_json String CODEC(ZSTD(3))
+-- ODS 有意保留普通 MergeTree：raw 层是"采集到什么就是什么"的审计快照，
+-- Flink sink 为 at-least-once，故障恢复重放产生的重复行在此层属于可接受事实；
+-- 去重在 DWD 层（ReplacingMergeTree）完成，指标类查询一律走 DWD 而非 ODS。
 ) ENGINE = MergeTree()
 PARTITION BY toYYYYMMDD(event_time)
 ORDER BY (std_symbol, event_time)
@@ -45,9 +48,19 @@ CREATE TABLE IF NOT EXISTS dwd_trade_norm (
     quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
     latency_ms UInt32 CODEC(T64, ZSTD(3)),
     dq_score Decimal(5, 4) CODEC(ZSTD(3))
-) ENGINE = MergeTree()
+-- [N2 修复] ClickHouse sink 是 at-least-once（见 AbstractClickHouseSinkWriter），
+-- Flink 故障恢复会重放已 flush 未 ack 的 batch。DWD 层用 ReplacingMergeTree 按
+-- (std_symbol, event_time, exchange, trade_id) 排序键去重，版本列 ingest_time
+-- （后到的重放行覆盖先行）。排序键前缀保持 (std_symbol, event_time) 不影响范围扫描。
+-- 注意：Replacing 去重发生在后台 merge，强一致读需 FINAL 或 GROUP BY 去重口径。
+-- ⚠ 去重键依赖 trade_id 区分同秒同标的的不同成交（event_time 为秒级 DateTime）。
+--   DwdTradeClickHouseSink 对 null tradeId 写空串 ""；若某数据源不提供 trade_id，
+--   同秒同标的多笔成交会被误并为一笔（成交量低计）。Binance/OKX/Bybit 的逐笔成交流
+--   均带 trade id，实际为真；接入新数据源前须确认其提供逐笔 id，否则应在 DWD 前置
+--   DQ 拒绝/降级无 id 的成交，而非让其静默坍缩。
+) ENGINE = ReplacingMergeTree(ingest_time)
 PARTITION BY toYYYYMMDD(event_time)
-ORDER BY (std_symbol, event_time)
+ORDER BY (std_symbol, event_time, exchange, trade_id)
 TTL event_time + INTERVAL 60 DAY;
 
 CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
@@ -57,7 +70,10 @@ CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
     source_weights Map(String, Decimal(10, 6)),
     confidence Decimal(5, 4) CODEC(ZSTD(3)),
     ts DateTime CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = MergeTree()
+-- [N2 修复] (std_symbol, ts) 即自然键（每秒每标的一行融合价）。重放产生的同键
+-- 重复行由 ReplacingMergeTree 去重；无版本列 = 任意保留一行（融合计算确定性，
+-- 同输入重算结果一致，保留哪行等价）。
+) ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY (std_symbol, ts)
 TTL ts + INTERVAL 30 DAY
