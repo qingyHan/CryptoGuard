@@ -2,8 +2,11 @@
 
 > 本文件是 P2 阶段的**强制规格**。任何窗口、任何 AI 实现 P2 都必须严格遵循本文件的
 > 文件路径、数据契约、验收标准与非目标，以保证实现结果一致、可互换、可验收。
-> 来源：`document/architecture/crypto-deep-review-2026-06-10.md`（v3 深度评审，gitignored）
-> 与已落地的 P0+P1（commit `02f7cb9`）。本文件与 v3 报告冲突时，**以本文件为准**。
+> 来源：`document/architecture/crypto-deep-review-2026-06-10.md`（深度评审，gitignored）
+> 与已落地的 P0+P1（commit `02f7cb9`）。本文件与深度评审冲突时，**以本文件为准**。
+>
+> **文档边界**：P2 只保留本规格与 `docs/P2-RUNTIME-VERIFICATION.md` 两个 P2 入口。
+> 子项验收结论、测试计数、透明度说明统一收敛到本文件第 6 节；不再按子项新增独立 `P2-*.md` 文档。
 
 ---
 
@@ -46,9 +49,9 @@
 - 验证 `query_funding_rate` 工具对真实 Binance API 返回合理的资金费率+基差。
 
 **验收标准（写入 `docs/P2-RUNTIME-VERIFICATION.md`，附实际输出/截图/日志摘录）**：
-- [ ] depth 真实快照在 Redis 可见，OrderbookSource 命中 OBSERVED；
-- [ ] 资金费率工具返回真实数值；
-- [ ] 若任一项失败 → 记录根因并修复，修复属于 P0-2/P1-5 的收尾，不算 P2 新功能。
+- [x] depth 真实快照在 Redis 可见，OrderbookSource 命中 OBSERVED；
+- [x] 资金费率工具返回真实数值；
+- [x] 若任一项失败 → 记录根因并修复，修复属于 P0-2/P1-5 的收尾，不算 P2 新功能。
 
 **G0 未过，不得开始 P2-1~P2-7 的任何功能开发。**（P2-6 安全审查可与 G0 并行，因为它是只读审查。）
 
@@ -71,11 +74,18 @@ AlertServiceImpl.ingestAlert (高严重度 + 非抑制)
   → Python 新端点 POST /api/cognition/brief/generate
   → 复用既有 AgentOrchestrator 单循环（原生 tool-calling），system prompt 约束"只产出结构化简报、给建议不执行"
   → 工具可用：query_kline / query_alerts / query_arbitrage_events / query_funding_rate / recall_similar_cases / build_evidence_graph / get_model_prediction
-  → 历史命中率：查 ClickHouse ads_signal_outcome_eval_1m（同 symbol/同类信号的历史 post_return 命中率），经 Java 内部 API
+  → 历史命中率：查 ClickHouse ads_signal_outcome_eval_1m（同 symbol/可确定同类方向信号的 outcome + aligned_return_bps 聚合），经 Java 内部 API
   → 返回 BriefResponse（契约见下）
   → Java 持久化（新表 cog_alert_brief 或复用 alert metadata 字段，二选一，见下）+ WS 推送 topic /topic/alert-brief
   → 前端 AlertsDetailDialog / WhyDrawer 渲染
 ```
+
+**历史命中率字段口径（2026-06-12 审查结论）**：
+- `ads_signal_outcome_eval_1m` 的权威物理字段是 `return_bps`、`aligned_return_bps`、`outcome`；不要为 P2-2 给 ClickHouse 新增 `post_return` 字段。
+- `post_return_30m` / `post_return_2h` 属于 PostgreSQL `cog_case_library` / Case Library 回标体系，仅用于相似案例召回，不是 P2-2 `historicalHitRate` 的来源。
+- `historicalHitRate` 必须来自真实 `ads_signal_outcome_eval_1m`，并按 `horizon_minutes = 30` 聚合：`sampleCount = count()`，`winRate = countIf(outcome = 'HIT') / count()`，`avgReturn30m = avg(aligned_return_bps) / 10000`。
+- `winRate` 返回 0..1 小数，不返回百分数；`avgReturn30m` 返回收益小数，不返回 bps（例如 80 bps → `0.008`）。
+- “同类信号”指 outcome 表里的方向信号 `BUY` / `SELL` / `HOLD`，不是 `AlertType` 枚举（如 `PRICE_SPIKE`、`ARBITRAGE_OPPORTUNITY`）。只有当告警 metadata 或明确映射能确定方向信号时才加 `signal = ?` 过滤；无法确定或无样本时返回 `null`，不得降级为编造数据。
 
 **BriefResponse 契约（Python 返回，camelCase；Java/前端按此读）**：
 ```jsonc
@@ -104,7 +114,7 @@ AlertServiceImpl.ingestAlert (高严重度 + 非抑制)
 - [ ] LOW/MEDIUM 告警**不**触发（测试覆盖）。
 - [ ] `isAdvisoryOnly=true` 恒成立；`recommendation` 经检查不含执行类动词（测试用禁忌词列表断言，参考 promptfoo 禁忌词机制）。
 - [ ] `summary` 每句带引用（复用 `CitationLinter`，无引用则简报标记降级而非崩溃）。
-- [ ] `historicalHitRate` 来自真实 `ads_signal_outcome_eval_1m`；无样本时为 `null`（不编造）。
+- [ ] `historicalHitRate` 来自真实 `ads_signal_outcome_eval_1m` 的 `outcome` + `aligned_return_bps` 聚合；无可确定方向信号或无样本时为 `null`（不编造）。
 - [ ] WS 推送到 `/topic/alert-brief`，前端告警详情可见简报。
 - [ ] 测试：Python 端 orchestrator 简报路径单测（mock 工具+gateway）≥4 个；Java 端触发条件+异步+不阻塞单测 ≥3 个；前端渲染单测 ≥1 个。
 
@@ -134,7 +144,7 @@ AlertServiceImpl.ingestAlert (高严重度 + 非抑制)
 **做什么**：
 - 抽 **50 个历史告警**做标注集：每条标注其"应当召回的相似历史案例 id 集合"（人工或半自动）。落 `crypto-cognition-py/promptfoo/golden_set/caselib_recall_labels.jsonl`，每行 `{"query_event": {...}, "relevant_case_ids": [...]}`。
 - 写评测脚本 `crypto-cognition-py/promptfoo/eval_caselib_recall.py`：对每个 query 调召回，算 **recall@5 = |命中∩标注| / |标注|**，输出整体 recall@5 + per-query 明细。
-- 建立基线数值，写入 `docs/P2-CASELIB-BASELINE.md`（当前 recall@5 = X）。
+- 建立基线数值，记录到本文件第 6 节；若只有合成种子或 oracle 后端结果，必须明确标注，不能当成真实 pgvector 生产质量指标。
 
 **验收标准**：
 - [ ] 50 条标注集落地，格式合法（schema 测试）。
@@ -148,10 +158,10 @@ AlertServiceImpl.ingestAlert (高严重度 + 非抑制)
 
 ### P2-5 Agent 评测补维（可观测性护栏）
 
-**目标**：补齐 Agent 质量的三个度量维度（v3 报告 §6.2）：
+**目标**：补齐 Agent 质量的三个度量维度（深度评审 §6.2）：
 1. **per-tool 失败率**：`ToolRegistry`/orchestrator 记录每个工具的调用次数/失败次数，经 Prometheus 暴露（metric `agent_tool_invocations_total{tool,outcome}`）。
 2. **CitationLinter 拦截率上报**：linter 每次拦截（无引用句）计数上报（metric `agent_citation_lint_rejections_total`），拦截率≈幻觉率代理指标。
-3. **golden set 覆盖率对账**：脚本对比 golden set 的 `event_type` 分布 vs 生产告警 `alert_type` 分布，输出覆盖缺口（哪些生产场景 golden set 没测）。落 `docs/P2-GOLDEN-COVERAGE.md`。
+3. **golden set 覆盖率对账**：脚本对比 golden set 的 `event_type` 分布 vs 生产告警 `alert_type` 分布，输出覆盖缺口（哪些生产场景 golden set 没测）。结果记录到本文件第 6 节。
 
 **文件**：`crypto-cognition-py/app/agent/tool_registry.py`、`app/why_engine/linter.py`、新脚本 `promptfoo/golden_set_coverage.py`。Prometheus 指标接入既有 opentelemetry/metrics 通道。
 
@@ -251,3 +261,64 @@ P2-6 安全收尾（可与 G0 并行，只读）   │
 4. 验收标准逐条勾选。
 5. 若需运行时验证，结果落 `docs/P2-RUNTIME-VERIFICATION.md`。
 6. **不提交，除非用户明确要求。**
+
+## 6. 实施与验收记录（2026-06-13）
+
+### 6.1 文档收敛原则
+
+P2 的审查入口保持两个：
+
+- 本文件：规格、验收口径、子项结论、透明度说明。
+- `docs/P2-RUNTIME-VERIFICATION.md`：G0 全栈真实运行时证据；这是第 1 节明确要求的运行记录。
+
+原先分散到多个子项文档里的 baseline、覆盖率、阈值、模拟盘说明已收敛到本节。后续 P2 变更不得继续新增按子项拆分的验收文档，除非规格先更新文档边界。
+
+### 6.2 当前推进范围
+
+| 子项 | 当前状态 | 验收口径 |
+| --- | --- | --- |
+| G0 runtime verification | 已通过 | 真实 depth 快照、OBSERVED orderbook、真实 funding rate 结果见 `P2-RUNTIME-VERIFICATION.md`。 |
+| P2-2 alert auto brief | 已实现 | 高严重度告警异步生成 Python Agent 简报；Java 持久化并通过 `/topic/alert-brief` 推送；API.md 已列入对应 WS topic。 |
+| P2-3 SYNTHETIC visual downgrade | 已实现 | 前端 EvidenceCard 对 `SYNTHETIC` provenance 做视觉降权，`OBSERVED` 保持正常。 |
+| P2-6 safety closeout | 已实现 | API 审计日志覆盖登录请求体不落敏感字段；Python 工具注册表测试固定只读工具红线。 |
+| P2-1 caselib recall baseline | 已实现度量框架 | 50 条初始标签、schema 测试、recall@5 evaluator 已落地；当前 oracle smoke 为 `overallRecallAt5 = 1.0`，但只代表合成种子链路自洽，不代表真实 pgvector 质量。 |
+| P2-5 agent evaluation observability | 已实现观测补维 | `agent_tool_invocations_total{tool,outcome}`、`agent_citation_lint_rejections_total`、golden coverage 脚本已落地；当前 coverage 结论是命名体系缺口，不是模型质量结论。 |
+| P2-4 realized volatility thresholds | 已实现 | Flink 阈值支持 realized volatility 自适应，默认开启，`adaptive.threshold.enabled=false` 可回退静态阈值。 |
+| P2-7 paper trading | 已实现薄层 | 复用 `BacktestTradingEngine` next-bar 语义，持仓/成交持久化，前端绩效页接入；独立 OpenAPI baseline 与 CI diff gate 已接入；模拟盘不接真实下单。 |
+
+### 6.3 验证快照
+
+最近一次本地全量/相关验证结果：
+
+- `crypto-common`: 117 passed。
+- `crypto-collector`: 132 passed。
+- `crypto-flink-jobs`: 128 passed。
+- `crypto-api-service`: 496 passed。
+- `crypto-cognition`: 111 passed。
+- `crypto-frontend`: 191 passed；`npm run build` passed。
+- `crypto-cognition-py`: 82 passed, 1 skipped。
+- `crypto-cognition-sdk`: 7 passed。
+- OpenAPI diff gate：`market` / `analysis` / `backtests` / `paper-trading` / `cognition` / `monitor` 均为 `breaking=0`、`risky=0`。
+- `scripts/local-backend-quality-gate.sh`: passed，覆盖 Java 后端相关测试、六域 OpenAPI diff 与 Prometheus config gate。
+- `COLLECTOR_DEPTH_ENABLED=true COLLECTOR_DEPTH_SYMBOLS=BTC-USDT OPEN_BROWSER=false ./scripts/local-minimal-up.sh`: passed，覆盖 API / 前端 / Python AI / ClickHouse / 默认管理员登录 / 7 个核心 Flink 作业。
+
+常用复验命令：
+
+```bash
+export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
+export PATH="$JAVA_HOME/bin:$PATH"
+
+mvn -pl crypto-api-service test
+mvn -pl crypto-common,crypto-collector,crypto-flink-jobs,crypto-cognition test
+cd crypto-cognition-py && python3 -m pytest
+cd crypto-cognition-sdk && python3 -m pytest
+cd crypto-frontend && npx vitest run
+cd crypto-frontend && npm run build
+```
+
+### 6.4 透明度与后续缺口
+
+- P2-1 当前 `recall@5 = 1.0` 来自 oracle + 合成种子，只能证明评测链路可跑；真实 pgvector 质量必须等真实 case corpus 与人工/半人工历史标签齐备后重新跑 `--backend caselib`。
+- P2-5 当前 golden coverage 的 `coverageRatio = 0.0` 是因为 Why golden-set 场景名与 Java `AlertType` 枚举未统一；下一步应建立 canonical mapping，或用生产枚举重新生成 golden set。
+- 前端生产构建已去除 Element Plus 全量入口与全量 CSS，引入 `public/favicon.svg` 并关闭 Rolldown 插件耗时噪声提示；`chunkSizeWarningLimit: 800` 保持有效，当前 `npm run build` 不再出现 chunk/plugin/favicon 相关 warning。
+- 2026-06-17 提交前复验补充：`COLLECTOR_DEPTH_ENABLED=true ./scripts/local-minimal-up.sh` 首次暴露 MySQL 初始化 DDL 中 `paper_trading_trade.signal` 未转义关键字的问题；已修复为反引号字段映射，并新增 `MysqlInitSchemaContractTest` 防回归。最终复跑本地最小栈通过 API / 前端 / Python AI / ClickHouse / 默认管理员同源登录 / 7 个核心 Flink 作业校验。运行态复验后已停止 Podman 与本地前端进程。

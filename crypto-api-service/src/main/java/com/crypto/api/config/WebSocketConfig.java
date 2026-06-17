@@ -150,6 +150,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
         if (dest.startsWith("/topic/")) {
             return dest.startsWith("/topic/alerts")
+                    || dest.startsWith("/topic/alert-brief")
                     || dest.startsWith("/topic/price")
                     || dest.startsWith("/topic/market")
                     || dest.startsWith("/topic/arbitrage")

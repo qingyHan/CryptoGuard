@@ -4,6 +4,10 @@ import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.EquityPoint;
 import com.crypto.api.dto.Trade;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
@@ -28,7 +32,7 @@ import java.util.List;
 @Slf4j
 public class BacktestTradingEngine {
 
-    private final BacktestResult result;
+    private BacktestResult result;
     private final BigDecimal initialCash;
     private final BigDecimal feeRate;
     private final BigDecimal slippageRate;
@@ -153,6 +157,81 @@ public class BacktestTradingEngine {
 
     public BigDecimal getTotalSlippage() {
         return totalSlippage;
+    }
+
+    /**
+     * Restore an engine from a persisted state while keeping the same execution code path.
+     */
+    public static BacktestTradingEngine restore(String strategyName, BacktestParams params, State state) {
+        BacktestTradingEngine engine = new BacktestTradingEngine(strategyName, params);
+        engine.restoreState(state);
+        return engine;
+    }
+
+    public State snapshotState() {
+        return State.builder()
+                .result(result)
+                .cash(cash)
+                .position(position)
+                .quantity(quantity)
+                .positionCost(positionCost)
+                .totalFees(totalFees)
+                .totalSlippage(totalSlippage)
+                .returns(new ArrayList<>(returns))
+                .previousSignal(previousSignal)
+                .pendingSignal(pendingSignal)
+                .pendingLabel(pendingLabel)
+                .build();
+    }
+
+    private void restoreState(State state) {
+        if (state == null) {
+            return;
+        }
+        if (state.getResult() != null) {
+            this.result = state.getResult();
+            if (this.result.getTrades() == null) {
+                this.result.setTrades(new ArrayList<>());
+            }
+            if (this.result.getEquityCurve() == null) {
+                this.result.setEquityCurve(new ArrayList<>());
+            }
+        }
+        this.cash = defaultDecimal(state.getCash(), initialCash);
+        this.position = defaultDecimal(state.getPosition(), BigDecimal.ZERO);
+        this.quantity = defaultDecimal(state.getQuantity(), BigDecimal.ZERO);
+        this.positionCost = defaultDecimal(state.getPositionCost(), BigDecimal.ZERO);
+        this.totalFees = defaultDecimal(state.getTotalFees(), BigDecimal.ZERO);
+        this.totalSlippage = defaultDecimal(state.getTotalSlippage(), BigDecimal.ZERO);
+        this.returns.clear();
+        if (state.getReturns() != null) {
+            this.returns.addAll(state.getReturns());
+        }
+        this.previousSignal = state.getPreviousSignal() == null ? "HOLD" : state.getPreviousSignal();
+        this.pendingSignal = state.getPendingSignal();
+        this.pendingLabel = state.getPendingLabel();
+    }
+
+    private BigDecimal defaultDecimal(BigDecimal value, BigDecimal fallback) {
+        return value == null ? fallback : value;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class State {
+        private BacktestResult result;
+        private BigDecimal cash;
+        private BigDecimal position;
+        private BigDecimal quantity;
+        private BigDecimal positionCost;
+        private BigDecimal totalFees;
+        private BigDecimal totalSlippage;
+        private List<BigDecimal> returns;
+        private String previousSignal;
+        private String pendingSignal;
+        private String pendingLabel;
     }
 
     // ─── internal ──────────────────────────────────────────

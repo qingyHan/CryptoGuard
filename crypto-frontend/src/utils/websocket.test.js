@@ -96,12 +96,14 @@ describe('websocket utility', () => {
     const onConnect = vi.fn()
     const onLegacyConnect = vi.fn()
     const onAlert = vi.fn()
+    const onAlertBrief = vi.fn()
     const onArbitrage = vi.fn()
     const onDqQuarantine = vi.fn()
     const onNotification = vi.fn()
     websocket.onWebSocketEvent('connect', onConnect)
     websocket.onWebSocketEvent('onConnect', onLegacyConnect)
     websocket.onWebSocketEvent('alert', onAlert)
+    websocket.onWebSocketEvent('alertBrief', onAlertBrief)
     websocket.onWebSocketEvent('arbitrage', onArbitrage)
     websocket.onWebSocketEvent('dqQuarantine', onDqQuarantine)
     websocket.onWebSocketEvent('notification', onNotification)
@@ -112,9 +114,10 @@ describe('websocket utility', () => {
     expect(createdClients).toHaveLength(1)
     expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
     expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
-    // [M-W3] 现行实现：核心主题 alerts + user-notifications + system 始终订阅；
+    // [M-W3/P2-2] 现行实现：核心主题 alerts + alert-brief + user-notifications + system 始终订阅；
     //       arbitrage/dq-quarantine/dq-incident/market-stats 改为 subscribeFeatureTopic 懒订阅
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
+    expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alert-brief', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/user/queue/notifications', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/system', expect.any(Function))
     expect(onConnect).toHaveBeenCalledTimes(1)
@@ -125,6 +128,10 @@ describe('websocket utility', () => {
     const alertSubscription = subscriptionHandles.find(item => item.destination === '/topic/alerts')
     alertSubscription.callback({ body: JSON.stringify({ id: 1, symbol: 'BTC-USDT' }) })
     expect(onAlert).toHaveBeenCalledWith({ id: 1, symbol: 'BTC-USDT' })
+
+    const alertBriefSubscription = subscriptionHandles.find(item => item.destination === '/topic/alert-brief')
+    alertBriefSubscription.callback({ body: JSON.stringify({ alertId: 'a-1', summary: 'brief' }) })
+    expect(onAlertBrief).toHaveBeenCalledWith({ alertId: 'a-1', summary: 'brief' })
 
     const notificationSubscription = subscriptionHandles.find(item => item.destination === '/user/queue/notifications')
     notificationSubscription.callback({ body: JSON.stringify({ type: 'ALERT', symbol: 'BTC-USDT' }) })

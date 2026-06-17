@@ -115,6 +115,27 @@ class PriceCepAlertJobTest {
     }
 
     @Test
+    void testVolatilitySelectFunction_adaptiveThresholdFiltersHighVolatilityBorderlineSpike() throws Exception {
+        PatternSelectFunction<KlineData, AlertRecord> selectFn =
+                PriceCepAlertJob.buildVolatilitySelectFunction(3.0, true);
+
+        KlineData k = KlineData.builder()
+                .symbol("BTC_USDT")
+                .open(new BigDecimal("100"))
+                .high(new BigDecimal("104"))
+                .low(new BigDecimal("100"))
+                .close(new BigDecimal("103"))
+                .closeTime(LocalDateTime.of(2026, 5, 21, 10, 0))
+                .build();
+
+        Map<String, List<KlineData>> patternMap = new HashMap<>();
+        patternMap.put("spike", Arrays.asList(k));
+
+        AlertRecord alert = selectFn.select(patternMap);
+        assertNull(alert);
+    }
+
+    @Test
     void testVolumeSelectFunction() throws Exception {
         PatternSelectFunction<KlineData, AlertRecord> selectFn = PriceCepAlertJob.buildVolumeSelectFunction(3.0);
 
@@ -219,4 +240,3 @@ class PriceCepAlertJobTest {
         assertFalse(iterativeCondition.filter(k3Falling, mockCtx), "价格反转破坏单调上涨趋势，应当触发断流保护拦截");
     }
 }
-

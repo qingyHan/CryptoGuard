@@ -137,6 +137,17 @@ const routes = [
         }
       },
       {
+        path: 'paper-trading',
+        name: 'PaperTrading',
+        component: () => import('@/views/PaperTrading.vue'),
+        meta: {
+          title: '模拟盘',
+          eyebrow: 'PAPER TRADING',
+          description: '以实时 Bar 驱动回测撮合口径，跟踪持仓、成交与绩效。',
+          icon: 'Histogram',
+        }
+      },
+      {
         path: 'symbol-management',
         name: 'SymbolManagement',
         component: () => import('@/views/SymbolManagement.vue'),

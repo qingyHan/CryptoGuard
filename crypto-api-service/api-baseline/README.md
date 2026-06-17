@@ -9,6 +9,7 @@ CI 的契约 diff 门禁以本目录文件为 **base**，以 `*OpenApiContractTe
 | openapi-market-baseline.json | MarketOpenApiContractTest |
 | openapi-analysis-baseline.json | AnalysisOpenApiContractTest |
 | openapi-backtests-baseline.json | BacktestsOpenApiContractTest |
+| openapi-paper-trading-baseline.json | PaperTradingOpenApiContractTest |
 | openapi-cognition-baseline.json | CognitionOpenApiContractTest |
 | openapi-monitor-baseline.json | MonitorOpenApiContractTest |
 
@@ -19,7 +20,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
   mvn -pl crypto-api-service test -Dtest='*OpenApiContractTest' \
   -Dsurefire.failIfNoSpecifiedTests=false
 
-for d in market analysis backtests cognition monitor; do
+for d in market analysis backtests paper-trading cognition monitor; do
   cp crypto-api-service/target/openapi-$d-head.json \
      crypto-api-service/api-baseline/openapi-$d-baseline.json
 done

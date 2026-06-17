@@ -119,6 +119,31 @@
         </div>
       </el-descriptions-item>
 
+      <el-descriptions-item label="自动简报" :span="2" v-if="alertBrief">
+        <div class="brief-card">
+          <div class="brief-header">
+            <span class="brief-title">自动简报</span>
+            <el-tag v-if="alertBrief.isAdvisoryOnly !== false" type="info" size="small">只读建议</el-tag>
+          </div>
+          <div class="brief-summary">{{ alertBrief.summary }}</div>
+          <div class="brief-metrics" v-if="briefHitRate">
+            <div class="brief-metric">
+              <span class="brief-label">历史命中率</span>
+              <span class="brief-value">{{ formatRatioPercent(briefHitRate.winRate) }}</span>
+            </div>
+            <div class="brief-metric">
+              <span class="brief-label">样本数</span>
+              <span class="brief-value">{{ briefHitRate.sampleCount || 0 }}</span>
+            </div>
+            <div class="brief-metric">
+              <span class="brief-label">30m平均收益</span>
+              <span class="brief-value">{{ formatReturnPercent(briefHitRate.avgReturn30m) }}</span>
+            </div>
+          </div>
+          <div class="brief-recommendation">{{ alertBrief.recommendation }}</div>
+        </div>
+      </el-descriptions-item>
+
       <el-descriptions-item label="智能归因" :span="2" v-if="alert.metadata?.explanation">
         <div class="explanation-card">
           <div class="explanation-badge">
@@ -153,6 +178,25 @@ const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
 })
+
+const alertBrief = computed(() => props.alert?.metadata?.brief || null)
+
+const briefHitRate = computed(() => {
+  const brief = alertBrief.value
+  return brief?.historicalHitRate || brief?.historical_hit_rate || null
+})
+
+const formatRatioPercent = value => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return '-'
+  return `${(numeric * 100).toFixed(1)}%`
+}
+
+const formatReturnPercent = value => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return '-'
+  return `${(numeric * 100).toFixed(2)}%`
+}
 
 const {
   getAlertTypeName,
@@ -218,6 +262,65 @@ const {
 
 .meta-value.highlight {
   color: #3182ce;
+}
+
+.brief-card {
+  padding: 14px;
+  background: #f8fbff;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+}
+
+.brief-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.brief-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2a44;
+}
+
+.brief-summary {
+  color: #2d3a4a;
+  line-height: 1.6;
+  margin-bottom: 12px;
+}
+
+.brief-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.brief-metric {
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #e6eef8;
+  border-radius: 6px;
+}
+
+.brief-label {
+  display: block;
+  font-size: 12px;
+  color: #8a94a6;
+  margin-bottom: 4px;
+}
+
+.brief-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2a44;
+}
+
+.brief-recommendation {
+  color: #52627a;
+  line-height: 1.6;
 }
 
 .meta-json {

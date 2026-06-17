@@ -19,6 +19,30 @@ promptfoo/
 └── README.md
 ```
 
+## Case Library Recall@5
+
+P2-1 的 Case Library 检索质量评测入口：
+
+```bash
+# 离线冒烟：只验证标签和 evaluator 计算链路，不代表真实 pgvector 质量
+python promptfoo/eval_caselib_recall.py --backend oracle --k 5
+
+# 真实评测：调用 Python CaseLibraryService / pgvector
+python promptfoo/eval_caselib_recall.py --backend caselib --k 5
+```
+
+标签文件为 `golden_set/caselib_recall_labels.jsonl`。当前 50 条初始标签来自 synthetic golden set，已显式标记 `SEMI_AUTOMATED_GOLDEN_SYNTHETIC` / `SYNTHETIC`；基线说明统一收敛在 `../../docs/P2-IMPLEMENTATION-SPEC.md` 第 6 节。
+
+## Golden Set 覆盖对账
+
+P2-5 的 golden set 覆盖率对账入口：
+
+```bash
+python promptfoo/golden_set_coverage.py --production-counts /path/to/production-alert-type-counts.json
+```
+
+它比较 `golden_set/cases.jsonl` 的 `trigger.event_type` 与生产 `alert_type` 分布，输出缺口列表；当前枚举代理检查统一收敛在 `../../docs/P2-IMPLEMENTATION-SPEC.md` 第 6 节。
+
 ## 三层评测
 
 | 层 | 工具 | 触发 | 通过条件 |

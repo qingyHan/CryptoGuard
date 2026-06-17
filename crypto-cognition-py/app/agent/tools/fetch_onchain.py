@@ -1,4 +1,4 @@
-"""fetch_onchain_near - 取触发时刻附近的链上事件"""
+"""fetch_onchain_near - 取触发时刻附近的链上活动"""
 from __future__ import annotations
 from typing import Any
 from app.agent.tools.base import AbstractTool, ToolSchema
@@ -9,7 +9,7 @@ class FetchOnChainNearTool(AbstractTool):
     def schema(self) -> ToolSchema:
         return ToolSchema(
             name="fetch_onchain_near",
-            description="Fetch on-chain transfer/whale events near a given timestamp.",
+            description="Fetch on-chain whale activity near a given timestamp.",
             input_schema={
                 "type": "object",
                 "properties": {

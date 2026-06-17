@@ -1,7 +1,7 @@
 <template>
   <div
     class="evidence-card"
-    :class="{ 'is-active': active }"
+    :class="{ 'is-active': active, 'is-synthetic': isSynthetic }"
     :id="`evidence-card-${node.nodeId}`"
   >
     <!-- 头部信息 -->
@@ -11,6 +11,16 @@
           {{ getNodeTypeName(node.nodeType) }}
         </el-tag>
         <span class="node-id">{{ node.nodeId }}</span>
+        <el-tooltip v-if="isSynthetic" :content="syntheticTooltip" placement="top">
+          <span
+            class="provenance-badge"
+            :title="syntheticTooltip"
+            :aria-label="syntheticTooltip"
+          >
+            <span class="provenance-icon">⚠</span>
+            SYNTHETIC
+          </span>
+        </el-tooltip>
       </div>
       <div class="header-right">
         <span class="score-label">相关度</span>
@@ -188,6 +198,10 @@ const props = defineProps({
     default: false
   }
 })
+
+const syntheticTooltip = '系统合成模拟数据，非真实观测'
+const provenance = computed(() => String(props.node.provenance || 'OBSERVED').toUpperCase())
+const isSynthetic = computed(() => provenance.value === 'SYNTHETIC')
 
 // 解析 JSON 载荷
 const parsedPayload = computed(() => {
@@ -517,6 +531,28 @@ const similarityGaugeOption = computed(() => {
       background: linear-gradient(180deg, #c084fc 0%, #6366f1 100%);
     }
   }
+
+  &.is-synthetic {
+    background: rgba(30, 41, 59, 0.28);
+    border-color: rgba(148, 163, 184, 0.2);
+    box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.35);
+    filter: grayscale(0.35);
+
+    &:hover {
+      background: rgba(30, 41, 59, 0.4);
+      border-color: rgba(148, 163, 184, 0.32);
+      box-shadow: 0 8px 22px -12px rgba(148, 163, 184, 0.2);
+    }
+
+    .card-body {
+      opacity: 0.78;
+    }
+
+    .type-tag,
+    .score-value {
+      opacity: 0.72;
+    }
+  }
 }
 
 .card-header {
@@ -543,6 +579,30 @@ const similarityGaugeOption = computed(() => {
   font-size: 11px;
   color: #64748b;
   font-family: monospace;
+}
+
+.provenance-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+  font-family: monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1;
+  cursor: help;
+}
+
+.provenance-icon {
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .header-right {

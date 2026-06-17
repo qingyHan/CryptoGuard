@@ -4,6 +4,8 @@ import com.crypto.common.entity.KlineData;
 import lombok.Data;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 价格变化累加器
@@ -19,4 +21,5 @@ public class PriceChangeAccumulator implements Serializable {
     String symbol;
     KlineData firstKline;
     KlineData lastKline;
+    List<KlineData> klines = new ArrayList<>();
 }

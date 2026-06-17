@@ -126,6 +126,11 @@ public class CognitionPyClient {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> generateBrief(Map<String, Object> request) throws CognitionPyException {
+        return post("/api/cognition/brief/generate", request, Map.class);
+    }
+
     /** DELETE 调用；返回原始 JsonNode。 */
     public JsonNode delete(String path) throws CognitionPyException {
         try {

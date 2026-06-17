@@ -9,6 +9,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
+import com.crypto.flink.function.RealizedVolatilityThresholds;
 import com.crypto.flink.schema.KlineDataDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -58,6 +59,7 @@ public class PriceCepAlertJob {
     private static double BREAKOUT_THRESHOLD = DEFAULT_BREAKOUT_THRESHOLD;
     private static double VOLATILITY_THRESHOLD = DEFAULT_VOLATILITY_THRESHOLD;
     private static double VOLUME_MULTIPLIER = DEFAULT_VOLUME_MULTIPLIER;
+    private static boolean ADAPTIVE_THRESHOLDS_ENABLED = true;
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -73,8 +75,10 @@ public class PriceCepAlertJob {
         BREAKOUT_THRESHOLD = params.getDouble("cep.breakout.threshold", DEFAULT_BREAKOUT_THRESHOLD);
         VOLATILITY_THRESHOLD = params.getDouble("cep.volatility.threshold", DEFAULT_VOLATILITY_THRESHOLD);
         VOLUME_MULTIPLIER = params.getDouble("cep.volume.multiplier", DEFAULT_VOLUME_MULTIPLIER);
-        log.info("PriceCepAlertJob thresholds: breakout={}%, volatility={}%, volumeMultiplier={}",
-                BREAKOUT_THRESHOLD, VOLATILITY_THRESHOLD, VOLUME_MULTIPLIER);
+        ADAPTIVE_THRESHOLDS_ENABLED = params.getBoolean("adaptive.threshold.enabled",
+                Boolean.parseBoolean(System.getProperty("adaptive.threshold.enabled", "true")));
+        log.info("PriceCepAlertJob thresholds: breakout={}%, volatility={}%, volumeMultiplier={}, adaptive={}",
+                BREAKOUT_THRESHOLD, VOLATILITY_THRESHOLD, VOLUME_MULTIPLIER, ADAPTIVE_THRESHOLDS_ENABLED);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -116,14 +120,18 @@ public class PriceCepAlertJob {
         // ══════════════════════════════════════════════════════════
         Pattern<KlineData, ?> breakoutPattern = buildBreakoutPattern();
         PatternStream<KlineData> breakoutStream = CEP.pattern(keyedStream, breakoutPattern);
-        DataStream<AlertRecord> breakoutAlerts = breakoutStream.select(buildBreakoutSelectFunction(BREAKOUT_THRESHOLD)).filter(a -> a != null);
+        DataStream<AlertRecord> breakoutAlerts = breakoutStream
+                .select(buildBreakoutSelectFunction(BREAKOUT_THRESHOLD, ADAPTIVE_THRESHOLDS_ENABLED))
+                .filter(a -> a != null);
 
         // ══════════════════════════════════════════════════════════
         // Rule 2: Volatility Spike — 单根K线振幅超阈值
         // ══════════════════════════════════════════════════════════
         Pattern<KlineData, ?> volatilityPattern = buildVolatilityPattern(VOLATILITY_THRESHOLD);
         PatternStream<KlineData> volatilityStream = CEP.pattern(keyedStream, volatilityPattern);
-        DataStream<AlertRecord> volatilityAlerts = volatilityStream.select(buildVolatilitySelectFunction());
+        DataStream<AlertRecord> volatilityAlerts = volatilityStream
+                .select(buildVolatilitySelectFunction(VOLATILITY_THRESHOLD, ADAPTIVE_THRESHOLDS_ENABLED))
+                .filter(a -> a != null);
 
         // ══════════════════════════════════════════════════════════
         // Rule 3: Volume Breakout — 成交量突增（当前≥前一根的N倍）
@@ -194,6 +202,12 @@ public class PriceCepAlertJob {
     }
 
     public static PatternSelectFunction<KlineData, AlertRecord> buildBreakoutSelectFunction(double breakoutThreshold) {
+        return buildBreakoutSelectFunction(breakoutThreshold, false);
+    }
+
+    public static PatternSelectFunction<KlineData, AlertRecord> buildBreakoutSelectFunction(
+            double breakoutThreshold,
+            boolean adaptiveThresholdEnabled) {
         return pattern -> {
             java.util.List<KlineData> seq = pattern.get("seq");
             if (seq == null || seq.size() < 3) return null;
@@ -212,7 +226,11 @@ public class PriceCepAlertJob {
                     .divide(first.getOpen(), 6, RoundingMode.HALF_UP)
                     .multiply(BigDecimal.valueOf(100)).doubleValue();
 
-            if (Math.abs(changePct) < breakoutThreshold) return null;
+            double realizedVolatilityPct = RealizedVolatilityThresholds.realizedVolatilityPct(seq);
+            double effectiveThreshold = RealizedVolatilityThresholds.adaptiveThresholdPct(
+                    breakoutThreshold, realizedVolatilityPct, adaptiveThresholdEnabled);
+
+            if (Math.abs(changePct) < effectiveThreshold) return null;
 
             AlertType alertType = changePct > 0 ? AlertType.PRICE_SPIKE : AlertType.PRICE_DROP;
             Map<String, Object> metadata = new HashMap<>();
@@ -220,6 +238,9 @@ public class PriceCepAlertJob {
             metadata.put("startPrice", first.getOpen());
             metadata.put("endPrice", third.getClose());
             metadata.put("klineCount", 3);
+            metadata.put("realizedVolatilityPct", realizedVolatilityPct);
+            metadata.put("adaptiveThresholdEnabled", adaptiveThresholdEnabled);
+            metadata.put("effectiveThresholdPct", effectiveThreshold);
 
             java.time.LocalDateTime triggerTime = third.getCloseTime() != null
                     ? third.getCloseTime() : DateTimeUtil.nowUtc();
@@ -259,17 +280,30 @@ public class PriceCepAlertJob {
     }
 
     public static PatternSelectFunction<KlineData, AlertRecord> buildVolatilitySelectFunction() {
+        return buildVolatilitySelectFunction(DEFAULT_VOLATILITY_THRESHOLD, false);
+    }
+
+    public static PatternSelectFunction<KlineData, AlertRecord> buildVolatilitySelectFunction(
+            double volatilityThreshold,
+            boolean adaptiveThresholdEnabled) {
         return pattern -> {
             KlineData k = pattern.get("spike").get(0);
-            double amplitude = k.getHigh().subtract(k.getLow())
-                    .divide(k.getOpen(), 4, RoundingMode.HALF_UP)
-                    .multiply(BigDecimal.valueOf(100)).doubleValue();
+            double amplitude = amplitudePct(k, 4);
+            double effectiveThreshold = RealizedVolatilityThresholds.adaptiveThresholdPct(
+                    volatilityThreshold, amplitude, adaptiveThresholdEnabled);
+
+            if (amplitude < effectiveThreshold) {
+                return null;
+            }
 
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("pattern", "volatility_spike");
             metadata.put("high", k.getHigh());
             metadata.put("low", k.getLow());
             metadata.put("amplitude", amplitude);
+            metadata.put("realizedVolatilityPct", amplitude);
+            metadata.put("adaptiveThresholdEnabled", adaptiveThresholdEnabled);
+            metadata.put("effectiveThresholdPct", effectiveThreshold);
 
             java.time.LocalDateTime triggerTime = k.getCloseTime() != null
                     ? k.getCloseTime() : DateTimeUtil.nowUtc();
@@ -290,6 +324,12 @@ public class PriceCepAlertJob {
                     .createdAt(triggerTime)
                     .build();
         };
+    }
+
+    private static double amplitudePct(KlineData k, int scale) {
+        return k.getHigh().subtract(k.getLow())
+                .divide(k.getOpen(), scale, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100)).doubleValue();
     }
 
     public static Pattern<KlineData, ?> buildVolumePattern() {

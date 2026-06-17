@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
+import AlertsDetailDialog from './AlertsDetailDialog.vue'
 import AlertsManagementCard from './AlertsManagementCard.vue'
 import AlertsStatsBar from './AlertsStatsBar.vue'
 
@@ -15,9 +16,12 @@ const ButtonStub = {
 const stubs = {
   'el-button': ButtonStub,
   'el-card': Passthrough,
+  'el-dialog': Passthrough,
   'el-form': Passthrough,
   'el-form-item': Passthrough,
   'el-icon': Passthrough,
+  'el-descriptions': Passthrough,
+  'el-descriptions-item': Passthrough,
   'el-option': { template: '<option />' },
   'el-pagination': Passthrough,
   'el-select': Passthrough,
@@ -95,5 +99,39 @@ describe('Alerts section components', () => {
 
     expect(wrapper.emitted('view-chart')[0][0]).toEqual(row)
     expect(wrapper.emitted('start-chat')[0][0]).toEqual(row)
+  })
+
+  it('renders generated alert brief from metadata', () => {
+    const wrapper = shallowMount(AlertsDetailDialog, {
+      props: {
+        modelValue: true,
+        alert: {
+          id: 1,
+          alertId: 'alert-brief-1',
+          symbol: 'BTC-USDT',
+          alertType: 'ARBITRAGE_OPPORTUNITY',
+          severity: 'HIGH',
+          currentPrice: 60000,
+          triggerTime: 1781275841000,
+          message: 'unit alert',
+          metadata: {
+            brief: {
+              summary: '价差扩大 [e0]。',
+              recommendation: '建议人工复核，不执行交易。',
+              historicalHitRate: { sampleCount: 42, winRate: 0.61, avgReturn30m: 0.008 },
+              evidenceRefs: [{ nodeId: 'e0', type: 'query_alerts', provenance: 'OBSERVED' }],
+              isAdvisoryOnly: true
+            }
+          }
+        }
+      },
+      global: { stubs }
+    })
+
+    expect(wrapper.text()).toContain('自动简报')
+    expect(wrapper.text()).toContain('价差扩大')
+    expect(wrapper.text()).toContain('历史命中率')
+    expect(wrapper.text()).toContain('61.0%')
+    expect(wrapper.text()).toContain('0.80%')
   })
 })

@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ul>
  *   <li>{@code /topic/alerts}: 所有预警广播</li>
  *   <li>{@code /topic/alerts/{symbol}}: 特定币种预警</li>
+ *   <li>{@code /topic/alert-brief}: 告警自动简报</li>
  *   <li>{@code /topic/market-stats}: 市场统计数据</li>
  *   <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
  * </ul>
@@ -115,6 +116,19 @@ public class WebSocketPushService {
 
         } catch (Exception e) {
             log.error("推送预警到交易对主题失败：{}", e.getMessage(), e);
+        }
+    }
+
+    public void pushAlertBrief(Map<String, Object> brief) {
+        if (brief == null || brief.isEmpty()) {
+            log.warn("尝试推送空的告警简报");
+            return;
+        }
+        try {
+            messagingTemplate.convertAndSend("/topic/alert-brief", brief);
+            log.debug("推送告警简报到WebSocket：alertId={}", brief.get("alertId"));
+        } catch (Exception e) {
+            log.error("通过WebSocket推送告警简报失败：{}", e.getMessage(), e);
         }
     }
 

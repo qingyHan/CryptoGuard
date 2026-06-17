@@ -358,6 +358,40 @@ CREATE TABLE IF NOT EXISTS backtest_run_tags (
     INDEX idx_run_id (run_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '回测运行标签';
 
+CREATE TABLE IF NOT EXISTS paper_trading_position (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    account_id VARCHAR(64) NOT NULL UNIQUE COMMENT '模拟盘账户ID',
+    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    user_id BIGINT COMMENT '用户ID',
+    symbol VARCHAR(32) NOT NULL COMMENT '交易对',
+    strategy_type VARCHAR(64) NOT NULL COMMENT '策略类型',
+    status VARCHAR(32) DEFAULT 'RUNNING' COMMENT '状态',
+    initial_cash DECIMAL(20, 8) NOT NULL COMMENT '初始资金',
+    trade_count INT DEFAULT 0 COMMENT '已持久化成交数',
+    params_json TEXT COMMENT '模拟盘参数快照(JSON)',
+    engine_state_json MEDIUMTEXT COMMENT 'BacktestTradingEngine恢复状态(JSON)',
+    result_json MEDIUMTEXT COMMENT '当前绩效结果(JSON)',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_paper_tenant_user (tenant_id, user_id),
+    INDEX idx_paper_symbol_status (symbol, status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '模拟盘账户与持仓状态';
+
+CREATE TABLE IF NOT EXISTS paper_trading_trade (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    account_id VARCHAR(64) NOT NULL COMMENT '模拟盘账户ID',
+    trade_index INT NOT NULL COMMENT '账户内成交序号',
+    timestamp_ms BIGINT NOT NULL COMMENT '成交时间戳(ms)',
+    type VARCHAR(16) NOT NULL COMMENT 'BUY/SELL',
+    price DECIMAL(28, 12) NOT NULL COMMENT '成交价',
+    quantity DECIMAL(28, 12) NOT NULL COMMENT '成交数量',
+    profit DECIMAL(28, 12) COMMENT '卖出盈亏',
+    `signal` VARCHAR(128) COMMENT '触发信号',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_paper_trade_index (account_id, trade_index),
+    INDEX idx_paper_trade_account (account_id, timestamp_ms)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '模拟盘成交明细';
+
 CREATE TABLE IF NOT EXISTS api_audit_logs (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
     tenant_id BIGINT COMMENT '租户ID',
@@ -896,4 +930,3 @@ DROP PROCEDURE IF EXISTS sp_add_column_if_missing;
 DROP PROCEDURE IF EXISTS sp_add_index_if_missing;
 
 SELECT 'MySQL database initialized successfully!' as status;
-

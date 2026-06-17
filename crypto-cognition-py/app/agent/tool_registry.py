@@ -23,6 +23,7 @@ from app.agent.tools.query_arbitrage import QueryArbitrageEventsTool
 from app.agent.tools.query_funding_rate import QueryFundingRateTool
 from app.agent.tools.query_kline import QueryKlineTool
 from app.agent.tools.recall_cases import RecallSimilarCasesTool
+from app.observability.metrics import record_agent_tool_invocation
 
 logger = logging.getLogger("app.agent.tool_registry")
 
@@ -110,12 +111,15 @@ class ToolRegistry:
     async def dispatch(self, tool_name: str, args: dict[str, Any]) -> Observation:
         tool = self._tools.get(tool_name)
         if tool is None:
+            record_agent_tool_invocation(tool_name, "failure")
             return Observation(
                 tool_name=tool_name,
                 success=False,
                 error=f"tool_not_registered: {tool_name}",
             )
-        return await tool.execute(args)
+        observation = await tool.execute(args)
+        record_agent_tool_invocation(tool_name, "success" if observation.success else "failure")
+        return observation
 
 
 _singleton: Optional[ToolRegistry] = None

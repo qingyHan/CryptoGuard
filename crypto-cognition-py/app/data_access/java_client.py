@@ -176,6 +176,17 @@ class JavaApiClient:
                 return None
             raise
 
+    async def get_historical_hit_rate(
+        self, symbol: str, signal: str, horizon_minutes: int = 30
+    ) -> Optional[dict[str, Any]]:
+        data = await self._get(
+            "/api/internal/model/outcome/hit-rate",
+            {"symbol": symbol, "signal": signal, "horizonMinutes": horizon_minutes},
+        )
+        if not isinstance(data, dict):
+            return None
+        return data.get("historicalHitRate")
+
     async def get_feature_snapshot(self, symbol: str, ts: str) -> Optional[dict[str, Any]]:
         try:
             return await self._get("/api/internal/feature/snapshot", {"symbol": symbol, "ts": ts})

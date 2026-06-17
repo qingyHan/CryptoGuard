@@ -87,7 +87,8 @@ export default defineConfig({
     },
     // [L-W5] 还原到 800kB 触发警告，避免 element-plus-vendor 真实体积被静默；超过即提示拆分
     chunkSizeWarningLimit: 800,
-    rollupOptions: {
+    rolldownOptions: {
+      checks: { pluginTimings: false },
       output: {
         manualChunks
       }

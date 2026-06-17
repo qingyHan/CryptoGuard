@@ -16,7 +16,7 @@ mvn -pl crypto-flink-jobs -am test
 
 echo "== API contract gate (按域基线 vs 当前代码快照) =="
 python3 -m py_compile tools/api/openapi_diff.py
-for domain in market analysis backtests cognition monitor; do
+for domain in market analysis backtests paper-trading cognition monitor; do
   head_file="crypto-api-service/target/openapi-${domain}-head.json"
   if [ ! -f "$head_file" ]; then
     echo "missing $head_file (由 *OpenApiContractTest 生成，上方 mvn test 应已产出)" >&2

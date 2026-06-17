@@ -36,6 +36,7 @@ const callbacks = {
   onDisconnect: new Set(),
   onError: new Set(),
   onAlert: new Set(),
+  onAlertBrief: new Set(),
   onArbitrage: new Set(),
   onDqQuarantine: new Set(),
   onDqIncident: new Set(),
@@ -53,6 +54,8 @@ const eventAliases = {
   onError: 'onError',
   alert: 'onAlert',
   onAlert: 'onAlert',
+  alertBrief: 'onAlertBrief',
+  onAlertBrief: 'onAlertBrief',
   arbitrage: 'onArbitrage',
   onArbitrage: 'onArbitrage',
   dqQuarantine: 'onDqQuarantine',
@@ -270,6 +273,7 @@ function subscribeToTopics() {
 
   // ── 核心主题（始终订阅）─────────────────────────────────────────
   safeSubscribe('alerts', '/topic/alerts', 'alert', 'onAlert')
+  safeSubscribe('alert-brief', '/topic/alert-brief', 'alert brief', 'onAlertBrief')
 
   const notificationSub = stompClient.subscribe('/user/queue/notifications', (message) => {
     try {

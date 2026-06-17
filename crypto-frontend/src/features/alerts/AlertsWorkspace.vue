@@ -80,7 +80,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import {
   getAlerts,
   markAlertAsRead,
@@ -97,6 +97,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
+import { onWebSocketEvent, offWebSocketEvent } from '@/utils/websocket'
 import { PageShell } from '@/components/layout'
 import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
@@ -358,6 +359,29 @@ const viewDetail = (alert) => {
   detailDialogVisible.value = true
 }
 
+const mergeAlertBrief = (brief) => {
+  if (!brief?.alertId) return
+  const mergeOne = (alert) => {
+    if (!alert) return alert
+    const matched = alert.alertId === brief.alertId || String(alert.id || '') === String(brief.alertId)
+    if (!matched) return alert
+    return {
+      ...alert,
+      metadata: {
+        ...(alert.metadata || {}),
+        brief
+      }
+    }
+  }
+  alertList.value = alertList.value.map(mergeOne)
+  if (currentAlert.value) {
+    currentAlert.value = mergeOne(currentAlert.value)
+  }
+  if (currentWhyAlert.value) {
+    currentWhyAlert.value = mergeOne(currentWhyAlert.value)
+  }
+}
+
 const handleDelete = async (id) => {
   try {
     await ElMessageBox.confirm('确定要删除这条预警吗？', '删除确认', {
@@ -429,6 +453,11 @@ const cleanExpired = async () => {
 onMounted(() => {
   loadAlerts()
   loadNotificationOverview()
+  onWebSocketEvent('alertBrief', mergeAlertBrief)
+})
+
+onBeforeUnmount(() => {
+  offWebSocketEvent('alertBrief', mergeAlertBrief)
 })
 </script>
 

@@ -8,6 +8,7 @@ import com.crypto.api.dto.AlertQueryDTO;
 import com.crypto.api.dto.PageResult;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.service.AlertBriefService;
 import com.crypto.api.service.AlertIngestionResult;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.security.CurrentUserContext;
@@ -21,6 +22,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -52,12 +55,14 @@ public class AlertServiceImpl implements AlertService {
             "typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler";
 
     private final AlertRecordMapper alertRecordMapper;
+    private final AlertBriefService alertBriefService;
 
     @Value("${crypto.alert.dedup-suppression-minutes:5}")
     private int dedupSuppressionMinutes = 5;
 
-    public AlertServiceImpl(AlertRecordMapper alertRecordMapper) {
+    public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService) {
         this.alertRecordMapper = alertRecordMapper;
+        this.alertBriefService = alertBriefService;
     }
 
     /**
@@ -467,9 +472,11 @@ public class AlertServiceImpl implements AlertService {
             alertRecord.setId(po.getId());
             log.debug("保存预警记录：id={}，交易对={}，类型={}",
                     alertRecord.getId(), alertRecord.getSymbol(), alertRecord.getAlertType());
-            return inserted > 0
-                    ? AlertIngestionResult.created(alertRecord)
-                    : AlertIngestionResult.invalid();
+            if (inserted > 0) {
+                requestBriefForCreatedAlert(alertRecord);
+                return AlertIngestionResult.created(alertRecord);
+            }
+            return AlertIngestionResult.invalid();
         } catch (DuplicateKeyException ex) {
             log.debug("重复预警已忽略：alertId={}", alertRecord.getAlertId());
             return AlertIngestionResult.deduped(alertRecord);
@@ -657,6 +664,25 @@ public class AlertServiceImpl implements AlertService {
             return incoming != null && current == null;
         }
         return incoming.getLevel() > current.getLevel();
+    }
+
+    private void requestBriefForCreatedAlert(AlertRecord alertRecord) {
+        if (alertBriefService == null || alertRecord == null) {
+            return;
+        }
+        AlertSeverity severity = alertRecord.getSeverity();
+        if (severity == AlertSeverity.CRITICAL || severity == AlertSeverity.HIGH) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        alertBriefService.submitBriefGeneration(alertRecord);
+                    }
+                });
+            } else {
+                alertBriefService.submitBriefGeneration(alertRecord);
+            }
+        }
     }
 
     private String resolveRoutingChannel(AlertSeverity severity) {

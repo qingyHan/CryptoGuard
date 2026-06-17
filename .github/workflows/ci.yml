@@ -54,6 +54,15 @@ jobs:
             --path-prefix /api/backtests \
             --fail-on-risky
 
+      - name: Paper Trading OpenAPI scoped diff gate
+        run: |
+          test -f crypto-api-service/target/openapi-paper-trading-head.json
+          python3 tools/api/openapi_diff.py \
+            --base crypto-api-service/api-baseline/openapi-paper-trading-baseline.json \
+            --head crypto-api-service/target/openapi-paper-trading-head.json \
+            --path-prefix /api/paper-trading \
+            --fail-on-risky
+
       - name: Cognition OpenAPI scoped diff gate
         run: |
           test -f crypto-api-service/target/openapi-cognition-head.json

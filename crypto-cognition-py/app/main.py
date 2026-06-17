@@ -18,6 +18,7 @@ from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
 
 from app.routers import agent as router_agent
+from app.routers import brief as router_brief
 from app.routers import caselib as router_caselib
 from app.routers import health as router_health
 from app.routers import cognition_core as router_cognition_core
@@ -72,6 +73,7 @@ app = FastAPI(
 # Register routers — 全部端点定义在各自 router 模块
 app.include_router(router_health.router)
 app.include_router(router_agent.router)
+app.include_router(router_brief.router)
 app.include_router(router_caselib.router)
 app.include_router(router_sandbox.router)
 app.include_router(router_cognition_core.router)  # cognition 核心端点（why/cep/review/ops）

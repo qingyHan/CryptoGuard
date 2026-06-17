@@ -20,6 +20,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -41,6 +42,9 @@ class AlertServiceImplTest {
 
     @Mock
     private AlertRecordMapper alertRecordMapper;
+
+    @Mock
+    private AlertBriefService alertBriefService;
 
     @InjectMocks
     private AlertServiceImpl alertService;
@@ -76,6 +80,81 @@ class AlertServiceImplTest {
         assertEquals(AlertLifecycleStatus.OPEN, captor.getValue().getLifecycleStatus());
         assertEquals(1, captor.getValue().getDedupCount());
         assertTrue(captor.getValue().getFingerprint() != null && captor.getValue().getFingerprint().length() == 64);
+    }
+
+    @Test
+    void ingestAlertShouldRequestBriefForHighSeverityCreatedAlert() {
+        AlertRecord alert = buildAlert("alert-brief-high");
+        alert.setSeverity(AlertSeverity.HIGH);
+        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenAnswer(invocation -> {
+            AlertRecordPO po = invocation.getArgument(0);
+            po.setId(11L);
+            return 1;
+        });
+
+        AlertIngestionResult result = alertService.ingestAlert(alert);
+
+        assertEquals(AlertIngestionResult.Status.CREATED, result.status());
+        assertEquals(11L, alert.getId());
+        verify(alertBriefService).submitBriefGeneration(alert);
+    }
+
+    @Test
+    void ingestAlertShouldDeferBriefRequestUntilTransactionCommit() {
+        AlertRecord alert = buildAlert("alert-brief-after-commit");
+        alert.setSeverity(AlertSeverity.CRITICAL);
+        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenAnswer(invocation -> {
+            AlertRecordPO po = invocation.getArgument(0);
+            po.setId(13L);
+            return 1;
+        });
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            AlertIngestionResult result = alertService.ingestAlert(alert);
+
+            assertEquals(AlertIngestionResult.Status.CREATED, result.status());
+            verify(alertBriefService, org.mockito.Mockito.never()).submitBriefGeneration(any());
+
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+            verify(alertBriefService).submitBriefGeneration(alert);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void ingestAlertShouldNotRequestBriefForMediumCreatedAlert() {
+        AlertRecord alert = buildAlert("alert-brief-medium");
+        alert.setSeverity(AlertSeverity.MEDIUM);
+        when(alertRecordMapper.insert(any(AlertRecordPO.class))).thenReturn(1);
+
+        AlertIngestionResult result = alertService.ingestAlert(alert);
+
+        assertEquals(AlertIngestionResult.Status.CREATED, result.status());
+        verify(alertBriefService, org.mockito.Mockito.never()).submitBriefGeneration(any());
+    }
+
+    @Test
+    void ingestAlertShouldNotRequestBriefForDedupedAlert() {
+        AlertRecordPO active = AlertRecordPO.fromDTO(buildAlert("alert-active-brief"));
+        active.setId(12L);
+        active.setTenantId(1L);
+        active.setLifecycleStatus(AlertLifecycleStatus.OPEN);
+        active.setFingerprint("fingerprint-brief");
+        active.setDedupCount(1);
+
+        AlertRecord incoming = buildAlert("alert-incoming-brief");
+        incoming.setFingerprint("fingerprint-brief");
+        incoming.setSeverity(AlertSeverity.HIGH);
+        when(alertRecordMapper.selectOne(any())).thenReturn(active);
+        when(alertRecordMapper.update(any(), any())).thenReturn(1);
+
+        AlertIngestionResult result = alertService.ingestAlert(incoming);
+
+        assertEquals(AlertIngestionResult.Status.DEDUPED, result.status());
+        verify(alertBriefService, org.mockito.Mockito.never()).submitBriefGeneration(any());
     }
 
     @Test

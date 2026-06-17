@@ -1,6 +1,7 @@
 import re
 import logging
 from typing import List, Set, Optional
+from app.observability.metrics import record_agent_citation_lint_rejection
 from app.schemas import WhyResponse, EvidenceNodeSchema
 
 logger = logging.getLogger("why_engine.linter")
@@ -27,6 +28,12 @@ def extract_citations(text: str) -> List[str]:
 
 class CitationLinter:
     def verify(self, response: WhyResponse, valid_node_ids: Set[str]) -> bool:
+        ok = self._verify(response, valid_node_ids)
+        if not ok:
+            record_agent_citation_lint_rejection()
+        return ok
+
+    def _verify(self, response: WhyResponse, valid_node_ids: Set[str]) -> bool:
         if not response:
             logger.warning("Linter 校验失败：WhyResponse 实体为 None")
             return False

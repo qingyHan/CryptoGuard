@@ -245,4 +245,36 @@ public class PriceAnomalyDetectionJobTest {
         String idDiffType = PriceAnomalyDetectionJob.buildDeterministicAlertId(symbol, AlertType.PRICE_DROP, window, triggerTime);
         assertNotEquals(id1, idDiffType, "不同预警类型的预警 ID 应当不同");
     }
+
+    @Test
+    void testAdaptiveThreshold_同价差低波动触发高波动不触发() {
+        KlineData first = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("100.00"))
+                .build();
+        KlineData last = KlineData.builder()
+                .symbol("BTC-USDT")
+                .close(new BigDecimal("101.80"))
+                .build();
+
+        assertTrue(PriceAnomalyDetectionJob.shouldTriggerPriceChange(first, last, 0.10, 2.0, true),
+                "低 realized vol 下阈值应收紧，1.8% 价差应触发");
+        assertFalse(PriceAnomalyDetectionJob.shouldTriggerPriceChange(first, last, 4.00, 2.0, true),
+                "高 realized vol 下阈值应放宽，同样 1.8% 价差不应触发");
+    }
+
+    @Test
+    void testAdaptiveThreshold_关闭开关回退静态阈值() {
+        KlineData first = KlineData.builder()
+                .symbol("BTC-USDT")
+                .open(new BigDecimal("100.00"))
+                .build();
+        KlineData last = KlineData.builder()
+                .symbol("BTC-USDT")
+                .close(new BigDecimal("101.80"))
+                .build();
+
+        assertFalse(PriceAnomalyDetectionJob.shouldTriggerPriceChange(first, last, 0.10, 2.0, false),
+                "feature flag 关闭后应回退静态 2% 阈值");
+    }
 }

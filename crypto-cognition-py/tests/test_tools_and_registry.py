@@ -74,3 +74,32 @@ def test_all_schemas_have_required_fields():
         assert "description" in s
         assert "input_schema" in s
         assert isinstance(s["input_schema"], dict)
+
+
+def test_tools_are_read_only():
+    reg = ToolRegistry()
+    forbidden_verbs = {
+        "create",
+        "update",
+        "delete",
+        "execute",
+        "place",
+        "send",
+        "transfer",
+        "trigger",
+        "modify",
+        "mutate",
+        "write",
+        "persist",
+        "publish",
+        "notify",
+    }
+
+    violations = []
+    for schema in reg.all_schemas():
+        text = f"{schema['name']} {schema['description']}".lower()
+        matched = sorted(verb for verb in forbidden_verbs if verb in text)
+        if matched:
+            violations.append(f"{schema['name']}: {matched}")
+
+    assert not violations, "Agent tools must stay read-only: " + "; ".join(violations)

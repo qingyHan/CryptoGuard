@@ -10,11 +10,12 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.function.PriceChangeCalculator;
+import com.crypto.flink.function.PriceChangeWindow;
+import com.crypto.flink.function.PriceChangeWithVolatilityCalculator;
+import com.crypto.flink.function.RealizedVolatilityThresholds;
 import com.crypto.flink.schema.KlineDataDeserializationSchema;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
-import org.apache.flink.api.java.tuple.Tuple3;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
@@ -64,6 +65,12 @@ public class PriceAnomalyDetectionJob {
                                 System.getProperty("kafka.starting.offsets", "latest"));
                 boolean debugPrintEnabled = params.getBoolean("debug.print.enabled",
                                 Boolean.parseBoolean(System.getProperty("debug.print.enabled", "false")));
+                boolean adaptiveThresholdEnabled = params.getBoolean("adaptive.threshold.enabled",
+                                Boolean.parseBoolean(System.getProperty("adaptive.threshold.enabled", "true")));
+                double priceChangeThreshold = params.getDouble("price.change.threshold",
+                                SystemConstants.AlertThresholds.PRICE_CHANGE_THRESHOLD);
+                log.info("PriceAnomalyDetectionJob threshold: static={}%, adaptive={}",
+                                priceChangeThreshold, adaptiveThresholdEnabled);
 
                 // 创建执行环境
                 StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -101,36 +108,32 @@ public class PriceAnomalyDetectionJob {
 
                 // 按交易对分组,使用5分钟滑动窗口计算价格变化
                 // [H-F2] 加 allowedLateness(1min) 避免上游 backpressure > 5s 时窗口直接静默丢弃
-                DataStream<Tuple3<String, KlineData, KlineData>> priceChangeStream = klineStream
+                DataStream<PriceChangeWindow> priceChangeStream = klineStream
                                 .filter(Objects::nonNull)
                                 .filter(KlineData::isValid)
                                 .keyBy(KlineData::getSymbol)
                                 .window(SlidingEventTimeWindows.of(Duration.ofMinutes(5), Duration.ofMinutes(1))) // 窗口大小和滑动步长
                                 .allowedLateness(Duration.ofMinutes(1))
-                                .aggregate(new PriceChangeCalculator());
+                                .aggregate(new PriceChangeWithVolatilityCalculator());
                                 // 返回：(交易对, 窗口第一条K线, 窗口最后一条K线)
 
                 // 检测异常并生成预警
                 DataStream<AlertRecord> alertStream = priceChangeStream
-                                .filter(tuple -> {
-                                        if (tuple.f1 == null || tuple.f2 == null) {
+                                .filter(window -> {
+                                        if (window.getFirstKline() == null || window.getLastKline() == null) {
                                                 return false;
                                         }
-
-                                        // 计算涨跌幅
-                                        double changePercent = tuple.f2.getClose()
-                                                        .subtract(tuple.f1.getOpen())
-                                                        .divide(tuple.f1.getOpen(), 6, RoundingMode.HALF_UP)
-                                                        .multiply(new BigDecimal("100"))
-                                                        .doubleValue();
-
-                                        // 判断是否超过阈值
-                                        return Math.abs(changePercent) >= SystemConstants.AlertThresholds.PRICE_CHANGE_THRESHOLD;
+                                        return shouldTriggerPriceChange(
+                                                        window.getFirstKline(),
+                                                        window.getLastKline(),
+                                                        window.getRealizedVolatilityPct(),
+                                                        priceChangeThreshold,
+                                                        adaptiveThresholdEnabled);
                                 })
-                                .map(tuple -> {
-                                        String symbol = tuple.f0;
-                                        KlineData firstKline = tuple.f1;
-                                        KlineData lastKline = tuple.f2;
+                                .map(window -> {
+                                        String symbol = window.getSymbol();
+                                        KlineData firstKline = window.getFirstKline();
+                                        KlineData lastKline = window.getLastKline();
 
                                         // 计算涨跌幅
                                         BigDecimal changePercent = lastKline.getClose()
@@ -162,6 +165,13 @@ public class PriceAnomalyDetectionJob {
                                         metadata.put("timeWindow", "5m");
                                         metadata.put("startTime", DateTimeUtil.format(firstKline.getOpenTime()));
                                         metadata.put("endTime", DateTimeUtil.format(lastKline.getCloseTime()));
+                                        metadata.put("realizedVolatilityPct", window.getRealizedVolatilityPct());
+                                        metadata.put("adaptiveThresholdEnabled", adaptiveThresholdEnabled);
+                                        metadata.put("effectiveThresholdPct",
+                                                        RealizedVolatilityThresholds.adaptiveThresholdPct(
+                                                                        priceChangeThreshold,
+                                                                        window.getRealizedVolatilityPct(),
+                                                                        adaptiveThresholdEnabled));
 
                                         // [H-F1] triggerTime 用最后一根 K 线收盘时间（事件时间），
                                         // alertId 用业务确定性 hash 替代随机 UUID，保证重放/回溯幂等。
@@ -225,6 +235,26 @@ public class PriceAnomalyDetectionJob {
                                 + (triggerTime == null ? "0" : triggerTime.toString());
                 return "alert-" + Long.toHexString(0x100000000L | (key.hashCode() & 0xFFFFFFFFL)) + "-"
                                 + Integer.toHexString(key.length());
+        }
+
+        public static boolean shouldTriggerPriceChange(KlineData firstKline,
+                                                       KlineData lastKline,
+                                                       double realizedVolatilityPct,
+                                                       double staticThresholdPct,
+                                                       boolean adaptiveThresholdEnabled) {
+                if (firstKline == null || lastKline == null
+                                || firstKline.getOpen() == null || lastKline.getClose() == null
+                                || firstKline.getOpen().compareTo(BigDecimal.ZERO) == 0) {
+                        return false;
+                }
+                double changePercent = lastKline.getClose()
+                                .subtract(firstKline.getOpen())
+                                .divide(firstKline.getOpen(), 6, RoundingMode.HALF_UP)
+                                .multiply(new BigDecimal("100"))
+                                .doubleValue();
+                double effectiveThreshold = RealizedVolatilityThresholds.adaptiveThresholdPct(
+                                staticThresholdPct, realizedVolatilityPct, adaptiveThresholdEnabled);
+                return Math.abs(changePercent) >= effectiveThreshold;
         }
 
 }

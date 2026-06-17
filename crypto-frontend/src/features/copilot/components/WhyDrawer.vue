@@ -32,6 +32,14 @@
             {{ alertRecord.message }}
             <span class="quote">”</span>
           </div>
+          <div v-if="alertBrief" class="auto-brief">
+            <div class="auto-brief-summary">{{ alertBrief.summary }}</div>
+            <div class="auto-brief-meta">
+              <span v-if="briefHitRate">命中率 {{ formatRatioPercent(briefHitRate.winRate) }}</span>
+              <span v-if="briefHitRate">30m {{ formatReturnPercent(briefHitRate.avgReturn30m) }}</span>
+              <span v-if="alertBrief.isAdvisoryOnly !== false">只读建议</span>
+            </div>
+          </div>
         </div>
 
         <!-- 选项卡导航 -->
@@ -269,6 +277,11 @@ const errorMsg = ref('')
 const activeTab = ref('narrative')
 const activeNodeId = ref('')
 const evidenceListRef = ref(null)
+const alertBrief = computed(() => props.alertRecord?.metadata?.brief || null)
+const briefHitRate = computed(() => {
+  const brief = alertBrief.value
+  return brief?.historicalHitRate || brief?.historical_hit_rate || null
+})
 
 // ┌─ Active Learning 反馈状态（卡 2.8）─┐
 const verdict = ref('')          // ACCEPT | REJECT | UNSURE
@@ -348,6 +361,18 @@ const fetchAnalysisData = async () => {
 // 关闭处理
 const handleClose = (done) => {
   done()
+}
+
+const formatRatioPercent = (value) => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return '-'
+  return `${(numeric * 100).toFixed(1)}%`
+}
+
+const formatReturnPercent = (value) => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return '-'
+  return `${(numeric * 100).toFixed(2)}%`
 }
 
 // 判定链条节点排序 (按照相关度从高到低排序)
@@ -686,6 +711,36 @@ const copyTraceId = () => {
       color: rgba(192, 132, 252, 0.4);
       line-height: 0;
       vertical-align: middle;
+    }
+  }
+
+  .auto-brief {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: rgba(15, 23, 42, 0.42);
+    border: 1px solid rgba(96, 165, 250, 0.22);
+    border-radius: 8px;
+  }
+
+  .auto-brief-summary {
+    color: #dbeafe;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .auto-brief-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+
+    span {
+      color: #93c5fd;
+      font-size: 12px;
+      background: rgba(59, 130, 246, 0.12);
+      border: 1px solid rgba(59, 130, 246, 0.18);
+      border-radius: 4px;
+      padding: 2px 6px;
     }
   }
 }

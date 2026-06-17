@@ -3,7 +3,7 @@
     <el-card v-if="result" shadow="hover">
       <template #header>
         <div class="card-header">
-          <span class="card-title">回测结果统计</span>
+          <span class="card-title">{{ title }}</span>
           <div class="header-tags">
             <el-tag v-if="currentRunId" size="small" type="info">
               Run {{ currentRunId.slice(0, 8) }}
@@ -175,7 +175,7 @@
     </el-card>
 
     <el-card v-if="!result" shadow="hover" class="empty-state">
-      <el-empty description="配置参数后点击开始回测">
+      <el-empty :description="emptyDescription">
         <template #image>
           <el-icon :size="80" color="#94a3b8">
             <TrendCharts />
@@ -217,6 +217,14 @@ const props = defineProps({
   initialCapital: {
     type: Number,
     default: 10000
+  },
+  title: {
+    type: String,
+    default: '回测结果统计'
+  },
+  emptyDescription: {
+    type: String,
+    default: '配置参数后点击开始回测'
   }
 })
 

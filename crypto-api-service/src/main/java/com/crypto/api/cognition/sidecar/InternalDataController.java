@@ -219,6 +219,51 @@ public class InternalDataController {
         }
     }
 
+    @GetMapping("/model/outcome/hit-rate")
+    public Map<String, Object> getModelOutcomeHitRate(
+            @RequestParam String symbol,
+            @RequestParam(required = false) String signal,
+            @RequestParam(defaultValue = "30") int horizonMinutes) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        String normalizedSignal = normalizeDirectionSignal(signal);
+        if (symbol == null || symbol.isBlank() || normalizedSignal == null) {
+            response.put("historicalHitRate", null);
+            return response;
+        }
+        int horizon = horizonMinutes > 0 ? horizonMinutes : 30;
+        String sql = "SELECT count() AS sample_count, " +
+                "countIf(outcome = 'HIT') AS hit_count, " +
+                "avg(aligned_return_bps) AS avg_aligned_return_bps " +
+                "FROM ads_signal_outcome_eval_1m " +
+                "WHERE std_symbol = ? AND timeframe = '1m' AND horizon_minutes = ? AND signal = ?";
+        try {
+            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
+                    sql, new Object[]{symbol, horizon, normalizedSignal});
+            if (rows.isEmpty()) {
+                response.put("historicalHitRate", null);
+                return response;
+            }
+            Map<String, Object> row = rows.getFirst();
+            long sampleCount = toLong(row.get("sample_count"));
+            if (sampleCount <= 0) {
+                response.put("historicalHitRate", null);
+                return response;
+            }
+            long hitCount = toLong(row.get("hit_count"));
+            double avgAlignedReturnBps = toDouble(row.get("avg_aligned_return_bps"));
+            response.put("historicalHitRate", Map.of(
+                    "sampleCount", sampleCount,
+                    "winRate", (double) hitCount / sampleCount,
+                    "avgReturn30m", avgAlignedReturnBps / 10_000.0d));
+            return response;
+        } catch (Exception e) {
+            log.warn("internal/model/outcome/hit-rate failed: {}", e.getMessage());
+            response.put("historicalHitRate", null);
+            response.put("error", e.getMessage());
+            return response;
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────
     // 特征快照
     // ─────────────────────────────────────────────────────────────────
@@ -396,5 +441,44 @@ public class InternalDataController {
         } catch (Exception e) {
             return LocalDateTime.now(ZoneOffset.UTC);
         }
+    }
+
+    private static String normalizeDirectionSignal(String signal) {
+        if (signal == null || signal.isBlank()) {
+            return null;
+        }
+        String normalized = signal.trim().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "BUY", "SELL", "HOLD" -> normalized;
+            default -> null;
+        };
+    }
+
+    private static long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value != null) {
+            try {
+                return Long.parseLong(value.toString());
+            } catch (NumberFormatException ignored) {
+                return 0L;
+            }
+        }
+        return 0L;
+    }
+
+    private static double toDouble(Object value) {
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        if (value != null) {
+            try {
+                return Double.parseDouble(value.toString());
+            } catch (NumberFormatException ignored) {
+                return 0.0d;
+            }
+        }
+        return 0.0d;
     }
 }

@@ -120,6 +120,15 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 
 `POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /backtests/strategies`
 
+### 模拟盘 `PaperTradingController`（base `/api/paper-trading`）
+
+`POST /accounts` 创建单账户模拟盘；`GET /accounts/{accountId}` 读取当前快照；
+`POST /accounts/{accountId}/bars` 写入实时 Bar + 信号；`GET /accounts/{accountId}/performance` 返回
+`BacktestResult` 同形绩效；`GET /accounts/{accountId}/trades` 返回成交明细。
+
+约束：模拟盘永远只写本地模拟仓位/成交，不接真实下单；撮合与绩效复用回测 `BacktestTradingEngine`
+next-bar 成交口径和 `BacktestMetricsCalculator`。
+
 ### 策略 `StrategyController`（base `/api/strategies`）
 
 `GET /`、`GET /{id}`、`GET /type/{strategyType}`、`GET /enabled`、`POST /`、`PUT /{id}`、`DELETE /{id}`、
@@ -178,6 +187,7 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 | Topic | 内容 |
 |---|---|
 | `/topic/alerts`（及 `/statistics` `/unread-count` `/read-status`）| 预警实时推送 |
+| `/topic/alert-brief` | 告警自动简报（高严重度告警的 Agent 只读建议简报） |
 | `/topic/arbitrage` | 套利机会 |
 | `/topic/price`、`/topic/market`、`/topic/market-stats` | 行情/价格 |
 | `/topic/dq-quarantine`、`/topic/dq` | 数据质量隔离/事件 |

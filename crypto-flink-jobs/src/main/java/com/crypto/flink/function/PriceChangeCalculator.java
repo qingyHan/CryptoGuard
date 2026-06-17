@@ -39,6 +39,7 @@ public class PriceChangeCalculator implements
 
         // 始终更新最后一条K线
         acc.lastKline = kline;
+        acc.klines.add(kline);
 
         return acc;
     }
@@ -81,6 +82,8 @@ public class PriceChangeCalculator implements
                     ? a.lastKline
                     : b.lastKline;
         }
+        merged.klines.addAll(a.klines);
+        merged.klines.addAll(b.klines);
 
         return merged;
     }

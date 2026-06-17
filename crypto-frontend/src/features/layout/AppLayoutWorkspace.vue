@@ -270,6 +270,10 @@ const allMenuRoutes = [
     meta: { title: '策略回测', icon: Histogram }
   },
   {
+    path: '/paper-trading',
+    meta: { title: '模拟盘', icon: Histogram }
+  },
+  {
     path: '/symbol-management',
     meta: { title: '交易对管理', icon: Coin }
   },

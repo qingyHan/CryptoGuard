@@ -1,4 +1,4 @@
-"""build_evidence_graph - 让 agent 主动触发 Java 端的 Evidence Graph 构建"""
+"""build_evidence_graph - 读取 Java 端 Evidence Graph 相关上下文"""
 from __future__ import annotations
 from typing import Any
 from app.agent.tools.base import AbstractTool, ToolSchema
@@ -9,7 +9,7 @@ class BuildEvidenceGraphTool(AbstractTool):
     def schema(self) -> ToolSchema:
         return ToolSchema(
             name="build_evidence_graph",
-            description="Trigger evidence graph construction for a given event id (delegates to Java EvidenceGraphBuilder).",
+            description="Read evidence graph context for a given event id from Java evidence services.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -24,9 +24,8 @@ class BuildEvidenceGraphTool(AbstractTool):
         )
 
     async def invoke(self, args: dict[str, Any]) -> Any:
-        # Java 端的 EvidenceGraphBuilder 通过 /api/internal/evidence-graph 触发
         client = get_java_client()
         alert = await client.get_alert_by_id(args["event_id"])
         if not alert:
             return {"error": "event_not_found", "event_id": args["event_id"]}
-        return {"event": alert, "note": "Evidence graph construction is delegated to Java EvidenceGraphBuilder"}
+        return {"event": alert, "note": "Read-only evidence context returned by Java services"}
