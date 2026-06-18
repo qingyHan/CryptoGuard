@@ -49,6 +49,7 @@ public class MonthlyReviewService {
     private final HttpClient httpClient;
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public MonthlyReviewService(
             JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
@@ -71,6 +72,7 @@ public class MonthlyReviewService {
      * @param month  月份
      * @return 生成的报告 Markdown 内容
      */
+    @Deprecated(since = "3.0.0")
     public String generateMonthlyReport(Long userId, int year, int month) {
         log.info("开始为用户 {} 生成月度认知报告, 周期: {}-{}", userId, year, month);
         
@@ -242,6 +244,7 @@ public class MonthlyReviewService {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class MonthlyReviewRequestDto {
         @JsonProperty("userId")
         private Long userId;
@@ -262,6 +265,7 @@ public class MonthlyReviewService {
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class MonthlyReviewResponseDto {
         @JsonProperty("reportMarkdown")
         private String reportMarkdown;

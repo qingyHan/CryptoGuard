@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -44,7 +44,7 @@ class ReplayResult(_Base):
     baseline: dict[str, Any]
     counterfactual: dict[str, Any]
     diff: dict[str, Any]
-    explanation: Optional[str] = None
+    explanation: str | None = None
     elapsed_ms: int = 0
 
 
@@ -84,7 +84,7 @@ class CounterfactualReplayService:
         elapsed = int(result.get("elapsedMs", 0)) if isinstance(result, dict) else 0
 
         # 2. 可选：LLM 解释
-        explanation: Optional[str] = None
+        explanation: str | None = None
         if req.explain:
             explanation = await self._narrate_diff(req.symbol, req.mutation, baseline, counterfactual, diff)
 
@@ -127,7 +127,7 @@ class CounterfactualReplayService:
         return resp.text
 
 
-_singleton: Optional[CounterfactualReplayService] = None
+_singleton: CounterfactualReplayService | None = None
 
 
 def get_replay_service() -> CounterfactualReplayService:

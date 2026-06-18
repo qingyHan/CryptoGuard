@@ -26,7 +26,9 @@ app.config.errorHandler = (err, instance, info) => {
 if (typeof window !== 'undefined') {
   window.addEventListener('error', (event) => {
     reportFrontendError('window.onerror', event.error || event.message, {
-      filename: event.filename, lineno: event.lineno, colno: event.colno
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno
     })
   })
   window.addEventListener('unhandledrejection', (event) => {

@@ -30,7 +30,11 @@ export const devWarn = (...args) => {
 export const devError = (...args) => {
   if (c && c.error) c.error('[ERROR]', ...args)
   // 默认把 devError 也归集到 reportError，避免散落上报点
-  try { reportError(args[0], args.slice(1)) } catch (_) { /* noop */ }
+  try {
+    reportError(args[0], args.slice(1))
+  } catch (_) {
+    /* noop */
+  }
 }
 
 /**
@@ -43,7 +47,9 @@ export function reportError(error, context) {
     if (typeof reporter === 'function') {
       reporter(error, context)
     }
-  } catch (_) { /* noop */ }
+  } catch (_) {
+    /* noop */
+  }
 }
 
 export default {

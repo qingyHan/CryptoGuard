@@ -7,6 +7,8 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.BacktestRunSchemaSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -21,6 +23,8 @@ import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,8 +76,7 @@ class ReleaseGateServiceTest {
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
-        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
-                .thenReturn(new ResponseEntity<>(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                         "totalConnections", 3,
                         "loadSheddingEnabled", true,
                         "loadSheddingActive", false,
@@ -82,7 +85,7 @@ class ReleaseGateServiceTest {
                         "throttledEvents", 0L,
                         "coalescedEvents", 0L,
                         "droppedEvents", 0L
-                ), HttpStatus.OK));
+                ));
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
@@ -249,8 +252,7 @@ class ReleaseGateServiceTest {
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(unhealthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"origins\":[\"*\"]}", HttpStatus.OK));
-        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
-                .thenReturn(new ResponseEntity<>(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                         "totalConnections", 0,
                         "loadSheddingEnabled", false,
                         "loadSheddingActive", false,
@@ -259,7 +261,7 @@ class ReleaseGateServiceTest {
                         "throttledEvents", 0L,
                         "coalescedEvents", 0L,
                         "droppedEvents", 0L
-                ), HttpStatus.OK));
+                ));
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
@@ -333,8 +335,7 @@ class ReleaseGateServiceTest {
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
-        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
-                .thenReturn(new ResponseEntity<>(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                         "totalConnections", 2,
                         "loadSheddingEnabled", true,
                         "loadSheddingActive", false,
@@ -343,7 +344,7 @@ class ReleaseGateServiceTest {
                         "throttledEvents", 0L,
                         "coalescedEvents", 0L,
                         "droppedEvents", 12L
-                ), HttpStatus.OK));
+                ));
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
@@ -390,8 +391,7 @@ class ReleaseGateServiceTest {
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
-        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
-                .thenReturn(new ResponseEntity<>(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                         "totalConnections", 2,
                         "loadSheddingEnabled", true,
                         "loadSheddingActive", false,
@@ -400,7 +400,7 @@ class ReleaseGateServiceTest {
                         "throttledEvents", 0L,
                         "coalescedEvents", 0L,
                         "droppedEvents", 0L
-                ), HttpStatus.OK));
+                ));
 
         ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
 
@@ -629,9 +629,20 @@ class ReleaseGateServiceTest {
         when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
         when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
-        when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
-                .thenReturn(new ResponseEntity<>(collectorStatus, HttpStatus.OK));
+        stubCollectorStatus(restTemplate, collectorStatus);
         return new ReleaseGateFixture(service, repository);
+    }
+
+    private void stubCollectorStatus(RestTemplate restTemplate, Map<String, Object> body) {
+        when(restTemplate.exchange(
+                eq("http://collector/collector/status"),
+                eq(HttpMethod.GET),
+                isNull(),
+                anyCollectorStatusType())).thenReturn(new ResponseEntity<>(body, HttpStatus.OK));
+    }
+
+    private ParameterizedTypeReference<Map<String, Object>> anyCollectorStatusType() {
+        return any();
     }
 
     private void stubIdempotentEngines(StorageStatsRepository repository) {

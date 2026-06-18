@@ -1,17 +1,8 @@
 <template>
-  <el-row
-    :gutter="16"
-    class="top-section"
-  >
-    <el-col
-      :xs="24"
-      :lg="16"
-    >
+  <el-row :gutter="16" class="top-section">
+    <el-col :xs="24" :lg="16">
       <el-row :gutter="12">
-        <el-col
-          :xs="12"
-          :sm="6"
-        >
+        <el-col :xs="12" :sm="6">
           <DashboardAssetMetricCard
             variant="btc"
             icon="₿"
@@ -20,10 +11,7 @@
             :change="coreData.btcChange"
           />
         </el-col>
-        <el-col
-          :xs="12"
-          :sm="6"
-        >
+        <el-col :xs="12" :sm="6">
           <DashboardAssetMetricCard
             variant="eth"
             icon="Ξ"
@@ -32,14 +20,8 @@
             :change="coreData.ethChange"
           />
         </el-col>
-        <el-col
-          :xs="12"
-          :sm="6"
-        >
-          <div
-            class="mini-card alert-card clickable"
-            @click="$emit('open-alerts')"
-          >
+        <el-col :xs="12" :sm="6">
+          <div class="mini-card alert-card clickable" @click="$emit('open-alerts')">
             <div class="mini-header">
               <el-icon><BellFilled /></el-icon>
               <span>预警</span>
@@ -53,20 +35,13 @@
             </div>
           </div>
         </el-col>
-        <el-col
-          :xs="12"
-          :sm="6"
-        >
+        <el-col :xs="12" :sm="6">
           <div class="mini-card system-card">
             <div class="mini-header">
               <el-icon><Connection /></el-icon>
               <span>状态</span>
             </div>
-            <el-tag
-              :type="systemStatusType"
-              effect="dark"
-              size="small"
-            >
+            <el-tag :type="systemStatusType" effect="dark" size="small">
               {{ systemStatusText }}
             </el-tag>
             <div class="mini-services">
@@ -76,41 +51,23 @@
               >
                 <span :class="'dot-' + serviceStatus.kafka" />
               </el-tooltip>
-              <el-tooltip
-                :content="'Flink: ' + getStatusText(serviceStatus.flink)"
-                placement="top"
-              >
+              <el-tooltip :content="'Flink: ' + getStatusText(serviceStatus.flink)" placement="top">
                 <span :class="'dot-' + serviceStatus.flink" />
               </el-tooltip>
-              <el-tooltip
-                :content="'API: ' + getStatusText(serviceStatus.api)"
-                placement="top"
-              >
+              <el-tooltip :content="'API: ' + getStatusText(serviceStatus.api)" placement="top">
                 <span :class="'dot-' + serviceStatus.api" />
               </el-tooltip>
             </div>
-            <div
-              v-if="systemStatusType !== 'success'"
-              class="error-info"
-            >
-              <template v-if="serviceStatus.kafka !== 'healthy'">
-                采集异常
-              </template>
-              <template v-if="serviceStatus.flink !== 'healthy'">
-                Flink异常
-              </template>
-              <template v-if="serviceStatus.api !== 'healthy'">
-                API异常
-              </template>
+            <div v-if="systemStatusType !== 'success'" class="error-info">
+              <template v-if="serviceStatus.kafka !== 'healthy'"> 采集异常 </template>
+              <template v-if="serviceStatus.flink !== 'healthy'"> Flink异常 </template>
+              <template v-if="serviceStatus.api !== 'healthy'"> API异常 </template>
             </div>
           </div>
         </el-col>
       </el-row>
     </el-col>
-    <el-col
-      :xs="24"
-      :lg="8"
-    >
+    <el-col :xs="24" :lg="8">
       <div class="realtime-stats">
         <div class="stats-header">
           <span class="live-dot" />
@@ -120,18 +77,21 @@
         <div class="stats-row">
           <div class="stat-item">
             <span class="stat-label">吞吐量</span>
-            <span class="stat-value highlight">{{ formatNumber(dataFlow.throughput) }}<small>条/秒</small></span>
+            <span class="stat-value highlight"
+              >{{ formatNumber(dataFlow.throughput) }}<small>条/秒</small></span
+            >
           </div>
           <div class="stat-item">
             <span class="stat-label">总处理</span>
-            <span class="stat-value">{{ formatNumber(dataFlow.totalProcessed) }}<small>条</small></span>
+            <span class="stat-value"
+              >{{ formatNumber(dataFlow.totalProcessed) }}<small>条</small></span
+            >
           </div>
           <div class="stat-item">
             <span class="stat-label">延迟</span>
-            <span
-              class="stat-value"
-              :class="coreData.dataLatency > 100 ? 'warning' : ''"
-            >{{ coreData.dataLatency }}<small>ms</small></span>
+            <span class="stat-value" :class="coreData.dataLatency > 100 ? 'warning' : ''"
+              >{{ coreData.dataLatency }}<small>ms</small></span
+            >
           </div>
         </div>
       </div>
@@ -173,13 +133,13 @@ const getStatusText = (status) => {
   padding: 16px 18px;
   border-radius: 12px;
   background: white;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
   transition: all 0.2s;
   height: 100%;
 
   &:hover {
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   }
 
   &.alert-card {
@@ -214,8 +174,12 @@ const getStatusText = (status) => {
     font-size: 11px;
     display: flex;
     gap: 8px;
-    .critical { color: #ef4444; }
-    .high { color: #f97316; }
+    .critical {
+      color: #ef4444;
+    }
+    .high {
+      color: #f97316;
+    }
   }
 
   .mini-services {
@@ -229,9 +193,15 @@ const getStatusText = (status) => {
       border-radius: 50%;
       cursor: pointer;
 
-      &.dot-healthy { background: #10b981; }
-      &.dot-warning { background: #f59e0b; }
-      &.dot-error { background: #ef4444; }
+      &.dot-healthy {
+        background: #10b981;
+      }
+      &.dot-warning {
+        background: #f59e0b;
+      }
+      &.dot-error {
+        background: #ef4444;
+      }
     }
   }
 
@@ -290,8 +260,12 @@ const getStatusText = (status) => {
         font-size: 20px;
         font-weight: 700;
 
-        &.highlight { color: #60a5fa; }
-        &.warning { color: #f59e0b; }
+        &.highlight {
+          color: #60a5fa;
+        }
+        &.warning {
+          color: #f59e0b;
+        }
 
         small {
           font-size: 12px;
@@ -303,7 +277,12 @@ const getStatusText = (status) => {
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
 }
 </style>

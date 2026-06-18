@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from app.agent.tools.base import AbstractTool, Observation
 from app.agent.tools.build_evidence_graph import BuildEvidenceGraphTool
@@ -60,7 +60,7 @@ class ToolRegistry:
     def list_names(self) -> list[str]:
         return sorted(self._tools.keys())
 
-    def get(self, name: str) -> Optional[AbstractTool]:
+    def get(self, name: str) -> AbstractTool | None:
         return self._tools.get(name)
 
     def all_schemas(self) -> list[dict[str, Any]]:
@@ -122,7 +122,7 @@ class ToolRegistry:
         return observation
 
 
-_singleton: Optional[ToolRegistry] = None
+_singleton: ToolRegistry | None = None
 
 
 def get_tool_registry() -> ToolRegistry:

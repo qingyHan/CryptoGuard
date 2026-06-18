@@ -16,9 +16,7 @@
         <el-icon><Clock /></el-icon>
         最后更新: {{ lastUpdateTime }}
       </span>
-      <span class="refresh-countdown">
-        {{ refreshPlanLabel }}: {{ refreshCountdown }}s
-      </span>
+      <span class="refresh-countdown"> {{ refreshPlanLabel }}: {{ refreshCountdown }}s </span>
     </div>
     <div class="status-right">
       <el-button-group size="small">
@@ -29,11 +27,7 @@
           <el-icon><VideoPlay v-if="!autoRefresh" /><VideoPause v-else /></el-icon>
           {{ autoRefresh ? '暂停' : '自动' }}
         </el-button>
-        <el-button
-          type="success"
-          :loading="loading"
-          @click="$emit('refresh')"
-        >
+        <el-button type="success" :loading="loading" @click="$emit('refresh')">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </el-button-group>

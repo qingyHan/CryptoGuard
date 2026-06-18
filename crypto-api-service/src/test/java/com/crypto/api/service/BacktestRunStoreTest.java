@@ -82,11 +82,10 @@ class BacktestRunStoreTest {
     /**
      * 通过反射修改 entry 的 createdAt 时间来模拟过期
      */
-    @SuppressWarnings("unchecked")
     private void forceEntryAge(String runId, long ageMs) throws Exception {
         Field runsField = BacktestRunStore.class.getDeclaredField("runs");
         runsField.setAccessible(true);
-        Map<String, Object> runs = (Map<String, Object>) runsField.get(store);
+        Map<?, ?> runs = (Map<?, ?>) runsField.get(store);
 
         Object entry = runs.get(runId);
         assertNotNull(entry, "Entry not found for runId: " + runId);
@@ -101,6 +100,6 @@ class BacktestRunStoreTest {
         var constructor = entry.getClass().getDeclaredConstructors()[0];
         constructor.setAccessible(true);
         Object newEntry = constructor.newInstance(result, Instant.now().toEpochMilli() - ageMs);
-        runs.put(runId, newEntry);
+        Map.class.getMethod("put", Object.class, Object.class).invoke(runs, runId, newEntry);
     }
 }

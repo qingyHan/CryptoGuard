@@ -4,11 +4,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -34,7 +37,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 @DisplayName("FlinkMonitorService")
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-@SuppressWarnings({"null", "unchecked", "rawtypes"})
+@SuppressWarnings("null")
 class FlinkMonitorServiceTest {
 
     @Mock
@@ -60,7 +63,7 @@ class FlinkMonitorServiceTest {
     @Test
     @DisplayName("getJobStats: Flink REST 不可达 → status=DISCONNECTED, jobs 非空")
     void getJobStats_flinkUnreachable_returnsDisconnected() {
-        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
                 .thenThrow(new RestClientException("Connection refused"));
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
@@ -102,14 +105,14 @@ class FlinkMonitorServiceTest {
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
         assertThat(stats.get("status")).isEqualTo("RUNNING");
-        assertThat((Set<String>) stats.get("requiredJobs")).contains("Cross-Exchange Arbitrage Job");
-        assertThat((Set<String>) stats.get("runningRequiredJobs")).contains("Cross-Exchange Arbitrage Job");
+        assertThat(((Set<?>) stats.get("requiredJobs")).contains("Cross-Exchange Arbitrage Job")).isTrue();
+        assertThat(((Set<?>) stats.get("runningRequiredJobs")).contains("Cross-Exchange Arbitrage Job")).isTrue();
     }
 
     @Test
     @DisplayName("getJobStats: checkpoint 统计按必需作业最差值聚合")
     void getJobStats_checkpointStatsShouldReflectWorstRequiredJob() {
-        ResponseEntity<Map> overviewResp = new ResponseEntity<>(Map.of("jobs", List.of(
+        ResponseEntity<Map<String, Object>> overviewResp = new ResponseEntity<>(Map.of("jobs", List.of(
                 job("Kline Aggregation Job", "RUNNING", "job-001"),
                 job("Trade Ingest Job", "RUNNING", "job-002"),
                 job("DWD ETL Job — ODS→DWD Trade Normalization", "RUNNING", "job-003"),
@@ -117,7 +120,7 @@ class FlinkMonitorServiceTest {
         )), HttpStatus.OK);
 
         long now = System.currentTimeMillis();
-        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
                 .thenAnswer(invocation -> {
                     String url = invocation.getArgument(0);
                     if ("http://flink-jobmanager:8081/jobs/overview".equals(url)) {
@@ -143,11 +146,11 @@ class FlinkMonitorServiceTest {
         assertThat(stats.get("status")).isEqualTo("RUNNING");
         assertThat(stats.get("checkpointCount")).isEqualTo(1L);
         assertThat(stats.get("lastCheckpointTime")).isEqualTo(now - 45_000L);
-        assertThat((Map<String, Long>) stats.get("requiredJobCheckpointCounts"))
-                .containsEntry("Kline Aggregation Job", 3L)
-                .containsEntry("Trade Ingest Job", 1L)
-                .containsEntry("DWD ETL Job", 2L)
-                .containsEntry("Feature Snapshot Job", 4L);
+        Map<?, ?> checkpointCounts = (Map<?, ?>) stats.get("requiredJobCheckpointCounts");
+        assertThat(checkpointCounts.get("Kline Aggregation Job")).isEqualTo(3L);
+        assertThat(checkpointCounts.get("Trade Ingest Job")).isEqualTo(1L);
+        assertThat(checkpointCounts.get("DWD ETL Job")).isEqualTo(2L);
+        assertThat(checkpointCounts.get("Feature Snapshot Job")).isEqualTo(4L);
     }
 
     @Test
@@ -211,11 +214,11 @@ class FlinkMonitorServiceTest {
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
-        List<Map<String, Object>> jobs = (List<Map<String, Object>>) stats.get("jobs");
-        assertThat(jobs).extracting(job -> String.valueOf(job.get("jobId")))
+        List<?> jobs = (List<?>) stats.get("jobs");
+        assertThat(jobs).extracting(job -> String.valueOf(((Map<?, ?>) job).get("jobId")))
                 .doesNotContain("job-canceled");
         assertThat(jobs).allMatch(job -> {
-            String state = String.valueOf(job.get("status"));
+            String state = String.valueOf(((Map<?, ?>) job).get("status"));
             return !state.equalsIgnoreCase("CANCELED");
         });
     }
@@ -228,7 +231,7 @@ class FlinkMonitorServiceTest {
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
-        List<Map<String, Object>> jobs = (List<Map<String, Object>>) stats.get("jobs");
+        List<?> jobs = (List<?>) stats.get("jobs");
         assertThat(jobs).isNotEmpty();
     }
 
@@ -252,7 +255,7 @@ class FlinkMonitorServiceTest {
     @DisplayName("getJobStats: Redis 有 recordsPerSecond → rps 正确填充")
     void getJobStats_redisHasRps_rpsPopulated() {
         when(valueOps.get("monitor:flink:records_per_second")).thenReturn(1234.5);
-        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class)))
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
                 .thenThrow(new RestClientException("no flink"));
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
@@ -263,8 +266,9 @@ class FlinkMonitorServiceTest {
     @Test
     @DisplayName("getJobStats: Flink API 返回 non-2xx → 使用兜底 DISCONNECTED")
     void getJobStats_nonSuccessResponse_returnsDisconnected() {
-        ResponseEntity<Map> resp = new ResponseEntity<>(null, HttpStatus.SERVICE_UNAVAILABLE);
-        when(flinkRestTemplate.getForEntity(anyString(), eq(Map.class))).thenReturn(resp);
+        ResponseEntity<Map<String, Object>> resp = new ResponseEntity<>(null, HttpStatus.SERVICE_UNAVAILABLE);
+        when(flinkRestTemplate.exchange(anyString(), eq(HttpMethod.GET), ArgumentMatchers.isNull(), anyFlinkMapType()))
+                .thenReturn(resp);
 
         Map<String, Object> stats = flinkMonitorService.getJobStats();
 
@@ -313,13 +317,19 @@ class FlinkMonitorServiceTest {
     // ─── helpers ────────────────────────────────────────────────────────────
 
     private void mockFlinkResponse(Map<String, Object> body) {
-        ResponseEntity<Map> resp = new ResponseEntity<>(body, HttpStatus.OK);
-        when(flinkRestTemplate.getForEntity(
-                eq("http://flink-jobmanager:8081/jobs/overview"), eq(Map.class)))
+        ResponseEntity<Map<String, Object>> resp = new ResponseEntity<>(body, HttpStatus.OK);
+        when(flinkRestTemplate.exchange(
+                eq("http://flink-jobmanager:8081/jobs/overview"),
+                eq(HttpMethod.GET),
+                ArgumentMatchers.isNull(),
+                anyFlinkMapType()))
                 .thenReturn(resp);
         // Checkpoint/config endpoints throw (not needed for basic tests)
-        when(flinkRestTemplate.getForEntity(
-                anyString(), eq(Map.class)))
+        when(flinkRestTemplate.exchange(
+                anyString(),
+                eq(HttpMethod.GET),
+                ArgumentMatchers.isNull(),
+                anyFlinkMapType()))
                 .thenAnswer(inv -> {
                     String url = inv.getArgument(0);
                     if (url.contains("/jobs/overview")) {
@@ -339,12 +349,16 @@ class FlinkMonitorServiceTest {
         );
     }
 
-    private ResponseEntity<Map> checkpointResponse(long completed, long latestAckTimestamp) {
+    private ResponseEntity<Map<String, Object>> checkpointResponse(long completed, long latestAckTimestamp) {
         return new ResponseEntity<>(Map.of(
                 "counts", Map.of("completed", completed),
                 "latest", Map.of(
                         "completed", Map.of("latest_ack_timestamp", latestAckTimestamp)
                 )
         ), HttpStatus.OK);
+    }
+
+    private ParameterizedTypeReference<Map<String, Object>> anyFlinkMapType() {
+        return ArgumentMatchers.any();
     }
 }

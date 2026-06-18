@@ -6,7 +6,7 @@ describe('lttbDownsample', () => {
     const data = [
       { x: 1, y: 10 },
       { x: 2, y: 20 },
-      { x: 3, y: 30 },
+      { x: 3, y: 30 }
     ]
     const result = lttbDownsample(data, 5)
     expect(result).toBe(data) // 同一引用
@@ -39,7 +39,7 @@ describe('lttbDownsample', () => {
     // sin(x) 在 x≈π/2 (≈15.7) 处有峰值
     const data = Array.from({ length: 100 }, (_, i) => ({
       x: i,
-      y: Math.sin(i / 10),
+      y: Math.sin(i / 10)
     }))
     const result = lttbDownsample(data, 20)
 
@@ -67,7 +67,7 @@ describe('downsampleKlines', () => {
       high: '110',
       low: '90',
       close: String(100 + Math.sin(i / 5) * 10),
-      volume: '1000',
+      volume: '1000'
     }))
 
   it('should return original when length <= maxPoints', () => {

@@ -26,15 +26,21 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Connection, FolderOpened, DataLine, DocumentCopy, BellFilled } from '@element-plus/icons-vue'
+import {
+  Connection,
+  FolderOpened,
+  DataLine,
+  DocumentCopy,
+  BellFilled
+} from '@element-plus/icons-vue'
 import { formatInteger as formatNumber } from '@/utils/formatters'
 
 const props = defineProps({
-  okxReceived:       { type: Number, default: 0 },
-  kafkaBuffered:     { type: Number, default: 0 },
-  flinkProcessed:    { type: Number, default: 0 },
-  clickhouseStored:  { type: Number, default: 0 },
-  alertsGenerated:   { type: Number, default: 0 }
+  okxReceived: { type: Number, default: 0 },
+  kafkaBuffered: { type: Number, default: 0 },
+  flinkProcessed: { type: Number, default: 0 },
+  clickhouseStored: { type: Number, default: 0 },
+  alertsGenerated: { type: Number, default: 0 }
 })
 
 const stages = computed(() => [
@@ -114,11 +120,26 @@ const stages = computed(() => [
   flex-shrink: 0;
 }
 
-.stage-icon.collector   { background: rgba(24, 144, 255, 0.1); color: #1890ff; }
-.stage-icon.kafka       { background: rgba(82, 196, 26, 0.1);  color: #52c41a; }
-.stage-icon.flink       { background: rgba(114, 46, 209, 0.1); color: #722ed1; }
-.stage-icon.clickhouse  { background: rgba(250, 173, 20, 0.1); color: #faad14; }
-.stage-icon.alert       { background: rgba(245, 34, 45, 0.1);  color: #f5222d; }
+.stage-icon.collector {
+  background: rgba(24, 144, 255, 0.1);
+  color: #1890ff;
+}
+.stage-icon.kafka {
+  background: rgba(82, 196, 26, 0.1);
+  color: #52c41a;
+}
+.stage-icon.flink {
+  background: rgba(114, 46, 209, 0.1);
+  color: #722ed1;
+}
+.stage-icon.clickhouse {
+  background: rgba(250, 173, 20, 0.1);
+  color: #faad14;
+}
+.stage-icon.alert {
+  background: rgba(245, 34, 45, 0.1);
+  color: #f5222d;
+}
 
 .stage-text {
   display: flex;
@@ -139,7 +160,9 @@ const stages = computed(() => [
   color: #1e293b;
 }
 
-.stage-text .value.alert-num { color: #f5222d; }
+.stage-text .value.alert-num {
+  color: #f5222d;
+}
 
 .pipeline-arrow {
   display: flex;
@@ -148,7 +171,11 @@ const stages = computed(() => [
 }
 
 @media (max-width: 768px) {
-  .data-pipeline { flex-direction: column; }
-  .pipeline-arrow { transform: rotate(90deg); }
+  .data-pipeline {
+    flex-direction: column;
+  }
+  .pipeline-arrow {
+    transform: rotate(90deg);
+  }
 }
 </style>

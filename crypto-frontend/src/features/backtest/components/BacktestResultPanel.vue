@@ -93,7 +93,9 @@
         <el-col :xs="12" :sm="6">
           <div class="stat-card">
             <div class="stat-label">交易成本</div>
-            <div class="stat-value">${{ formatNumber((result.totalFees || 0) + (result.totalSlippage || 0)) }}</div>
+            <div class="stat-value">
+              ${{ formatNumber((result.totalFees || 0) + (result.totalSlippage || 0)) }}
+            </div>
           </div>
         </el-col>
       </el-row>
@@ -155,7 +157,7 @@
             <span
               v-if="row.type === 'SELL'"
               :style="{
-                color: row.profit > 0 ? '#10b981' : (row.profit < 0 ? '#ef4444' : '#94a3b8'),
+                color: row.profit > 0 ? '#10b981' : row.profit < 0 ? '#ef4444' : '#94a3b8',
                 fontWeight: 'bold',
                 fontFamily: 'monospace'
               }"
@@ -203,7 +205,15 @@ import { formatDateTime } from '@/utils/datetime'
 import { formatPrice, formatNumber } from '@/utils/formatters'
 import { useECharts } from '@/composables/useECharts'
 
-use([CanvasRenderer, LineChart, TitleComponent, GridComponent, TooltipComponent, LegendComponent, MarkLineComponent])
+use([
+  CanvasRenderer,
+  LineChart,
+  TitleComponent,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkLineComponent
+])
 
 const props = defineProps({
   result: {
@@ -254,7 +264,7 @@ const renderEquityChart = () => {
     }
     return `T+${i}`
   })
-  const equityValues = equityCurve.map(point => {
+  const equityValues = equityCurve.map((point) => {
     if (point && point.equity !== undefined && point.equity !== null) {
       return Number(point.equity)
     }
@@ -276,7 +286,7 @@ const renderEquityChart = () => {
         const p = params[0]
         const val = Number(p.value)
         const profit = val - props.initialCapital
-        const profitRate = (profit / props.initialCapital * 100).toFixed(2)
+        const profitRate = ((profit / props.initialCapital) * 100).toFixed(2)
         const color = profit >= 0 ? '#10b981' : '#ef4444'
 
         return `
@@ -344,11 +354,7 @@ const throttledRender = () => {
     nextTick(renderEquityChart)
   }, 150)
 }
-watch(
-  () => [props.result, props.initialCapital],
-  throttledRender,
-  { deep: true, immediate: true }
-)
+watch(() => [props.result, props.initialCapital], throttledRender, { deep: true, immediate: true })
 </script>
 
 <style scoped>

@@ -61,7 +61,11 @@ describe('marketRealtime utils', () => {
 
   it('should ignore unknown symbols and keep list unchanged', () => {
     const items = [{ symbol: 'BTC-USDT', lastPrice: 100 }]
-    const result = mergeRealtimePriceUpdate(items, { symbol: 'SOL-USDT', price: 1.5 }, { 'BTC-USDT': 100 })
+    const result = mergeRealtimePriceUpdate(
+      items,
+      { symbol: 'SOL-USDT', price: 1.5 },
+      { 'BTC-USDT': 100 }
+    )
 
     expect(result.updated).toBe(false)
     expect(result.items).toEqual(items)
@@ -72,8 +76,6 @@ describe('marketRealtime utils', () => {
       { symbol: 'BTC-USDT', priceFlash: true, priceDirection: 'up' }
     ])
 
-    expect(items).toEqual([
-      { symbol: 'BTC-USDT', priceFlash: false, priceDirection: null }
-    ])
+    expect(items).toEqual([{ symbol: 'BTC-USDT', priceFlash: false, priceDirection: null }])
   })
 })

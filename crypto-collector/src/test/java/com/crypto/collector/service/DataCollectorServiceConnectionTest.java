@@ -20,6 +20,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -33,7 +34,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@SuppressWarnings({"rawtypes", "unchecked"})
 class DataCollectorServiceConnectionTest {
 
     @Mock
@@ -100,7 +100,11 @@ class DataCollectorServiceConnectionTest {
         lenient().when(binanceEndpointManager.buildEndpointCandidatesForSymbol(anyString())).thenReturn(List.of("wss://binance.test/ws"));
         lenient().when(binanceEndpointManager.isEndpointAllowedForSymbol(anyString(), anyString())).thenReturn(true);
         lenient().when(binanceEndpointManager.buildWsUrl(anyString(), anyList()))
-                .thenAnswer(invocation -> "wss://binance.test/ws/" + String.join(",", invocation.getArgument(1, List.class)));
+                .thenAnswer(invocation -> {
+                    List<?> symbols = invocation.getArgument(1);
+                    return "wss://binance.test/ws/"
+                            + symbols.stream().map(String::valueOf).collect(Collectors.joining(","));
+                });
 
         service = new DataCollectorService(
                 okxApiProperties,
@@ -122,9 +126,9 @@ class DataCollectorServiceConnectionTest {
     void connectToOkxGroupShouldReuseExistingSharedClientWhenGroupIsAlreadyHealthy() {
         OkxWebSocketClient existingClient = org.mockito.Mockito.mock(OkxWebSocketClient.class);
         when(existingClient.isOpen()).thenReturn(true);
-        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
-        clientMap.put("BTC-USDT", existingClient);
-        clientMap.put("ETH-USDT", existingClient);
+        Map<?, ?> clientMap = mapField(service, "clientMap");
+        putMap(clientMap, "BTC-USDT", existingClient);
+        putMap(clientMap, "ETH-USDT", existingClient);
 
         ReflectionTestUtils.invokeMethod(service, "connectToOkxGroup", List.of("BTC-USDT", "ETH-USDT"));
 
@@ -141,9 +145,9 @@ class DataCollectorServiceConnectionTest {
         when(newClient.isOpen()).thenReturn(true);
         when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
-        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
-        clientMap.put("BTC-USDT", staleClient);
-        clientMap.put("ETH-USDT", staleClient);
+        Map<?, ?> clientMap = mapField(service, "clientMap");
+        putMap(clientMap, "BTC-USDT", staleClient);
+        putMap(clientMap, "ETH-USDT", staleClient);
 
         ReflectionTestUtils.invokeMethod(service, "connectToOkxGroup", List.of("BTC-USDT", "ETH-USDT"));
 
@@ -161,9 +165,9 @@ class DataCollectorServiceConnectionTest {
         when(newClient.isOpen()).thenReturn(true);
         when(okxClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
-        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
-        clientMap.put("BTC-USDT", oldClient);
-        clientMap.put("ETH-USDT", oldClient);
+        Map<?, ?> clientMap = mapField(service, "clientMap");
+        putMap(clientMap, "BTC-USDT", oldClient);
+        putMap(clientMap, "ETH-USDT", oldClient);
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
 
         service.reconnectOkx("BTC-USDT");
@@ -182,10 +186,9 @@ class DataCollectorServiceConnectionTest {
         when(binanceEndpointManager.isReconnectBackoffActive("ethusdt")).thenReturn(true);
         when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
-        Map<String, BinanceWebSocketClient> clientMap =
-                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
-        clientMap.put("btcusdt", staleClient);
-        clientMap.put("ethusdt", staleClient);
+        Map<?, ?> clientMap = mapField(service, "binanceClientMap");
+        putMap(clientMap, "btcusdt", staleClient);
+        putMap(clientMap, "ethusdt", staleClient);
 
         ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT"));
 
@@ -205,10 +208,9 @@ class DataCollectorServiceConnectionTest {
         when(newClient.isOpen()).thenReturn(true);
         when(binanceClientFactory.create(any(URI.class), anyList(), any())).thenReturn(newClient);
 
-        Map<String, BinanceWebSocketClient> clientMap =
-                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
-        clientMap.put("btcusdt", oldClient);
-        clientMap.put("ethusdt", oldClient);
+        Map<?, ?> clientMap = mapField(service, "binanceClientMap");
+        putMap(clientMap, "btcusdt", oldClient);
+        putMap(clientMap, "ethusdt", oldClient);
         ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
 
         service.reconnectBinance("BTC-USDT");
@@ -240,10 +242,9 @@ class DataCollectorServiceConnectionTest {
         org.mockito.Mockito.doThrow(new IllegalStateException("backup handshake failed"))
                 .when(failingClientTwo).connectBlocking();
 
-        Map<String, BinanceWebSocketClient> clientMap =
-                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
-        clientMap.put("btcusdt", oldClient);
-        clientMap.put("ethusdt", oldClient);
+        Map<?, ?> clientMap = mapField(service, "binanceClientMap");
+        putMap(clientMap, "btcusdt", oldClient);
+        putMap(clientMap, "ethusdt", oldClient);
         ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
 
         Assertions.assertThrows(IllegalStateException.class, () -> service.reconnectBinance("BTC-USDT"));
@@ -276,8 +277,7 @@ class DataCollectorServiceConnectionTest {
 
         ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT"));
 
-        Map<String, BinanceWebSocketClient> clientMap =
-                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        Map<?, ?> clientMap = mapField(service, "binanceClientMap");
         verify(binanceEndpointManager).markEndpointFailure(
                 org.mockito.ArgumentMatchers.eq("btcusdt"),
                 org.mockito.ArgumentMatchers.eq("wss://blocked.binance.test/ws"),
@@ -317,8 +317,7 @@ class DataCollectorServiceConnectionTest {
         Assertions.assertThrows(IllegalStateException.class,
                 () -> ReflectionTestUtils.invokeMethod(service, "connectToBinanceGroup", List.of("BTC-USDT", "ETH-USDT")));
 
-        Map<String, BinanceWebSocketClient> clientMap =
-                (Map<String, BinanceWebSocketClient>) ReflectionTestUtils.getField(service, "binanceClientMap");
+        Map<?, ?> clientMap = mapField(service, "binanceClientMap");
         verify(binanceEndpointManager).scheduleReconnectBackoff("btcusdt");
         verify(binanceEndpointManager).scheduleReconnectBackoff("ethusdt");
         verify(failingClientOne).close();
@@ -335,9 +334,9 @@ class DataCollectorServiceConnectionTest {
         org.mockito.Mockito.doThrow(new InterruptedException("socket timeout"))
                 .when(interruptedClient).connectBlocking();
 
-        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
-        clientMap.put("BTC-USDT", oldClient);
-        clientMap.put("ETH-USDT", oldClient);
+        Map<?, ?> clientMap = mapField(service, "clientMap");
+        putMap(clientMap, "BTC-USDT", oldClient);
+        putMap(clientMap, "ETH-USDT", oldClient);
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
 
         Assertions.assertThrows(IllegalStateException.class, () -> service.reconnectOkx("BTC-USDT"));
@@ -417,11 +416,28 @@ class DataCollectorServiceConnectionTest {
 
         ReflectionTestUtils.invokeMethod(service, "rebuildOkxSubscriptions", List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"));
 
-        Map<String, OkxWebSocketClient> clientMap = (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        Map<?, ?> clientMap = mapField(service, "clientMap");
         verify(firstGroupClient).connectBlocking();
         verify(secondGroupClient).connectBlocking();
         Assertions.assertSame(firstGroupClient, clientMap.get("BTC-USDT"));
         Assertions.assertSame(firstGroupClient, clientMap.get("ETH-USDT"));
         Assertions.assertSame(secondGroupClient, clientMap.get("SOL-USDT"));
+    }
+
+    private static Map<?, ?> mapField(Object target, String fieldName) {
+        Object value = ReflectionTestUtils.getField(target, fieldName);
+        if (value instanceof Map<?, ?> map) {
+            return map;
+        }
+        Assertions.fail("Field " + fieldName + " is not a map");
+        return Map.of();
+    }
+
+    private static void putMap(Map<?, ?> map, Object key, Object value) {
+        try {
+            Map.class.getMethod("put", Object.class, Object.class).invoke(map, key, value);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

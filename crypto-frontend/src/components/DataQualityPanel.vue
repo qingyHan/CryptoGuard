@@ -5,19 +5,27 @@
       <div class="header-tags">
         <el-tag
           size="small"
-          :type="incident.status === 'ALERT' ? 'danger' : (incident.status === 'WATCH' ? 'warning' : 'success')"
+          :type="
+            incident.status === 'ALERT'
+              ? 'danger'
+              : incident.status === 'WATCH'
+                ? 'warning'
+                : 'success'
+          "
         >
           事件态 {{ incident.status || 'STARTING' }}
         </el-tag>
         <el-tag
           size="small"
-          :type="remediation.active ? (remediation.forceLoadShedding ? 'danger' : 'warning') : 'info'"
+          :type="
+            remediation.active ? (remediation.forceLoadShedding ? 'danger' : 'warning') : 'info'
+          "
         >
           处置态 {{ remediation.active ? remediation.action : 'NONE' }}
         </el-tag>
         <el-tag
           size="small"
-          :type="stats.avgScore >= 0.9 ? 'success' : (stats.avgScore >= 0.75 ? 'warning' : 'danger')"
+          :type="stats.avgScore >= 0.9 ? 'success' : stats.avgScore >= 0.75 ? 'warning' : 'danger'"
         >
           评分 {{ formatPercent(stats.avgScore, 1) }}
         </el-tag>
@@ -67,7 +75,12 @@
       </div>
       <div class="dq-item">
         <div class="label">当前事件态</div>
-        <div class="value small" :class="incident.status === 'ALERT' ? 'danger' : (incident.status === 'WATCH' ? 'warning' : '')">
+        <div
+          class="value small"
+          :class="
+            incident.status === 'ALERT' ? 'danger' : incident.status === 'WATCH' ? 'warning' : ''
+          "
+        >
           {{ incident.status || 'STARTING' }}
         </div>
       </div>
@@ -110,7 +123,7 @@
       <div class="dq-item">
         <div class="label">人工确认</div>
         <div class="value small" :class="acknowledgement.active ? 'warning' : ''">
-          {{ acknowledgement.active ? (acknowledgement.operator || 'ACKED') : '待确认' }}
+          {{ acknowledgement.active ? acknowledgement.operator || 'ACKED' : '待确认' }}
         </div>
       </div>
     </div>
@@ -170,7 +183,7 @@ const props = defineProps({
     type: Object,
     default: () => ({ active: false, operator: '' })
   },
-  dqTrend:     { type: Array, default: () => [] },
+  dqTrend: { type: Array, default: () => [] },
   sourceTrend: { type: Array, default: () => [] }
 })
 
@@ -193,7 +206,7 @@ const formatReasonText = (value, { fallback = '稳定' } = {}) => {
   if (raw === 'ack-pending') return '等待人工确认'
   if (raw.includes('sourceHealth=')) {
     const fields = Object.fromEntries(
-      raw.split(',').flatMap(part => {
+      raw.split(',').flatMap((part) => {
         const [key, val] = part.split('=')
         return key && val !== undefined ? [[key.trim(), val.trim()]] : []
       })
@@ -239,32 +252,40 @@ const dqTrendOption = computed(() => ({
   },
   xAxis: {
     type: 'category',
-    data: props.dqTrend.map(item => formatDqTime(item.ts)),
+    data: props.dqTrend.map((item) => formatDqTime(item.ts)),
     boundaryGap: false,
     axisLabel: { fontSize: 10 }
   },
   yAxis: {
-    type: 'value', min: 0, max: 1,
+    type: 'value',
+    min: 0,
+    max: 1,
     axisLabel: { formatter: (val) => `${Math.round(val * 100)}%` }
   },
   grid: { left: '4%', right: '4%', bottom: '6%', top: '10%', containLabel: true },
-  series: [{
-    name: 'DQ评分',
-    type: 'line',
-    data: props.dqTrend.map(item => toFiniteNumber(item.avg_score ?? item.avgScore, 0)),
-    smooth: true,
-    symbol: 'none',
-    lineStyle: { width: 2, color: '#10b981' },
-    areaStyle: {
-      color: {
-        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [
-          { offset: 0, color: 'rgba(16, 185, 129, 0.35)' },
-          { offset: 1, color: 'rgba(16, 185, 129, 0.05)' }
-        ]
+  series: [
+    {
+      name: 'DQ评分',
+      type: 'line',
+      data: props.dqTrend.map((item) => toFiniteNumber(item.avg_score ?? item.avgScore, 0)),
+      smooth: true,
+      symbol: 'none',
+      lineStyle: { width: 2, color: '#10b981' },
+      areaStyle: {
+        color: {
+          type: 'linear',
+          x: 0,
+          y: 0,
+          x2: 0,
+          y2: 1,
+          colorStops: [
+            { offset: 0, color: 'rgba(16, 185, 129, 0.35)' },
+            { offset: 1, color: 'rgba(16, 185, 129, 0.05)' }
+          ]
+        }
       }
     }
-  }]
+  ]
 }))
 
 const sourceTrendOption = computed(() => ({
@@ -277,32 +298,42 @@ const sourceTrendOption = computed(() => ({
   },
   xAxis: {
     type: 'category',
-    data: props.sourceTrend.map(item => formatDqTime(item.ts)),
+    data: props.sourceTrend.map((item) => formatDqTime(item.ts)),
     boundaryGap: false,
     axisLabel: { fontSize: 10 }
   },
   yAxis: {
-    type: 'value', min: 0, max: 1,
+    type: 'value',
+    min: 0,
+    max: 1,
     axisLabel: { formatter: (val) => `${Math.round(val * 100)}%` }
   },
   grid: { left: '4%', right: '4%', bottom: '6%', top: '10%', containLabel: true },
-  series: [{
-    name: '源覆盖率',
-    type: 'line',
-    data: props.sourceTrend.map(item => toFiniteNumber(item.global_coverage ?? item.globalCoverage, 0)),
-    smooth: true,
-    symbol: 'none',
-    lineStyle: { width: 2, color: '#2563eb' },
-    areaStyle: {
-      color: {
-        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [
-          { offset: 0, color: 'rgba(37, 99, 235, 0.35)' },
-          { offset: 1, color: 'rgba(37, 99, 235, 0.05)' }
-        ]
+  series: [
+    {
+      name: '源覆盖率',
+      type: 'line',
+      data: props.sourceTrend.map((item) =>
+        toFiniteNumber(item.global_coverage ?? item.globalCoverage, 0)
+      ),
+      smooth: true,
+      symbol: 'none',
+      lineStyle: { width: 2, color: '#2563eb' },
+      areaStyle: {
+        color: {
+          type: 'linear',
+          x: 0,
+          y: 0,
+          x2: 0,
+          y2: 1,
+          colorStops: [
+            { offset: 0, color: 'rgba(37, 99, 235, 0.35)' },
+            { offset: 1, color: 'rgba(37, 99, 235, 0.05)' }
+          ]
+        }
       }
     }
-  }]
+  ]
 }))
 </script>
 
@@ -342,11 +373,15 @@ const sourceTrendOption = computed(() => ({
 }
 
 @media (max-width: 1200px) {
-  .dq-grid { grid-template-columns: repeat(3, 1fr); }
+  .dq-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 
 @media (max-width: 768px) {
-  .dq-grid { grid-template-columns: repeat(2, 1fr); }
+  .dq-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .dq-item {
@@ -373,10 +408,16 @@ const sourceTrendOption = computed(() => ({
   line-height: 1.3;
 }
 
-.dq-item .value.warning { color: #f59e0b; }
-.dq-item .value.danger  { color: #ef4444; }
+.dq-item .value.warning {
+  color: #f59e0b;
+}
+.dq-item .value.danger {
+  color: #ef4444;
+}
 
-.dq-chart { margin-top: 8px; }
+.dq-chart {
+  margin-top: 8px;
+}
 
 .trend-title {
   font-size: 12px;
@@ -385,5 +426,7 @@ const sourceTrendOption = computed(() => ({
   padding-left: 4px;
 }
 
-.source-trend { margin-top: 4px; }
+.source-trend {
+  margin-top: 4px;
+}
 </style>

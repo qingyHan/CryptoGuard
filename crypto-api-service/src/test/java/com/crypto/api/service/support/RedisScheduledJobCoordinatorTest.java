@@ -2,7 +2,10 @@ package com.crypto.api.service.support;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -17,20 +20,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class RedisScheduledJobCoordinatorTest {
 
-    @SuppressWarnings("unchecked")
+    @Mock
+    private StringRedisTemplate redisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> valueOperations;
+
+    @Mock
+    private LocalScheduledJobCoordinator localCoordinator;
+
     @Test
     void runShouldAcquireRedisLockAndReleaseAfterSuccess() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-a"),
@@ -55,13 +63,8 @@ class RedisScheduledJobCoordinatorTest {
                 ArgumentMatchers.anyString());
         verify(localCoordinator, never()).run(ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldSkipWhenRedisLockAlreadyHeld() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-b"),
@@ -79,13 +82,8 @@ class RedisScheduledJobCoordinatorTest {
         verify(redisTemplate, never()).execute(ArgumentMatchers.any(), ArgumentMatchers.anyList(), ArgumentMatchers.anyString());
         verify(localCoordinator, never()).run(ArgumentMatchers.anyString(), ArgumentMatchers.any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldFallbackToLocalWhenRedisUnavailable() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-c"),
@@ -110,13 +108,8 @@ class RedisScheduledJobCoordinatorTest {
         Assertions.assertEquals(1, executed.get());
         verify(localCoordinator).run(ArgumentMatchers.eq("job-c"), ArgumentMatchers.any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldRenewLockForLongRunningTask() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-renew"),
@@ -181,13 +174,8 @@ class RedisScheduledJobCoordinatorTest {
             executorService.shutdownNow();
         }
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldMarkOwnershipLostWhenRenewScriptFails() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-lost"),
@@ -239,13 +227,8 @@ class RedisScheduledJobCoordinatorTest {
             executorService.shutdownNow();
         }
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldInterruptWorkerWhenOwnershipIsLost() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-interrupt"),
@@ -307,13 +290,8 @@ class RedisScheduledJobCoordinatorTest {
             executorService.shutdownNow();
         }
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void runShouldSkipWhenExecutionGuardWindowIsStillActive() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        LocalScheduledJobCoordinator localCoordinator = mock(LocalScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(
                 ArgumentMatchers.eq("scheduler:lock:job-guard"),

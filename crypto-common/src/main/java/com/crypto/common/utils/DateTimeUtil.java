@@ -304,7 +304,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #timestampToUtcDateTime(long)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime timestampToLocalDateTime(long timestamp) {
         return timestampToUtcDateTime(timestamp);
     }
@@ -312,7 +312,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #utcDateTimeToTimestamp(LocalDateTime)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static long localDateTimeToTimestamp(LocalDateTime localDateTime) {
         return utcDateTimeToTimestamp(localDateTime);
     }
@@ -320,7 +320,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #nowUtc()} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime now() {
         return nowUtc();
     }
@@ -328,7 +328,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #dateToUtcDateTime(Date)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime dateToLocalDateTime(Date date) {
         return dateToUtcDateTime(date);
     }
@@ -336,7 +336,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #utcDateTimeToDate(LocalDateTime)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static Date localDateTimeToDate(LocalDateTime localDateTime) {
         return utcDateTimeToDate(localDateTime);
     }
@@ -344,7 +344,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #getUtcMinuteStart(long)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime getMinuteStart(long timestamp) {
         return getUtcMinuteStart(timestamp);
     }
@@ -352,7 +352,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #getUtcHourStart(long)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime getHourStart(long timestamp) {
         return getUtcHourStart(timestamp);
     }
@@ -360,7 +360,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #getUtcDayStart(long)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static LocalDateTime getDayStart(long timestamp) {
         return getUtcDayStart(timestamp);
     }
@@ -368,7 +368,7 @@ public final class DateTimeUtil {
     /**
      * @deprecated 使用 {@link #timestampToUtcString(long)} 明确 UTC 语义。
      */
-    @Deprecated
+    @Deprecated(since = "2026-04-16")
     public static String timestampToString(long timestamp) {
         return timestampToUtcString(timestamp);
     }

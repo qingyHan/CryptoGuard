@@ -31,7 +31,9 @@
             <div class="step-field" v-if="step.observation">
               <span class="label">🔍 观测结果 (Observation):</span>
               <el-scrollbar max-height="120px" class="observation-scroll">
-                <pre class="observation-pre font-mono"><code>{{ formatJsonString(step.observation) }}</code></pre>
+                <pre
+                  class="observation-pre font-mono"
+                ><code>{{ formatJsonString(step.observation) }}</code></pre>
               </el-scrollbar>
             </div>
           </div>
@@ -59,7 +61,9 @@ const props = defineProps({
   }
 })
 
-const toolStepCount = computed(() => props.steps.filter(step => step.action && step.action !== 'final_answer').length)
+const toolStepCount = computed(
+  () => props.steps.filter((step) => step.action && step.action !== 'final_answer').length
+)
 
 const formatJsonString = (value) => {
   try {
@@ -151,12 +155,24 @@ const formatJsonString = (value) => {
     padding: 10px;
     animation: stepReveal 0.32s ease both;
 
-    &:nth-child(1) { animation-delay: 0.02s; }
-    &:nth-child(2) { animation-delay: 0.1s; }
-    &:nth-child(3) { animation-delay: 0.18s; }
-    &:nth-child(4) { animation-delay: 0.26s; }
-    &:nth-child(5) { animation-delay: 0.34s; }
-    &:nth-child(n + 6) { animation-delay: 0.42s; }
+    &:nth-child(1) {
+      animation-delay: 0.02s;
+    }
+    &:nth-child(2) {
+      animation-delay: 0.1s;
+    }
+    &:nth-child(3) {
+      animation-delay: 0.18s;
+    }
+    &:nth-child(4) {
+      animation-delay: 0.26s;
+    }
+    &:nth-child(5) {
+      animation-delay: 0.34s;
+    }
+    &:nth-child(n + 6) {
+      animation-delay: 0.42s;
+    }
 
     .step-card-header {
       font-size: 11px;
@@ -215,12 +231,22 @@ const formatJsonString = (value) => {
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes stepReveal {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 </style>

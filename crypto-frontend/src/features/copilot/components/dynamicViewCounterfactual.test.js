@@ -22,7 +22,9 @@ describe('dynamic view counterfactual helpers', () => {
 
     const html = renderSandboxNarrative(payload.narrative)
     expect(html).toContain('<h4 class="cf-narrative-title">反事实解释</h4>')
-    expect(html).toContain('<li><strong>冲击</strong>: 移除 <code class="cf-code font-mono">event-1</code>')
+    expect(html).toContain(
+      '<li><strong>冲击</strong>: 移除 <code class="cf-code font-mono">event-1</code>'
+    )
     expect(html).toContain('<strong class="text-glow">结论</strong>维持观望')
     expect(renderSandboxNarrative('')).toBe('')
   })
@@ -66,7 +68,7 @@ describe('dynamic view counterfactual helpers', () => {
       yAxisIndex: 1,
       data: [72, 75]
     })
-    expect(option.series[2].markLine.data.map(item => item.yAxis)).toEqual([70, 30])
+    expect(option.series[2].markLine.data.map((item) => item.yAxis)).toEqual([70, 30])
     expect(option.series[3]).toMatchObject({
       name: '反事实 RSI',
       data: [55, 58],

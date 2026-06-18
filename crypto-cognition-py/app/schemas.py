@@ -1,7 +1,8 @@
-from pydantic import BaseModel, Field, ConfigDict
-from pydantic.alias_generators import to_camel, to_snake
-from typing import List, Optional
 from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+from pydantic.alias_generators import to_camel
+
 
 class BaseSchema(BaseModel):
     model_config = ConfigDict(
@@ -39,24 +40,24 @@ class EvidenceGraphSchema(BaseSchema):
     trigger_id: str
     trigger_type: str
     symbol: str
-    nodes: List[EvidenceNodeSchema]
-    edges: List[EvidenceEdgeSchema]
+    nodes: list[EvidenceNodeSchema]
+    edges: list[EvidenceEdgeSchema]
     created_at: datetime
 
 # Why-Engine Schemas
 class WhyRequest(BaseSchema):
     trigger: MarketEventSchema
-    ranked_nodes: List[EvidenceNodeSchema]
-    correlation_id: Optional[str] = None
+    ranked_nodes: list[EvidenceNodeSchema]
+    correlation_id: str | None = None
 
 class DriverSchema(BaseSchema):
     claim: str
-    evidence_ids: List[str]
+    evidence_ids: list[str]
     confidence: float
 
 class CounterEvidenceSchema(BaseSchema):
     claim: str
-    evidence_ids: List[str]
+    evidence_ids: list[str]
 
 class AnalogySchema(BaseSchema):
     case_id: str
@@ -65,32 +66,32 @@ class AnalogySchema(BaseSchema):
 
 class WhyResponse(BaseSchema):
     summary: str
-    drivers: List[DriverSchema]
-    counter_evidence: List[CounterEvidenceSchema]
-    analogies: List[AnalogySchema]
-    nodes: Optional[List[EvidenceNodeSchema]] = None
-    model: Optional[str] = None
-    tokens_in: Optional[int] = 0
-    tokens_out: Optional[int] = 0
-    latency_ms: Optional[int] = 0
-    correlation_id: Optional[str] = None
+    drivers: list[DriverSchema]
+    counter_evidence: list[CounterEvidenceSchema]
+    analogies: list[AnalogySchema]
+    nodes: list[EvidenceNodeSchema] | None = None
+    model: str | None = None
+    tokens_in: int | None = 0
+    tokens_out: int | None = 0
+    latency_ms: int | None = 0
+    correlation_id: str | None = None
 
 class CaseRecordSchema(BaseSchema):
     case_id: str
     symbol: str
-    trigger_time: Optional[datetime] = None
-    event_type: Optional[str] = None
-    message: Optional[str] = None
-    feature_vector: Optional[List[float]] = None
-    post_return_30m: Optional[float] = None
-    post_return_2h: Optional[float] = None
-    max_drawdown_30m: Optional[float] = None
-    max_drawdown_2h: Optional[float] = None
-    status: Optional[str] = None
-    error_message: Optional[str] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
-    similarity: Optional[float] = 0.0
+    trigger_time: datetime | None = None
+    event_type: str | None = None
+    message: str | None = None
+    feature_vector: list[float] | None = None
+    post_return_30m: float | None = None
+    post_return_2h: float | None = None
+    max_drawdown_30m: float | None = None
+    max_drawdown_2h: float | None = None
+    status: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    similarity: float | None = 0.0
 
 # CEP Compiler Schemas
 class CepCompileRequest(BaseSchema):
@@ -122,7 +123,7 @@ class OpsDiagnoseResponse(BaseSchema):
 # Report Aggregation Schemas
 class ReportAggregateRequest(BaseSchema):
     report_type: str
-    analyses: List[WhyResponse]
+    analyses: list[WhyResponse]
     severity_distribution_json: str
 
 class ReportAggregateResponse(BaseSchema):
@@ -136,9 +137,9 @@ class LlmRequestSchema(BaseSchema):
     user_message: str
     budget_tokens: int
     temperature: float
-    cache_key: Optional[str] = None
-    fallback_strategy: Optional[str] = None
-    correlation_id: Optional[str] = None
+    cache_key: str | None = None
+    fallback_strategy: str | None = None
+    correlation_id: str | None = None
 
 class LlmResponseSchema(BaseSchema):
     content: str
@@ -146,7 +147,7 @@ class LlmResponseSchema(BaseSchema):
     tokens_in: int
     tokens_out: int
     latency_ms: int
-    correlation_id: Optional[str] = None
+    correlation_id: str | None = None
     from_cache: bool = False
     fallback_used: bool = False
 
@@ -160,8 +161,8 @@ class DqDiagnoseRequest(BaseSchema):
     latency_spike_count: int
     seq_gap_count: int
     avg_dq_score: float
-    reason_codes: Optional[List[str]] = None
-    reason_details: Optional[List[str]] = None
+    reason_codes: list[str] | None = None
+    reason_details: list[str] | None = None
 
 class DqDiagnoseResponse(BaseSchema):
     cause: str

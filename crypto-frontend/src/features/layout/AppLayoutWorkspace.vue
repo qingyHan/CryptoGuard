@@ -1,37 +1,14 @@
 <template>
   <el-container class="layout-container">
     <!-- 侧边栏 -->
-    <el-aside
-      :width="isCollapsed ? '64px' : '200px'"
-      class="layout-aside"
-    >
-      <div
-        class="logo"
-        :class="{ collapsed: isCollapsed }"
-      >
+    <el-aside :width="isCollapsed ? '64px' : '200px'" class="layout-aside">
+      <div class="logo" :class="{ collapsed: isCollapsed }">
         <div class="logo-icon">
-          <svg
-            viewBox="0 0 40 40"
-            width="24"
-            height="24"
-            fill="none"
-          >
+          <svg viewBox="0 0 40 40" width="24" height="24" fill="none">
             <defs>
-              <linearGradient
-                id="logoMarkGrad"
-                x1="0"
-                y1="0"
-                x2="1"
-                y2="1"
-              >
-                <stop
-                  offset="0"
-                  stop-color="#60a5fa"
-                />
-                <stop
-                  offset="1"
-                  stop-color="#f5a524"
-                />
+              <linearGradient id="logoMarkGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#60a5fa" />
+                <stop offset="1" stop-color="#f5a524" />
               </linearGradient>
             </defs>
             <!-- 盾牌（Guard）轮廓 -->
@@ -52,19 +29,11 @@
               stroke-linecap="round"
             />
             <!-- 异常检测节点（琥珀） -->
-            <circle
-              cx="17.5"
-              cy="15"
-              r="2"
-              fill="#f5a524"
-            />
+            <circle cx="17.5" cy="15" r="2" fill="#f5a524" />
           </svg>
         </div>
         <transition name="fade">
-          <div
-            v-if="!isCollapsed"
-            class="logo-text"
-          >
+          <div v-if="!isCollapsed" class="logo-text">
             <span class="logo-title">CryptoGuard</span>
             <span class="logo-subtitle">智能预警平台</span>
           </div>
@@ -96,14 +65,8 @@
       </div>
 
       <!-- 系统状态指示 -->
-      <div
-        v-if="!isCollapsed"
-        class="system-status"
-      >
-        <div
-          class="status-dot"
-          :class="systemHealthClass"
-        />
+      <div v-if="!isCollapsed" class="system-status">
+        <div class="status-dot" :class="systemHealthClass" />
         <span class="status-text">{{ systemHealthText }}</span>
       </div>
     </el-aside>
@@ -113,11 +76,7 @@
       <!-- 头部 -->
       <el-header class="layout-header">
         <div class="header-left">
-          <el-button
-            class="collapse-btn"
-            text
-            @click="toggleCollapse"
-          >
+          <el-button class="collapse-btn" text @click="toggleCollapse">
             <el-icon :size="20">
               <component :is="isCollapsed ? Expand : Fold" />
             </el-icon>
@@ -135,19 +94,9 @@
             <el-icon><Clock /></el-icon>
             <span>{{ currentTime }}</span>
           </div>
-          <el-tooltip
-            content="预警消息"
-            placement="bottom"
-          >
-            <el-badge
-              :value="unreadCount"
-              :hidden="unreadCount === 0"
-              class="badge-item"
-            >
-              <div
-                class="icon-btn"
-                @click="goToAlerts"
-              >
+          <el-tooltip content="预警消息" placement="bottom">
+            <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="badge-item">
+              <div class="icon-btn" @click="goToAlerts">
                 <el-icon :size="18">
                   <BellFilled />
                 </el-icon>
@@ -155,21 +104,12 @@
             </el-badge>
           </el-tooltip>
           <div class="user-info">
-            <el-avatar
-              :size="36"
-              class="user-avatar"
-            >
+            <el-avatar :size="36" class="user-avatar">
               <el-icon><User /></el-icon>
             </el-avatar>
             <span class="user-name">{{ userName }}</span>
-            <el-tooltip
-              content="退出登录"
-              placement="bottom"
-            >
-              <div
-                class="icon-btn"
-                @click="handleLogout"
-              >
+            <el-tooltip content="退出登录" placement="bottom">
+              <div class="icon-btn" @click="handleLogout">
                 <el-icon :size="16">
                   <SwitchButton />
                 </el-icon>
@@ -226,7 +166,7 @@ import {
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
-const { connected: wsConnected, connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
+const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
 
 // Use Pinia store as single source of truth
 const unreadCount = computed(() => appStore.unreadAlertCount)
@@ -288,16 +228,18 @@ const allMenuRoutes = [
   }
 ]
 
-const menuRoutes = computed(() => allMenuRoutes.filter(item => canAccessRouteMeta(item.meta, userRoles.value)))
+const menuRoutes = computed(() =>
+  allMenuRoutes.filter((item) => canAccessRouteMeta(item.meta, userRoles.value))
+)
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')
 const currentEyebrow = computed(() => route.meta?.eyebrow || '')
 
 const systemHealthClass = computed(() => ({
-  'healthy': systemHealth.value === 'healthy',
-  'warning': systemHealth.value === 'warning' || systemHealth.value === 'degraded',
-  'error': systemHealth.value === 'error' || systemHealth.value === 'offline'
+  healthy: systemHealth.value === 'healthy',
+  warning: systemHealth.value === 'warning' || systemHealth.value === 'degraded',
+  error: systemHealth.value === 'error' || systemHealth.value === 'offline'
 }))
 
 const systemHealthText = computed(() => {
@@ -329,7 +271,11 @@ const handleLogout = async () => {
   } catch {
     return // 用户取消
   }
-  try { await logout() } catch (e) { /* 忽略服务端登出错误 */ }
+  try {
+    await logout()
+  } catch (e) {
+    /* 忽略服务端登出错误 */
+  }
   // [C-08 修复] logout() 内部已通过 clearAuthTokens 清空内存 access + storage refresh；
   // 这里仅清理 user_profile / 历史残留 key（access_token / token 已在 clearAuthTokens 内清除）。
   localStorage.removeItem('user_profile')
@@ -343,7 +289,7 @@ const updateTime = () => {
 const fetchUnreadCount = async () => {
   try {
     const result = await getUnreadCount()
-    const count = typeof result === 'number' ? result : (result?.count || 0)
+    const count = typeof result === 'number' ? result : result?.count || 0
     appStore.setUnreadCount(count)
     appStore.systemHealth = 'healthy'
   } catch (error) {
@@ -446,7 +392,7 @@ onUnmounted(() => {
   /* 玻璃质感托盘：深色渐变 + 蓝→琥珀描边，衬托渐变盾牌标 */
   background:
     radial-gradient(120% 120% at 30% 20%, rgba(96, 165, 250, 0.22), transparent 60%),
-    linear-gradient(135deg, rgba(37, 99, 235, 0.18), rgba(245, 165, 36, 0.10));
+    linear-gradient(135deg, rgba(37, 99, 235, 0.18), rgba(245, 165, 36, 0.1));
   border: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   align-items: center;
@@ -454,8 +400,10 @@ onUnmounted(() => {
   flex-shrink: 0;
   box-shadow:
     0 4px 14px rgba(37, 99, 235, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  transition: box-shadow 0.3s ease, transform 0.3s ease;
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  transition:
+    box-shadow 0.3s ease,
+    transform 0.3s ease;
 }
 
 .logo:hover .logo-icon {
@@ -571,8 +519,13 @@ onUnmounted(() => {
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
 }
 
 .main-container {

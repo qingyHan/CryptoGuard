@@ -3,6 +3,9 @@ package com.crypto.api.service;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -14,22 +17,33 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(MockitoExtension.class)
 class ModelGateMonitorServiceTest {
+    @Mock
+    private AnalysisService analysisService;
 
-    @SuppressWarnings("unchecked")
+    @Mock
+    private ModelOutcomeRecommendationService recommendationService;
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private ValueOperations<String, Object> valueOperations;
+
+    @Mock
+    private ListOperations<String, Object> listOperations;
+
+    @Mock
+    private ScheduledJobCoordinator scheduledJobCoordinator;
+
     @Test
     void evaluateGateShouldHoldBaselineWhenCanaryOnlyObserved() {
-        AnalysisService analysisService = mock(AnalysisService.class);
-        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         ModelProperties modelProperties = new ModelProperties();
 
         when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
@@ -55,16 +69,8 @@ class ModelGateMonitorServiceTest {
         assertEquals("HOLD_BASELINE", snapshot.gateAction());
         assertFalse(snapshot.switchAllowed());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void refreshInternalShouldPersistAuditWhenGateStateChanges() {
-        AnalysisService analysisService = mock(AnalysisService.class);
-        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
-        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         ModelProperties modelProperties = new ModelProperties();
         modelProperties.setSymbols(List.of("BTC-USDT"));
 
@@ -73,20 +79,21 @@ class ModelGateMonitorServiceTest {
         when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
                 Map.of("model_name", "stat-v1", "sample_count", 24L, "hit_rate", 62.5d, "avg_aligned_return_bps", 11.8d),
                 Map.of("model_name", "dl-v1", "sample_count", 20L, "hit_rate", 58.0d, "avg_aligned_return_bps", 9.6d)));
+        Map<String, Object> keepBaselineRecommendation = Map.of(
+                "status", "KEEP_BASELINE",
+                "recommendedModel", "stat-v1",
+                "reason", "baseline-still-best",
+                "reasons", List.of("bestModel=stat-v1"));
+        Map<String, Object> promoteCanaryRecommendation = Map.of(
+                "status", "PROMOTE_CANARY",
+                "recommendedModel", "dl-v1",
+                "reason", "canary-outperforms-baseline",
+                "reasons", List.of("bestModel=dl-v1"));
         when(recommendationService.recommend("BTC-USDT", 72, List.of(
                 Map.of("model_name", "stat-v1", "sample_count", 24L, "hit_rate", 62.5d, "avg_aligned_return_bps", 11.8d),
                 Map.of("model_name", "dl-v1", "sample_count", 20L, "hit_rate", 58.0d, "avg_aligned_return_bps", 9.6d))))
-                .thenReturn(
-                        Map.of(
-                                "status", "KEEP_BASELINE",
-                                "recommendedModel", "stat-v1",
-                                "reason", "baseline-still-best",
-                                "reasons", List.of("bestModel=stat-v1")),
-                        Map.of(
-                                "status", "PROMOTE_CANARY",
-                                "recommendedModel", "dl-v1",
-                                "reason", "canary-outperforms-baseline",
-                                "reasons", List.of("bestModel=dl-v1")));
+                .thenReturn(keepBaselineRecommendation)
+                .thenReturn(promoteCanaryRecommendation);
 
         ModelGateMonitorService service = new ModelGateMonitorService(
                 analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
@@ -99,19 +106,13 @@ class ModelGateMonitorServiceTest {
         service.refreshInternal();
         service.refreshInternal();
 
-        verify(valueOperations, times(2)).set(eq("monitor:model:gate:current:BTC-USDT"), any(Map.class), eq(1200L), eq(java.util.concurrent.TimeUnit.SECONDS));
-        verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"), any(Map.class));
+        verify(valueOperations, times(2)).set(eq("monitor:model:gate:current:BTC-USDT"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(1200L), eq(java.util.concurrent.TimeUnit.SECONDS));
+        verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
         assertTrue(service.getCurrentOrEvaluateGate("BTC-USDT", 72).switchAllowed());
         assertEquals("dl-v1", service.getCurrentOrEvaluateGate("BTC-USDT", 72).selectedModel());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void governanceShouldPromoteChallengerWhenCanaryPassesOutcomeGate() {
-        AnalysisService analysisService = mock(AnalysisService.class);
-        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         ModelProperties modelProperties = new ModelProperties();
         modelProperties.setCanaryRatio(0.25d);
         List<Map<String, Object>> scorecards = List.of(
@@ -141,14 +142,8 @@ class ModelGateMonitorServiceTest {
         assertTrue(governance.decision().challengerEligible());
         assertTrue(governance.decision().automatedDecisionReady());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void governanceShouldRollbackToChampionWhenBaselineRemainsBest() {
-        AnalysisService analysisService = mock(AnalysisService.class);
-        ModelOutcomeRecommendationService recommendationService = mock(ModelOutcomeRecommendationService.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         ModelProperties modelProperties = new ModelProperties();
         List<Map<String, Object>> scorecards = List.of(
                 Map.of("model_name", "stat-v1", "sample_count", 30L, "hit_rate", 63.0d, "avg_aligned_return_bps", 10.0d),

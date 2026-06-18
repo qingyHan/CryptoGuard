@@ -61,7 +61,7 @@ export const toggleStrategy = (strategyId, enabled) => {
   return request({
     url: `/strategies/${strategyId}/toggle`,
     method: 'put',
-    params: { enabled }  // 使用 params 而非 data，作为 URL 查询参数
+    params: { enabled } // 使用 params 而非 data，作为 URL 查询参数
   })
 }
 

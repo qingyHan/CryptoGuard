@@ -19,6 +19,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration
 @EnableConfigurationProperties(CognitionProperties.class)
+@SuppressWarnings("deprecation") // Legacy Java LLM clients remain configurable until Python sidecar fully owns LLM calls.
 public class CognitionConfig {
 
     /**

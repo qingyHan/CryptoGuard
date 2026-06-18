@@ -14,12 +14,15 @@
     <div class="flow-grid">
       <div class="flow-item">
         <div class="flow-label">净流向 USD</div>
-        <div class="flow-value" :class="netflowClass">{{ formatUsd(summary.netflow_usd ?? summary.netflowUsd) }}</div>
+        <div class="flow-value" :class="netflowClass">
+          {{ formatUsd(summary.netflow_usd ?? summary.netflowUsd) }}
+        </div>
       </div>
       <div class="flow-item">
         <div class="flow-label">流入 / 流出</div>
         <div class="flow-value compact">
-          {{ formatUsd(summary.inflow_usd ?? summary.inflowUsd) }} / {{ formatUsd(summary.outflow_usd ?? summary.outflowUsd) }}
+          {{ formatUsd(summary.inflow_usd ?? summary.inflowUsd) }} /
+          {{ formatUsd(summary.outflow_usd ?? summary.outflowUsd) }}
         </div>
       </div>
       <div class="flow-item">
@@ -32,7 +35,9 @@
       </div>
       <div class="flow-item">
         <div class="flow-label">标签覆盖</div>
-        <div class="flow-value">{{ formatPercent(labelCoverage.label_coverage ?? labelCoverage.labelCoverage) }}</div>
+        <div class="flow-value">
+          {{ formatPercent(labelCoverage.label_coverage ?? labelCoverage.labelCoverage) }}
+        </div>
       </div>
       <div class="flow-item">
         <div class="flow-label">证据评分</div>
@@ -42,7 +47,9 @@
 
     <el-table v-if="flowRows.length > 0" :data="flowRows" height="220" stripe>
       <el-table-column prop="window_start" label="窗口" min-width="150">
-        <template #default="{ row }">{{ formatTime(row.window_start || row.windowStart) }}</template>
+        <template #default="{ row }">{{
+          formatTime(row.window_start || row.windowStart)
+        }}</template>
       </el-table-column>
       <el-table-column prop="netflow_signal" label="信号" width="140">
         <template #default="{ row }">
@@ -86,7 +93,9 @@ const labelCoverage = computed(() => props.flow?.labelCoverage || {})
 const evidenceScore = computed(() => props.flow?.evidenceScore || {})
 const flowRows = computed(() => (props.flow?.items || []).slice(0, 12))
 const statusText = computed(() => summary.value.status || props.flow?.status || 'NO_DATA')
-const signalText = computed(() => normalizeSignal(summary.value.latest_signal || summary.value.latestSignal))
+const signalText = computed(() =>
+  normalizeSignal(summary.value.latest_signal || summary.value.latestSignal)
+)
 const evidenceGrade = computed(() => evidenceScore.value?.grade || 'NO_EVIDENCE')
 const statusTagType = computed(() => {
   const status = String(statusText.value || '').toUpperCase()
@@ -101,7 +110,9 @@ const gradeTagType = computed(() => {
   if (grade === 'WEAK') return 'danger'
   return 'info'
 })
-const netflowClass = computed(() => getNetflowClass(summary.value.netflow_usd ?? summary.value.netflowUsd))
+const netflowClass = computed(() =>
+  getNetflowClass(summary.value.netflow_usd ?? summary.value.netflowUsd)
+)
 
 const normalizeSignal = (signal) => signal || 'NO_DATA'
 const formatTime = (value) => formatDateTime(value, { showDate: true, showSeconds: false })

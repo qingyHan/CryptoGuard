@@ -2,7 +2,6 @@ package com.crypto.api.websocket;
 
 import com.crypto.api.dto.AlertRecordView;
 import com.crypto.api.service.AlertService;
-import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;

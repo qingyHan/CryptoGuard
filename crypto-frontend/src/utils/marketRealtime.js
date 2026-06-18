@@ -79,9 +79,12 @@ export function mergeRealtimePriceUpdate(items, payload, previousPrices = {}) {
     updated = true
     const existingPrice = toNumericPrice(item?.lastPrice ?? item?.price) ?? 0
     const prevPrice = nextPreviousPrices[symbol] ?? existingPrice
-    const priceDirection = prevPrice > 0 && normalizedPayload.price !== prevPrice
-      ? (normalizedPayload.price > prevPrice ? 'up' : 'down')
-      : null
+    const priceDirection =
+      prevPrice > 0 && normalizedPayload.price !== prevPrice
+        ? normalizedPayload.price > prevPrice
+          ? 'up'
+          : 'down'
+        : null
     const priceFlash = priceDirection !== null
 
     nextPreviousPrices[symbol] = normalizedPayload.price
@@ -107,7 +110,7 @@ export function mergeRealtimePriceUpdate(items, payload, previousPrices = {}) {
 }
 
 export function clearPriceFlashFlags(items) {
-  return items.map(item => ({
+  return items.map((item) => ({
     ...item,
     priceFlash: false,
     priceDirection: null

@@ -18,7 +18,9 @@
       <div class="stats-bar">
         <div class="stat-card">
           <div class="stat-label">24h 唯一机会</div>
-          <div class="stat-value">{{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}</div>
+          <div class="stat-value">
+            {{ formatCount(summary.alerts_last_24h ?? summary.total_alerts) }}
+          </div>
         </div>
         <div class="stat-card highlight">
           <div class="stat-label">平均价差</div>
@@ -89,7 +91,7 @@
               :key="item.symbol"
               class="symbol-chip"
               type="button"
-              @click="queryForm.symbol = item.symbol; handleQuery()"
+              @click="selectTopSymbol(item.symbol)"
             >
               <strong>{{ item.symbol }}</strong>
               <span>{{ item.alert_count }} 次</span>
@@ -105,7 +107,9 @@
         <div class="panel-header">
           <span>套利机会工作台</span>
           <div class="header-actions">
-            <span class="panel-hint">最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}</span>
+            <span class="panel-hint"
+              >最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}</span
+            >
             <el-button type="primary" :loading="loading" @click="loadData">刷新</el-button>
           </div>
         </div>
@@ -148,13 +152,18 @@
 
       <div v-if="hasFilters" class="active-filters">
         <span class="filter-label">当前筛选</span>
-        <el-tag v-if="queryForm.symbol" closable @close="queryForm.symbol = ''; handleQuery()">
+        <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
           {{ queryForm.symbol }}
         </el-tag>
-        <el-tag v-if="queryForm.exchange" type="success" closable @close="queryForm.exchange = ''; handleQuery()">
+        <el-tag v-if="queryForm.exchange" type="success" closable @close="clearFilter('exchange')">
           {{ queryForm.exchange }}
         </el-tag>
-        <el-tag v-if="queryForm.minSpreadPct > 0" type="warning" closable @close="queryForm.minSpreadPct = 0; handleQuery()">
+        <el-tag
+          v-if="queryForm.minSpreadPct > 0"
+          type="warning"
+          closable
+          @close="clearFilter('minSpreadPct', 0)"
+        >
           >= {{ formatPercent(queryForm.minSpreadPct) }}
         </el-tag>
       </div>
@@ -178,12 +187,22 @@
             <div v-if="hasCostBreakdown(row)" class="cost-waterfall">
               <span class="wf-gross">毛 {{ formatPercent(grossPctOf(row)) }}</span>
               <span class="wf-op">−</span>
-              <span class="wf-cost" :title="costTooltip(row)">成本 {{ formatPercent(costPctOf(row)) }}</span>
+              <span class="wf-cost" :title="costTooltip(row)"
+                >成本 {{ formatPercent(costPctOf(row)) }}</span
+              >
               <span class="wf-op">=</span>
-              <span class="wf-net" :class="getNetProfitClass(row)">净 {{ formatPercent(netPctOf(row)) }}</span>
+              <span class="wf-net" :class="getNetProfitClass(row)"
+                >净 {{ formatPercent(netPctOf(row)) }}</span
+              >
             </div>
-            <div v-else class="cost-waterfall is-estimated" title="该来源无真实成本分解，成本为估算值">
-              <span class="wf-net" :class="getNetProfitClass(row)">净 {{ formatPercent(netPctOf(row)) }}</span>
+            <div
+              v-else
+              class="cost-waterfall is-estimated"
+              title="该来源无真实成本分解，成本为估算值"
+            >
+              <span class="wf-net" :class="getNetProfitClass(row)"
+                >净 {{ formatPercent(netPctOf(row)) }}</span
+              >
               <span class="wf-tag">估算</span>
             </div>
           </template>
@@ -195,7 +214,9 @@
         </el-table-column>
         <el-table-column label="置信度" width="100">
           <template #default="{ row }">
-            <span v-if="confidenceOf(row) !== null">{{ (confidenceOf(row) * 100).toFixed(0) }}%</span>
+            <span v-if="confidenceOf(row) !== null"
+              >{{ (confidenceOf(row) * 100).toFixed(0) }}%</span
+            >
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
@@ -371,6 +392,16 @@ const resetQuery = () => {
   loadData()
 }
 
+const selectTopSymbol = (symbol) => {
+  queryForm.symbol = symbol
+  loadData()
+}
+
+const clearFilter = (field, value = '') => {
+  queryForm[field] = value
+  loadData()
+}
+
 const formatPercent = (value) => {
   const numeric = Number(value || 0)
   return `${numeric.toFixed(2)}%`
@@ -403,8 +434,6 @@ const formatExchangeCount = (value) => {
   }
   return `${Number(value || 0)} 所`
 }
-
-const sourceStatus = (enabled) => enabled ? '(启用)' : '(关闭)'
 
 const formatTime = (value) => formatDateTime(value, { fallback: '-' })
 
@@ -445,8 +474,8 @@ const mergeLiveItem = (item) => {
     confidence: numOrNull(item.confidence)
   }
   const eventKey = `${normalized.symbol}:${normalized.detected_at}:${normalized.route}`
-  const deduped = items.value.filter(existing =>
-    `${existing.symbol}:${existing.detected_at}:${existing.route}` !== eventKey
+  const deduped = items.value.filter(
+    (existing) => `${existing.symbol}:${existing.detected_at}:${existing.route}` !== eventKey
   )
   items.value = [normalized, ...deduped].slice(0, 120)
   liveEventAt.value = normalized.detected_at
@@ -457,9 +486,10 @@ const handleArbitrageEvent = (event) => {
   if (!event?.symbol) {
     return
   }
-  const exchangeMatch = !queryForm.exchange
-    || event.highExchange === queryForm.exchange
-    || event.lowExchange === queryForm.exchange
+  const exchangeMatch =
+    !queryForm.exchange ||
+    event.highExchange === queryForm.exchange ||
+    event.lowExchange === queryForm.exchange
   const symbolMatch = !queryForm.symbol || event.symbol === queryForm.symbol
   const spreadPct = normalizeSpreadPct(event)
   const spreadMatch = spreadPct >= Number(queryForm.minSpreadPct || 0)

@@ -12,31 +12,53 @@
           {{ getSeverityName(alert.severity) }}
         </el-tag>
       </el-descriptions-item>
-      <el-descriptions-item label="当前价格">${{ formatPrice(alert.currentPrice) }}</el-descriptions-item>
+      <el-descriptions-item label="当前价格"
+        >${{ formatPrice(alert.currentPrice) }}</el-descriptions-item
+      >
       <el-descriptions-item label="涨跌幅">
-        <span v-if="alert.changePercent != null" :class="alert.changePercent >= 0 ? 'price-up' : 'price-down'">
+        <span
+          v-if="alert.changePercent != null"
+          :class="alert.changePercent >= 0 ? 'price-up' : 'price-down'"
+        >
           {{ alert.changePercent >= 0 ? '+' : '' }}{{ alert.changePercent }}%
         </span>
         <span v-else class="no-data">-</span>
       </el-descriptions-item>
-      <el-descriptions-item label="触发时间">{{ formatTime(alert.triggerTime) }}</el-descriptions-item>
+      <el-descriptions-item label="触发时间">{{
+        formatTime(alert.triggerTime)
+      }}</el-descriptions-item>
       <el-descriptions-item label="生命周期">
         <el-tag :type="getLifecycleTag(alert.lifecycleStatus)">
           {{ getLifecycleName(alert.lifecycleStatus || 'OPEN') }}
         </el-tag>
       </el-descriptions-item>
       <el-descriptions-item label="聚合次数">{{ alert.dedupCount || 1 }}</el-descriptions-item>
-      <el-descriptions-item label="首次出现">{{ formatTime(alert.firstSeenAt) }}</el-descriptions-item>
-      <el-descriptions-item label="最近出现">{{ formatTime(alert.lastSeenAt) }}</el-descriptions-item>
-      <el-descriptions-item label="降噪截止">{{ formatTime(alert.suppressedUntil) }}</el-descriptions-item>
-      <el-descriptions-item label="路由通道">{{ alert.routingChannel || 'realtime' }}</el-descriptions-item>
+      <el-descriptions-item label="首次出现">{{
+        formatTime(alert.firstSeenAt)
+      }}</el-descriptions-item>
+      <el-descriptions-item label="最近出现">{{
+        formatTime(alert.lastSeenAt)
+      }}</el-descriptions-item>
+      <el-descriptions-item label="降噪截止">{{
+        formatTime(alert.suppressedUntil)
+      }}</el-descriptions-item>
+      <el-descriptions-item label="路由通道">{{
+        alert.routingChannel || 'realtime'
+      }}</el-descriptions-item>
       <el-descriptions-item label="预警信息" :span="2">{{ alert.message }}</el-descriptions-item>
       <el-descriptions-item label="元数据" :span="2" v-if="alert.metadata">
-        <div v-if="alert.alertType === 'PRICE_SPIKE' || alert.alertType === 'PRICE_DROP'" class="meta-card">
+        <div
+          v-if="alert.alertType === 'PRICE_SPIKE' || alert.alertType === 'PRICE_DROP'"
+          class="meta-card"
+        >
           <div class="meta-row">
             <span class="meta-label">变动幅度</span>
-            <span class="meta-value" :class="alert.alertType === 'PRICE_SPIKE' ? 'price-up' : 'price-down'">
-              {{ alert.alertType === 'PRICE_SPIKE' ? '+' : '' }}{{ alert.changePercent || alert.metadata?.changePercent || '-' }}%
+            <span
+              class="meta-value"
+              :class="alert.alertType === 'PRICE_SPIKE' ? 'price-up' : 'price-down'"
+            >
+              {{ alert.alertType === 'PRICE_SPIKE' ? '+' : ''
+              }}{{ alert.changePercent || alert.metadata?.changePercent || '-' }}%
             </span>
           </div>
           <div class="meta-row" v-if="alert.metadata?.threshold">
@@ -53,7 +75,10 @@
           </div>
         </div>
 
-        <div v-else-if="alert.alertType === 'ARBITRAGE_OPPORTUNITY'" class="meta-card arbitrage-card">
+        <div
+          v-else-if="alert.alertType === 'ARBITRAGE_OPPORTUNITY'"
+          class="meta-card arbitrage-card"
+        >
           <div class="arb-route">
             <div class="arb-exchange">
               <span class="arb-label">低价所</span>
@@ -61,7 +86,10 @@
               <span class="arb-price">${{ formatPrice(alert.metadata?.minPrice) }}</span>
             </div>
             <div class="arb-arrow">
-              <span class="arb-spread" :class="(alert.metadata?.spreadPct || 0) >= 0.5 ? 'high-spread' : ''">
+              <span
+                class="arb-spread"
+                :class="(alert.metadata?.spreadPct || 0) >= 0.5 ? 'high-spread' : ''"
+              >
                 {{ alert.metadata?.spreadPct || alert.changePercent || '-' }}%
               </span>
               →
@@ -81,7 +109,9 @@
         <div v-else-if="alert.alertType === 'VOLUME_ANOMALY'" class="meta-card">
           <div class="meta-row" v-if="alert.metadata?.currentVolume">
             <span class="meta-label">当前成交量</span>
-            <span class="meta-value highlight">{{ formatLargeNumber(alert.metadata.currentVolume) }}</span>
+            <span class="meta-value highlight">{{
+              formatLargeNumber(alert.metadata.currentVolume)
+            }}</span>
           </div>
           <div class="meta-row" v-if="alert.metadata?.avgVolume">
             <span class="meta-label">均值成交量</span>
@@ -89,7 +119,9 @@
           </div>
           <div class="meta-row" v-if="alert.metadata?.volumeMultiplier">
             <span class="meta-label">放大倍数</span>
-            <span class="meta-value highlight">{{ Number(alert.metadata.volumeMultiplier).toFixed(1) }}x</span>
+            <span class="meta-value highlight"
+              >{{ Number(alert.metadata.volumeMultiplier).toFixed(1) }}x</span
+            >
           </div>
           <div class="meta-row" v-if="alert.metadata?.statisticsWindowMinutes">
             <span class="meta-label">统计窗口</span>
@@ -100,11 +132,16 @@
         <div v-else-if="alert.alertType === 'WHALE_TRADE'" class="meta-card">
           <div class="meta-row" v-if="alert.metadata?.tradeAmount">
             <span class="meta-label">交易金额</span>
-            <span class="meta-value highlight">${{ formatLargeNumber(alert.metadata.tradeAmount) }}</span>
+            <span class="meta-value highlight"
+              >${{ formatLargeNumber(alert.metadata.tradeAmount) }}</span
+            >
           </div>
           <div class="meta-row" v-if="alert.metadata?.tradeDirection">
             <span class="meta-label">交易方向</span>
-            <el-tag :type="alert.metadata.tradeDirection === 'BUY' ? 'success' : 'danger'" size="small">
+            <el-tag
+              :type="alert.metadata.tradeDirection === 'BUY' ? 'success' : 'danger'"
+              size="small"
+            >
               {{ alert.metadata.tradeDirection === 'BUY' ? '买入' : '卖出' }}
             </el-tag>
           </div>
@@ -123,7 +160,9 @@
         <div class="brief-card">
           <div class="brief-header">
             <span class="brief-title">自动简报</span>
-            <el-tag v-if="alertBrief.isAdvisoryOnly !== false" type="info" size="small">只读建议</el-tag>
+            <el-tag v-if="alertBrief.isAdvisoryOnly !== false" type="info" size="small"
+              >只读建议</el-tag
+            >
           </div>
           <div class="brief-summary">{{ alertBrief.summary }}</div>
           <div class="brief-metrics" v-if="briefHitRate">
@@ -176,7 +215,7 @@ const emit = defineEmits(['update:modelValue'])
 
 const visible = computed({
   get: () => props.modelValue,
-  set: value => emit('update:modelValue', value)
+  set: (value) => emit('update:modelValue', value)
 })
 
 const alertBrief = computed(() => props.alert?.metadata?.brief || null)
@@ -186,13 +225,13 @@ const briefHitRate = computed(() => {
   return brief?.historicalHitRate || brief?.historical_hit_rate || null
 })
 
-const formatRatioPercent = value => {
+const formatRatioPercent = (value) => {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return '-'
   return `${(numeric * 100).toFixed(1)}%`
 }
 
-const formatReturnPercent = value => {
+const formatReturnPercent = (value) => {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return '-'
   return `${(numeric * 100).toFixed(2)}%`

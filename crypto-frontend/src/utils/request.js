@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { devError } from './devLog'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
@@ -12,7 +12,11 @@ let accessTokenInMemory = null
 
 export const getAccessToken = () => accessTokenInMemory
 export const getRefreshToken = () => {
-  try { return localStorage.getItem(REFRESH_TOKEN_KEY) } catch { return null }
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_KEY)
+  } catch {
+    return null
+  }
 }
 
 export const ensureAccessToken = async () => {
@@ -56,15 +60,6 @@ const SILENT_BUSINESS_CODES = new Set([401, 403])
 
 // [H-W1] 401 单飞刷新：并发请求只触发一次 refresh，其他请求挂起等待
 let refreshInFlight = null
-const waitingForRefresh = []
-
-function subscribeRefreshDone(cb) {
-  waitingForRefresh.push(cb)
-}
-function broadcastRefreshDone(success) {
-  const queue = waitingForRefresh.splice(0)
-  queue.forEach((cb) => cb(success))
-}
 
 async function attemptRefreshOnce() {
   if (refreshInFlight) return refreshInFlight
@@ -72,10 +67,8 @@ async function attemptRefreshOnce() {
     try {
       const mod = await import('@/api/auth')
       await mod.refreshToken()
-      broadcastRefreshDone(true)
       return true
     } catch (err) {
-      broadcastRefreshDone(false)
       return false
     } finally {
       refreshInFlight = null
@@ -168,7 +161,11 @@ request.interceptors.response.use(
 export const setAuthTokens = (accessToken, refreshToken) => {
   accessTokenInMemory = accessToken || null
   if (refreshToken) {
-    try { localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken) } catch { /* noop */ }
+    try {
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
+    } catch {
+      /* noop */
+    }
   }
 }
 
@@ -179,7 +176,9 @@ export const clearAuthTokens = () => {
     // 兼容历史：清理旧版残留的 access_token / token 键
     localStorage.removeItem('access_token')
     localStorage.removeItem('token')
-  } catch { /* noop */ }
+  } catch {
+    /* noop */
+  }
 }
 
 export default request

@@ -355,7 +355,6 @@ public final class RealtimeRiskDecisionEngine {
     }
 
     private static Map<String, Object> buildPreTradeGate(Map<String, Object> portfolioRisk) {
-        @SuppressWarnings("unchecked")
         List<String> reasons = portfolioRisk.get("gateReasons") instanceof List<?> rawReasons
                 ? rawReasons.stream().map(String::valueOf).toList()
                 : List.of();

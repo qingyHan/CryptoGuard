@@ -24,23 +24,24 @@ const suggestions = [
   { cmd: '/replay ', desc: '反事实回放' }
 ]
 
-const mountComposer = (props = {}) => shallowMount(ChatComposer, {
-  props: {
-    modelValue: '',
-    loading: false,
-    showSuggestions: false,
-    suggestions,
-    ...props
-  },
-  global: {
-    stubs: {
-      'el-input': InputStub,
-      'el-button': ButtonStub,
-      'el-icon': { template: '<i><slot /></i>' },
-      Cpu: { template: '<span />' }
+const mountComposer = (props = {}) =>
+  shallowMount(ChatComposer, {
+    props: {
+      modelValue: '',
+      loading: false,
+      showSuggestions: false,
+      suggestions,
+      ...props
+    },
+    global: {
+      stubs: {
+        'el-input': InputStub,
+        'el-button': ButtonStub,
+        'el-icon': { template: '<i><slot /></i>' },
+        Cpu: { template: '<span />' }
+      }
     }
-  }
-})
+  })
 
 describe('ChatComposer', () => {
   it('emits input model updates and send command from the composer controls', async () => {

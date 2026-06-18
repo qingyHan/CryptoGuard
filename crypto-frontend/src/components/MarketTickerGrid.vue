@@ -9,14 +9,7 @@
   >
     <div class="market-overview">
       <el-row :gutter="20">
-        <el-col
-          v-for="item in visible"
-          :key="item.symbol"
-          :xs="24"
-          :sm="12"
-          :md="8"
-          :lg="6"
-        >
+        <el-col v-for="item in visible" :key="item.symbol" :xs="24" :sm="12" :md="8" :lg="6">
           <div
             class="market-card"
             :class="[
@@ -59,11 +52,15 @@
             <div class="stats-grid">
               <div class="stat-item">
                 <span class="stat-label">24H最高</span>
-                <span class="stat-value high">{{ item.high24h ? formatPrice(item.high24h) : '--' }}</span>
+                <span class="stat-value high">{{
+                  item.high24h ? formatPrice(item.high24h) : '--'
+                }}</span>
               </div>
               <div class="stat-item">
                 <span class="stat-label">24H最低</span>
-                <span class="stat-value low">{{ item.low24h ? formatPrice(item.low24h) : '--' }}</span>
+                <span class="stat-value low">{{
+                  item.low24h ? formatPrice(item.low24h) : '--'
+                }}</span>
               </div>
               <div class="stat-item">
                 <span class="stat-label">24H交易量</span>
@@ -71,7 +68,9 @@
               </div>
               <div class="stat-item">
                 <span class="stat-label">成交额</span>
-                <span class="stat-value">{{ formatVolume((item.volume24h || 0) * (item.lastPrice || 0)) }}</span>
+                <span class="stat-value">{{
+                  formatVolume((item.volume24h || 0) * (item.lastPrice || 0))
+                }}</span>
               </div>
             </div>
 
@@ -81,7 +80,12 @@
               末端"最新价"脉冲点，营造实时律动感；无数据时退化为静态基线（不造假动画）。
             -->
             <div class="mini-chart" :class="changeDir(item)">
-              <svg viewBox="0 0 200 40" preserveAspectRatio="none" class="spark-svg" aria-hidden="true">
+              <svg
+                viewBox="0 0 200 40"
+                preserveAspectRatio="none"
+                class="spark-svg"
+                aria-hidden="true"
+              >
                 <defs>
                   <linearGradient :id="`gradUp-${item.symbol}`" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="rgba(16,185,129,0.30)" />
@@ -92,8 +96,14 @@
                     <stop offset="100%" stop-color="rgba(239,68,68,0)" />
                   </linearGradient>
                   <linearGradient :id="`stroke-${item.symbol}`" x1="0" y1="0" x2="1" y2="0">
-                    <stop offset="0%" :stop-color="changeDir(item) === 'up' ? '#34d399' : '#f87171'" />
-                    <stop offset="100%" :stop-color="changeDir(item) === 'up' ? '#059669' : '#dc2626'" />
+                    <stop
+                      offset="0%"
+                      :stop-color="changeDir(item) === 'up' ? '#34d399' : '#f87171'"
+                    />
+                    <stop
+                      offset="100%"
+                      :stop-color="changeDir(item) === 'up' ? '#059669' : '#dc2626'"
+                    />
                   </linearGradient>
                 </defs>
                 <path
@@ -119,9 +129,7 @@
               ></span>
             </div>
 
-            <div class="card-action" @click.stop="emit('view-detail', item.symbol)">
-              查看K线图
-            </div>
+            <div class="card-action" @click.stop="emit('view-detail', item.symbol)">查看K线图</div>
           </div>
         </el-col>
       </el-row>
@@ -142,10 +150,10 @@ import { formatPrice, formatVolume } from '@/utils/formatters'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 
 const props = defineProps({
-  items:        { type: Array,   default: () => [] },
-  loading:      { type: Boolean, default: false },
-  error:        { type: [Boolean, String], default: false },
-  visibleCount: { type: Number,  default: 20 }
+  items: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+  error: { type: [Boolean, String], default: false },
+  visibleCount: { type: Number, default: 20 }
 })
 
 const emit = defineEmits(['retry', 'view-detail', 'load-more'])
@@ -153,7 +161,7 @@ const emit = defineEmits(['retry', 'view-detail', 'load-more'])
 const visible = computed(() => props.items.slice(0, props.visibleCount))
 const hasMore = computed(() => props.items.length > props.visibleCount)
 
-const changeDir = (item) => (item.change24h || 0) >= 0 ? 'up' : 'down'
+const changeDir = (item) => ((item.change24h || 0) >= 0 ? 'up' : 'down')
 const changeText = (item) => {
   const v = item.change24h || 0
   return (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
@@ -238,7 +246,7 @@ function endpointTop(item) {
   const points = _samplePoints(item)
   if (!points) return '50%'
   const last = _coords(points)[points.length - 1]
-  return `${(last.y / 40 * 100).toFixed(1)}%`
+  return `${((last.y / 40) * 100).toFixed(1)}%`
 }
 </script>
 
@@ -273,8 +281,13 @@ function endpointTop(item) {
 }
 
 @keyframes priceFlash {
-  0%, 100% { background-color: white; }
-  50% { background-color: rgba(24, 144, 255, 0.1); }
+  0%,
+  100% {
+    background-color: white;
+  }
+  50% {
+    background-color: rgba(24, 144, 255, 0.1);
+  }
 }
 
 .market-card:hover {
@@ -411,8 +424,12 @@ function endpointTop(item) {
     linear-gradient(180deg, rgba(248, 250, 252, 0) 0%, rgba(241, 245, 249, 0.7) 100%),
     repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.06) 0 1px, transparent 1px 24px);
 }
-.mini-chart.up   { box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.10); }
-.mini-chart.down { box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.10); }
+.mini-chart.up {
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.1);
+}
+.mini-chart.down {
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.1);
+}
 
 .spark-svg {
   width: 100%;
@@ -451,27 +468,62 @@ function endpointTop(item) {
   border-radius: 50%;
   pointer-events: none;
 }
-.mini-chart.up .spark-dot   { background: #10b981; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); animation: sparkPulseUp 1.8s infinite; }
-.mini-chart.down .spark-dot { background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: sparkPulseDown 1.8s infinite; }
+.mini-chart.up .spark-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: sparkPulseUp 1.8s infinite;
+}
+.mini-chart.down .spark-dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+  animation: sparkPulseDown 1.8s infinite;
+}
 
-@keyframes sparkDraw { to { stroke-dashoffset: 0; } }
+@keyframes sparkDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
 @keyframes sparkSheen {
-  0% { transform: translateX(-120%) skewX(-12deg); }
-  55%, 100% { transform: translateX(320%) skewX(-12deg); }
+  0% {
+    transform: translateX(-120%) skewX(-12deg);
+  }
+  55%,
+  100% {
+    transform: translateX(320%) skewX(-12deg);
+  }
 }
 @keyframes sparkPulseUp {
-  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
-  70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
 }
 @keyframes sparkPulseDown {
-  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
-  70% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spark-line { animation: none; stroke-dashoffset: 0; }
-  .spark-sheen, .spark-dot { animation: none; }
+  .spark-line {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .spark-sheen,
+  .spark-dot {
+    animation: none;
+  }
 }
 
 /* ---- 底部操作按钮 ---- */

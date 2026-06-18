@@ -11,7 +11,7 @@
 
 <script setup>
 defineProps({
-  bordered: { type: Boolean, default: true },
+  bordered: { type: Boolean, default: true }
 })
 </script>
 

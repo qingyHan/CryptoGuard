@@ -52,10 +52,8 @@ class ExchangeSymbolSyncServiceTest {
         Assertions.assertEquals(3, ((Number) result.get("inserted")).intValue());
         Assertions.assertEquals(0, ((Number) result.get("invalid")).intValue());
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> detail = (Map<String, Object>) result.get("detail");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> binanceDetail = (Map<String, Object>) detail.get("binance");
+        Map<?, ?> detail = (Map<?, ?>) result.get("detail");
+        Map<?, ?> binanceDetail = (Map<?, ?>) detail.get("binance");
         Assertions.assertEquals(3, ((Number) binanceDetail.get("total")).intValue());
 
         ArgumentCaptor<InstrumentDim> captor = ArgumentCaptor.forClass(InstrumentDim.class);
@@ -79,10 +77,8 @@ class ExchangeSymbolSyncServiceTest {
                 new ExchangeSymbolSyncService.AdminSyncOptions(List.of("binance"), null, 50));
 
         Assertions.assertEquals(0, ((Number) result.get("inserted")).intValue());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> detail = (Map<String, Object>) result.get("detail");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> binanceDetail = (Map<String, Object>) detail.get("binance");
+        Map<?, ?> detail = (Map<?, ?>) result.get("detail");
+        Map<?, ?> binanceDetail = (Map<?, ?>) detail.get("binance");
         String error = String.valueOf(binanceDetail.get("error"));
         Assertions.assertTrue(error.contains("all Binance exchangeInfo endpoints failed"));
         verify(instrumentDimMapper, never()).insert(any());

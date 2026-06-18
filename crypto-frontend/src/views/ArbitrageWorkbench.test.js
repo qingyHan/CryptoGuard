@@ -58,8 +58,23 @@ describe('ArbitrageWorkbench', () => {
           mainlineAlertEnabled: true
         },
         topSymbols: [{ symbol: 'BTC-USDT', alert_count: 8, max_spread_pct: 0.82 }],
-        topRoutes: [{ route: 'OKX -> Binance', low_exchange: 'OKX', high_exchange: 'Binance', avg_spread_pct: 0.36, max_spread_pct: 0.82 }],
-        items: [{ symbol: 'BTC-USDT', route: 'OKX -> Binance', spread_pct: 0.82, detected_at: 1713600000000 }]
+        topRoutes: [
+          {
+            route: 'OKX -> Binance',
+            low_exchange: 'OKX',
+            high_exchange: 'Binance',
+            avg_spread_pct: 0.36,
+            max_spread_pct: 0.82
+          }
+        ],
+        items: [
+          {
+            symbol: 'BTC-USDT',
+            route: 'OKX -> Binance',
+            spread_pct: 0.82,
+            detected_at: 1713600000000
+          }
+        ]
       }
     })
 

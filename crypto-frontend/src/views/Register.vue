@@ -16,13 +16,7 @@
         <p class="auth-subtitle">加入 CryptoGuard，开启智能资产监控之旅</p>
       </div>
 
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        class="auth-form"
-      >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="auth-form">
         <el-form-item label="用户名" prop="username">
           <el-input v-model="form.username" placeholder="3-20位英文字符" size="large" />
         </el-form-item>
@@ -78,7 +72,6 @@
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
-import { login } from '@/api/auth'
 import request from '@/utils/request'
 
 const router = useRouter()
@@ -115,9 +108,7 @@ const rules = {
     { required: true, message: '请设置登录密码', trigger: 'blur' },
     { min: 5, max: 20, message: '密码长度需在 5-20 位之间', trigger: 'blur' }
   ],
-  confirmPassword: [
-    { required: true, validator: validatePass2, trigger: 'blur' }
-  ]
+  confirmPassword: [{ required: true, validator: validatePass2, trigger: 'blur' }]
 }
 
 const handleRegister = async () => {
@@ -126,7 +117,7 @@ const handleRegister = async () => {
 
   loading.value = true
   try {
-    const res = await request({
+    await request({
       url: '/auth/register',
       method: 'post',
       data: {
@@ -136,17 +127,16 @@ const handleRegister = async () => {
         displayName: form.username
       }
     })
-    
+
     ElNotification({
       title: '账户创建成功',
       message: '恭喜！您的账号 ' + form.username + ' 已就绪',
       type: 'success'
     })
-    
+
     setTimeout(() => {
       router.push('/login')
     }, 1000)
-    
   } catch (error) {
     const errorMsg = error.response?.data?.message || '注册请求遭遇阻断'
     ElMessage.error({
@@ -175,13 +165,13 @@ const handleRegister = async () => {
   width: 100%;
   height: 100%;
   z-index: 0;
-  
+
   .circle {
     position: absolute;
     border-radius: 50%;
     filter: blur(80px);
   }
-  
+
   .circle-1 {
     width: 450px;
     height: 450px;
@@ -189,7 +179,7 @@ const handleRegister = async () => {
     top: -150px;
     right: -100px;
   }
-  
+
   .circle-2 {
     width: 350px;
     height: 350px;
@@ -210,7 +200,7 @@ const handleRegister = async () => {
 .auth-header {
   text-align: center;
   margin-bottom: 24px;
-  
+
   .logo-icon {
     display: inline-flex;
     padding: 10px;
@@ -219,14 +209,14 @@ const handleRegister = async () => {
     border-radius: 12px;
     margin-bottom: 12px;
   }
-  
+
   .auth-title {
     font-size: 24px;
     font-weight: 800;
     color: #1e293b;
     margin: 0;
   }
-  
+
   .auth-subtitle {
     font-size: 13px;
     color: #64748b;
@@ -240,7 +230,7 @@ const handleRegister = async () => {
     padding-bottom: 4px;
     color: #475569;
   }
-  
+
   .submit-btn {
     width: 100%;
     height: 48px;
@@ -253,17 +243,17 @@ const handleRegister = async () => {
 .auth-footer {
   margin-top: 20px;
   text-align: center;
-  
+
   .guide-text {
     font-size: 14px;
     color: #475569;
-    
+
     .link-btn {
       color: #4f46e5;
       text-decoration: none;
       font-weight: 600;
       margin-left: 4px;
-      
+
       &:hover {
         text-decoration: underline;
       }

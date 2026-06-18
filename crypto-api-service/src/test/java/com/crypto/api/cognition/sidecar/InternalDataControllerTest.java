@@ -24,6 +24,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("deprecation") // Test covers the legacy Java replay fallback exposed to the Python sidecar.
 class InternalDataControllerTest {
 
     @Mock
@@ -51,8 +52,7 @@ class InternalDataControllerTest {
 
         Map<String, Object> response = controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> hitRate = (Map<String, Object>) response.get("historicalHitRate");
+        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
         assertEquals(2L, hitRate.get("sampleCount"));
         assertEquals(0.5d, (Double) hitRate.get("winRate"), 1e-9);
         assertEquals(0.008d, (Double) hitRate.get("avgReturn30m"), 1e-9);

@@ -12,9 +12,8 @@ export const formatCompactAddress = (address) => {
   return `${value.substring(0, 6)}...${value.substring(value.length - 4)}`
 }
 
-const transferAmountLabel = (transfer) => (
+const transferAmountLabel = (transfer) =>
   `${Math.round(Number(transfer?.amount || 0)).toLocaleString()} ${transfer?.asset || ''}`.trim()
-)
 
 const transferValueUsd = (transfer) => Number(transfer?.valueUsd || transfer?.amountUsd || 0)
 
@@ -43,7 +42,7 @@ export const buildOnChainGraphOption = (payload) => {
   const nodeMap = new Map()
   const links = []
 
-  transfers.slice(0, 10).forEach(transfer => {
+  transfers.slice(0, 10).forEach((transfer) => {
     const from = formatCompactAddress(transfer.fromAddress)
     const to = formatCompactAddress(transfer.toAddress)
     const amount = transferAmountLabel(transfer)

@@ -127,11 +127,19 @@ function installMemoryStorage() {
   const store = new Map()
   const mock = {
     getItem: (key) => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => { store.set(key, String(value)) },
-    removeItem: (key) => { store.delete(key) },
-    clear: () => { store.clear() },
+    setItem: (key, value) => {
+      store.set(key, String(value))
+    },
+    removeItem: (key) => {
+      store.delete(key)
+    },
+    clear: () => {
+      store.clear()
+    },
     key: (index) => Array.from(store.keys())[index] ?? null,
-    get length() { return store.size }
+    get length() {
+      return store.size
+    }
   }
   vi.stubGlobal('localStorage', mock)
 }
@@ -179,8 +187,21 @@ describe('ChatPanel characterization', () => {
         content: '### 诊断结论',
         createdAt: '2026-06-18T00:00:02Z',
         steps: [
-          { stepNumber: 1, durationMs: 12, thought: '读取行情', action: 'query_market', actionInput: '{"symbol":"BTC-USDT"}', observation: '{"price":100}' },
-          { stepNumber: 2, durationMs: 8, thought: '形成结论', action: 'final_answer', observation: 'ok' }
+          {
+            stepNumber: 1,
+            durationMs: 12,
+            thought: '读取行情',
+            action: 'query_market',
+            actionInput: '{"symbol":"BTC-USDT"}',
+            observation: '{"price":100}'
+          },
+          {
+            stepNumber: 2,
+            durationMs: 8,
+            thought: '形成结论',
+            action: 'final_answer',
+            observation: 'ok'
+          }
         ],
         viewSpec: JSON.stringify({
           type: 'ORDERBOOK_SNAPSHOT',
@@ -227,8 +248,21 @@ describe('ChatPanel characterization', () => {
       sender: 'agent',
       content: '### 诊断结论',
       steps: [
-        { stepNumber: 1, durationMs: 12, thought: '读取行情', action: 'query_market', actionInput: '{"symbol":"BTC-USDT"}', observation: '{"price":100}' },
-        { stepNumber: 2, durationMs: 8, thought: '形成结论', action: 'final_answer', observation: 'ok' }
+        {
+          stepNumber: 1,
+          durationMs: 12,
+          thought: '读取行情',
+          action: 'query_market',
+          actionInput: '{"symbol":"BTC-USDT"}',
+          observation: '{"price":100}'
+        },
+        {
+          stepNumber: 2,
+          durationMs: 8,
+          thought: '形成结论',
+          action: 'final_answer',
+          observation: 'ok'
+        }
       ],
       viewSpec: JSON.stringify({
         type: 'ORDERBOOK_SNAPSHOT',
@@ -249,11 +283,14 @@ describe('ChatPanel characterization', () => {
     await flushPromises()
     await nextTick()
 
-    expect(cognitionApi.sendChatMessage).toHaveBeenCalledWith({
-      sessionId: '',
-      symbol: 'BTC-USDT',
-      message: '请诊断当前行情'
-    }, expect.any(AbortSignal))
+    expect(cognitionApi.sendChatMessage).toHaveBeenCalledWith(
+      {
+        sessionId: '',
+        symbol: 'BTC-USDT',
+        message: '请诊断当前行情'
+      },
+      expect.any(AbortSignal)
+    )
     expect(wrapper.text()).toContain('请诊断当前行情')
     expect(wrapper.text()).toContain('已完成诊断')
     expect(wrapper.text()).toContain('Trace ID: session-...')

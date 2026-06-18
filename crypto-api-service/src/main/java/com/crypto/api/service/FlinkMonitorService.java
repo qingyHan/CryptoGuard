@@ -4,7 +4,9 @@ import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -23,12 +25,15 @@ import java.util.*;
  */
 @Slf4j
 @Service
-@SuppressWarnings({"null", "unchecked", "rawtypes"})
+@SuppressWarnings("null")
 public class FlinkMonitorService {
 
     private static final String FLINK_JOBS_URL = "http://flink-jobmanager:8081/jobs/overview";
     private static final String FLINK_JOB_CONFIG_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/config";
     private static final String FLINK_CHECKPOINT_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/checkpoints";
+    private static final ParameterizedTypeReference<Map<String, Object>> FLINK_MAP_RESPONSE_TYPE =
+            new ParameterizedTypeReference<>() {
+            };
     private static final String DEFAULT_REQUIRED_JOBS =
             "Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job";
     private static final String ARBITRAGE_JOB_NAME = "Cross-Exchange Arbitrage Job";
@@ -81,24 +86,28 @@ public class FlinkMonitorService {
             boolean hasDuplicateActiveJobs = false;
 
             try {
-                ResponseEntity<Map> response = flinkRestTemplate.getForEntity(FLINK_JOBS_URL, Map.class);
+                ResponseEntity<Map<String, Object>> response = getFlinkMap(FLINK_JOBS_URL);
                 Map<String, Object> body = response.getBody();
                 if (response.getStatusCode().is2xxSuccessful() && body != null) {
-                    List<Map<String, Object>> jobs = (List<Map<String, Object>>) body.get("jobs");
+                    List<?> jobs = body.get("jobs") instanceof List<?> list ? list : List.of();
 
                     if (jobs != null && !jobs.isEmpty()) {
-                        Map<String, Object> targetJob = jobs.get(0);
+                        Map<?, ?> targetJob = jobs.get(0) instanceof Map<?, ?> firstJob ? firstJob : Map.of();
 
-                        for (Map<String, Object> job : jobs) {
-                            String state = String.valueOf(job.getOrDefault("state", "UNKNOWN"));
-                            String name = String.valueOf(job.getOrDefault("name", "Unknown Job"));
+                        for (Object jobObj : jobs) {
+                            if (!(jobObj instanceof Map<?, ?> job)) {
+                                continue;
+                            }
+                            Object stateObj = job.get("state");
+                            Object nameObj = job.get("name");
+                            String state = String.valueOf(stateObj == null ? "UNKNOWN" : stateObj);
+                            String name = String.valueOf(nameObj == null ? "Unknown Job" : nameObj);
                             Object currentJobIdObj = job.get("jid") != null ? job.get("jid") : job.get("id");
                             String currentJobId = currentJobIdObj == null ? null : currentJobIdObj.toString();
                             long currentDuration = MonitoringUtils.toLong(job.get("duration"));
                             int jobRunningTasks = 0;
-                            Map<String, Object> tasks = (Map<String, Object>) job.get("tasks");
-                            if (tasks != null) {
-                                jobRunningTasks = ((Number) tasks.getOrDefault("running", 0)).intValue();
+                            if (job.get("tasks") instanceof Map<?, ?> tasks) {
+                                jobRunningTasks = (int) MonitoringUtils.toLong(tasks.get("running"));
                             }
                             runningTasks += jobRunningTasks;
 
@@ -139,8 +148,9 @@ public class FlinkMonitorService {
 
                         String jobState = (String) targetJob.get("state");
                         jobId = (String) (targetJob.get("jid") != null ? targetJob.get("jid") : targetJob.get("id"));
-                        jobName = (String) targetJob.getOrDefault("name", "Kline Aggregation Job");
-                        duration = ((Number) targetJob.getOrDefault("duration", 0)).longValue();
+                        Object targetJobName = targetJob.get("name");
+                        jobName = targetJobName == null ? "Kline Aggregation Job" : String.valueOf(targetJobName);
+                        duration = MonitoringUtils.toLong(targetJob.get("duration"));
 
                         boolean allRequiredRunning = runningRequiredJobs.containsAll(requiredJobNames);
                         hasDuplicateActiveJobs = activeJobNameCount.values().stream().anyMatch(count -> count > 1);
@@ -270,7 +280,7 @@ public class FlinkMonitorService {
     private int fetchParallelism(String jobId) {
         try {
             String url = String.format(FLINK_JOB_CONFIG_URL_TEMPLATE, jobId);
-            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return 0;
             Map<String, Object> body = response.getBody();
             Object direct = body.get("job-parallelism");
@@ -291,11 +301,10 @@ public class FlinkMonitorService {
         Map<String, Object> result = new HashMap<>();
         try {
             String url = String.format(FLINK_CHECKPOINT_URL_TEMPLATE, jobId);
-            ResponseEntity<Map> response = flinkRestTemplate.getForEntity(url, Map.class);
+            ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return result;
             Map<String, Object> body = response.getBody();
-            Map<String, Object> counts = body.get("counts") instanceof Map
-                    ? (Map<String, Object>) body.get("counts") : new HashMap<>();
+            Map<?, ?> counts = body.get("counts") instanceof Map<?, ?> map ? map : Map.of();
             long completed = MonitoringUtils.toLong(counts.get("completed"));
             result.put("checkpointCount", completed);
 
@@ -314,6 +323,10 @@ public class FlinkMonitorService {
             log.warn("获取Flink checkpoint信息失败: {}", ex.getMessage());
         }
         return result;
+    }
+
+    private ResponseEntity<Map<String, Object>> getFlinkMap(String url) {
+        return flinkRestTemplate.exchange(url, HttpMethod.GET, null, FLINK_MAP_RESPONSE_TYPE);
     }
 
     private String matchRequiredJobName(String actualJobName, Set<String> requiredJobNames) {

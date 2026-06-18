@@ -4,33 +4,15 @@
       <div class="card-header">
         <div class="header-left">
           <span class="title">多源价格对比</span>
-          <el-tag
-            size="small"
-            :type="healthTagType"
-          >
+          <el-tag size="small" :type="healthTagType">
             {{ healthLabel }}
           </el-tag>
         </div>
         <div class="header-right">
-          <el-select
-            v-model="selectedSymbol"
-            size="small"
-            style="width: 160px"
-          >
-            <el-option
-              v-for="s in symbolOptions"
-              :key="s"
-              :label="s"
-              :value="s"
-            />
+          <el-select v-model="selectedSymbol" size="small" style="width: 160px">
+            <el-option v-for="s in symbolOptions" :key="s" :label="s" :value="s" />
           </el-select>
-          <el-button
-            size="small"
-            :loading="loading"
-            @click="$emit('refresh')"
-          >
-            刷新
-          </el-button>
+          <el-button size="small" :loading="loading" @click="$emit('refresh')"> 刷新 </el-button>
         </div>
       </div>
     </template>
@@ -48,58 +30,45 @@
         </el-checkbox-button>
       </el-checkbox-group>
       <span class="source-coverage">
-        {{ stats.connectedSourceCount || 0 }}/{{ stats.selectedSourceCount || selectedSources.length || sourceOptions.length }}
+        {{ stats.connectedSourceCount || 0 }}/{{
+          stats.selectedSourceCount || selectedSources.length || sourceOptions.length
+        }}
         源可用 · {{ formatPercent(stats.sourceCoverage ?? sourceHealth.selectedSourceCoverage) }}
       </span>
     </div>
 
     <div class="compare-metrics">
       <div class="metric">
-        <div class="label">
-          融合价
-        </div>
+        <div class="label">融合价</div>
         <div class="value">
           {{ formatCurrency(stats.fusedPrice) }}
         </div>
       </div>
       <div class="metric">
-        <div class="label">
-          价差
-        </div>
+        <div class="label">价差</div>
         <div class="value">
           {{ formatDecimal(stats.spread, 4) }}
-          <span v-if="hasFiniteValue(stats.spreadPercent)">({{ formatDecimal(stats.spreadPercent, 2) }}%)</span>
+          <span v-if="hasFiniteValue(stats.spreadPercent)"
+            >({{ formatDecimal(stats.spreadPercent, 2) }}%)</span
+          >
         </div>
       </div>
       <div class="metric">
-        <div class="label">
-          置信度
-        </div>
+        <div class="label">置信度</div>
         <div class="value">
           {{ formatPercent(stats.confidence) }}
         </div>
       </div>
       <div class="metric">
-        <div class="label">
-          时间
-        </div>
+        <div class="label">时间</div>
         <div class="value">
           {{ displayTimestamp }}
         </div>
       </div>
     </div>
 
-    <el-table
-      :data="rows"
-      size="small"
-      stripe
-      style="width: 100%"
-    >
-      <el-table-column
-        prop="source"
-        label="来源"
-        width="120"
-      >
+    <el-table :data="rows" size="small" stripe style="width: 100%">
+      <el-table-column prop="source" label="来源" width="120">
         <template #default="{ row }">
           <span class="source-name">
             <span class="source-dot" :class="{ connected: row.connected || row.available }"></span>
@@ -107,65 +76,31 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column
-        prop="price"
-        label="价格"
-        align="right"
-      >
+      <el-table-column prop="price" label="价格" align="right">
         <template #default="{ row }">
           {{ formatCurrency(row.price) }}
         </template>
       </el-table-column>
-      <el-table-column
-        prop="weight"
-        label="权重"
-        align="right"
-      >
+      <el-table-column prop="weight" label="权重" align="right">
         <template #default="{ row }">
           {{ formatDecimal(row.weight, 3) }}
         </template>
       </el-table-column>
-      <el-table-column
-        prop="activeSymbols"
-        label="连通"
-        align="right"
-      >
+      <el-table-column prop="activeSymbols" label="连通" align="right">
         <template #default="{ row }">
           <span v-if="row.connected || row.available" class="connectivity-cell">
             <span>{{ row.activeSymbols || 1 }} 个</span>
-            <el-tag
-              v-if="row.stale"
-              type="warning"
-              size="small"
-              effect="plain"
-            >
-              心跳延迟
-            </el-tag>
+            <el-tag v-if="row.stale" type="warning" size="small" effect="plain"> 心跳延迟 </el-tag>
           </span>
-          <el-tag
-            v-else
-            type="info"
-            size="small"
-            effect="plain"
-          >
-            离线
-          </el-tag>
+          <el-tag v-else type="info" size="small" effect="plain"> 离线 </el-tag>
         </template>
       </el-table-column>
-      <el-table-column
-        prop="diff"
-        label="偏差"
-        align="right"
-      >
+      <el-table-column prop="diff" label="偏差" align="right">
         <template #default="{ row }">
           {{ formatSignedDecimal(row.diff, 4) }}
         </template>
       </el-table-column>
-      <el-table-column
-        prop="diffPct"
-        label="偏差%"
-        align="right"
-      >
+      <el-table-column prop="diffPct" label="偏差%" align="right">
         <template #default="{ row }">
           {{ formatSignedPercent(row.diffPct) }}
         </template>
@@ -228,12 +163,12 @@ const emit = defineEmits(['update:symbol', 'update:selectedSources', 'refresh'])
 
 const selectedSymbol = computed({
   get: () => props.symbol,
-  set: value => emit('update:symbol', value)
+  set: (value) => emit('update:symbol', value)
 })
 
 const selectedSourceList = computed({
-  get: () => props.selectedSources.length > 0 ? props.selectedSources : props.sourceOptions,
-  set: value => emit('update:selectedSources', value)
+  get: () => (props.selectedSources.length > 0 ? props.selectedSources : props.sourceOptions),
+  set: (value) => emit('update:selectedSources', value)
 })
 
 const healthLabel = computed(() => {

@@ -31,15 +31,9 @@ export const parseDateTime = (value) => {
       return null
     }
     const milliseconds = Math.floor(nanos / 1_000_000)
-    const date = new Date(Date.UTC(
-      year,
-      Math.max(0, month - 1),
-      Math.max(1, day),
-      hour,
-      minute,
-      second,
-      milliseconds
-    ))
+    const date = new Date(
+      Date.UTC(year, Math.max(0, month - 1), Math.max(1, day), hour, minute, second, milliseconds)
+    )
     return Number.isNaN(date.getTime()) ? null : date
   }
 
@@ -70,11 +64,7 @@ export const parseDateTime = (value) => {
 }
 
 export const formatDateTime = (value, options = {}) => {
-  const {
-    fallback = '-',
-    showDate = true,
-    showSeconds = true
-  } = options
+  const { fallback = '-', showDate = true, showSeconds = true } = options
 
   const date = parseDateTime(value)
   if (!date) {

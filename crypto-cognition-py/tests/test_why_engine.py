@@ -1,8 +1,11 @@
-import pytest
 from datetime import datetime
-from app.schemas import WhyRequest, MarketEventSchema, EvidenceNodeSchema
+
+import pytest
+
+from app.schemas import DriverSchema, EvidenceNodeSchema, MarketEventSchema, WhyRequest, WhyResponse
 from app.why_engine.linter import CitationLinter
 from app.why_engine.why_service import WhyEngineService
+
 
 @pytest.mark.asyncio
 async def test_why_service_and_linter():
@@ -30,6 +33,8 @@ async def test_why_service_and_linter():
         ranked_nodes=[node1],
         correlation_id="test_why"
     )
+    valid_node_ids = {node1.node_id}
+    assert request.trigger.event_id == event.event_id
 
     # Test why service instantiation
     service = WhyEngineService()
@@ -37,7 +42,6 @@ async def test_why_service_and_linter():
 
     # Test CitationLinter
     linter = CitationLinter()
-    from app.schemas import WhyResponse, DriverSchema
 
     # 1. Successful validation
     valid_res = WhyResponse(
@@ -46,7 +50,7 @@ async def test_why_service_and_linter():
         counter_evidence=[],
         analogies=[]
     )
-    assert linter.verify(valid_res, {"node_1"}) == True
+    assert linter.verify(valid_res, valid_node_ids)
 
     # 2. Unbalanced brackets
     invalid_res1 = WhyResponse(
@@ -55,7 +59,7 @@ async def test_why_service_and_linter():
         counter_evidence=[],
         analogies=[]
     )
-    assert linter.verify(invalid_res1, {"node_1"}) == False
+    assert not linter.verify(invalid_res1, valid_node_ids)
 
     # 3. Missing citation
     invalid_res2 = WhyResponse(
@@ -64,7 +68,7 @@ async def test_why_service_and_linter():
         counter_evidence=[],
         analogies=[]
     )
-    assert linter.verify(invalid_res2, {"node_1"}) == False
+    assert not linter.verify(invalid_res2, valid_node_ids)
 
     # 4. Fake citation
     invalid_res3 = WhyResponse(
@@ -73,4 +77,4 @@ async def test_why_service_and_linter():
         counter_evidence=[],
         analogies=[]
     )
-    assert linter.verify(invalid_res3, {"node_1"}) == False
+    assert not linter.verify(invalid_res3, valid_node_ids)

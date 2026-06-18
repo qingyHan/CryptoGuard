@@ -20,11 +20,7 @@
       </div>
       <div class="summary-item">
         <span class="summary-label">置信度</span>
-        <el-progress
-          :percentage="confidence"
-          :stroke-width="8"
-          :color="confidenceColor"
-        />
+        <el-progress :percentage="confidence" :stroke-width="8" :color="confidenceColor" />
       </div>
       <div class="summary-item">
         <span class="summary-label">覆盖</span>
@@ -33,11 +29,7 @@
     </div>
 
     <div class="timeframe-grid">
-      <div
-        v-for="frame in timeframeRows"
-        :key="frame.timeframe"
-        class="timeframe-cell"
-      >
+      <div v-for="frame in timeframeRows" :key="frame.timeframe" class="timeframe-cell">
         <div class="timeframe-head">
           <strong>{{ frame.timeframe }}</strong>
           <el-tag :type="directionTagType(frame.direction)" size="small">
@@ -60,12 +52,7 @@
     </div>
 
     <div v-if="riskFlags.length" class="risk-row">
-      <el-tag
-        v-for="flag in riskFlags"
-        :key="flag"
-        size="small"
-        type="warning"
-      >
+      <el-tag v-for="flag in riskFlags" :key="flag" size="small" type="warning">
         {{ flag }}
       </el-tag>
     </div>
@@ -85,14 +72,16 @@ const confidence = computed(() => Math.max(0, Math.min(Number(props.data?.confid
 
 const statusText = computed(() => {
   const status = String(props.data?.status || 'NO_DATA')
-  return {
-    STRONG_CONFLUENCE: '强共振',
-    CONFLUENCE: '共振',
-    DIVERGENCE: '背离',
-    CONFLICT: '冲突',
-    MIXED: '混合',
-    INSUFFICIENT_DATA: '数据不足'
-  }[status] || status
+  return (
+    {
+      STRONG_CONFLUENCE: '强共振',
+      CONFLUENCE: '共振',
+      DIVERGENCE: '背离',
+      CONFLICT: '冲突',
+      MIXED: '混合',
+      INSUFFICIENT_DATA: '数据不足'
+    }[status] || status
+  )
 })
 
 const directionText = computed(() => directionLabel(props.data?.dominantDirection))

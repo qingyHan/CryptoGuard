@@ -4,6 +4,8 @@ import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -22,18 +24,22 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class DqAutonomyMonitorService {
 
+    private static final ParameterizedTypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE =
+            new ParameterizedTypeReference<>() {
+            };
+
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final RestTemplate restTemplate;
 
     @Value("${release-gate.collector-status-url:http://crypto-collector:8081/collector/status}")
     private String collectorStatusUrl;
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     public DqAutonomySnapshot evaluate() {
         DqIncidentMonitorService.DqRemediationPlan plan = dqIncidentMonitorService.getCurrentRemediationPlan();
         long now = System.currentTimeMillis();
         try {
-            ResponseEntity<Map> response = restTemplate.getForEntity(collectorStatusUrl, Map.class);
+            ResponseEntity<Map<String, Object>> response =
+                    restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
                 return unavailable(plan, now, "collectorHttpStatus=" + response.getStatusCode().value());
             }
@@ -169,7 +175,6 @@ public class DqAutonomyMonitorService {
         return payload;
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> payload = new LinkedHashMap<>();

@@ -48,7 +48,8 @@ vi.mock('element-plus', async (importOriginal) => {
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template:
+    '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -76,7 +77,8 @@ const stubs = {
   },
   AnalysisReportCard: {
     props: ['trend', 'sentiment', 'volatility'],
-    template: '<section>report {{ trend.direction }} {{ sentiment.sentiment }} {{ volatility.current }}</section>'
+    template:
+      '<section>report {{ trend.direction }} {{ sentiment.sentiment }} {{ volatility.current }}</section>'
   },
   TechnicalIndicatorsPanel: makeStaticComponent('TechnicalIndicatorsPanel'),
   ModelSignalDriftPanel: {
@@ -84,12 +86,24 @@ const stubs = {
     template: '<section>model {{ signals.length }} {{ drifts.length }}</section>'
   },
   ModelOutcomePanel: {
-    props: ['summary', 'items', 'scorecards', 'activeScorecards', 'recommendation', 'governance', 'physicalRegistry', 'gate', 'gateHistory'],
-    template: '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }} {{ physicalRegistry.status }}</section>'
+    props: [
+      'summary',
+      'items',
+      'scorecards',
+      'activeScorecards',
+      'recommendation',
+      'governance',
+      'physicalRegistry',
+      'gate',
+      'gateHistory'
+    ],
+    template:
+      '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }} {{ physicalRegistry.status }}</section>'
   },
   MultiTimeframeConfluencePanel: {
     props: ['data'],
-    template: '<section>confluence {{ data.signal }} {{ data.availableCount }}/{{ data.expectedCount }}</section>'
+    template:
+      '<section>confluence {{ data.signal }} {{ data.availableCount }}/{{ data.expectedCount }}</section>'
   },
   RiskDecisionPanel: {
     props: ['data'],
@@ -97,13 +111,23 @@ const stubs = {
   },
   OnChainExchangeFlowPanel: {
     props: ['flow'],
-    template: '<section>onchain {{ flow.status }} {{ flow.summary.netflow_usd }} {{ flow.items.length }}</section>'
+    template:
+      '<section>onchain {{ flow.status }} {{ flow.summary.netflow_usd }} {{ flow.items.length }}</section>'
   },
   SentimentDriversPanel: makeStaticComponent('SentimentDriversPanel'),
   BacktestAttributionPanel: makeStaticComponent('BacktestAttributionPanel'),
   DataQualityPanel: {
-    props: ['stats', 'sourceHealth', 'incident', 'remediation', 'remediationHistory', 'manualOverride', 'acknowledgement'],
-    template: '<section>dq {{ stats.avgScore }} {{ sourceHealth.globalCoverage }} {{ incident.status }} {{ remediation.action }} {{ remediationHistory.length }} {{ manualOverride.action }} {{ acknowledgement.operator }}</section>'
+    props: [
+      'stats',
+      'sourceHealth',
+      'incident',
+      'remediation',
+      'remediationHistory',
+      'manualOverride',
+      'acknowledgement'
+    ],
+    template:
+      '<section>dq {{ stats.avgScore }} {{ sourceHealth.globalCoverage }} {{ incident.status }} {{ remediation.action }} {{ remediationHistory.length }} {{ manualOverride.action }} {{ acknowledgement.operator }}</section>'
   },
   Refresh: makeStaticComponent('RefreshIcon'),
   QuestionFilled: makeStaticComponent('QuestionFilledIcon')
@@ -392,7 +416,10 @@ describe('Analysis view', () => {
     expect(analysisApi.getCorrelationAnalysis).toHaveBeenCalledWith(['BTC-USDT', 'ETH-USDT'], 24)
     expect(analysisApi.getQualityReport).toHaveBeenCalledTimes(1)
     expect(analysisApi.getPipelineStatus).toHaveBeenCalledTimes(1)
-    expect(analysisApi.getOnChainExchangeFlow).toHaveBeenCalledWith('BTC-USDT', { recentHours: 72, limit: 24 })
+    expect(analysisApi.getOnChainExchangeFlow).toHaveBeenCalledWith('BTC-USDT', {
+      recentHours: 72,
+      limit: 24
+    })
     expect(analysisApi.getModelDrift).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)

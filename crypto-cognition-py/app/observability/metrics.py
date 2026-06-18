@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from prometheus_client import Counter
 
-
 AGENT_TOOL_INVOCATIONS = Counter(
     "agent_tool_invocations",
     "Agent tool invocations by tool name and outcome.",

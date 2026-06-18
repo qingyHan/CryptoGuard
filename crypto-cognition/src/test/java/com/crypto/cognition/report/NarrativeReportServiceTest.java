@@ -1,26 +1,22 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.cognition.config.CognitionProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -32,6 +28,7 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
+@SuppressWarnings("deprecation") // Test intentionally covers legacy Java narrative-report fallback behavior.
 public class NarrativeReportServiceTest {
 
     private WhyEngineService whyEngineService;
@@ -66,10 +63,9 @@ public class NarrativeReportServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testGenerateReport_无高危预警触发优雅降级空报告() {
         // Arrange
-        when(mysqlJdbcTemplate.query(anyString(), any(RowMapper.class), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
                 .thenReturn(Collections.emptyList());
 
         // Act
@@ -96,7 +92,6 @@ public class NarrativeReportServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testGenerateReport_多路高危事件并发分析与合成报告() throws Exception {
         // Arrange
         MarketEvent event1 = MarketEvent.builder()
@@ -108,7 +103,7 @@ public class NarrativeReportServiceTest {
                 .payloadJson("{}")
                 .build();
 
-        when(mysqlJdbcTemplate.query(anyString(), any(RowMapper.class), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
                 .thenReturn(List.of(event1));
 
         WhyResponse whyResponse = WhyResponse.builder()
@@ -124,11 +119,12 @@ public class NarrativeReportServiceTest {
 
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
-        HttpResponse<String> mockResponse = mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(200);
-        when(mockResponse.body()).thenReturn("{\"markdownContent\":\"# 加密货币市场异常每日叙事性分析报告\\n\\n## 1. 宏观执行摘要\\n大单买入推高了价格。\",\"executiveSummary\":\"加密货币市场异常每日叙事性分析报告\"}");
+        java.net.http.HttpResponse<String> mockResponse = MockitoGenericSupport.httpResponse(
+                200,
+                "{\"markdownContent\":\"# 加密货币市场异常每日叙事性分析报告\\n\\n## 1. 宏观执行摘要\\n大单买入推高了价格。\",\"executiveSummary\":\"加密货币市场异常每日叙事性分析报告\"}");
 
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(mockResponse);
 
         // Act
         NarrativeReportResult result = reportService.generateReport("DAILY");
@@ -154,7 +150,6 @@ public class NarrativeReportServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testGenerateReport_大模型生成异常触发本地降级模板() throws Exception {
         // Arrange
         MarketEvent event1 = MarketEvent.builder()
@@ -166,7 +161,7 @@ public class NarrativeReportServiceTest {
                 .payloadJson("{}")
                 .build();
 
-        when(mysqlJdbcTemplate.query(anyString(), any(RowMapper.class), any(Timestamp.class)))
+        when(mysqlJdbcTemplate.query(anyString(), MockitoGenericSupport.<MarketEvent>anyRowMapper(), any(Timestamp.class)))
                 .thenReturn(List.of(event1));
 
         WhyResponse whyResponse = WhyResponse.builder()
@@ -175,7 +170,8 @@ public class NarrativeReportServiceTest {
                 .build();
 
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenThrow(new IOException("Python service offline"));
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenThrow(new IOException("Python service offline"));
 
         // Act
         NarrativeReportResult result = reportService.generateReport("WEEKLY");

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -16,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.crypto.cognition.testsupport.MockitoGenericSupport.anyRowMapper;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
  * @since 2.0.0
  */
 @DisplayName("FlinkDryRunService — CEP 30天历史回放诊断器")
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java CEP dry-run fallback.
 class FlinkDryRunServiceTest {
 
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -71,7 +72,6 @@ class FlinkDryRunServiceTest {
 
     @Test
     @DisplayName("dryRun — 单步价格判定 (PRICE_ABOVE)")
-    @SuppressWarnings("unchecked")
     void testSingleStepPriceAbove() throws Exception {
         // 规则 JSON：当 BTC 价格突破 65000 时触发
         String compiledRuleJson = "{\n" +
@@ -96,7 +96,7 @@ class FlinkDryRunServiceTest {
         // 第 2 分钟: 65100 (突破!)
         mockKlines.add(createMockKline("BTCUSDT", baseTime.plusMinutes(1), 64900, 65200, 64850, 65100, 12.0));
 
-        when(clickHouseJdbcTemplate.query(anyString(), any(RowMapper.class), any(), any(), any()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyRowMapper(), any(), any(), any()))
                 .thenReturn(mockKlines);
 
         FlinkDryRunService.FlinkDryRunResult result = dryRunService.dryRun(compiledRuleJson);
@@ -111,7 +111,6 @@ class FlinkDryRunServiceTest {
 
     @Test
     @DisplayName("dryRun — 双步时序复杂事件链触发 (VOLUME_ANOMALY 异常放量 -> PRICE_SPIKE 价格暴涨)")
-    @SuppressWarnings("unchecked")
     void testTwoStepSequenceTrigger() throws Exception {
         // 规则 JSON: 第一步先触发 VOLUME_ANOMALY (成交量是前一分钟 2.0 倍以上)，
         // 第二步在 5 分钟内触发 PRICE_SPIKE (分钟内价格涨幅超过 1.0%)
@@ -147,7 +146,7 @@ class FlinkDryRunServiceTest {
         // 4. 价格拉升: open=60150, close=60800 (单分钟涨幅 (60800-60150)/60150 = 1.08%, 满足步骤二 且在5分钟滑窗内，触发整个序列)
         mockKlines.add(createMockKline("BTCUSDT", baseTime.plusMinutes(3), 60150, 60900, 60100, 60800, 18.0));
 
-        when(clickHouseJdbcTemplate.query(anyString(), any(RowMapper.class), any(), any(), any()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyRowMapper(), any(), any(), any()))
                 .thenReturn(mockKlines);
 
         FlinkDryRunService.FlinkDryRunResult result = dryRunService.dryRun(compiledRuleJson);
@@ -159,7 +158,6 @@ class FlinkDryRunServiceTest {
 
     @Test
     @DisplayName("dryRun — 漏报/频繁告警健康诊断检查 (0次触发或超频触发提示)")
-    @SuppressWarnings("unchecked")
     void testDiagnosticsDiagnostics() throws Exception {
         String compiledRuleJson = "{\n" +
                 "  \"ruleName\": \"超低频异动\",\n" +
@@ -176,7 +174,7 @@ class FlinkDryRunServiceTest {
                 "}";
 
         // 返回空列表，模拟 0 次触发
-        when(clickHouseJdbcTemplate.query(anyString(), any(RowMapper.class), any(), any(), any()))
+        when(clickHouseJdbcTemplate.query(anyString(), anyRowMapper(), any(), any(), any()))
                 .thenReturn(new ArrayList<>());
 
         FlinkDryRunService.FlinkDryRunResult result = dryRunService.dryRun(compiledRuleJson);

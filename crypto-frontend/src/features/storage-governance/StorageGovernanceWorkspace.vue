@@ -7,46 +7,18 @@
   -->
   <PageShell>
     <template #actions>
-      <el-button
-        :icon="Refresh"
-        :loading="loading"
-        @click="refreshAll"
-      >
-        刷新
-      </el-button>
-      <el-button
-        type="warning"
-        :icon="VideoPlay"
-        :loading="runningJob"
-        @click="runCleanup(true)"
-      >
+      <el-button :icon="Refresh" :loading="loading" @click="refreshAll"> 刷新 </el-button>
+      <el-button type="warning" :icon="VideoPlay" :loading="runningJob" @click="runCleanup(true)">
         演练模式
       </el-button>
-      <el-button
-        type="danger"
-        :icon="Delete"
-        :loading="runningJob"
-        @click="runCleanup(false)"
-      >
+      <el-button type="danger" :icon="Delete" :loading="runningJob" @click="runCleanup(false)">
         执行清理
       </el-button>
     </template>
 
-    <el-row
-      :gutter="16"
-      class="metrics-row"
-    >
-      <el-col
-        v-for="item in metricCards"
-        :key="item.label"
-        :xs="12"
-        :sm="8"
-        :md="6"
-      >
-        <el-card
-          shadow="hover"
-          class="metric-card"
-        >
+    <el-row :gutter="16" class="metrics-row">
+      <el-col v-for="item in metricCards" :key="item.label" :xs="12" :sm="8" :md="6">
+        <el-card shadow="hover" class="metric-card">
           <div class="metric-label">
             {{ item.label }}
           </div>
@@ -57,10 +29,7 @@
       </el-col>
     </el-row>
 
-    <el-card
-      shadow="never"
-      class="risk-card"
-    >
+    <el-card shadow="never" class="risk-card">
       <div class="risk-header">
         <div class="risk-copy">
           <div class="panel-title">
@@ -70,11 +39,7 @@
             {{ storageRisk.description }}
           </p>
         </div>
-        <el-tag
-          :type="storageRisk.tagType"
-          size="large"
-          effect="dark"
-        >
+        <el-tag :type="storageRisk.tagType" size="large" effect="dark">
           {{ storageRisk.levelLabel }}
         </el-tag>
       </div>
@@ -94,134 +59,65 @@
         </div>
         <div class="risk-metric">
           <span>阈值</span>
-          <strong>{{ formatPercent(storageRisk.warnRate) }} / {{ formatPercent(storageRisk.criticalRate) }}</strong>
+          <strong
+            >{{ formatPercent(storageRisk.warnRate) }} /
+            {{ formatPercent(storageRisk.criticalRate) }}</strong
+          >
         </div>
       </div>
     </el-card>
 
-    <el-row
-      :gutter="16"
-      class="panel-row"
-    >
-      <el-col
-        :xs="24"
-        :lg="12"
-      >
+    <el-row :gutter="16" class="panel-row">
+      <el-col :xs="24" :lg="12">
         <el-card shadow="never">
           <template #header>
-            <div class="panel-title">
-              策略列表
-            </div>
+            <div class="panel-title">策略列表</div>
           </template>
-          <el-table
-            :data="policies"
-            border
-            size="small"
-          >
-            <el-table-column
-              prop="layer"
-              label="Layer"
-              min-width="160"
-            />
-            <el-table-column
-              prop="ttlDays"
-              label="TTL(天)"
-              width="75"
-              align="center"
-            />
-            <el-table-column
-              prop="compressCodec"
-              label="压缩"
-              width="70"
-              align="center"
-            />
-            <el-table-column
-              label="归档"
-              width="60"
-              align="center"
-            >
+          <el-table :data="policies" border size="small">
+            <el-table-column prop="layer" label="Layer" min-width="160" />
+            <el-table-column prop="ttlDays" label="TTL(天)" width="75" align="center" />
+            <el-table-column prop="compressCodec" label="压缩" width="70" align="center" />
+            <el-table-column label="归档" width="60" align="center">
               <template #default="{ row }">
-                <el-tag
-                  size="small"
-                  :type="row.archiveEnabled === 1 ? 'success' : 'info'"
-                >
+                <el-tag size="small" :type="row.archiveEnabled === 1 ? 'success' : 'info'">
                   {{ row.archiveEnabled === 1 ? '是' : '否' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column
-              label="启用"
-              width="60"
-              align="center"
-            >
+            <el-table-column label="启用" width="60" align="center">
               <template #default="{ row }">
-                <el-tag
-                  size="small"
-                  :type="row.enabled === 1 ? 'success' : 'danger'"
-                >
+                <el-tag size="small" :type="row.enabled === 1 ? 'success' : 'danger'">
                   {{ row.enabled === 1 ? '是' : '否' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column
-              label="操作"
-              width="65"
-              align="center"
-            >
+            <el-table-column label="操作" width="65" align="center">
               <template #default="{ row }">
-                <el-button
-                  link
-                  type="primary"
-                  @click="openEditor(row)"
-                >
-                  编辑
-                </el-button>
+                <el-button link type="primary" @click="openEditor(row)"> 编辑 </el-button>
               </template>
             </el-table-column>
           </el-table>
         </el-card>
       </el-col>
 
-      <el-col
-        :xs="24"
-        :lg="12"
-      >
+      <el-col :xs="24" :lg="12">
         <el-card shadow="never">
           <template #header>
-            <div class="panel-title">
-              分层存储用量趋势
-            </div>
+            <div class="panel-title">分层存储用量趋势</div>
           </template>
-          <v-chart
-            v-if="trendHasData"
-            class="trend-chart"
-            :option="trendChartOption"
-            autoresize
-          />
-          <div
-            v-else
-            class="trend-empty"
-          >
+          <v-chart v-if="trendHasData" class="trend-chart" :option="trendChartOption" autoresize />
+          <div v-else class="trend-empty">
             数据采集中……趋势按 5 分钟采样持久化，运行一段时间后回看本图。
           </div>
         </el-card>
       </el-col>
     </el-row>
 
-    <el-card
-      shadow="never"
-      class="job-card"
-    >
+    <el-card shadow="never" class="job-card">
       <template #header>
-        <div class="panel-title">
-          最新作业
-        </div>
+        <div class="panel-title">最新作业</div>
       </template>
-      <el-descriptions
-        :column="4"
-        border
-        size="small"
-      >
+      <el-descriptions :column="4" border size="small">
         <el-descriptions-item label="Job ID">
           {{ latestJob.jobId || '-' }}
         </el-descriptions-item>
@@ -251,36 +147,19 @@
       </el-descriptions>
     </el-card>
 
-    <el-dialog
-      v-model="editorVisible"
-      title="编辑生命周期策略"
-      width="460px"
-    >
-      <el-form
-        :model="editorForm"
-        label-width="110px"
-      >
+    <el-dialog v-model="editorVisible" title="编辑生命周期策略" width="460px">
+      <el-form :model="editorForm" label-width="110px">
         <el-form-item label="Layer">
-          <el-input
-            v-model="editorForm.layer"
-            disabled
-          />
+          <el-input v-model="editorForm.layer" disabled />
         </el-form-item>
         <el-form-item label="TTL(天)">
-          <el-input-number
-            v-model="editorForm.ttlDays"
-            :min="1"
-            :max="3650"
-          />
+          <el-input-number v-model="editorForm.ttlDays" :min="1" :max="3650" />
         </el-form-item>
         <el-form-item label="压缩编码">
           <el-input v-model="editorForm.compressCodec" />
         </el-form-item>
         <el-form-item label="执行窗口">
-          <el-input
-            v-model="editorForm.activeWindow"
-            placeholder="02:00-04:00"
-          />
+          <el-input v-model="editorForm.activeWindow" placeholder="02:00-04:00" />
         </el-form-item>
         <el-form-item label="归档">
           <el-switch v-model="editorForm.archiveEnabled" />
@@ -290,16 +169,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editorVisible = false">
-          取消
-        </el-button>
-        <el-button
-          type="primary"
-          :loading="savingPolicy"
-          @click="savePolicy"
-        >
-          保存
-        </el-button>
+        <el-button @click="editorVisible = false"> 取消 </el-button>
+        <el-button type="primary" :loading="savingPolicy" @click="savePolicy"> 保存 </el-button>
       </template>
     </el-dialog>
   </PageShell>
@@ -313,12 +184,24 @@ import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent } from 'echarts/components'
+import {
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent
+} from 'echarts/components'
 import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
 import { normalizeStorageRisk } from '@/utils/storageRisk'
 
-use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent])
+use([
+  CanvasRenderer,
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent
+])
 
 // 趋势图分层（不含「数据卷磁盘」——整盘容量与表级用量量级悬殊且语义不同，归属风险卡而非分层趋势）。
 const TREND_LAYERS = [
@@ -370,18 +253,18 @@ const trendHasData = computed(() => trendRows.value.length >= 2)
 
 const trendChartOption = computed(() => {
   const rows = trendRows.value
-  const times = rows.map(row => formatDateTimeText(row.ts))
+  const times = rows.map((row) => formatDateTimeText(row.ts))
   return {
     tooltip: {
       trigger: 'axis',
       formatter: (params) => {
         if (!Array.isArray(params) || params.length === 0) return ''
         const header = `<strong>${params[0].axisValue}</strong>`
-        const lines = params.map(p => `${p.marker}${p.seriesName}: ${formatBytes(p.value)}`)
+        const lines = params.map((p) => `${p.marker}${p.seriesName}: ${formatBytes(p.value)}`)
         return [header, ...lines].join('<br/>')
       }
     },
-    legend: { data: TREND_LAYERS.map(l => l.name), top: 0 },
+    legend: { data: TREND_LAYERS.map((l) => l.name), top: 0 },
     grid: { left: 64, right: 16, top: 36, bottom: 52 },
     xAxis: {
       type: 'category',
@@ -391,13 +274,10 @@ const trendChartOption = computed(() => {
     },
     yAxis: {
       type: 'value',
-      axisLabel: { formatter: value => formatBytes(value) }
+      axisLabel: { formatter: (value) => formatBytes(value) }
     },
-    dataZoom: [
-      { type: 'inside' },
-      { type: 'slider', height: 16, bottom: 8 }
-    ],
-    series: TREND_LAYERS.map(layer => ({
+    dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8 }],
+    series: TREND_LAYERS.map((layer) => ({
       name: layer.name,
       type: 'line',
       stack: 'usage',
@@ -406,7 +286,7 @@ const trendChartOption = computed(() => {
       areaStyle: { opacity: 0.25 },
       lineStyle: { width: 1.5 },
       itemStyle: { color: layer.color },
-      data: rows.map(row => Number(row[layer.key] || 0))
+      data: rows.map((row) => Number(row[layer.key] || 0))
     }))
   }
 })
@@ -433,8 +313,7 @@ const formatStorageUsage = (usedBytes, totalBytes) => {
   return `${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`
 }
 
-const formatDateTimeText = (value) =>
-  formatDateTime(value, { showDate: true, showSeconds: true })
+const formatDateTimeText = (value) => formatDateTime(value, { showDate: true, showSeconds: true })
 
 const jobStatusType = (status) => {
   const normalized = String(status || '').toUpperCase()

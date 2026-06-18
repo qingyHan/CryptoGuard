@@ -4,6 +4,7 @@ import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.*;
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +18,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,6 +38,7 @@ import static org.mockito.Mockito.*;
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("WhyEngineService — 认知分析核心服务代理")
+@SuppressWarnings("deprecation") // Tests intentionally cover the legacy Java fallback wrapper around Python Why analysis.
 class WhyEngineServiceTest {
 
     @Mock
@@ -95,7 +96,6 @@ class WhyEngineServiceTest {
 
     @Test
     @DisplayName("analyze — Happy Path (Python 正常响应 200，成功代理反序列化)")
-    @SuppressWarnings("unchecked")
     void testHappyPath() throws Exception {
         // Arrange
         when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
@@ -116,11 +116,10 @@ class WhyEngineServiceTest {
 
         String responseJson = objectMapper.writeValueAsString(expectedResponse);
 
-        HttpResponse<String> mockResponse = mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(200);
-        when(mockResponse.body()).thenReturn(responseJson);
+        java.net.http.HttpResponse<String> mockResponse = MockitoGenericSupport.httpResponse(200, responseJson);
 
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(mockResponse);
 
         // Act
         WhyResponse result = whyEngineService.analyze(triggerEvent);
@@ -134,7 +133,7 @@ class WhyEngineServiceTest {
 
         // 验证发送的 HTTP 请求
         ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(httpClient).send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+        verify(httpClient).send(requestCaptor.capture(), MockitoGenericSupport.<String>anyBodyHandler());
         HttpRequest capturedRequest = requestCaptor.getValue();
         assertEquals("POST", capturedRequest.method());
         assertEquals("http://localhost:8000/api/cognition/why/analyze", capturedRequest.uri().toString());
@@ -159,15 +158,14 @@ class WhyEngineServiceTest {
 
     @Test
     @DisplayName("analyze — Python 服务故障返回 500，触发 Double-Defense 优雅降级")
-    @SuppressWarnings("unchecked")
     void testPythonServer500Fallback() throws Exception {
         // Arrange
         when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
 
-        HttpResponse<String> mockResponse = mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(500);
+        java.net.http.HttpResponse<String> mockResponse = MockitoGenericSupport.httpResponse(500, "");
 
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(mockResponse);
 
         // Act
         WhyResponse result = whyEngineService.analyze(triggerEvent);
@@ -176,16 +174,15 @@ class WhyEngineServiceTest {
         assertNotNull(result);
         assertEquals("local_template_fallback", result.getModel());
         assertTrue(result.getSummary().contains("[本地规则摘要]"));
-        verify(httpClient, times(1)).send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
+        verify(httpClient, times(1)).send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler());
     }
 
     @Test
     @DisplayName("analyze — 网络连接或 I/O 通信异常，触发 Double-Defense 优雅自愈降级")
-    @SuppressWarnings("unchecked")
     void testPythonNetworkExceptionFallback() throws Exception {
         // Arrange
         when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
                 .thenThrow(new IOException("Connection timed out"));
 
         // Act

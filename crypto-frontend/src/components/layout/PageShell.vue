@@ -63,7 +63,7 @@ const props = defineProps({
   /** 极简模式：去掉外框白底，body 直接铺开 */
   bare: { type: Boolean, default: false },
   /** body 区域的额外 class（如需 .body--grid / .body--columns） */
-  bodyClass: { type: [String, Object, Array], default: '' },
+  bodyClass: { type: [String, Object, Array], default: '' }
 })
 
 // 路由 meta 兜底：view 里无需重复声明，统一从 router 读
@@ -86,12 +86,20 @@ const resolvedDescription = computed(() => props.description || route?.meta?.des
 }
 
 @keyframes page-shell-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page-shell { animation: none; }
+  .page-shell {
+    animation: none;
+  }
 }
 
 .page-header {

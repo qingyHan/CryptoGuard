@@ -9,13 +9,11 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 认知分析反事实 (What-If) 量化指标回放沙箱。
@@ -38,6 +36,7 @@ public class CounterfactualReplayService {
     private final ObjectMapper objectMapper;
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public CounterfactualReplayService(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             ObjectMapper objectMapper) {
@@ -47,6 +46,7 @@ public class CounterfactualReplayService {
 
     @Data
     @Builder
+    @Deprecated(since = "3.0.0")
     public static class ReplayResult {
         private String symbol;
         private String targetTime;
@@ -75,6 +75,7 @@ public class CounterfactualReplayService {
      * @param excludeWhaleTxHash 需排除的鲸鱼大额交易哈希
      * @return 量化回放结果 ReplayResult
      */
+    @Deprecated(since = "3.0.0")
     public ReplayResult replay(String symbol, String targetTimeStr, String excludeWhaleTxHash) {
         log.info("启动反事实 What-If 回放模拟: symbol={}, targetTime={}, excludeHash={}",
                 symbol, targetTimeStr, excludeWhaleTxHash);

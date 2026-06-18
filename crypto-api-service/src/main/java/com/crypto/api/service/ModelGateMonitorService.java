@@ -473,7 +473,6 @@ public class ModelGateMonitorService {
         return Math.max(0.0d, Math.min(ratio, 1.0d));
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> result = new LinkedHashMap<>();
@@ -487,7 +486,6 @@ public class ModelGateMonitorService {
         return Map.of();
     }
 
-    @SuppressWarnings("unchecked")
     private List<String> toStringList(Object value) {
         if (value instanceof List<?> list) {
             List<String> results = new ArrayList<>();

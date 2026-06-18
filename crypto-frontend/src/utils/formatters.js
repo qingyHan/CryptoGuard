@@ -74,8 +74,12 @@ export function formatInteger(num) {
  */
 export function normalizeSymbol(rawSymbol) {
   if (!rawSymbol) return ''
-  const upper = String(rawSymbol).trim().toUpperCase()
-    .replace(/_/g, '-').replace(/\//g, '-').replace(/\s+/g, '')
+  const upper = String(rawSymbol)
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, '-')
+    .replace(/\//g, '-')
+    .replace(/\s+/g, '')
   if (upper.includes('-')) return upper
 
   const knownQuotes = ['USDT', 'USDC', 'BUSD', 'TUSD', 'DAI', 'BTC', 'ETH']

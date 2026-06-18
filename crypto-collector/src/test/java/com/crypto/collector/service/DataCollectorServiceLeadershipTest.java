@@ -23,13 +23,11 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@SuppressWarnings({"rawtypes", "unchecked"})
 class DataCollectorServiceLeadershipTest {
 
     @Mock
@@ -105,8 +103,8 @@ class DataCollectorServiceLeadershipTest {
 
         AtomicBoolean runtimeActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive");
         AtomicBoolean leadershipActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "leadershipActive");
-        AtomicReference<String> leadershipStatus =
-                (AtomicReference<String>) ReflectionTestUtils.getField(service, "leadershipStatus");
+        AtomicReference<?> leadershipStatus =
+                (AtomicReference<?>) ReflectionTestUtils.getField(service, "leadershipStatus");
 
         Assertions.assertTrue(runtimeActive.get());
         Assertions.assertTrue(leadershipActive.get());
@@ -120,7 +118,12 @@ class DataCollectorServiceLeadershipTest {
     @Test
     void reconcileLeadershipOnceShouldEnterStandbyAndStopRuntimeWhenRenewLosesOwnership() {
         when(stringValueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-        when(stringRedisTemplate.execute(any(), anyList(), any(), any(), any())).thenReturn(0L);
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(),
+                any(),
+                any(),
+                any())).thenReturn(0L);
         when(stringValueOperations.get("control:collector:leadership:lock"))
                 .thenReturn("peer-node|peer-run|1000|2000");
 
@@ -128,8 +131,8 @@ class DataCollectorServiceLeadershipTest {
         service.reconcileLeadershipOnce();
 
         AtomicBoolean runtimeActive = (AtomicBoolean) ReflectionTestUtils.getField(service, "collectorRuntimeActive");
-        AtomicReference<String> leadershipStatus =
-                (AtomicReference<String>) ReflectionTestUtils.getField(service, "leadershipStatus");
+        AtomicReference<?> leadershipStatus =
+                (AtomicReference<?>) ReflectionTestUtils.getField(service, "leadershipStatus");
 
         Assertions.assertFalse(runtimeActive.get());
         Assertions.assertEquals("STANDBY", leadershipStatus.get());

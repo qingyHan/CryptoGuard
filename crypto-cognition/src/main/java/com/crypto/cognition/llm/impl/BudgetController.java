@@ -54,11 +54,13 @@ public class BudgetController {
     /** 告警阈值百分比（默认 80%） */
     private int alertThresholdPct = 80;
 
+    @Deprecated(since = "3.0.0")
     public BudgetController(StringRedisTemplate redisTemplate) {
         this(redisTemplate, null);
     }
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public BudgetController(StringRedisTemplate redisTemplate, @Autowired(required = false) CognitionProperties properties) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
@@ -73,6 +75,7 @@ public class BudgetController {
     /**
      * 设置预算配置。
      */
+    @Deprecated(since = "3.0.0")
     public void configure(long dailyBudget, long monthlyBudget, int alertThresholdPct) {
         this.dailyBudget = dailyBudget;
         this.monthlyBudget = monthlyBudget;
@@ -84,6 +87,7 @@ public class BudgetController {
      *
      * @param tokens 消耗的 Token 数（input + output 合计）
      */
+    @Deprecated(since = "3.0.0")
     public void recordUsage(int tokens) {
         if (tokens <= 0) {
             return;
@@ -223,6 +227,7 @@ public class BudgetController {
      *
      * @return true 表示预算已超限，应强制降级到模板
      */
+    @Deprecated(since = "3.0.0")
     public boolean isOverBudget() {
         long dailyUsage = getCurrentDailyUsage();
         long monthlyUsage = getCurrentMonthlyUsage();
@@ -232,6 +237,7 @@ public class BudgetController {
     /**
      * 获取当前日级 Token 使用量。
      */
+    @Deprecated(since = "3.0.0")
     public long getCurrentDailyUsage() {
         try {
             String dailyKey = DAILY_KEY_PREFIX + LocalDate.now().format(DAILY_FMT);
@@ -246,6 +252,7 @@ public class BudgetController {
     /**
      * 获取当前月级 Token 使用量。
      */
+    @Deprecated(since = "3.0.0")
     public long getCurrentMonthlyUsage() {
         try {
             String monthlyKey = MONTHLY_KEY_PREFIX + YearMonth.now().format(MONTHLY_FMT);
@@ -262,6 +269,7 @@ public class BudgetController {
      *
      * @return 格式化的状态字符串
      */
+    @Deprecated(since = "3.0.0")
     public String getBudgetStatus() {
         long daily = getCurrentDailyUsage();
         long monthly = getCurrentMonthlyUsage();

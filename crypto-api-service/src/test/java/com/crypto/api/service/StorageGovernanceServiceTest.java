@@ -60,8 +60,7 @@ class StorageGovernanceServiceTest {
                 tempDir.resolve("no-such-volume").toString());
 
         Map<String, Object> overview = service.getStorageOverview();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
 
         assertEquals("UNKNOWN", risk.get("level"));
         assertEquals("data-volume-path-missing", risk.get("reason"));
@@ -79,8 +78,7 @@ class StorageGovernanceServiceTest {
                 0.9999);
 
         Map<String, Object> overview = service.getStorageOverview();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
 
         assertEquals("HEALTHY", risk.get("level"));
         assertEquals("READY", risk.get("auditReportStatus"));
@@ -106,8 +104,7 @@ class StorageGovernanceServiceTest {
         StorageGovernanceService service = buildService(report, tempDir.toString(), 0.70, 0.85, true);
 
         Map<String, Object> overview = service.getStorageOverview();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> risk = (Map<String, Object>) overview.get("storageRisk");
+        Map<?, ?> risk = (Map<?, ?>) overview.get("storageRisk");
 
         assertEquals("CRITICAL", risk.get("level"));
         assertEquals("data-volume-over-critical-threshold", risk.get("reason"));

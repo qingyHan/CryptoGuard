@@ -15,7 +15,6 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -38,6 +37,7 @@ public class FlinkDryRunService {
     private final ObjectMapper objectMapper;
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public FlinkDryRunService(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             ObjectMapper objectMapper) {
@@ -47,6 +47,7 @@ public class FlinkDryRunService {
 
     @Data
     @Builder
+    @Deprecated(since = "3.0.0")
     public static class FlinkDryRunResult {
         private String ruleName;
         private String symbol;
@@ -73,6 +74,7 @@ public class FlinkDryRunService {
      * @param compiledRuleJson CEP 规则 JSON 串
      * @return 完美的模拟结果 FlinkDryRunResult
      */
+    @Deprecated(since = "3.0.0")
     public FlinkDryRunResult dryRun(String compiledRuleJson) {
         log.info("启动 Flink CEP 规则 Dry-Run 回放模拟...");
         try {

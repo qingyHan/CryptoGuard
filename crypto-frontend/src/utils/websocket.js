@@ -1,7 +1,7 @@
 /**
  * WebSocket 连接服务
  * 基于 SockJS 和 STOMP 协议实现与后端的实时通信
- * 
+ *
  * @author Qingyang Han
  * @since 1.0.0
  */
@@ -261,7 +261,7 @@ function safeSubscribe(key, destination, parseLabel, dispatchKey) {
   const sub = stompClient.subscribe(destination, (message) => {
     try {
       const payload = JSON.parse(message.body)
-      callbacks[dispatchKey].forEach(cb => cb(payload))
+      callbacks[dispatchKey].forEach((cb) => cb(payload))
     } catch (e) {
       devError(`[WebSocket] Failed to parse ${parseLabel} message:`, e)
     }
@@ -279,7 +279,7 @@ function subscribeToTopics() {
   const notificationSub = stompClient.subscribe('/user/queue/notifications', (message) => {
     try {
       const notification = JSON.parse(message.body)
-      callbacks.onNotification.forEach(cb => cb(notification))
+      callbacks.onNotification.forEach((cb) => cb(notification))
     } catch (e) {
       devError('[WebSocket] Failed to parse user notification:', e)
     }
@@ -332,7 +332,11 @@ export function releaseFeatureTopic(feature) {
   if (next === 0) {
     const sub = subscriptions.get(feature)
     if (sub) {
-      try { sub.unsubscribe() } catch (_) { /* ignore */ }
+      try {
+        sub.unsubscribe()
+      } catch (_) {
+        /* ignore */
+      }
       subscriptions.delete(feature)
     }
   }
@@ -348,12 +352,12 @@ export function subscribeToPriceUpdate(symbol, callback) {
     devWarn('[WebSocket] Not connected, cannot subscribe to price updates')
     return null
   }
-  
+
   const subId = `price-${symbol}`
   if (subscriptions.has(subId)) {
     return subscriptions.get(subId)
   }
-  
+
   const sub = stompClient.subscribe(`/topic/price/${symbol}`, (message) => {
     try {
       const priceData = JSON.parse(message.body)
@@ -362,7 +366,7 @@ export function subscribeToPriceUpdate(symbol, callback) {
       devError(`[WebSocket] Failed to parse price update for ${symbol}:`, e)
     }
   })
-  
+
   subscriptions.set(subId, sub)
   return sub
 }
@@ -423,7 +427,7 @@ export function closeWebSocket() {
 export function forceCloseWebSocket() {
   connectRefCount = 0
   if (stompClient) {
-    subscriptions.forEach(sub => {
+    subscriptions.forEach((sub) => {
       try {
         sub.unsubscribe()
       } catch (e) {
@@ -434,7 +438,7 @@ export function forceCloseWebSocket() {
     stompClient.deactivate()
     stompClient = null
     isConnected = false
-    Object.keys(callbacks).forEach(key => {
+    Object.keys(callbacks).forEach((key) => {
       callbacks[key].clear()
     })
   }
@@ -458,7 +462,7 @@ export function sendMessage(destination, body) {
     devWarn('[WebSocket] Not connected, cannot send message')
     return false
   }
-  
+
   try {
     stompClient.publish({
       destination: `/app${destination}`,

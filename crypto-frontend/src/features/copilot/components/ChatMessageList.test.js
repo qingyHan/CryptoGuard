@@ -30,37 +30,38 @@ const messages = [
   }
 ]
 
-const mountList = (props = {}) => shallowMount(ChatMessageList, {
-  props: {
-    messages: [],
-    loading: false,
-    loadingStage: '正在理解你的问题…',
-    loadingElapsed: 0,
-    symbol: 'BTC-USDT',
-    quickCommands,
-    ...props
-  },
-  global: {
-    stubs: {
-      ChatWelcomePanel: {
-        name: 'ChatWelcomePanel',
-        props: ['quickCommands'],
-        emits: ['apply-command'],
-        template: '<section class="welcome-stub" />'
-      },
-      ChatMessageBubble: {
-        name: 'ChatMessageBubble',
-        props: ['message', 'symbol'],
-        template: '<article class="message-bubble-stub">{{ message.content }}</article>'
-      },
-      ChatLoadingBubble: {
-        name: 'ChatLoadingBubble',
-        props: ['stage', 'elapsed'],
-        template: '<section class="loading-bubble-stub">{{ stage }} {{ elapsed }}s</section>'
+const mountList = (props = {}) =>
+  shallowMount(ChatMessageList, {
+    props: {
+      messages: [],
+      loading: false,
+      loadingStage: '正在理解你的问题…',
+      loadingElapsed: 0,
+      symbol: 'BTC-USDT',
+      quickCommands,
+      ...props
+    },
+    global: {
+      stubs: {
+        ChatWelcomePanel: {
+          name: 'ChatWelcomePanel',
+          props: ['quickCommands'],
+          emits: ['apply-command'],
+          template: '<section class="welcome-stub" />'
+        },
+        ChatMessageBubble: {
+          name: 'ChatMessageBubble',
+          props: ['message', 'symbol'],
+          template: '<article class="message-bubble-stub">{{ message.content }}</article>'
+        },
+        ChatLoadingBubble: {
+          name: 'ChatLoadingBubble',
+          props: ['stage', 'elapsed'],
+          template: '<section class="loading-bubble-stub">{{ stage }} {{ elapsed }}s</section>'
+        }
       }
     }
-  }
-})
+  })
 
 describe('ChatMessageList', () => {
   it('renders the welcome panel for an empty conversation and forwards quick commands', async () => {

@@ -1,5 +1,7 @@
 import pytest
+
 from app.ops.ops_diagnoser import OpsDiagnoser
+
 
 @pytest.mark.asyncio
 async def test_ops_diagnoser():

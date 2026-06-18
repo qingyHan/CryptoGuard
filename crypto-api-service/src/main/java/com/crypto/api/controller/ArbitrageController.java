@@ -177,7 +177,6 @@ public class ArbitrageController {
         return deltaSeconds <= toleranceSeconds;
     }
 
-    @SuppressWarnings("unchecked")
     private boolean hasSource(Map<String, Object> existing, String sourceType) {
         if (sourceType == null || sourceType.isBlank()) {
             return false;
@@ -186,7 +185,7 @@ public class ArbitrageController {
         if (rawSources instanceof Iterable<?> iterable) {
             for (Object source : iterable) {
                 if (source instanceof Map<?, ?> sourceMap
-                        && Objects.equals(stringValue(((Map<String, Object>) sourceMap).get("source_type")), sourceType)) {
+                        && Objects.equals(stringValue(sourceMap.get("source_type")), sourceType)) {
                     return true;
                 }
             }
@@ -194,14 +193,13 @@ public class ArbitrageController {
         return Objects.equals(stringValue(existing.get("source_type")), sourceType);
     }
 
-    @SuppressWarnings("unchecked")
     private void mergeSources(Map<String, Object> existing, Map<String, Object> item) {
         List<Map<String, Object>> sources = new ArrayList<>();
         Object rawSources = existing.get("sources");
         if (rawSources instanceof Iterable<?> iterable) {
             for (Object source : iterable) {
                 if (source instanceof Map<?, ?> sourceMap) {
-                    sources.add((Map<String, Object>) sourceMap);
+                    sources.add(copyStringKeyMap(sourceMap));
                 }
             }
         }
@@ -226,6 +224,16 @@ public class ArbitrageController {
         source.put("source_type", sourceType);
         source.put("source_label", sourceLabel);
         return source;
+    }
+
+    private Map<String, Object> copyStringKeyMap(Map<?, ?> source) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        source.forEach((key, value) -> {
+            if (key != null) {
+                result.put(String.valueOf(key), value);
+            }
+        });
+        return result;
     }
 
     private Map<String, Object> buildSummary(List<Map<String, Object>> items, int recentHours, int rawEventCount) {

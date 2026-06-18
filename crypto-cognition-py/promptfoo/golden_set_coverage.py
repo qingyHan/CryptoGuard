@@ -8,7 +8,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_GOLDEN_PATH = ROOT / "promptfoo" / "golden_set" / "cases.jsonl"
 

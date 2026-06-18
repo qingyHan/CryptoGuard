@@ -20,17 +20,29 @@
           <span :class="klineSummary.change >= 0 ? 'text-up' : 'text-down'">
             区间幅度: {{ klineSummary.change >= 0 ? '+' : '' }}{{ klineSummary.change.toFixed(2) }}%
           </span>
-          <span class="price-bounds">最高: ${{ klineSummary.high.toFixed(2) }} 最低: ${{ klineSummary.low.toFixed(2) }}</span>
+          <span class="price-bounds"
+            >最高: ${{ klineSummary.high.toFixed(2) }} 最低: ${{
+              klineSummary.low.toFixed(2)
+            }}</span
+          >
         </div>
         <v-chart :option="klineOption" style="height: 320px; width: 100%" autoresize />
       </div>
 
       <!-- 2. 盘口深度图 (ORDERBOOK_SNAPSHOT / ORDERBOOK_AREA) -->
-      <div v-else-if="type === 'ORDERBOOK_AREA' || type === 'ORDERBOOK_SNAPSHOT'" class="chart-wrapper">
+      <div
+        v-else-if="type === 'ORDERBOOK_AREA' || type === 'ORDERBOOK_SNAPSHOT'"
+        class="chart-wrapper"
+      >
         <div class="depth-summary" v-if="depthSummary">
-          <span class="summary-item">中间价: <strong class="text-glow">${{ depthSummary.midPrice.toFixed(2) }}</strong></span>
+          <span class="summary-item"
+            >中间价:
+            <strong class="text-glow">${{ depthSummary.midPrice.toFixed(2) }}</strong></span
+          >
           <span class="summary-item text-up">买盘总量: {{ depthSummary.bidTotal.toFixed(2) }}</span>
-          <span class="summary-item text-down">卖盘总量: {{ depthSummary.askTotal.toFixed(2) }}</span>
+          <span class="summary-item text-down"
+            >卖盘总量: {{ depthSummary.askTotal.toFixed(2) }}</span
+          >
           <span class="summary-item" :class="depthSummary.imbalance >= 0 ? 'text-up' : 'text-down'">
             盘口倾斜度: {{ (depthSummary.imbalance * 100).toFixed(1) }}%
           </span>
@@ -54,7 +66,7 @@
             </div>
             <v-chart :option="tradeRatioOption" style="height: 140px; width: 100%" autoresize />
           </div>
-          
+
           <div class="burst-table-side">
             <div class="table-header">高频大单成交明细</div>
             <el-scrollbar max-height="240px">
@@ -69,12 +81,26 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(t, idx) in sortedTrades" :key="idx" :class="t.maker ? 'row-sell' : 'row-buy'">
-                    <td class="font-mono">${{ Number(t.price).toLocaleString(undefined, {minimumFractionDigits: 2}) }}</td>
+                  <tr
+                    v-for="(t, idx) in sortedTrades"
+                    :key="idx"
+                    :class="t.maker ? 'row-sell' : 'row-buy'"
+                  >
+                    <td class="font-mono">
+                      ${{ Number(t.price).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+                    </td>
                     <td class="font-mono">{{ Number(t.qty).toFixed(4) }}</td>
-                    <td class="font-mono">${{ Number(t.price * t.qty).toLocaleString(undefined, {maximumFractionDigits: 0}) }}</td>
+                    <td class="font-mono">
+                      ${{
+                        Number(t.price * t.qty).toLocaleString(undefined, {
+                          maximumFractionDigits: 0
+                        })
+                      }}
+                    </td>
                     <td>
-                      <span class="badge" :class="t.maker ? 'sell' : 'buy'">{{ t.maker ? 'SELL' : 'BUY' }}</span>
+                      <span class="badge" :class="t.maker ? 'sell' : 'buy'">{{
+                        t.maker ? 'SELL' : 'BUY'
+                      }}</span>
                     </td>
                     <td class="font-mono text-muted">{{ formatTimeOnly(t.time) }}</td>
                   </tr>
@@ -92,30 +118,44 @@
           <div class="flow-chart-container">
             <v-chart :option="onChainGraphOption" style="height: 280px; width: 100%" autoresize />
           </div>
-          
+
           <div class="flow-list">
             <div class="flow-header">大额转账详情</div>
             <el-scrollbar max-height="240px">
               <div class="flow-item" v-for="(tx, idx) in onChainTransfers" :key="idx">
                 <div class="flow-meta">
-                  <span class="amount-tag font-bold text-glow">{{ tx.amount.toLocaleString() }} {{ tx.asset }}</span>
-                  <el-tag size="small" type="danger" v-if="tx.valueUsd > 1000000">超大额鲸鱼</el-tag>
-                  <span class="usd font-mono">${{ (tx.valueUsd || 0).toLocaleString(undefined, {maximumFractionDigits:0}) }}</span>
+                  <span class="amount-tag font-bold text-glow"
+                    >{{ tx.amount.toLocaleString() }} {{ tx.asset }}</span
+                  >
+                  <el-tag size="small" type="danger" v-if="tx.valueUsd > 1000000"
+                    >超大额鲸鱼</el-tag
+                  >
+                  <span class="usd font-mono"
+                    >${{
+                      (tx.valueUsd || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })
+                    }}</span
+                  >
                 </div>
                 <div class="flow-path">
                   <div class="address-box">
                     <span class="label">From:</span>
-                    <span class="address" :title="tx.fromAddress">{{ formatAddress(tx.fromAddress) }}</span>
+                    <span class="address" :title="tx.fromAddress">{{
+                      formatAddress(tx.fromAddress)
+                    }}</span>
                   </div>
                   <el-icon class="arrow-right"><Right /></el-icon>
                   <div class="address-box">
                     <span class="label">To:</span>
-                    <span class="address" :title="tx.toAddress">{{ formatAddress(tx.toAddress) }}</span>
+                    <span class="address" :title="tx.toAddress">{{
+                      formatAddress(tx.toAddress)
+                    }}</span>
                   </div>
                 </div>
                 <div class="flow-footer">
                   <span class="time font-mono">{{ formatDateTime(tx.blockTime) }}</span>
-                  <span class="hash font-mono" :title="tx.txHash">Tx: {{ formatAddress(tx.txHash) }}</span>
+                  <span class="hash font-mono" :title="tx.txHash"
+                    >Tx: {{ formatAddress(tx.txHash) }}</span
+                  >
                 </div>
               </div>
             </el-scrollbar>
@@ -124,7 +164,10 @@
       </div>
 
       <!-- 5. 反事实双轨对比图 (COUNTERFACTUAL_DOUBLE_TRACK) -->
-      <div v-else-if="type === 'COUNTERFACTUAL_DOUBLE_TRACK' || type === 'SANDBOX_REPLAY'" class="chart-wrapper">
+      <div
+        v-else-if="type === 'COUNTERFACTUAL_DOUBLE_TRACK' || type === 'SANDBOX_REPLAY'"
+        class="chart-wrapper"
+      >
         <div class="cf-alert-summary" v-if="sandboxNarrative">
           <div class="cf-narrative-box" v-html="parsedSandboxNarrative"></div>
         </div>
@@ -147,12 +190,19 @@ import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { CandlestickChart, LineChart, BarChart, PieChart, GraphChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkPointComponent, TitleComponent } from 'echarts/components'
+import {
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  MarkLineComponent,
+  MarkPointComponent,
+  TitleComponent
+} from 'echarts/components'
 import { Right } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { devWarn } from '@/utils/devLog'
 import { getDynamicViewMeta } from './dynamicViewRegistry'
-import { buildKlineOption, buildKlineSummary, extractKlines } from './dynamicViewKline'
+import { buildKlineOption, buildKlineSummary } from './dynamicViewKline'
 import { buildDepthOption, buildDepthSummary } from './dynamicViewOrderbook'
 import {
   buildTradeRatioOption,
@@ -239,10 +289,6 @@ const viewTypeClass = computed(() => {
 // ══════════════════════════════════════════════════════════
 // 1. K 线走势分析 (KLINE_TREND) 属性处理
 // ══════════════════════════════════════════════════════════
-const klines = computed(() => {
-  return extractKlines(parsedData.value)
-})
-
 const klineSummary = computed(() => {
   return buildKlineSummary(parsedData.value)
 })
@@ -355,11 +401,26 @@ const formatAddress = (addr) => {
       border-radius: 50%;
       background: #94a3b8;
 
-      &.kline-trend { background: #10b981; box-shadow: 0 0 8px #10b981; }
-      &.orderbook-area { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
-      &.trade-burst { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
-      &.onchain-flow { background: #3b82f6; box-shadow: 0 0 8px #3b82f6; }
-      &.counterfactual-double-track { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
+      &.kline-trend {
+        background: #10b981;
+        box-shadow: 0 0 8px #10b981;
+      }
+      &.orderbook-area {
+        background: #f59e0b;
+        box-shadow: 0 0 8px #f59e0b;
+      }
+      &.trade-burst {
+        background: #ef4444;
+        box-shadow: 0 0 8px #ef4444;
+      }
+      &.onchain-flow {
+        background: #3b82f6;
+        box-shadow: 0 0 8px #3b82f6;
+      }
+      &.counterfactual-double-track {
+        background: #a78bfa;
+        box-shadow: 0 0 8px #a78bfa;
+      }
     }
 
     .view-title {
@@ -488,7 +549,7 @@ const formatAddress = (addr) => {
         border-radius: 4px;
         font-size: 9px;
         font-weight: 700;
-        
+
         &.buy {
           background: rgba(16, 185, 129, 0.15);
           color: #10b981;
@@ -620,7 +681,7 @@ const formatAddress = (addr) => {
     line-height: 1.4;
 
     &::before {
-      content: "•";
+      content: '•';
       position: absolute;
       left: 0;
       color: #c084fc;

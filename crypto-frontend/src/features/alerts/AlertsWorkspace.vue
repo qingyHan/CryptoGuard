@@ -61,15 +61,9 @@
       @delete="handleDelete"
     />
 
-    <AlertsDetailDialog
-      v-model="detailDialogVisible"
-      :alert="currentAlert"
-    />
+    <AlertsDetailDialog v-model="detailDialogVisible" :alert="currentAlert" />
 
-    <WhyDrawer
-      v-model="whyDrawerVisible"
-      :alert-record="currentWhyAlert"
-    />
+    <WhyDrawer v-model="whyDrawerVisible" :alert-record="currentWhyAlert" />
 
     <ChatPanel
       v-model="chatPanelVisible"
@@ -199,7 +193,13 @@ const handleViewChart = (alert) => {
 }
 
 const hasActiveFilters = computed(() => {
-  return queryForm.symbol || queryForm.alertType || queryForm.severity || queryForm.isRead !== '' || queryForm.lifecycleStatus
+  return (
+    queryForm.symbol ||
+    queryForm.alertType ||
+    queryForm.severity ||
+    queryForm.isRead !== '' ||
+    queryForm.lifecycleStatus
+  )
 })
 
 const loadAlerts = async () => {
@@ -213,7 +213,7 @@ const loadAlerts = async () => {
       orderDirection: 'desc'
     }
 
-    Object.keys(params).forEach(key => {
+    Object.keys(params).forEach((key) => {
       if (params[key] === '' || params[key] === null || params[key] === undefined) {
         delete params[key]
       }
@@ -234,34 +234,38 @@ const loadAlerts = async () => {
 }
 
 const updateStats = (alerts) => {
-  unreadCount.value = alerts.filter(a => !a.isRead).length
+  unreadCount.value = alerts.filter((a) => !a.isRead).length
 
   const today = new Date().setHours(0, 0, 0, 0)
-  todayAlerts.value = alerts.filter(a => {
+  todayAlerts.value = alerts.filter((a) => {
     const alertDate = new Date(a.triggerTime).setHours(0, 0, 0, 0)
     return alertDate === today
   }).length
 
-  severityCounts.CRITICAL = alerts.filter(a => a.severity === 'CRITICAL').length
-  severityCounts.HIGH = alerts.filter(a => a.severity === 'HIGH').length
-  severityCounts.MEDIUM = alerts.filter(a => a.severity === 'MEDIUM').length
-  severityCounts.LOW = alerts.filter(a => a.severity === 'LOW').length
+  severityCounts.CRITICAL = alerts.filter((a) => a.severity === 'CRITICAL').length
+  severityCounts.HIGH = alerts.filter((a) => a.severity === 'HIGH').length
+  severityCounts.MEDIUM = alerts.filter((a) => a.severity === 'MEDIUM').length
+  severityCounts.LOW = alerts.filter((a) => a.severity === 'LOW').length
 
-  lifecycleCounts.OPEN = alerts.filter(a => (a.lifecycleStatus || 'OPEN') === 'OPEN').length
-  lifecycleCounts.ACKED = alerts.filter(a => a.lifecycleStatus === 'ACKED').length
-  lifecycleCounts.RESOLVED = alerts.filter(a => a.lifecycleStatus === 'RESOLVED').length
-  suppressedCount.value = alerts.reduce((sum, item) => sum + Math.max((item.dedupCount || 1) - 1, 0), 0)
+  lifecycleCounts.OPEN = alerts.filter((a) => (a.lifecycleStatus || 'OPEN') === 'OPEN').length
+  lifecycleCounts.ACKED = alerts.filter((a) => a.lifecycleStatus === 'ACKED').length
+  lifecycleCounts.RESOLVED = alerts.filter((a) => a.lifecycleStatus === 'RESOLVED').length
+  suppressedCount.value = alerts.reduce(
+    (sum, item) => sum + Math.max((item.dedupCount || 1) - 1, 0),
+    0
+  )
 }
 
 const loadNotificationOverview = async () => {
   try {
     const res = await getAlertNotificationOverview(20)
-    notificationOverview.value = res?.data || res || {
-      subscriptions: [],
-      channels: [],
-      summary: {},
-      deliveries: []
-    }
+    notificationOverview.value = res?.data ||
+      res || {
+        subscriptions: [],
+        channels: [],
+        summary: {},
+        deliveries: []
+      }
   } catch (error) {
     console.warn('加载通知路由概览失败:', error)
   }
@@ -344,7 +348,7 @@ const markAllRead = async () => {
   if (selectedAlerts.value.length === 0) return
 
   try {
-    const ids = selectedAlerts.value.map(a => a.id)
+    const ids = selectedAlerts.value.map((a) => a.id)
     await batchMarkAsRead(ids)
     ElMessage.success(`成功标记 ${ids.length} 条预警为已读`)
     loadAlerts()
@@ -363,7 +367,8 @@ const mergeAlertBrief = (brief) => {
   if (!brief?.alertId) return
   const mergeOne = (alert) => {
     if (!alert) return alert
-    const matched = alert.alertId === brief.alertId || String(alert.id || '') === String(brief.alertId)
+    const matched =
+      alert.alertId === brief.alertId || String(alert.id || '') === String(brief.alertId)
     if (!matched) return alert
     return {
       ...alert,
@@ -415,7 +420,7 @@ const batchDelete = async () => {
       }
     )
 
-    const ids = selectedAlerts.value.map(a => a.id)
+    const ids = selectedAlerts.value.map((a) => a.id)
     await batchDeleteAlerts(ids)
     ElMessage.success(`成功删除 ${ids.length} 条预警`)
     loadAlerts()
@@ -429,15 +434,11 @@ const batchDelete = async () => {
 
 const cleanExpired = async () => {
   try {
-    await ElMessageBox.confirm(
-      '确定要清理30天前的已读预警吗？',
-      '清理确认',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
+    await ElMessageBox.confirm('确定要清理30天前的已读预警吗？', '清理确认', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
 
     const res = await deleteExpiredAlerts(30)
     ElMessage.success(`成功清理 ${res.deletedCount || 0} 条过期预警`)

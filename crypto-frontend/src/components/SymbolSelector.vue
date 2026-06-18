@@ -15,12 +15,7 @@
       :label="opt.label"
       :value="opt.value"
     />
-    <el-option
-      v-for="s in symbols"
-      :key="s"
-      :label="formatLabel(s)"
-      :value="s"
-    />
+    <el-option v-for="s in symbols" :key="s" :label="formatLabel(s)" :value="s" />
   </el-select>
 </template>
 

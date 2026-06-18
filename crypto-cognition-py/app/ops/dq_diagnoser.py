@@ -1,5 +1,6 @@
-import logging
 import json
+import logging
+
 from app.llm_client import complete_llm
 
 logger = logging.getLogger("ops.dq_diagnoser")
@@ -19,7 +20,7 @@ class DqDiagnoser:
         reason_details: list = None
     ) -> dict:
         logger.info(f"DqDiagnoser 启动数据质量诊断: symbol={symbol}, source={source}")
-        
+
         system_prompt = (
             "You are an expert crypto data quality diagnostic engine. Analyze the given 5-second aggregated data quality metrics for a symbol and source, and diagnose the most likely root cause.\n"
             "Return ONLY a valid JSON object matching this schema:\n"
@@ -30,7 +31,7 @@ class DqDiagnoser:
             '  "reason": "Brief explanation of the diagnosis"\n'
             "}"
         )
-        
+
         user_message = (
             f"Metrics for symbol: {symbol}, source: {source}\n"
             f"Event time: {event_time}\n"
@@ -42,7 +43,7 @@ class DqDiagnoser:
             f"Distinct reason codes: {reason_codes if reason_codes else []}\n"
             f"Reason details: {reason_details if reason_details else []}"
         )
-        
+
         try:
             response = await complete_llm(
                 system_prompt=system_prompt,
@@ -51,7 +52,7 @@ class DqDiagnoser:
                 temperature=0.1
             )
             content = response.content.strip()
-            
+
             # Clean markdown formatting if present
             if content.startswith("```json"):
                 content = content[7:]
@@ -60,7 +61,7 @@ class DqDiagnoser:
             if content.endswith("```"):
                 content = content[:-3]
             content = content.strip()
-            
+
             parsed = json.loads(content)
             # Align with CamelCase in suggestedAction
             suggested_action = parsed.get("suggestedAction", parsed.get("suggested_action", "ignore"))
@@ -93,7 +94,7 @@ class DqDiagnoser:
                 confidence = 0.50
                 suggested_action = "ignore"
                 reason = "规则自愈退避防线：未识别出明显的数据异常特征模式。"
-                
+
             return {
                 "cause": cause,
                 "confidence": confidence,

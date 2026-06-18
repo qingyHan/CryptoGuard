@@ -13,10 +13,7 @@
     </div>
     <div class="banner-right">
       <span class="banner-chip">{{ chipText }}</span>
-      <span
-        v-if="lastUpdateText"
-        class="banner-time"
-      >
+      <span v-if="lastUpdateText" class="banner-time">
         {{ lastUpdateText }}
       </span>
     </div>
@@ -32,14 +29,15 @@ defineOptions({ name: 'GlobalRealtimeBanner' })
 
 const appStore = useAppStore()
 
-const visible = computed(() => (
-  appStore.wsReconnecting
-  || !appStore.wsConnected
-  || appStore.systemHealth === 'degraded'
-  || appStore.systemHealth === 'offline'
-  || appStore.systemHealth === 'warning'
-  || appStore.systemHealth === 'error'
-))
+const visible = computed(
+  () =>
+    appStore.wsReconnecting ||
+    !appStore.wsConnected ||
+    appStore.systemHealth === 'degraded' ||
+    appStore.systemHealth === 'offline' ||
+    appStore.systemHealth === 'warning' ||
+    appStore.systemHealth === 'error'
+)
 
 const stateClass = computed(() => {
   if (appStore.wsReconnecting) return 'reconnecting'
@@ -57,7 +55,8 @@ const title = computed(() => {
 
 const detail = computed(() => {
   if (appStore.wsReconnecting) return '正在恢复 WebSocket 订阅，页面保留最新快照。'
-  if (stateClass.value === 'offline') return 'API 或 WebSocket 健康状态异常，请关注关键指标刷新时间。'
+  if (stateClass.value === 'offline')
+    return 'API 或 WebSocket 健康状态异常，请关注关键指标刷新时间。'
   if (stateClass.value === 'fallback') return '当前使用 HTTP 轮询兜底，行情与预警仍会持续刷新。'
   return '部分服务处于延迟状态，实时体验可能低于正常水平。'
 })

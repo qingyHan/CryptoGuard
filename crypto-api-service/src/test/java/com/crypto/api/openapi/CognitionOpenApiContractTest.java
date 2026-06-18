@@ -61,6 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                         + "com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure"
         })
 @AutoConfigureMockMvc
+@SuppressWarnings("deprecation") // This contract intentionally loads Java fallback route beans.
 class CognitionOpenApiContractTest {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();

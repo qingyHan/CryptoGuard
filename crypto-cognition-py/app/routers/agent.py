@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,7 +35,7 @@ class _Base(BaseModel):
 
 
 class AgentRunRequest(_Base):
-    session_id: Optional[str] = None
+    session_id: str | None = None
     symbol: str = "BTC-USDT"
     query: str
     chat_history: list[ChatMessage] = Field(default_factory=list)
@@ -45,11 +44,11 @@ class AgentRunRequest(_Base):
 class AgentChatRequest(_Base):
     """有状态多轮对话入参（history 由 Sidecar 自行从存储加载）。"""
 
-    session_id: Optional[str] = None
+    session_id: str | None = None
     symbol: str = "BTC-USDT"
     query: str
     # 由 api-service 网关透传的登录用户 id，用于会话归属隔离（None=匿名/内部调用）
-    user_id: Optional[int] = None
+    user_id: int | None = None
 
 
 class StoredChatMessage(_Base):
@@ -58,7 +57,7 @@ class StoredChatMessage(_Base):
     role: str
     content: str
     steps: list[ChatStep] = Field(default_factory=list)
-    view_spec: Optional[dict] = None
+    view_spec: dict | None = None
     created_at: datetime
 
 
@@ -114,21 +113,21 @@ _USER_ID_Q = Query(default=None, alias="userId")
 
 
 @router.get("/sessions", response_model=list[ChatSession])
-async def list_sessions(user_id: Optional[int] = _USER_ID_Q) -> list[ChatSession]:
+async def list_sessions(user_id: int | None = _USER_ID_Q) -> list[ChatSession]:
     rows = await get_session_store().list_sessions(user_id)
     return [ChatSession(**r) for r in rows]
 
 
 @router.get("/sessions/{session_id}/messages", response_model=list[StoredChatMessage])
 async def get_session_messages(
-    session_id: str, user_id: Optional[int] = _USER_ID_Q
+    session_id: str, user_id: int | None = _USER_ID_Q
 ) -> list[StoredChatMessage]:
     rows = await get_session_store().get_messages(session_id, user_id)
     return [StoredChatMessage(**r) for r in rows]
 
 
 @router.delete("/sessions/{session_id}")
-async def delete_session(session_id: str, user_id: Optional[int] = _USER_ID_Q) -> dict:
+async def delete_session(session_id: str, user_id: int | None = _USER_ID_Q) -> dict:
     deleted = await get_session_store().delete_session(session_id, user_id)
     return {"deleted": deleted, "sessionId": session_id}
 

@@ -1,8 +1,7 @@
 import request from '@/utils/request'
 
-const normalizeSourcesParam = (sources) => (
+const normalizeSourcesParam = (sources) =>
   Array.isArray(sources) && sources.length > 0 ? sources.join(',') : undefined
-)
 
 /**
  * 获取数据流监控概览
@@ -26,55 +25,65 @@ export const getDataFlowOverview = async () => {
   }
 }
 
-export const getKafkaStats = () => request({
-  url: '/monitor/kafka/stats',
-  method: 'get'
-})
+export const getKafkaStats = () =>
+  request({
+    url: '/monitor/kafka/stats',
+    method: 'get'
+  })
 
-export const getFlinkJobs = () => request({
-  url: '/monitor/flink/jobs',
-  method: 'get'
-})
+export const getFlinkJobs = () =>
+  request({
+    url: '/monitor/flink/jobs',
+    method: 'get'
+  })
 
-export const getClickHouseStats = () => request({
-  url: '/monitor/clickhouse/stats',
-  method: 'get'
-})
+export const getClickHouseStats = () =>
+  request({
+    url: '/monitor/clickhouse/stats',
+    method: 'get'
+  })
 
-export const getRedisStats = () => request({
-  url: '/monitor/redis/stats',
-  method: 'get'
-})
+export const getRedisStats = () =>
+  request({
+    url: '/monitor/redis/stats',
+    method: 'get'
+  })
 
-export const getThroughputHistory = () => request({
-  url: '/monitor/throughput',
-  method: 'get'
-})
+export const getThroughputHistory = () =>
+  request({
+    url: '/monitor/throughput',
+    method: 'get'
+  })
 
-export const getLatency = () => request({
-  url: '/monitor/latency',
-  method: 'get'
-})
+export const getLatency = () =>
+  request({
+    url: '/monitor/latency',
+    method: 'get'
+  })
 
-export const getDq = () => request({
-  url: '/monitor/dq',
-  method: 'get'
-})
+export const getDq = () =>
+  request({
+    url: '/monitor/dq',
+    method: 'get'
+  })
 
-export const getDqTrend = (limit = 60) => request({
-  url: '/monitor/dq/trend',
-  method: 'get',
-  params: { limit }
-})
+export const getDqTrend = (limit = 60) =>
+  request({
+    url: '/monitor/dq/trend',
+    method: 'get',
+    params: { limit }
+  })
 
-export const getSourceHealth = (sources = []) => request({
-  url: '/monitor/sources',
-  method: 'get',
-  params: { sources: normalizeSourcesParam(sources) }
-})
+export const getSourceHealth = (sources = []) =>
+  request({
+    url: '/monitor/sources',
+    method: 'get',
+    params: { sources: normalizeSourcesParam(sources) }
+  })
 
-export const getSourceTrend = (limit = 60) => request({
-  url: '/monitor/sources/trend',
-  method: 'get',
-  params: { limit }
-})
+export const getSourceTrend = (limit = 60) =>
+  request({
+    url: '/monitor/sources/trend',
+    method: 'get',
+    params: { limit }
+  })

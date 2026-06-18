@@ -47,7 +47,10 @@ describe('DashboardPriceChartCard', () => {
     expect(wrapper.text()).toContain('1分钟')
     expect(wrapper.text()).toContain('1天')
 
-    await wrapper.findAll('button').find(button => button.text() === '5分钟').trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '5分钟')
+      .trigger('click')
 
     expect(wrapper.emitted('interval-change')[0]).toEqual(['5m'])
   })

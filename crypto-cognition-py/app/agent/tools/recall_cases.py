@@ -1,6 +1,8 @@
 """recall_similar_cases - 案例库召回"""
 from __future__ import annotations
+
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 from app.caselib.service import get_case_library_service
 

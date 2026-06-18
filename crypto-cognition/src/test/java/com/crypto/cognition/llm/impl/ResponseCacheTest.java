@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ResponseCache — LLM 响应缓存")
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java LLM response cache.
 class ResponseCacheTest {
 
     @Mock private StringRedisTemplate redisTemplate;

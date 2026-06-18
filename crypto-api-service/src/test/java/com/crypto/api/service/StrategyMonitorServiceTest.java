@@ -34,7 +34,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void getStrategySymbolsShouldMatchNormalizedDashedSymbols() {
-        StrategyMonitorService service = newService(mock(RedisTemplate.class));
+        StrategyMonitorService service = newService(mockRedisTemplate());
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(1L)
@@ -46,7 +46,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void getStrategySymbolsShouldReturnEmptyListWhenConfiguredSymbolsAreUnsupported() {
-        StrategyMonitorService service = newService(mock(RedisTemplate.class));
+        StrategyMonitorService service = newService(mockRedisTemplate());
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(2L)
@@ -58,7 +58,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void getStrategySymbolsShouldReturnAllSupportedSymbolsForWildcard() {
-        StrategyMonitorService service = newService(mock(RedisTemplate.class));
+        StrategyMonitorService service = newService(mockRedisTemplate());
 
         StrategyConfig strategy = StrategyConfig.builder()
                 .id(3L)
@@ -103,7 +103,7 @@ class StrategyMonitorServiceTest {
         when(symbolConfigService.getCollectableSymbols()).thenReturn(List.of(
                 SymbolConfig.builder().symbol("BTC-USDT").build(),
                 SymbolConfig.builder().symbol("eth_usdt").build()));
-        StrategyMonitorService service = newService(mock(RedisTemplate.class));
+        StrategyMonitorService service = newService(mockRedisTemplate());
 
         Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getSupportedSymbolsForMonitoring());
     }
@@ -212,10 +212,17 @@ class StrategyMonitorServiceTest {
         verify(strategyService, never()).updateTriggerInfo(12L);
     }
 
-    @SuppressWarnings("unchecked")
+    private RedisTemplate<String, Object> mockRedisTemplate() {
+        return mock();
+    }
+
+    private ValueOperations<String, Object> mockValueOperations() {
+        return mock();
+    }
+
     private RedisTemplate<String, Object> mockRedisTemplateWithValueOps() {
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mockRedisTemplate();
+        ValueOperations<String, Object> valueOperations = mockValueOperations();
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
         return redisTemplate;

@@ -16,7 +16,9 @@ export function useSymbols(initialSymbol = 'BTC-USDT', autoLoad = true) {
     loading.value = true
     try {
       const res = await getUserSymbolPreferences()
-      const selected = Array.isArray(res?.selectedSymbols) ? res.selectedSymbols.filter(Boolean) : []
+      const selected = Array.isArray(res?.selectedSymbols)
+        ? res.selectedSymbols.filter(Boolean)
+        : []
       if (selected.length === 0) return
       symbols.value = selected
       if (!symbols.value.includes(selectedSymbol.value)) {

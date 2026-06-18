@@ -18,7 +18,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from app.agent.schemas import (
     AgentResponse,
@@ -26,8 +26,8 @@ from app.agent.schemas import (
     ChatRole,
     ChatStep,
 )
-from app.agent.tools.base import Observation
 from app.agent.tool_registry import ToolRegistry, get_tool_registry
+from app.agent.tools.base import Observation
 from app.llm import (
     FallbackStrategy,
     LlmPurpose,
@@ -62,7 +62,7 @@ class AgentOrchestrator:
         ("query_arbitrage_events", lambda symbol: {"symbol": symbol}),
     )
 
-    def __init__(self, registry: Optional[ToolRegistry] = None) -> None:
+    def __init__(self, registry: ToolRegistry | None = None) -> None:
         self._registry = registry or get_tool_registry()
         self._gateway = get_llm_gateway()
         s = get_settings()
@@ -77,14 +77,14 @@ class AgentOrchestrator:
         session_id: str,
         symbol: str,
         query: str,
-        chat_history: Optional[list[ChatMessage]] = None,
+        chat_history: list[ChatMessage] | None = None,
     ) -> AgentResponse:
         correlation_id = f"agent-{session_id}-{uuid.uuid4().hex[:8]}"
         steps: list[ChatStep] = []
         used_tokens = 0
         start_ts = time.perf_counter()
         truncated = False
-        fallback_reason: Optional[str] = None
+        fallback_reason: str | None = None
 
         tools = self._registry.as_openai_tools()
         # 增量 messages：system + 历史(仅 user/assistant 文本) + 本轮问题；后续每步只追加
@@ -234,7 +234,7 @@ class AgentOrchestrator:
                 self._registry.dispatch(action_name, action_input),
                 timeout=self._tool_timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("Tool %s timed out after %.1fs", action_name, self._tool_timeout)
             return Observation(
                 tool_name=action_name,
@@ -306,14 +306,14 @@ class AgentOrchestrator:
         )
 
     @staticmethod
-    def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> Optional[dict[str, Any]]:
+    def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> dict[str, Any] | None:
         """从 ReAct 证据合成前端动态视图规格（DynamicViewRenderer 契约）。
 
         P0 聚焦 KLINE_TREND——query_kline 是系统提示强制的接地工具，几乎必然出现，
         且渲染器对其数据形状（对象/数组皆可）容错最好。取最后一个成功且非空的
         query_kline 观测，避免被中途空结果覆盖。无可视化证据时返回 None（前端优雅跳过）。
         """
-        kline_step: Optional[ChatStep] = None
+        kline_step: ChatStep | None = None
         for step in steps:
             if step.action_name != "query_kline":
                 continue
@@ -351,7 +351,7 @@ class AgentOrchestrator:
         return "；".join(parts)
 
 
-_singleton: Optional[AgentOrchestrator] = None
+_singleton: AgentOrchestrator | None = None
 
 
 def get_agent_orchestrator() -> AgentOrchestrator:

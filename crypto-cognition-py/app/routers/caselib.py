@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,30 +35,30 @@ class IndexCaseRequest(_Base):
     event_type: str
     feature_dict: dict[str, Any] = Field(default_factory=dict)
     # 可选：触发时人类可读的描述（写入 message 列）
-    message: Optional[str] = None
+    message: str | None = None
     # 可选：事件触发 UTC 时间；缺省由数据库 default now() 填入
-    trigger_time: Optional[str] = None
+    trigger_time: str | None = None
 
 
 class RecallRequest(_Base):
-    feature_dict: Optional[dict[str, Any]] = None
-    feature_vec: Optional[list[float]] = None
+    feature_dict: dict[str, Any] | None = None
+    feature_vec: list[float] | None = None
     k: int = 5
-    symbol_filter: Optional[str] = None
+    symbol_filter: str | None = None
 
 
 class BackfillRequest(_Base):
     """事后回填实际回报与回撤指标"""
 
     case_id: str
-    post_return_30m: Optional[float] = None
-    post_return_2h: Optional[float] = None
-    max_drawdown_30m: Optional[float] = None
-    max_drawdown_2h: Optional[float] = None
+    post_return_30m: float | None = None
+    post_return_2h: float | None = None
+    max_drawdown_30m: float | None = None
+    max_drawdown_2h: float | None = None
     new_status: str = "COMPLETED"
 
 
-def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
+def _parse_iso(ts: str | None) -> datetime | None:
     if not ts:
         return None
     try:

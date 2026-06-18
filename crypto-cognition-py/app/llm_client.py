@@ -1,9 +1,9 @@
+import asyncio
+import logging
 import os
 import time
-import asyncio
+
 import httpx
-import logging
-from typing import Optional
 
 from app.settings import get_settings
 
@@ -37,11 +37,11 @@ async def call_openai_compatible_api(
     model: str,
     base_url: str,
     api_key: str,
-    system_prompt: Optional[str],
+    system_prompt: str | None,
     user_message: str,
     max_tokens: int,
     temperature: float,
-    timeout: float,
+    request_timeout: float,
     max_retries: int,
     correlation_id: str
 ) -> LlmResponse:
@@ -70,7 +70,12 @@ async def call_openai_compatible_api(
 
         try:
             start_time = time.perf_counter()
-            response = await client.post(_chat_completions_url(base_url), headers=headers, json=body, timeout=timeout)
+            response = await client.post(
+                _chat_completions_url(base_url),
+                headers=headers,
+                json=body,
+                timeout=request_timeout,
+            )
             latency_ms = int((time.perf_counter() - start_time) * 1000)
 
             if response.status_code == 429:
@@ -88,7 +93,7 @@ async def call_openai_compatible_api(
             res_json = response.json()
             choices = res_json.get("choices") or []
             content = choices[0].get("message", {}).get("content", "") if choices else ""
-            
+
             usage = res_json.get("usage", {})
             tokens_in = usage.get("prompt_tokens", 0)
             tokens_out = usage.get("completion_tokens", 0)
@@ -111,7 +116,7 @@ async def call_openai_compatible_api(
     raise last_exception or Exception("LLM call failed after all retries")
 
 async def complete_llm(
-    system_prompt: Optional[str],
+    system_prompt: str | None,
     user_message: str,
     max_tokens: int = 3000,
     temperature: float = 0.2,
@@ -134,7 +139,7 @@ async def complete_llm(
             raise RuntimeError("LLM base_url, model and api_key are required when ENV=prod")
 
         logger.warning("未检测到 API 密钥，使用本地 Mock 响应（仅用于开发测试）")
-        
+
         # 1. CEP Compiler
         if system_prompt and ("Flink CEP" in system_prompt or "ruleName" in system_prompt):
             mock_content = '{"ruleName": "BTC价格突破6万且5分钟放量突破", "symbol": "BTCUSDT", "windowSizeMinutes": 5, "steps": [{"patternName": "prev", "conditionType": "PRICE_ABOVE", "operator": "GREATER_THAN", "value": "60000"}]}'
@@ -187,13 +192,13 @@ async def complete_llm(
                     user_message=user_message,
                     max_tokens=max_tokens,
                     temperature=temperature,
-                    timeout=30.0,
+                    request_timeout=30.0,
                     max_retries=2,
                     correlation_id=correlation_id
                 )
             except Exception as e:
                 logger.warning(f"Primary LLM 调用失败，尝试 Secondary LLM。错误: {str(e)}，关联ID: {correlation_id}")
-        
+
         # Try Secondary LLM if secondary API key exists
         if secondary_ready:
             try:
@@ -207,7 +212,7 @@ async def complete_llm(
                     user_message=user_message,
                     max_tokens=max_tokens,
                     temperature=temperature,
-                    timeout=15.0,
+                    request_timeout=15.0,
                     max_retries=1,
                     correlation_id=correlation_id
                 )

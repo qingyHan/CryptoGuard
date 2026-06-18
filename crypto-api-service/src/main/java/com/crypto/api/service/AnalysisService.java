@@ -19,7 +19,6 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -519,12 +518,11 @@ public class AnalysisService {
                 ? ((Number) indicators.get("rsi")).doubleValue() : 50.0;
         String trendDirection = (String) trend.get("direction");
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> macdMap = indicators.get("macd") instanceof Map
-                ? (Map<String, Object>) indicators.get("macd") : Map.of();
+        Map<?, ?> macdMap = indicators.get("macd") instanceof Map<?, ?> map ? map : Map.of();
         double macdHistogram = macdMap.get("macd") instanceof Number
                 ? ((Number) macdMap.get("macd")).doubleValue() : 0.0;
-        String macdSignal = String.valueOf(macdMap.getOrDefault("signal", "HOLD"));
+        Object macdSignalValue = macdMap.get("signal");
+        String macdSignal = macdSignalValue == null ? "HOLD" : String.valueOf(macdSignalValue);
 
         double volatility = indicators.get("volatility") instanceof Number
                 ? ((Number) indicators.get("volatility")).doubleValue() : 0.0;

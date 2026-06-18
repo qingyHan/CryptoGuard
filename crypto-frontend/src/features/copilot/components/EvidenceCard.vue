@@ -12,11 +12,7 @@
         </el-tag>
         <span class="node-id">{{ node.nodeId }}</span>
         <el-tooltip v-if="isSynthetic" :content="syntheticTooltip" placement="top">
-          <span
-            class="provenance-badge"
-            :title="syntheticTooltip"
-            :aria-label="syntheticTooltip"
-          >
+          <span class="provenance-badge" :title="syntheticTooltip" :aria-label="syntheticTooltip">
             <span class="provenance-icon">⚠</span>
             SYNTHETIC
           </span>
@@ -60,11 +56,15 @@
         <div class="trade-summary" v-if="tradeSummary">
           <div class="sum-item">
             <span class="label">买入笔数/量</span>
-            <span class="value text-up">{{ tradeSummary.buyCount }} / {{ tradeSummary.buyVol.toFixed(2) }}</span>
+            <span class="value text-up"
+              >{{ tradeSummary.buyCount }} / {{ tradeSummary.buyVol.toFixed(2) }}</span
+            >
           </div>
           <div class="sum-item">
             <span class="label">卖出笔数/量</span>
-            <span class="value text-down">{{ tradeSummary.sellCount }} / {{ tradeSummary.sellVol.toFixed(2) }}</span>
+            <span class="value text-down"
+              >{{ tradeSummary.sellCount }} / {{ tradeSummary.sellVol.toFixed(2) }}</span
+            >
           </div>
         </div>
         <el-scrollbar max-height="120px" class="custom-scrollbar">
@@ -78,7 +78,11 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(t, idx) in parsedPayload" :key="idx" :class="t.m ? 'row-sell' : 'row-buy'">
+              <tr
+                v-for="(t, idx) in parsedPayload"
+                :key="idx"
+                :class="t.m ? 'row-sell' : 'row-buy'"
+              >
                 <td>${{ Number(t.p).toFixed(2) }}</td>
                 <td>{{ Number(t.q).toFixed(4) }}</td>
                 <td>{{ t.m ? 'SELL' : 'BUY' }}</td>
@@ -98,7 +102,9 @@
           </div>
           <div class="tx-line">
             <span class="addr-label">From:</span>
-            <span class="addr-val" :title="tx.fromAddress">{{ formatAddress(tx.fromAddress) }}</span>
+            <span class="addr-val" :title="tx.fromAddress">{{
+              formatAddress(tx.fromAddress)
+            }}</span>
           </div>
           <div class="tx-line">
             <span class="addr-label">To:</span>
@@ -106,7 +112,13 @@
           </div>
           <div class="tx-footer">
             <span>区块确认: {{ tx.confirmations || '已确认' }}</span>
-            <el-link type="primary" :underline="false" size="small" v-if="tx.txHash" class="hash-link">
+            <el-link
+              type="primary"
+              :underline="false"
+              size="small"
+              v-if="tx.txHash"
+              class="hash-link"
+            >
               Hash: {{ formatAddress(tx.txHash) }}
             </el-link>
           </div>
@@ -130,8 +142,12 @@
           </div>
           <div class="analogy-field">
             <span class="label">30min 后资产变幅:</span>
-            <span class="value font-bold" :class="(parsedPayload.postOutcomePct || 0) >= 0 ? 'text-up' : 'text-down'">
-              {{ (parsedPayload.postOutcomePct || 0) >= 0 ? '+' : '' }}{{ (parsedPayload.postOutcomePct || 0).toFixed(2) }}%
+            <span
+              class="value font-bold"
+              :class="(parsedPayload.postOutcomePct || 0) >= 0 ? 'text-up' : 'text-down'"
+            >
+              {{ (parsedPayload.postOutcomePct || 0) >= 0 ? '+' : ''
+              }}{{ (parsedPayload.postOutcomePct || 0).toFixed(2) }}%
             </span>
           </div>
         </div>
@@ -144,12 +160,19 @@
       <div v-else-if="node.nodeType === 'MODEL_PREDICTION'" class="prediction-wrapper">
         <div class="pred-header">
           <span class="pred-title">AI 量化预测模型</span>
-          <span class="pred-model-name">{{ parsedPayload.modelName || 'RandomForestRegressor' }}</span>
+          <span class="pred-model-name">{{
+            parsedPayload.modelName || 'RandomForestRegressor'
+          }}</span>
         </div>
         <div class="pred-content">
-          <div class="pred-indicator" :class="parsedPayload.direction === 'UP' ? 'is-up' : 'is-down'">
+          <div
+            class="pred-indicator"
+            :class="parsedPayload.direction === 'UP' ? 'is-up' : 'is-down'"
+          >
             <div class="arrow-icon">{{ parsedPayload.direction === 'UP' ? '▲' : '▼' }}</div>
-            <div class="direction-text">{{ parsedPayload.direction === 'UP' ? '看涨 (UP)' : '看跌 (DOWN)' }}</div>
+            <div class="direction-text">
+              {{ parsedPayload.direction === 'UP' ? '看涨 (UP)' : '看跌 (DOWN)' }}
+            </div>
           </div>
           <div class="pred-stats">
             <div class="stat-item">
@@ -158,8 +181,12 @@
             </div>
             <div class="stat-item">
               <span class="label">预期空间</span>
-              <span class="value" :class="parsedPayload.direction === 'UP' ? 'text-up' : 'text-down'">
-                {{ parsedPayload.direction === 'UP' ? '+' : '' }}{{ (parsedPayload.expectedReturn || 0).toFixed(2) }}%
+              <span
+                class="value"
+                :class="parsedPayload.direction === 'UP' ? 'text-up' : 'text-down'"
+              >
+                {{ parsedPayload.direction === 'UP' ? '+' : ''
+                }}{{ (parsedPayload.expectedReturn || 0).toFixed(2) }}%
               </span>
             </div>
           </div>
@@ -186,7 +213,15 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import dayjs from 'dayjs'
 
 // 注册所需图表组件
-use([CanvasRenderer, CandlestickChart, LineChart, BarChart, PieChart, GridComponent, TooltipComponent])
+use([
+  CanvasRenderer,
+  CandlestickChart,
+  LineChart,
+  BarChart,
+  PieChart,
+  GridComponent,
+  TooltipComponent
+])
 
 const props = defineProps({
   node: {
@@ -270,13 +305,13 @@ const klineSummary = computed(() => {
   if (props.node.nodeType !== 'KLINE_SNAPSHOT') return null
   const list = parsedPayload.value
   if (!Array.isArray(list) || list.length === 0) return null
-  
+
   const first = list[0]
   const last = list[list.length - 1]
   const open = Number(first.open || 0)
   const close = Number(last.close || 0)
   const change = open !== 0 ? ((close - open) / open) * 100 : 0
-  
+
   return {
     interval: first.interval || '1m',
     change
@@ -288,9 +323,9 @@ const klineOption = computed(() => {
   const list = parsedPayload.value
   if (!Array.isArray(list)) return {}
 
-  const dates = list.map(item => dayjs(item.openTime).format('HH:mm'))
+  const dates = list.map((item) => dayjs(item.openTime).format('HH:mm'))
   // ECharts K线坐标数据: [open, close, low, high]
-  const data = list.map(item => [
+  const data = list.map((item) => [
     Number(item.open),
     Number(item.close),
     Number(item.low),
@@ -316,8 +351,8 @@ const klineOption = computed(() => {
         type: 'candlestick',
         data: data,
         itemStyle: {
-          color: '#ef4444',        // 阴线 (下降) - 契合海外暗黑科技感绿涨红跌
-          color0: '#22c55e',       // 阳线 (上升)
+          color: '#ef4444', // 阴线 (下降) - 契合海外暗黑科技感绿涨红跌
+          color0: '#22c55e', // 阳线 (上升)
           borderColor: '#ef4444',
           borderColor0: '#22c55e'
         }
@@ -341,7 +376,7 @@ const depthSummary = computed(() => {
 
   const bidVolume = bids.reduce((sum, item) => sum + Number(item[1] || 0), 0)
   const askVolume = asks.reduce((sum, item) => sum + Number(item[1] || 0), 0)
-  
+
   const total = bidVolume + askVolume
   const imbalance = total !== 0 ? (bidVolume - askVolume) / total : 0
 
@@ -356,14 +391,14 @@ const orderbookOption = computed(() => {
   if (props.node.nodeType !== 'ORDERBOOK_SNAPSHOT') return {}
   const data = parsedPayload.value
   const bids = [...(data.bids || [])].reverse() // 买单升序
-  const asks = data.asks || []                 // 卖单升序
+  const asks = data.asks || [] // 卖单升序
 
   const xAxisData = []
   const bidDepths = []
   const askDepths = []
 
   let bidAcc = 0
-  bids.forEach(b => {
+  bids.forEach((b) => {
     xAxisData.push(Number(b[0]))
     bidAcc += Number(b[1])
     bidDepths.push(bidAcc)
@@ -371,7 +406,7 @@ const orderbookOption = computed(() => {
   })
 
   let askAcc = 0
-  asks.forEach(a => {
+  asks.forEach((a) => {
     xAxisData.push(Number(a[0]))
     askAcc += Number(a[1])
     bidDepths.push(null)
@@ -382,7 +417,7 @@ const orderbookOption = computed(() => {
     grid: { left: '10%', right: '5%', top: '10%', bottom: '20%' },
     xAxis: {
       type: 'category',
-      data: xAxisData.map(v => v.toFixed(2)),
+      data: xAxisData.map((v) => v.toFixed(2)),
       axisLine: { lineStyle: { color: '#475569' } },
       axisLabel: { color: '#94a3b8', fontSize: 9 }
     },
@@ -431,7 +466,7 @@ const tradeSummary = computed(() => {
   let sellCount = 0
   let sellVol = 0
 
-  list.forEach(t => {
+  list.forEach((t) => {
     const vol = Number(t.q || 0)
     if (t.m) {
       sellCount++
@@ -470,7 +505,11 @@ const similarityGaugeOption = computed(() => {
             name: 'Similarity',
             itemStyle: {
               color: {
-                type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+                type: 'linear',
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
                 colorStops: [
                   { offset: 0, color: '#c084fc' }, // 紫粉色高亮
                   { offset: 1, color: '#6366f1' }
@@ -620,9 +659,15 @@ const similarityGaugeOption = computed(() => {
   font-weight: 700;
   font-family: monospace;
 
-  &.score-high { color: #f43f5e; }
-  &.score-medium { color: #f59e0b; }
-  &.score-low { color: #94a3b8; }
+  &.score-high {
+    color: #f43f5e;
+  }
+  &.score-medium {
+    color: #f59e0b;
+  }
+  &.score-low {
+    color: #94a3b8;
+  }
 }
 
 .card-body {
@@ -684,7 +729,8 @@ const similarityGaugeOption = computed(() => {
   font-size: 11px;
   color: #cbd5e1;
 
-  th, td {
+  th,
+  td {
     padding: 6px 4px;
     text-align: left;
   }

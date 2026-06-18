@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("FallbackChainGateway — 三层降级链")
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java LLM fallback chain.
 class FallbackChainGatewayTest {
 
     @Mock private HttpLlmClient primaryClient;

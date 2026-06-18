@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
-from app.caselib.pg_client import PgVectorClient, get_pg_client
+from app.caselib.pg_client import get_pg_client
 from app.caselib.vectorizer import FeatureVectorizer
 
 logger = logging.getLogger("app.caselib.service")
@@ -21,8 +21,8 @@ class CaseLibraryService:
         symbol: str,
         event_type: str,
         feature_dict: dict[str, Any],
-        message: Optional[str] = None,
-        trigger_time: Optional[datetime] = None,
+        message: str | None = None,
+        trigger_time: datetime | None = None,
     ) -> str:
         vec = self._vectorizer.build(**self._extract(feature_dict))
         return await self._pg.insert_case(
@@ -35,10 +35,10 @@ class CaseLibraryService:
 
     async def recall(
         self,
-        feature_dict: Optional[dict[str, Any]] = None,
-        feature_vec: Optional[list[float]] = None,
+        feature_dict: dict[str, Any] | None = None,
+        feature_vec: list[float] | None = None,
         k: int = 5,
-        symbol_filter: Optional[str] = None,
+        symbol_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         if feature_vec is None:
             if feature_dict is None:
@@ -53,10 +53,10 @@ class CaseLibraryService:
     async def backfill(
         self,
         case_id: str,
-        post_return_30m: Optional[float] = None,
-        post_return_2h: Optional[float] = None,
-        max_drawdown_30m: Optional[float] = None,
-        max_drawdown_2h: Optional[float] = None,
+        post_return_30m: float | None = None,
+        post_return_2h: float | None = None,
+        max_drawdown_30m: float | None = None,
+        max_drawdown_2h: float | None = None,
         new_status: str = "COMPLETED",
     ) -> bool:
         return await self._pg.backfill_outcomes(
@@ -83,7 +83,7 @@ class CaseLibraryService:
         }
 
 
-_singleton: Optional[CaseLibraryService] = None
+_singleton: CaseLibraryService | None = None
 
 
 def get_case_library_service() -> CaseLibraryService:

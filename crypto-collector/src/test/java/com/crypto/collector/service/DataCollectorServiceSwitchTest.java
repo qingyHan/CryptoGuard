@@ -14,6 +14,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URISyntaxException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,7 +28,6 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@SuppressWarnings({"rawtypes", "unchecked"})
 class DataCollectorServiceSwitchTest {
 
     @Mock
@@ -90,9 +90,9 @@ class DataCollectorServiceSwitchTest {
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
         ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
         ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
-        Set<String> trackedSymbols = (Set<String>) ReflectionTestUtils.getField(service, "trackedSymbols");
+        Collection<?> trackedSymbols = collectionField(service, "trackedSymbols");
         trackedSymbols.clear();
-        trackedSymbols.addAll(List.of("BTC-USDT", "ETH-USDT"));
+        addAll(trackedSymbols, List.of("BTC-USDT", "ETH-USDT"));
         ((AtomicLong) ReflectionTestUtils.getField(service, "pressureModeSinceMs")).set(System.currentTimeMillis() - 5_000L);
         ((AtomicLong) ReflectionTestUtils.getField(service, "recoveryModeSinceMs")).set(0L);
     }
@@ -229,7 +229,7 @@ class DataCollectorServiceSwitchTest {
         ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT"));
 
-        List<String> group = (List<String>) ReflectionTestUtils.invokeMethod(service, "resolveOkxGroupSymbols", "BTC-USDT");
+        Object group = ReflectionTestUtils.invokeMethod(service, "resolveOkxGroupSymbols", "BTC-USDT");
 
         Assertions.assertEquals(List.of("BTC-USDT"), group);
     }
@@ -239,7 +239,7 @@ class DataCollectorServiceSwitchTest {
         ReflectionTestUtils.setField(service, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
         ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt"));
 
-        List<String> group = (List<String>) ReflectionTestUtils.invokeMethod(service, "resolveBinanceGroupSymbols", "BTC-USDT");
+        Object group = ReflectionTestUtils.invokeMethod(service, "resolveBinanceGroupSymbols", "BTC-USDT");
 
         Assertions.assertEquals(List.of("btcusdt"), group);
     }
@@ -260,5 +260,22 @@ class DataCollectorServiceSwitchTest {
             return normalized.substring(0, normalized.length() - 4) + "-USDT";
         }
         return normalized;
+    }
+
+    private static Collection<?> collectionField(Object target, String fieldName) {
+        Object value = ReflectionTestUtils.getField(target, fieldName);
+        if (value instanceof Collection<?> collection) {
+            return collection;
+        }
+        Assertions.fail("Field " + fieldName + " is not a collection");
+        return List.of();
+    }
+
+    private static void addAll(Collection<?> collection, Collection<?> values) {
+        try {
+            Collection.class.getMethod("addAll", Collection.class).invoke(collection, values);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

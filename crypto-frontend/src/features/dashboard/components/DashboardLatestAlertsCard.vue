@@ -5,21 +5,11 @@
         <template #header>
           <div class="card-header">
             <span>
-              <span
-                v-if="alerts.length > 0"
-                class="live-indicator"
-              />
+              <span v-if="alerts.length > 0" class="live-indicator" />
               最新预警
-              <el-badge
-                v-if="unreadCount > 0"
-                :value="unreadCount"
-              />
+              <el-badge v-if="unreadCount > 0" :value="unreadCount" />
             </span>
-            <el-button
-              type="primary"
-              size="small"
-              @click="$emit('open-alerts')"
-            >
+            <el-button type="primary" size="small" @click="$emit('open-alerts')">
               查看全部预警
             </el-button>
           </div>
@@ -32,62 +22,30 @@
           aria-label="最新预警列表"
           role="table"
         >
-          <el-table-column
-            prop="symbol"
-            label="交易对"
-            width="120"
-          >
+          <el-table-column prop="symbol" label="交易对" width="120">
             <template #default="{ row }">
               <el-tag>{{ row.symbol }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="alertType"
-            label="类型"
-            width="140"
-          >
+          <el-table-column prop="alertType" label="类型" width="140">
             <template #default="{ row }">
-              <el-tag
-                :type="getAlertTypeTag(row.alertType)"
-                size="small"
-              >
+              <el-tag :type="getAlertTypeTag(row.alertType)" size="small">
                 {{ getAlertTypeName(row.alertType) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="message"
-            label="预警信息"
-            show-overflow-tooltip
-          />
-          <el-table-column
-            prop="severity"
-            label="严重程度"
-            width="100"
-          >
+          <el-table-column prop="message" label="预警信息" show-overflow-tooltip />
+          <el-table-column prop="severity" label="严重程度" width="100">
             <template #default="{ row }">
-              <el-tag
-                :type="getSeverityType(row.severity)"
-                effect="dark"
-              >
+              <el-tag :type="getSeverityType(row.severity)" effect="dark">
                 {{ getSeverityName(row.severity) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column
-            prop="currentPrice"
-            label="当前价格"
-            width="120"
-          >
-            <template #default="{ row }">
-              ${{ formatPrice(row.currentPrice) }}
-            </template>
+          <el-table-column prop="currentPrice" label="当前价格" width="120">
+            <template #default="{ row }"> ${{ formatPrice(row.currentPrice) }} </template>
           </el-table-column>
-          <el-table-column
-            prop="triggerTime"
-            label="触发时间"
-            width="180"
-          >
+          <el-table-column prop="triggerTime" label="触发时间" width="180">
             <template #default="{ row }">
               {{ formatTimeAgo(row.triggerTime) }}
             </template>
@@ -194,8 +152,13 @@ const getSeverityType = (severity) => {
 }
 
 @keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
 }
 
 :deep(.unread-row) {

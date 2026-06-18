@@ -46,7 +46,6 @@ class FusionPriceEngineTest {
         engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter);
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void updateFusedMarketStateShouldPublishRealtimePriceOnlyWhenPriceChanges() {
         Map<String, Object> okxQuote = Map.of(
@@ -84,9 +83,9 @@ class FusionPriceEngineTest {
         // avg_score 以纯字符串写入（与其它 DQ 指标同口径，避免类型化序列化致 api 侧解析失败）
         verify(valueOperations, times(2))
                 .set(eq("monitor:dq:avg_score"), eq("0.95000000"));
-        verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), any(Map.class));
+        verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), any());
 
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
         verify(redisTemplate).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), payloadCaptor.capture());
         Map<String, Object> payload = payloadCaptor.getValue();
         assertEquals("BTC-USDT", payload.get("symbol"));
@@ -97,7 +96,6 @@ class FusionPriceEngineTest {
         assertTrue(payload.containsKey("confidence"));
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void updateFusedMarketStateShouldPublishPerSourceDqInFusedPayload() {
         Map<String, Object> okxQuote = Map.of(
@@ -117,10 +115,10 @@ class FusionPriceEngineTest {
 
         engine.updateFusedMarketState("BTC-USDT");
 
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
         verify(valueOperations).set(eq("market:fused:BTC-USDT"), payloadCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
         Map<String, Object> fusedPayload = payloadCaptor.getValue();
-        Map<String, BigDecimal> sourceDq = (Map<String, BigDecimal>) fusedPayload.get("sourceDq");
+        Map<String, BigDecimal> sourceDq = sourceDqFrom(fusedPayload);
         assertNotNull(sourceDq, "fused payload 应包含逐源 dqScore");
         assertEquals(2, sourceDq.size());
         assertEquals(0, new BigDecimal("1.0").compareTo(sourceDq.get("okx")));
@@ -164,6 +162,22 @@ class FusionPriceEngineTest {
         verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
                 "BTC-USDT".equals(snapshot.stdSymbol())
                         && new BigDecimal("101").compareTo(snapshot.fusedPrice()) == 0));
+    }
+
+    private static ArgumentCaptor<Map<String, Object>> mapCaptor() {
+        return ArgumentCaptor.captor();
+    }
+
+    private static Map<String, BigDecimal> sourceDqFrom(Map<String, Object> fusedPayload) {
+        Map<String, BigDecimal> result = new java.util.LinkedHashMap<>();
+        if (fusedPayload.get("sourceDq") instanceof Map<?, ?> sourceDq) {
+            sourceDq.forEach((key, value) -> {
+                if (key != null && value instanceof BigDecimal decimal) {
+                    result.put(String.valueOf(key), decimal);
+                }
+            });
+        }
+        return result;
     }
 
     @Test

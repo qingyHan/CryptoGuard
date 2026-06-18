@@ -1,6 +1,5 @@
 package com.crypto.api.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
@@ -26,6 +25,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyPage;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyQueryWrapper;
+import static com.crypto.api.testsupport.MockitoGenericSupport.pageCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -91,7 +93,7 @@ class SymbolMappingControllerIntegrationTest {
         Page<InstrumentDim> page = new Page<>(1L, 200L);
         page.setTotal(1L);
         page.setRecords(List.of(dim));
-        when(instrumentDimMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(page);
+        when(instrumentDimMapper.selectPage(anyPage(), anyQueryWrapper())).thenReturn(page);
 
         mockMvc.perform(get("/api/market/mappings")
                         .param("current", "0")
@@ -109,8 +111,8 @@ class SymbolMappingControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.records[0].createdAt").doesNotExist())
                 .andExpect(jsonPath("$.data.records[0].updatedAt").doesNotExist());
 
-        ArgumentCaptor<Page> pageCaptor = ArgumentCaptor.forClass(Page.class);
-        verify(instrumentDimMapper).selectPage(pageCaptor.capture(), any(QueryWrapper.class));
+        ArgumentCaptor<Page<InstrumentDim>> pageCaptor = pageCaptor();
+        verify(instrumentDimMapper).selectPage(pageCaptor.capture(), anyQueryWrapper());
         assertEquals(1L, pageCaptor.getValue().getCurrent());
         assertEquals(200L, pageCaptor.getValue().getSize());
     }

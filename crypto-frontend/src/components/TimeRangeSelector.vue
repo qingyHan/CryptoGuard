@@ -52,17 +52,17 @@ const props = defineProps({
   /** 自定义预设列表；不传则使用内置预设 */
   presets: {
     type: Array,
-    default: () => ([
-      { label: '1H',  value: '1h',  ms: 60 * 60 * 1000 },
-      { label: '4H',  value: '4h',  ms: 4 * 60 * 60 * 1000 },
-      { label: '1D',  value: '1d',  ms: 24 * 60 * 60 * 1000 },
-      { label: '7D',  value: '7d',  ms: 7 * 24 * 60 * 60 * 1000 },
+    default: () => [
+      { label: '1H', value: '1h', ms: 60 * 60 * 1000 },
+      { label: '4H', value: '4h', ms: 4 * 60 * 60 * 1000 },
+      { label: '1D', value: '1d', ms: 24 * 60 * 60 * 1000 },
+      { label: '7D', value: '7d', ms: 7 * 24 * 60 * 60 * 1000 },
       { label: '30D', value: '30d', ms: 30 * 24 * 60 * 60 * 1000 },
-      { label: '90D', value: '90d', ms: 90 * 24 * 60 * 60 * 1000 },
-    ])
+      { label: '90D', value: '90d', ms: 90 * 24 * 60 * 60 * 1000 }
+    ]
   },
   /** 是否允许自定义区间 */
-  allowCustom: { type: Boolean, default: true },
+  allowCustom: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
@@ -82,15 +82,18 @@ function selectPreset(preset) {
 function applyCustom() {
   if (!customStart.value || !customEnd.value) return
   const startMs = new Date(customStart.value).getTime()
-  const endMs   = new Date(customEnd.value).getTime()
+  const endMs = new Date(customEnd.value).getTime()
   if (isNaN(startMs) || isNaN(endMs) || startMs >= endMs) return
   emit('update:modelValue', 'custom')
   emit('change', { preset: 'custom', startMs, endMs })
 }
 
-watch(() => props.modelValue, (v) => {
-  customMode.value = v === 'custom'
-})
+watch(
+  () => props.modelValue,
+  (v) => {
+    customMode.value = v === 'custom'
+  }
+)
 </script>
 
 <style scoped>
@@ -114,7 +117,10 @@ watch(() => props.modelValue, (v) => {
   color: var(--text-secondary, #94a3b8);
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 
 .preset-btn:hover {
@@ -160,6 +166,11 @@ watch(() => props.modelValue, (v) => {
   cursor: pointer;
 }
 
-.apply-btn:hover { background: #2b6cb0; }
-.apply-btn:disabled { background: #4a5568; cursor: not-allowed; }
+.apply-btn:hover {
+  background: #2b6cb0;
+}
+.apply-btn:disabled {
+  background: #4a5568;
+  cursor: not-allowed;
+}
 </style>

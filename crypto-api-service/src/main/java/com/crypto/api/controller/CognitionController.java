@@ -63,6 +63,7 @@ import java.util.Optional;
 @Slf4j
 @RestController
 @RequestMapping("/api/cognition")
+@SuppressWarnings("deprecation") // P3 route ownership intentionally keeps legacy Java fallback services visible.
 public class CognitionController {
 
     private final WhyEngineService whyEngineService;

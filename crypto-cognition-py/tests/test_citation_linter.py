@@ -1,7 +1,6 @@
 """CitationLinter 单元测试 — 验证引用合规校验"""
 from __future__ import annotations
 
-import pytest
 from app.schemas import (
     CounterEvidenceSchema,
     DriverSchema,

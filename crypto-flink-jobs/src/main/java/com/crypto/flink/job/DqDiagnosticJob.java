@@ -2,7 +2,6 @@ package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.DqRejectedTradeEvent;
-import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
@@ -14,7 +13,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.functions.AggregateFunction;
 import org.apache.flink.api.common.functions.OpenContext;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.streaming.api.datastream.AsyncDataStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
@@ -285,13 +283,15 @@ public class DqDiagnosticJob {
                         // 解析 ApiResponse<DqDiagnoseResponse> 结构
                         Map<String, Object> apiResponse = JsonUtil.fromJsonToMap(body);
                         if (apiResponse != null && Integer.valueOf(200).equals(apiResponse.get("code"))) {
-                            @SuppressWarnings("unchecked")
-                            Map<String, Object> data = (Map<String, Object>) apiResponse.get("data");
-                            if (data != null && data.get("cause") != null) {
-                                String cause = (String) data.get("cause");
-                                Number confidenceVal = (Number) data.get("confidence");
+                            Map<?, ?> data = apiResponse.get("data") instanceof Map<?, ?> map ? map : Map.of();
+                            if (data.get("cause") != null) {
+                                String cause = String.valueOf(data.get("cause"));
+                                Number confidenceVal = data.get("confidence") instanceof Number number ? number : null;
                                 float confidence = confidenceVal != null ? confidenceVal.floatValue() : 0.8f;
-                                String suggestedAction = (String) data.get("suggestedAction");
+                                Object suggestedActionValue = data.get("suggestedAction");
+                                String suggestedAction = suggestedActionValue == null
+                                        ? null
+                                        : String.valueOf(suggestedActionValue);
 
                                 record = DqDiagnosisRecord.builder()
                                         .eventTime(input.getWindowEnd())

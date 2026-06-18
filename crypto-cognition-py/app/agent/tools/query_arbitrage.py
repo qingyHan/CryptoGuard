@@ -1,5 +1,6 @@
 """query_arbitrage_events"""
 from __future__ import annotations
+
 from typing import Any
 
 from app.agent.tools.base import AbstractTool, ToolSchema

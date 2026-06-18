@@ -18,7 +18,7 @@ export const buildTradeSummary = (payload) => {
   let buyVolume = 0
   let sellVolume = 0
 
-  extractTrades(payload).forEach(trade => {
+  extractTrades(payload).forEach((trade) => {
     const volume = tradeNotional(trade)
     if (isSellTrade(trade)) {
       sellVolume += volume

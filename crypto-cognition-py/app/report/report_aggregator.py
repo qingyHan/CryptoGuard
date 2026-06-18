@@ -1,14 +1,14 @@
 import logging
-from typing import List
-from app.schemas import WhyResponse
+
 from app.llm_client import complete_llm
+from app.schemas import WhyResponse
 
 logger = logging.getLogger("report.report_aggregator")
 
 class ReportAggregator:
-    async def aggregate(self, report_type: str, analyses: List[WhyResponse], severity_distribution_json: str) -> dict:
+    async def aggregate(self, report_type: str, analyses: list[WhyResponse], severity_distribution_json: str) -> dict:
         logger.info(f"ReportAggregator 启动报告聚合，报告类型: {report_type}")
-        
+
         # 1. 组装事实段
         facts_list = []
         for i, response in enumerate(analyses):
@@ -19,9 +19,9 @@ class ReportAggregator:
                 for d in response.drivers:
                     item += f"  * {d.claim} (置信度: {d.confidence:.2f})\n"
             facts_list.append(item)
-            
+
         facts_str = "\n".join(facts_list)
-        
+
         # 2. 组装 prompt
         period_name = "每日" if report_type.upper() == "DAILY" else "每周"
         prompt = (
@@ -34,9 +34,9 @@ class ReportAggregator:
             f"{facts_str}\n"
             "要求：格式必须为标准的 Markdown，排版清晰美观，使用中文叙事，用语严密客观。"
         )
-        
+
         system_prompt = "You are a professional cryptofinance analyst specializing in causal reports and market synthesis."
-        
+
         try:
             response = await complete_llm(
                 system_prompt=system_prompt,
@@ -45,7 +45,7 @@ class ReportAggregator:
                 temperature=0.3
             )
             content = response.content
-            
+
             # 提取首句或首段作为 executive summary
             executive_summary = "无重要市场异常异动"
             if content:
@@ -54,7 +54,7 @@ class ReportAggregator:
                     if cleaned_line:
                         executive_summary = cleaned_line
                         break
-            
+
             return {
                 "markdownContent": content,
                 "executiveSummary": executive_summary

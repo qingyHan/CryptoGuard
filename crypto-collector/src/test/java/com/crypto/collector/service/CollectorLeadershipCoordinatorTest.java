@@ -13,12 +13,10 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-@SuppressWarnings("unchecked")
 class CollectorLeadershipCoordinatorTest {
 
     @Mock
@@ -91,7 +89,12 @@ class CollectorLeadershipCoordinatorTest {
         coordinator.reconcileLeadershipOnce(); // Acquire
         Assertions.assertTrue(coordinator.isLeadershipActive());
 
-        when(stringRedisTemplate.execute(any(), anyList(), any(), any(), any())).thenReturn(1L); // Lua renew success
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<java.util.List<String>>any(),
+                any(),
+                any(),
+                any())).thenReturn(1L); // Lua renew success
 
         coordinator.reconcileLeadershipOnce(); // Renew
         Assertions.assertTrue(coordinator.isLeadershipActive());
@@ -106,7 +109,12 @@ class CollectorLeadershipCoordinatorTest {
         coordinator.reconcileLeadershipOnce(); // Acquire
         Assertions.assertTrue(coordinator.isLeadershipActive());
 
-        when(stringRedisTemplate.execute(any(), anyList(), any(), any(), any())).thenReturn(0L); // Lua renew fails
+        when(stringRedisTemplate.execute(
+                org.mockito.ArgumentMatchers.<org.springframework.data.redis.core.script.RedisScript<Long>>any(),
+                org.mockito.ArgumentMatchers.<java.util.List<String>>any(),
+                any(),
+                any(),
+                any())).thenReturn(0L); // Lua renew fails
         when(stringValueOperations.get("lock-key")).thenReturn("peer-node|peer-run|1000|2000");
 
         AtomicBoolean lostCalled = new AtomicBoolean(false);

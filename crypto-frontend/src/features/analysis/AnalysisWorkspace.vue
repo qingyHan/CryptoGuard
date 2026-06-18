@@ -26,12 +26,7 @@
         size="default"
         @change="loadAnalysisData"
       />
-      <el-button
-        type="primary"
-        :icon="Refresh"
-        :loading="loading"
-        @click="loadAnalysisData"
-      >
+      <el-button type="primary" :icon="Refresh" :loading="loading" @click="loadAnalysisData">
         刷新
       </el-button>
     </template>
@@ -43,154 +38,165 @@
       :rows="8"
       @retry="loadAnalysisData"
     >
-    <el-row :gutter="16" class="ops-section">
-      <el-col :xs="24" :lg="12">
-        <el-card shadow="hover" class="pipeline-card">
-          <template #header>
-            <div class="card-header">
-              <span class="card-title">数据管道体征</span>
-              <el-tag :type="getStatusTagType(pipelineSnapshot.overallStatus)" size="small">
-                {{ formatStatusText(pipelineSnapshot.overallStatus) }}
-              </el-tag>
-            </div>
-          </template>
-          <div class="pipeline-grid">
-            <div class="pipeline-item">
-              <div class="pipeline-label">Kafka</div>
-              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.kafkaMessagesReceived) }}</div>
-              <div class="pipeline-meta">
-                <el-tag :type="getStatusTagType(pipelineSnapshot.kafkaStatus)" size="small">
-                  {{ formatStatusText(pipelineSnapshot.kafkaStatus) }}
-                </el-tag>
-                <span>Lag {{ formatNumber(pipelineSnapshot.kafkaLag) }}</span>
-              </div>
-            </div>
-            <div class="pipeline-item">
-              <div class="pipeline-label">Flink</div>
-              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.flinkProcessed) }}</div>
-              <div class="pipeline-meta">
-                <el-tag :type="getStatusTagType(pipelineSnapshot.flinkStatus)" size="small">
-                  {{ formatStatusText(pipelineSnapshot.flinkStatus) }}
+      <el-row :gutter="16" class="ops-section">
+        <el-col :xs="24" :lg="12">
+          <el-card shadow="hover" class="pipeline-card">
+            <template #header>
+              <div class="card-header">
+                <span class="card-title">数据管道体征</span>
+                <el-tag :type="getStatusTagType(pipelineSnapshot.overallStatus)" size="small">
+                  {{ formatStatusText(pipelineSnapshot.overallStatus) }}
                 </el-tag>
               </div>
-            </div>
-            <div class="pipeline-item">
-              <div class="pipeline-label">ClickHouse</div>
-              <div class="pipeline-value">{{ formatNumber(pipelineSnapshot.clickhouseRecordsWritten) }}</div>
-              <div class="pipeline-meta">
-                <el-tag :type="getStatusTagType(pipelineSnapshot.clickhouseStatus)" size="small">
-                  {{ formatStatusText(pipelineSnapshot.clickhouseStatus) }}
-                </el-tag>
-                <span>{{ Number(pipelineSnapshot.clickhouseWritesPerSecond || 0).toFixed(2) }}/s</span>
+            </template>
+            <div class="pipeline-grid">
+              <div class="pipeline-item">
+                <div class="pipeline-label">Kafka</div>
+                <div class="pipeline-value">
+                  {{ formatNumber(pipelineSnapshot.kafkaMessagesReceived) }}
+                </div>
+                <div class="pipeline-meta">
+                  <el-tag :type="getStatusTagType(pipelineSnapshot.kafkaStatus)" size="small">
+                    {{ formatStatusText(pipelineSnapshot.kafkaStatus) }}
+                  </el-tag>
+                  <span>Lag {{ formatNumber(pipelineSnapshot.kafkaLag) }}</span>
+                </div>
+              </div>
+              <div class="pipeline-item">
+                <div class="pipeline-label">Flink</div>
+                <div class="pipeline-value">
+                  {{ formatNumber(pipelineSnapshot.flinkProcessed) }}
+                </div>
+                <div class="pipeline-meta">
+                  <el-tag :type="getStatusTagType(pipelineSnapshot.flinkStatus)" size="small">
+                    {{ formatStatusText(pipelineSnapshot.flinkStatus) }}
+                  </el-tag>
+                </div>
+              </div>
+              <div class="pipeline-item">
+                <div class="pipeline-label">ClickHouse</div>
+                <div class="pipeline-value">
+                  {{ formatNumber(pipelineSnapshot.clickhouseRecordsWritten) }}
+                </div>
+                <div class="pipeline-meta">
+                  <el-tag :type="getStatusTagType(pipelineSnapshot.clickhouseStatus)" size="small">
+                    {{ formatStatusText(pipelineSnapshot.clickhouseStatus) }}
+                  </el-tag>
+                  <span
+                    >{{
+                      Number(pipelineSnapshot.clickhouseWritesPerSecond || 0).toFixed(2)
+                    }}/s</span
+                  >
+                </div>
+              </div>
+              <div class="pipeline-item">
+                <div class="pipeline-label">最近写入</div>
+                <div class="pipeline-value">
+                  {{ formatAgeSeconds(pipelineSnapshot.clickhouseLastWriteTime) }}
+                </div>
+                <div class="pipeline-meta">
+                  <span>全链路状态由 `/monitor/pipeline` 提供</span>
+                </div>
               </div>
             </div>
-            <div class="pipeline-item">
-              <div class="pipeline-label">最近写入</div>
-              <div class="pipeline-value">{{ formatAgeSeconds(pipelineSnapshot.clickhouseLastWriteTime) }}</div>
-              <div class="pipeline-meta">
-                <span>全链路状态由 `/monitor/pipeline` 提供</span>
-              </div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :lg="12">
-        <DataQualityPanel
-          :stats="dqStats"
-          :source-health="sourceHealth"
-          :quarantine="dqQuarantine"
-          :incident="dqIncident"
-          :remediation="dqRemediation"
-          :remediation-history="dqRemediationHistory"
-          :manual-override="dqManualOverride"
-          :acknowledgement="dqAcknowledgement"
-          :dq-trend="dqTrend"
-          :source-trend="sourceTrend"
-        />
-      </el-col>
-    </el-row>
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :lg="12">
+          <DataQualityPanel
+            :stats="dqStats"
+            :source-health="sourceHealth"
+            :quarantine="dqQuarantine"
+            :incident="dqIncident"
+            :remediation="dqRemediation"
+            :remediation-history="dqRemediationHistory"
+            :manual-override="dqManualOverride"
+            :acknowledgement="dqAcknowledgement"
+            :dq-trend="dqTrend"
+            :source-trend="sourceTrend"
+          />
+        </el-col>
+      </el-row>
 
-    <!-- 综合分析报告卡片 -->
-    <el-row :gutter="16" class="report-section">
-      <el-col :xs="24" :lg="16">
-        <AnalysisReportCard
-          :symbol="selectedSymbol"
-          :last-update-time="lastUpdateTime"
-          :trend="trendData"
-          :sentiment="sentimentData"
-          :volatility="volatilityData"
-        />
-      </el-col>
-      <el-col :xs="24" :lg="8">
-        <SentimentDriversPanel :sentiment="sentimentData" />
-      </el-col>
-    </el-row>
+      <!-- 综合分析报告卡片 -->
+      <el-row :gutter="16" class="report-section">
+        <el-col :xs="24" :lg="16">
+          <AnalysisReportCard
+            :symbol="selectedSymbol"
+            :last-update-time="lastUpdateTime"
+            :trend="trendData"
+            :sentiment="sentimentData"
+            :volatility="volatilityData"
+          />
+        </el-col>
+        <el-col :xs="24" :lg="8">
+          <SentimentDriversPanel :sentiment="sentimentData" />
+        </el-col>
+      </el-row>
 
-    <!-- 多周期共振与实时风控 -->
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="12">
-        <MultiTimeframeConfluencePanel :data="timeframeConfluence" />
-      </el-col>
-      <el-col :xs="24" :lg="12">
-        <RiskDecisionPanel :data="riskDecision" />
-      </el-col>
-    </el-row>
+      <!-- 多周期共振与实时风控 -->
+      <el-row :gutter="16" style="margin-top: 16px">
+        <el-col :xs="24" :lg="12">
+          <MultiTimeframeConfluencePanel :data="timeframeConfluence" />
+        </el-col>
+        <el-col :xs="24" :lg="12">
+          <RiskDecisionPanel :data="riskDecision" />
+        </el-col>
+      </el-row>
 
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="24">
-        <OnChainExchangeFlowPanel :flow="onChainExchangeFlow" />
-      </el-col>
-    </el-row>
+      <el-row :gutter="16" style="margin-top: 16px">
+        <el-col :xs="24" :lg="24">
+          <OnChainExchangeFlowPanel :flow="onChainExchangeFlow" />
+        </el-col>
+      </el-row>
 
-    <!-- 技术指标详情 -->
-    <div style="margin-top: 16px">
-      <TechnicalIndicatorsPanel :indicators="indicators" :current-price="currentPrice" />
-    </div>
+      <!-- 技术指标详情 -->
+      <div style="margin-top: 16px">
+        <TechnicalIndicatorsPanel :indicators="indicators" :current-price="currentPrice" />
+      </div>
 
-    <AnalysisMarketContextSection
-      v-model="selectedCompareSymbols"
-      :levels="levels"
-      :current-price="currentPrice"
-      :symbols="symbols"
-      :correlation-matrix="correlationMatrix"
-      :anomaly-data="anomalyData"
-      :price-compare-data="priceCompareData"
-    />
+      <AnalysisMarketContextSection
+        v-model="selectedCompareSymbols"
+        :levels="levels"
+        :current-price="currentPrice"
+        :symbols="symbols"
+        :correlation-matrix="correlationMatrix"
+        :anomaly-data="anomalyData"
+        :price-compare-data="priceCompareData"
+      />
 
-    <!-- 模型信号与漂移监控 -->
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="24">
-        <ModelSignalDriftPanel :signals="modelSignals" :drifts="modelDrifts" />
-      </el-col>
-    </el-row>
+      <!-- 模型信号与漂移监控 -->
+      <el-row :gutter="16" style="margin-top: 16px">
+        <el-col :xs="24" :lg="24">
+          <ModelSignalDriftPanel :signals="modelSignals" :drifts="modelDrifts" />
+        </el-col>
+      </el-row>
 
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="24">
-        <ModelOutcomePanel
-          :summary="modelOutcomeSummary"
-          :items="modelOutcomes"
-          :scorecards="modelOutcomeScorecards"
-          :active-scorecards="modelActiveOutcomeScorecards"
-          :recommendation="modelOutcomeRecommendation"
-          :governance="modelGovernance"
-          :physical-registry="modelPhysicalRegistry"
-          :gate="modelGate"
-          :gate-history="modelGateHistory"
-        />
-      </el-col>
-    </el-row>
+      <el-row :gutter="16" style="margin-top: 16px">
+        <el-col :xs="24" :lg="24">
+          <ModelOutcomePanel
+            :summary="modelOutcomeSummary"
+            :items="modelOutcomes"
+            :scorecards="modelOutcomeScorecards"
+            :active-scorecards="modelActiveOutcomeScorecards"
+            :recommendation="modelOutcomeRecommendation"
+            :governance="modelGovernance"
+            :physical-registry="modelPhysicalRegistry"
+            :gate="modelGate"
+            :gate-history="modelGateHistory"
+          />
+        </el-col>
+      </el-row>
 
-    <!-- 回测归因分析 -->
-    <el-row :gutter="16" style="margin-top: 16px">
-      <el-col :xs="24" :lg="24">
-        <BacktestAttributionPanel
-          :data="attributionData"
-          :loading="attributionLoading"
-          @load="loadAttributionById"
-        />
-      </el-col>
-    </el-row>
-
+      <!-- 回测归因分析 -->
+      <el-row :gutter="16" style="margin-top: 16px">
+        <el-col :xs="24" :lg="24">
+          <BacktestAttributionPanel
+            :data="attributionData"
+            :loading="attributionLoading"
+            @load="loadAttributionById"
+          />
+        </el-col>
+      </el-row>
     </LoadErrorPlaceholder>
   </PageShell>
 </template>

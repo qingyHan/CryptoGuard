@@ -161,11 +161,11 @@ const normalizeBacktestResponse = (response) => {
 const loadStrategies = async () => {
   try {
     const res = await getAvailableStrategies()
-    const strategyList = Array.isArray(res) ? res : (res?.data || [])
+    const strategyList = Array.isArray(res) ? res : res?.data || []
 
     if (Array.isArray(strategyList) && strategyList.length > 0) {
       strategies.value = strategyList
-        .map(s => {
+        .map((s) => {
           if (typeof s === 'string') {
             return {
               label: s,
@@ -203,5 +203,4 @@ onMounted(() => {
     margin-bottom: 16px;
   }
 }
-
 </style>

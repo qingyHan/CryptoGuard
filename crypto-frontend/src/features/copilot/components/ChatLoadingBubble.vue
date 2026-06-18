@@ -118,18 +118,32 @@ defineProps({
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes textPulse {
-  0%, 100% { opacity: 0.7; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @keyframes dotFlashing {
-  0% { background-color: #a78bfa; }
-  50%, 100% { background-color: rgba(167, 139, 250, 0.2); }
+  0% {
+    background-color: #a78bfa;
+  }
+  50%,
+  100% {
+    background-color: rgba(167, 139, 250, 0.2);
+  }
 }
 
 .font-mono {

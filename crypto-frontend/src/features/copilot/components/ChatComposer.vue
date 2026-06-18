@@ -27,21 +27,10 @@
       />
       <div class="input-actions">
         <span class="tips font-mono">Enter 发送 · Shift+Enter 换行</span>
-        <el-button
-          v-if="loading"
-          type="danger"
-          plain
-          @click="$emit('stop')"
-          class="send-btn"
-        >
+        <el-button v-if="loading" type="danger" plain @click="$emit('stop')" class="send-btn">
           ⏹️ 中止
         </el-button>
-        <el-button
-          v-else
-          type="primary"
-          @click="$emit('send')"
-          class="send-btn"
-        >
+        <el-button v-else type="primary" @click="$emit('send')" class="send-btn">
           发送指令
         </el-button>
       </div>

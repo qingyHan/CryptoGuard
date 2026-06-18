@@ -1,4 +1,5 @@
 import logging
+
 from app.llm_client import complete_llm
 
 logger = logging.getLogger("report.monthly_reviewer")

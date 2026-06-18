@@ -47,7 +47,6 @@ import {
 } from '@/api/userPreference'
 import { useKlineOverlays } from './useKlineOverlays'
 
-
 export function useMarketWorkspace() {
   const appStore = useAppStore()
   const marketStore = useMarketStore()
@@ -58,7 +57,12 @@ export function useMarketWorkspace() {
   const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
   const userSelectedSymbols = ref([...fallbackSymbols])
   const availableSymbolOptions = ref(
-    fallbackSymbols.map(symbol => ({ symbol, displayName: symbol, baseCurrency: '', quoteCurrency: '' }))
+    fallbackSymbols.map((symbol) => ({
+      symbol,
+      displayName: symbol,
+      baseCurrency: '',
+      quoteCurrency: ''
+    }))
   )
   // Two-way bind to Pinia store for cross-view state sharing
   const currentSymbol = computed({
@@ -102,9 +106,7 @@ export function useMarketWorkspace() {
   const customSymbolInput = ref('')
   const customSymbolQuote = ref('USDT')
   const customSymbolAdding = ref(false)
-  const quoteCurrencyOptions = ref([
-    { quoteCurrency: 'USDT' }
-  ])
+  const quoteCurrencyOptions = ref([{ quoteCurrency: 'USDT' }])
   const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
   const compareStats = reactive({
     fusedPrice: 0,
@@ -125,16 +127,31 @@ export function useMarketWorkspace() {
 
   const normalizeSymbol = (rawSymbol) => {
     if (!rawSymbol) return ''
-    const upper = String(rawSymbol).trim().toUpperCase().replace('_', '-').replace('/', '-').replace(/\s+/g, '')
+    const upper = String(rawSymbol)
+      .trim()
+      .toUpperCase()
+      .replace('_', '-')
+      .replace('/', '-')
+      .replace(/\s+/g, '')
     if (upper.includes('-')) return upper
-    const preferredQuote = String(customSymbolQuote.value || '').toUpperCase().trim()
+    const preferredQuote = String(customSymbolQuote.value || '')
+      .toUpperCase()
+      .trim()
     if (preferredQuote && upper.endsWith(preferredQuote) && upper.length > preferredQuote.length) {
       return `${upper.slice(0, -preferredQuote.length)}-${preferredQuote}`
     }
-    const knownQuotes = Array.from(new Set([
-      ...quoteCurrencyOptions.value.map(item => String(item?.quoteCurrency || '').toUpperCase().trim()).filter(Boolean),
-      ...defaultQuoteCurrencies
-    ])).sort((a, b) => b.length - a.length)
+    const knownQuotes = Array.from(
+      new Set([
+        ...quoteCurrencyOptions.value
+          .map((item) =>
+            String(item?.quoteCurrency || '')
+              .toUpperCase()
+              .trim()
+          )
+          .filter(Boolean),
+        ...defaultQuoteCurrencies
+      ])
+    ).sort((a, b) => b.length - a.length)
     for (const quote of knownQuotes) {
       if (upper.endsWith(quote) && upper.length > quote.length) {
         return `${upper.slice(0, -quote.length)}-${quote}`
@@ -145,17 +162,15 @@ export function useMarketWorkspace() {
   }
 
   // 计算属性
-  const upCount = computed(() => marketData.value.filter(item => (item.change24h || 0) >= 0).length)
-  const downCount = computed(() => marketData.value.filter(item => (item.change24h || 0) < 0).length)
-  const totalVolume = computed(() => marketData.value.reduce((sum, item) => sum + (item.volume24h || 0), 0))
-  const upPercent = computed(() => {
-    const total = marketData.value.length
-    return total > 0 ? (upCount.value / total) * 100 : null
-  })
-  const downPercent = computed(() => {
-    const total = marketData.value.length
-    return total > 0 ? (downCount.value / total) * 100 : null
-  })
+  const upCount = computed(
+    () => marketData.value.filter((item) => (item.change24h || 0) >= 0).length
+  )
+  const downCount = computed(
+    () => marketData.value.filter((item) => (item.change24h || 0) < 0).length
+  )
+  const totalVolume = computed(() =>
+    marketData.value.reduce((sum, item) => sum + (item.volume24h || 0), 0)
+  )
 
   const filteredMarketData = computed(() => {
     let result = [...marketData.value]
@@ -163,7 +178,7 @@ export function useMarketWorkspace() {
     // 搜索过滤
     if (searchKeyword.value) {
       const keyword = searchKeyword.value.toUpperCase()
-      result = result.filter(item => item.symbol.includes(keyword))
+      result = result.filter((item) => item.symbol.includes(keyword))
     }
 
     // 排序
@@ -186,12 +201,12 @@ export function useMarketWorkspace() {
   })
 
   // Virtual windowing: only render first N cards, reveal more on demand
-  const visibleMarketData = computed(() => filteredMarketData.value.slice(0, visibleCardCount.value))
-  const hasMoreCards = computed(() => filteredMarketData.value.length > visibleCardCount.value)
-  const showMoreCards = () => { visibleCardCount.value += 20 }
+  const showMoreCards = () => {
+    visibleCardCount.value += 20
+  }
 
   const compareSymbolOptions = computed(() => {
-    const symbols = marketData.value.map(item => item.symbol).filter(Boolean)
+    const symbols = marketData.value.map((item) => item.symbol).filter(Boolean)
     return symbols.length > 0 ? symbols : userSelectedSymbols.value
   })
 
@@ -200,18 +215,22 @@ export function useMarketWorkspace() {
   )
 
   const normalizedSelectedSources = computed(() => {
-    const selected = Array.from(new Set(
-      selectedSources.value
-        .map(source => String(source || '').toLowerCase())
-        .filter(source => sourceOptions.includes(source))
-    ))
+    const selected = Array.from(
+      new Set(
+        selectedSources.value
+          .map((source) => String(source || '').toLowerCase())
+          .filter((source) => sourceOptions.includes(source))
+      )
+    )
     return selected.length > 0 ? selected : [...sourceOptions]
   })
 
-  const refreshPlan = computed(() => resolveMarketRefreshPlan({
-    websocketConnected: wsConnected.value,
-    subscribedSymbolsCount: realtimeSubscriptionCount.value
-  }))
+  const refreshPlan = computed(() =>
+    resolveMarketRefreshPlan({
+      websocketConnected: wsConnected.value,
+      subscribedSymbolsCount: realtimeSubscriptionCount.value
+    })
+  )
 
   const klineChartOption = ref({
     title: {
@@ -225,18 +244,33 @@ export function useMarketWorkspace() {
       },
       backgroundColor: 'rgba(50, 50, 50, 0.9)',
       textStyle: { color: '#fff' },
-      formatter: function(params) {
+      formatter: function (params) {
         let result = '<strong>' + params[0].axisValue + '</strong><br/>'
-        params.forEach(param => {
+        params.forEach((param) => {
           if (param.seriesName === 'K线' && param.data) {
             // 格式化价格函数：根据价格大小决定小数位数（仅 tooltip 使用）
             const fmtPrice = (price) => {
               if (price === null || price === undefined || isNaN(price)) return '-'
               const num = parseFloat(price)
-              if (num >= 10000) return num.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-              if (num >= 100) return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-              if (num >= 1) return num.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
-              return num.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 })
+              if (num >= 10000)
+                return num.toLocaleString('en-US', {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1
+                })
+              if (num >= 100)
+                return num.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })
+              if (num >= 1)
+                return num.toLocaleString('en-US', {
+                  minimumFractionDigits: 4,
+                  maximumFractionDigits: 4
+                })
+              return num.toLocaleString('en-US', {
+                minimumFractionDigits: 6,
+                maximumFractionDigits: 6
+              })
             }
 
             // ECharts candlestick tooltip的param.data格式: [index, open, close, low, high]
@@ -255,13 +289,13 @@ export function useMarketWorkspace() {
             // 格式化成交量，添加单位说明
             let volStr
             if (vol >= 1e9) {
-              volStr = (vol / 1e9).toFixed(2) + ' B'  // 十亿
+              volStr = (vol / 1e9).toFixed(2) + ' B' // 十亿
             } else if (vol >= 1e6) {
-              volStr = (vol / 1e6).toFixed(2) + ' M'  // 百万
+              volStr = (vol / 1e6).toFixed(2) + ' M' // 百万
             } else if (vol >= 1e3) {
-              volStr = (vol / 1e3).toFixed(2) + ' K'  // 千
+              volStr = (vol / 1e3).toFixed(2) + ' K' // 千
             } else {
-              volStr = vol.toFixed(4)  // 小数保留4位（加密货币交易量通常较小）
+              volStr = vol.toFixed(4) // 小数保留4位（加密货币交易量通常较小）
             }
             result += `成交量: ${volStr} 个<br/>`
           }
@@ -296,7 +330,7 @@ export function useMarketWorkspace() {
         axisLine: { onZero: false },
         splitLine: { show: false },
         axisLabel: {
-          show: true,  // 显示K线图的x轴标签
+          show: true, // 显示K线图的x轴标签
           fontSize: 10,
           interval: 'auto'
         }
@@ -309,7 +343,7 @@ export function useMarketWorkspace() {
         boundaryGap: true,
         axisLine: { onZero: false },
         axisLabel: {
-          show: false  // 隐藏成交量图的x轴标签，避免重复
+          show: false // 隐藏成交量图的x轴标签，避免重复
         },
         splitLine: { show: false }
       }
@@ -323,7 +357,7 @@ export function useMarketWorkspace() {
         scale: true,
         gridIndex: 1,
         splitNumber: 3,
-        name: '',  // 移除成交量名称，避免与x轴重叠
+        name: '', // 移除成交量名称，避免与x轴重叠
         nameLocation: 'end',
         nameTextStyle: {
           color: '#666',
@@ -400,9 +434,7 @@ export function useMarketWorkspace() {
     lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
   }
 
-  const getRefreshIntervalMs = () => (
-    refreshPlan.value.intervalMs
-  )
+  const getRefreshIntervalMs = () => refreshPlan.value.intervalMs
 
   const syncLiveState = () => {
     isLive.value = wsConnected.value && realtimeSubscriptionCount.value > 0
@@ -452,7 +484,7 @@ export function useMarketWorkspace() {
   }
 
   const unsubscribeRealtimePrices = () => {
-    Array.from(subscribedSymbols).forEach(symbol => {
+    Array.from(subscribedSymbols).forEach((symbol) => {
       unsubscribeFromPriceUpdate(symbol)
     })
     subscribedSymbols.clear()
@@ -489,14 +521,14 @@ export function useMarketWorkspace() {
 
     const nextSymbols = new Set(userSelectedSymbols.value.map(normalizeSymbol).filter(Boolean))
 
-    Array.from(subscribedSymbols).forEach(symbol => {
+    Array.from(subscribedSymbols).forEach((symbol) => {
       if (!nextSymbols.has(symbol)) {
         unsubscribeFromPriceUpdate(symbol)
         subscribedSymbols.delete(symbol)
       }
     })
 
-    nextSymbols.forEach(symbol => {
+    nextSymbols.forEach((symbol) => {
       if (!subscribedSymbols.has(symbol)) {
         const subscription = subscribeToPriceUpdate(symbol, handleRealtimePriceUpdate)
         if (subscription) {
@@ -535,18 +567,22 @@ export function useMarketWorkspace() {
       const available = Array.isArray(res?.availableSymbols) ? res.availableSymbols : []
 
       if (available.length > 0) {
-        availableSymbolOptions.value = available.map(item => ({
-          symbol: normalizeSymbol(item.symbol),
-          displayName: item.displayName || normalizeSymbol(item.symbol),
-          baseCurrency: item.baseCurrency || '',
-          quoteCurrency: item.quoteCurrency || ''
-        })).filter(item => item.symbol)
+        availableSymbolOptions.value = available
+          .map((item) => ({
+            symbol: normalizeSymbol(item.symbol),
+            displayName: item.displayName || normalizeSymbol(item.symbol),
+            baseCurrency: item.baseCurrency || '',
+            quoteCurrency: item.quoteCurrency || ''
+          }))
+          .filter((item) => item.symbol)
       }
 
       if (selected.length > 0) {
         userSelectedSymbols.value = selected
       } else if (availableSymbolOptions.value.length > 0) {
-        userSelectedSymbols.value = availableSymbolOptions.value.slice(0, 4).map(item => item.symbol)
+        userSelectedSymbols.value = availableSymbolOptions.value
+          .slice(0, 4)
+          .map((item) => item.symbol)
       }
 
       if (!userSelectedSymbols.value.includes(currentSymbol.value)) {
@@ -567,13 +603,15 @@ export function useMarketWorkspace() {
       if (Array.isArray(res) && res.length > 0) {
         quoteCurrencyOptions.value = res
         const normalizedQuote = String(customSymbolQuote.value || '').toUpperCase()
-        if (!res.some(item => String(item.quoteCurrency).toUpperCase() === normalizedQuote)) {
+        if (!res.some((item) => String(item.quoteCurrency).toUpperCase() === normalizedQuote)) {
           customSymbolQuote.value = res[0].quoteCurrency
         }
       }
     } catch (error) {
       devWarn('加载计价货币列表失败，使用默认计价货币列表')
-      quoteCurrencyOptions.value = defaultQuoteCurrencies.map(quoteCurrency => ({ quoteCurrency }))
+      quoteCurrencyOptions.value = defaultQuoteCurrencies.map((quoteCurrency) => ({
+        quoteCurrency
+      }))
     }
   }
 
@@ -607,7 +645,10 @@ export function useMarketWorkspace() {
         maxSelectable.value = Number(result.maxSelectable)
       }
       const addedSymbol = normalizeSymbol(result?.addedSymbol)
-      if (addedSymbol && !availableSymbolOptions.value.some(item => item.symbol === addedSymbol)) {
+      if (
+        addedSymbol &&
+        !availableSymbolOptions.value.some((item) => item.symbol === addedSymbol)
+      ) {
         availableSymbolOptions.value = [
           ...availableSymbolOptions.value,
           {
@@ -626,7 +667,9 @@ export function useMarketWorkspace() {
       await loadUserSymbolPreferences()
       ElMessage.success(`已添加 ${result?.addedSymbol || '交易对'}`)
     } catch (error) {
-      ElMessage.error(error?.response?.data?.message || '交易对校验失败，请检查输入或联系管理员开放候选池')
+      ElMessage.error(
+        error?.response?.data?.message || '交易对校验失败，请检查输入或联系管理员开放候选池'
+      )
     } finally {
       customSymbolAdding.value = false
     }
@@ -695,7 +738,7 @@ export function useMarketWorkspace() {
 
       // 标准化所有数据的symbol并去重
       const symbolMap = new Map()
-      data.forEach(item => {
+      data.forEach((item) => {
         const normalized = normalizeSymbol(item.symbol)
         const currentPrice = parseFloat(item.price || item.lastPrice || 0)
         if (normalized && currentPrice > 0 && !symbolMap.has(normalized)) {
@@ -708,7 +751,7 @@ export function useMarketWorkspace() {
         devWarn('后端暂未返回有效市场价格')
       }
 
-      const newData = data.map(item => {
+      const newData = data.map((item) => {
         const prevPrice = previousPrices[item.symbol]
         let priceDirection = null
         let priceFlash = false
@@ -727,7 +770,7 @@ export function useMarketWorkspace() {
 
         return {
           ...item,
-          lastPrice: currentPrice,  // 确保使用 lastPrice 字段
+          lastPrice: currentPrice, // 确保使用 lastPrice 字段
           change24h: parseFloat(item.change24h || 0),
           volume24h: parseFloat(item.volume24h || item.volume || 0),
           high24h: item.high24h ? parseFloat(item.high24h) : null,
@@ -749,7 +792,6 @@ export function useMarketWorkspace() {
       syncLiveState()
 
       scheduleFlashReset()
-
     } catch (error) {
       devError('Failed to fetch market data:', error)
       loadError.value = error.message || '市场数据加载失败'
@@ -761,25 +803,26 @@ export function useMarketWorkspace() {
     }
   }
 
-  const unwrapApiData = (response) => (
+  const unwrapApiData = (response) =>
     response && response.code !== undefined && response.data !== undefined
       ? response.data
       : response
-  )
 
   const loadSourceHealth = async () => {
     try {
       const data = unwrapApiData(await getSourceHealth(normalizedSelectedSources.value)) || {}
       const connected = Array.isArray(data.connectedSources)
-        ? data.connectedSources.map(source => String(source).toLowerCase())
+        ? data.connectedSources.map((source) => String(source).toLowerCase())
         : []
       sourceHealth.status = data.status || 'STARTING'
-      sourceHealth.selectedSourceCoverage = Number(data.selectedSourceCoverage ?? data.sourceCoverage ?? 0)
+      sourceHealth.selectedSourceCoverage = Number(
+        data.selectedSourceCoverage ?? data.sourceCoverage ?? 0
+      )
       sourceHealth.connectedSources = connected
       sourceHealth.connectivity = data.selectedSourceConnectivity || {}
       if (!userTouchedSources.value && connected.length > 0) {
         sourceAutoSelecting.value = true
-        selectedSources.value = connected.filter(source => sourceOptions.includes(source))
+        selectedSources.value = connected.filter((source) => sourceOptions.includes(source))
         setTimeout(() => {
           sourceAutoSelecting.value = false
         }, 0)
@@ -817,11 +860,17 @@ export function useMarketWorkspace() {
       compareStats.spreadPercent = spreadPercent
       compareStats.confidence = confidence
       compareStats.timestamp = fusedData?.timestamp || spreadData?.timestamp || ''
-      compareStats.sourceCoverage = Number(fusedData?.sourceCoverage ?? spreadData?.sourceCoverage ?? 0)
-      compareStats.selectedSourceCount = Number(fusedData?.selectedSourceCount ?? spreadData?.selectedSourceCount ?? sources.length)
-      compareStats.connectedSourceCount = Number(fusedData?.connectedSourceCount ?? spreadData?.connectedSourceCount ?? 0)
+      compareStats.sourceCoverage = Number(
+        fusedData?.sourceCoverage ?? spreadData?.sourceCoverage ?? 0
+      )
+      compareStats.selectedSourceCount = Number(
+        fusedData?.selectedSourceCount ?? spreadData?.selectedSourceCount ?? sources.length
+      )
+      compareStats.connectedSourceCount = Number(
+        fusedData?.connectedSourceCount ?? spreadData?.connectedSourceCount ?? 0
+      )
 
-      compareRows.value = sources.map(source => {
+      compareRows.value = sources.map((source) => {
         const price = Number(sourcePrices?.[source] || 0)
         const weight = Number(sourceWeights?.[source] || 0)
         const available = price > 0
@@ -836,7 +885,9 @@ export function useMarketWorkspace() {
           diff,
           diffPct,
           available,
-          connected: Boolean(healthDetail.connected ?? sourceHealth.connectedSources.includes(source)),
+          connected: Boolean(
+            healthDetail.connected ?? sourceHealth.connectedSources.includes(source)
+          ),
           activeSymbols: Number(healthDetail.activeSymbols || 0),
           stale: Boolean(healthDetail.stale),
           lastSeenAgeMs: Number(healthDetail.lastSeenAgeMs ?? -1)
@@ -872,7 +923,12 @@ export function useMarketWorkspace() {
       //   ② response.data 是 array    ← 旧版/某些 v1 接口
       //   ③ response 本身是 array     ← 极端兼容情况
       try {
-        const response = await getMarketKline(currentSymbol.value, klineInterval.value, 'fused', 100)
+        const response = await getMarketKline(
+          currentSymbol.value,
+          klineInterval.value,
+          'fused',
+          100
+        )
         const inner = response?.data
         if (inner && Array.isArray(inner.data)) {
           klineList = inner.data
@@ -889,7 +945,9 @@ export function useMarketWorkspace() {
         devWarn(`${currentSymbol.value} 后端暂无K线数据`)
       }
 
-      devLog(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
+      devLog(
+        `K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`
+      )
 
       if (klineList && klineList.length > 0) {
         // 按时间升序排列
@@ -899,7 +957,7 @@ export function useMarketWorkspace() {
           return timeA - timeB
         })
 
-        const times = sortedData.map(item => {
+        const times = sortedData.map((item) => {
           const localDate = parseDateTime(item.openTime)
           if (!localDate) return ''
 
@@ -914,7 +972,7 @@ export function useMarketWorkspace() {
         })
 
         // K 线数据格式: [open, close, low, high]
-        const candlestickData = sortedData.map(item => [
+        const candlestickData = sortedData.map((item) => [
           parseFloat(item.open),
           parseFloat(item.close),
           parseFloat(item.low),
@@ -922,7 +980,7 @@ export function useMarketWorkspace() {
         ])
 
         // 成交量数据，根据涨跌设置颜色
-        const volumeData = sortedData.map(item => ({
+        const volumeData = sortedData.map((item) => ({
           value: parseFloat(item.volume),
           itemStyle: {
             color: parseFloat(item.close) >= parseFloat(item.open) ? '#10b981' : '#ef4444'
@@ -938,7 +996,7 @@ export function useMarketWorkspace() {
         // [F-K1] 同步快照供 overlay 使用，并重新计算 markPoint/markLine
         klineSnapshot.value = {
           times,
-          openTimes: sortedData.map(item => parseDateTime(item.openTime)?.getTime() || 0),
+          openTimes: sortedData.map((item) => parseDateTime(item.openTime)?.getTime() || 0),
           candlesticks: candlestickData
         }
         klineOverlays.applyAndForward()
@@ -989,7 +1047,7 @@ export function useMarketWorkspace() {
       const candlestickSeries = series[0]
       if (!candlestickSeries) return
       candlestickSeries.markPoint = overlay.markPoint
-      candlestickSeries.markLine  = overlay.markLine
+      candlestickSeries.markLine = overlay.markLine
       // 触发 vue-echarts 重新渲染（直接替换 series 数组引用）
       klineChartOption.value = {
         ...klineChartOption.value,
@@ -1008,21 +1066,27 @@ export function useMarketWorkspace() {
     loadCompareData()
   })
 
-  watch(() => selectedSources.value.join(','), async () => {
-    if (!sourceAutoSelecting.value) {
-      userTouchedSources.value = true
+  watch(
+    () => selectedSources.value.join(','),
+    async () => {
+      if (!sourceAutoSelecting.value) {
+        userTouchedSources.value = true
+      }
+      await loadSourceHealth()
+      await loadCompareData()
     }
-    await loadSourceHealth()
-    await loadCompareData()
-  })
+  )
 
   // [H-W10] 只监听数组身份变化（add/remove/replace），避免对每个元素属性都做深度 diff
-  watch(() => userSelectedSymbols.value && userSelectedSymbols.value.length, () => {
-    syncRealtimeSubscriptions()
-    if (autoRefresh.value) {
-      startAutoRefresh()
+  watch(
+    () => userSelectedSymbols.value && userSelectedSymbols.value.length,
+    () => {
+      syncRealtimeSubscriptions()
+      if (autoRefresh.value) {
+        startAutoRefresh()
+      }
     }
-  })
+  )
 
   // [P1-6] 从告警跳转：?symbol=&at=&alertId= → 预选交易对并提示告警时刻。
   // 必须在 loadUserSymbolPreferences() 之后调用——后者会把不在自选列表里的当前symbol重置掉。
@@ -1039,7 +1103,9 @@ export function useMarketWorkspace() {
     if (rawAt) {
       const ts = Number(rawAt)
       if (!Number.isNaN(ts) && ts > 0) {
-        ElMessage.info(`已定位 ${qSymbol || currentSymbol.value} 在 ${formatDateTime(new Date(ts), { showDate: true, showSeconds: true })} 的告警时刻`)
+        ElMessage.info(
+          `已定位 ${qSymbol || currentSymbol.value} 在 ${formatDateTime(new Date(ts), { showDate: true, showSeconds: true })} 的告警时刻`
+        )
       }
     }
   }

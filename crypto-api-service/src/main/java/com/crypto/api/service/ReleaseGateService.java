@@ -9,6 +9,8 @@ import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -34,6 +36,10 @@ import java.util.Set;
 public class ReleaseGateService {
 
     static final long MAX_CHECKPOINT_AGE_MS = 10 * 60 * 1000L;
+
+    private static final ParameterizedTypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE =
+            new ParameterizedTypeReference<>() {
+            };
 
     private static final Map<String, List<String>> REQUIRED_SCHEMA = Map.of(
             "dws_fused_ticker_1s", List.of(
@@ -347,10 +353,10 @@ public class ReleaseGateService {
         }
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private CollectorIngressCheck evaluateCollectorIngress() {
         try {
-            ResponseEntity<Map> response = restTemplate.getForEntity(collectorStatusUrl, Map.class);
+            ResponseEntity<Map<String, Object>> response =
+                    restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
             if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
                 return new CollectorIngressCheck(
                         false,

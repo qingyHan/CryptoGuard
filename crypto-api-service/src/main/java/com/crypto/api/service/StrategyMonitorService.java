@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -527,7 +526,6 @@ public class StrategyMonitorService {
         log.warn("Strategy monitor skipped symbols without local market price: {}", missingSymbols);
     }
 
-    @SuppressWarnings("unchecked")
     private BigDecimal toBigDecimal(Object value) {
         if (value == null) {
             return null;

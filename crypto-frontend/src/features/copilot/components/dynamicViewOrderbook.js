@@ -58,7 +58,7 @@ export const buildDepthOption = (payload) => {
       textStyle: { color: '#f1f5f9' },
       formatter: (params) => {
         let result = ''
-        params.forEach(p => {
+        params.forEach((p) => {
           result += `<span style="display:inline-block;margin-right:5px;border-radius:10px;width:9px;height:9px;background-color:${p.color}"></span>`
           result += `${p.seriesName}: 价格 <strong>$${Number(p.value[0]).toFixed(2)}</strong>, 深度总量 <strong>${Number(p.value[1]).toFixed(2)}</strong><br/>`
         })
@@ -89,7 +89,10 @@ export const buildDepthOption = (payload) => {
         areaStyle: {
           color: {
             type: 'linear',
-            x: 0, y: 0, x2: 0, y2: 1,
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
             colorStops: [
               { offset: 0, color: 'rgba(16, 185, 129, 0.25)' },
               { offset: 1, color: 'rgba(16, 185, 129, 0.01)' }
@@ -107,7 +110,10 @@ export const buildDepthOption = (payload) => {
         areaStyle: {
           color: {
             type: 'linear',
-            x: 0, y: 0, x2: 0, y2: 1,
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
             colorStops: [
               { offset: 0, color: 'rgba(239, 68, 68, 0.25)' },
               { offset: 1, color: 'rgba(239, 68, 68, 0.01)' }

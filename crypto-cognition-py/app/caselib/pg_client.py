@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any
 
 import asyncpg
 
@@ -41,11 +41,11 @@ def vec_to_pg(vec: list[float]) -> str:
     return "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
 
 
-def _to_decimal(v: Optional[float]) -> Optional[Decimal]:
+def _to_decimal(v: float | None) -> Decimal | None:
     return None if v is None else Decimal(str(v))
 
 
-def _from_decimal(v: Any) -> Optional[float]:
+def _from_decimal(v: Any) -> float | None:
     if v is None:
         return None
     return float(v) if isinstance(v, Decimal) else float(v)
@@ -55,7 +55,7 @@ class PgVectorClient:
     """与 Java PgvectorClient 共享同一物理表 cog_case_library。"""
 
     def __init__(self) -> None:
-        self._pool: Optional[asyncpg.Pool] = None
+        self._pool: asyncpg.Pool | None = None
 
     async def _ensure(self) -> asyncpg.Pool:
         if self._pool is None:
@@ -77,9 +77,9 @@ class PgVectorClient:
         symbol: str,
         event_type: str,
         feature_vec: list[float],
-        message: Optional[str] = None,
-        trigger_time: Optional[datetime] = None,
-        case_id: Optional[str] = None,
+        message: str | None = None,
+        trigger_time: datetime | None = None,
+        case_id: str | None = None,
     ) -> str:
         """插入一条案例（PENDING 状态，等待 cron 回标）。case_id 冲突时跳过。"""
         pool = await self._ensure()
@@ -94,7 +94,7 @@ class PgVectorClient:
                 """,
                 cid,
                 symbol,
-                trigger_time or datetime.utcnow(),
+                trigger_time or datetime.now(UTC).replace(tzinfo=None),
                 event_type,
                 message,
                 vec_to_pg(feature_vec),
@@ -105,7 +105,7 @@ class PgVectorClient:
         self,
         query_vec: list[float],
         k: int = 5,
-        symbol_filter: Optional[str] = None,
+        symbol_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         """基于 cosine 距离的 top-K 召回。similarity = 1 - cosine_distance ∈ [0,1]。"""
         pool = await self._ensure()
@@ -132,10 +132,10 @@ class PgVectorClient:
     async def backfill_outcomes(
         self,
         case_id: str,
-        post_return_30m: Optional[float] = None,
-        post_return_2h: Optional[float] = None,
-        max_drawdown_30m: Optional[float] = None,
-        max_drawdown_2h: Optional[float] = None,
+        post_return_30m: float | None = None,
+        post_return_2h: float | None = None,
+        max_drawdown_30m: float | None = None,
+        max_drawdown_2h: float | None = None,
         new_status: str = "COMPLETED",
     ) -> bool:
         """回填走势标签。任一 outcome 字段为 None 时保留原值。"""
@@ -175,7 +175,7 @@ class PgVectorClient:
             )
         return result.startswith("UPDATE 1")
 
-    async def count(self, symbol_filter: Optional[str] = None) -> int:
+    async def count(self, symbol_filter: str | None = None) -> int:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             if symbol_filter:
@@ -209,7 +209,7 @@ class PgVectorClient:
         }
 
 
-_singleton: Optional[PgVectorClient] = None
+_singleton: PgVectorClient | None = None
 
 
 def get_pg_client() -> PgVectorClient:

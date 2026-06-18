@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.StrategyConfig;
 import com.crypto.api.websocket.WebSocketPushService;
@@ -46,6 +47,9 @@ import java.util.Map;
 @Slf4j
 @Service
 public class KafkaConsumerService {
+
+    private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
+    };
 
     private final AlertService alertService;
     private final StrategyService strategyService;
@@ -218,8 +222,7 @@ public class KafkaConsumerService {
             log.debug("收到市场统计数据消息：{}", message);
 
             // 解析统计数据
-            @SuppressWarnings("unchecked")
-            java.util.Map<String, Object> stats = objectMapper.readValue(message, java.util.Map.class);
+            Map<String, Object> stats = objectMapper.readValue(message, STRING_OBJECT_MAP_TYPE);
 
             if (stats != null && !stats.isEmpty()) {
                 webSocketPushService.pushMarketStats(stats);
@@ -375,7 +378,6 @@ public class KafkaConsumerService {
                 java.math.RoundingMode.HALF_UP);
     }
 
-    @SuppressWarnings("unchecked")
     private void triggerExplanationIfHighSeverity(AlertRecord alertRecord) {
         AlertSeverity severity = alertRecord.getSeverity();
         if (severity != AlertSeverity.HIGH && severity != AlertSeverity.CRITICAL) {

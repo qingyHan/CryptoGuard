@@ -1,7 +1,9 @@
 """get_now - 返回服务端当前 UTC 时钟"""
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 
 
@@ -16,7 +18,7 @@ class GetNowTool(AbstractTool):
         )
 
     async def invoke(self, args: dict[str, Any]) -> Any:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return {
             "iso": now.isoformat(),
             "epoch_ms": int(now.timestamp() * 1000),

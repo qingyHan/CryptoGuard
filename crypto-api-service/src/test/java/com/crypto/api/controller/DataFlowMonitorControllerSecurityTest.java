@@ -74,7 +74,7 @@ class DataFlowMonitorControllerSecurityTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        valueOperations = mock(ValueOperations.class);
+        valueOperations = mockValueOperations();
         doReturn(valueOperations).when(redisTemplate).opsForValue();
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
@@ -129,5 +129,9 @@ class DataFlowMonitorControllerSecurityTest {
                 .andExpect(jsonPath("$.message").value("监控统计信息更新成功"));
 
         verify(valueOperations).set("monitor:kafka:status", "RUNNING", 5L, TimeUnit.MINUTES);
+    }
+
+    private static ValueOperations<String, Object> mockValueOperations() {
+        return mock();
     }
 }

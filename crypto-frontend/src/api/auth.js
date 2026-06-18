@@ -29,16 +29,16 @@ export const login = async (username, password) => {
     method: 'post',
     data: { username, password }
   })
-  
+
   // 后端返回的是 ApiResponse 结构，其数据在 data 字段中
   const authData = res?.data || res
-  
+
   if (authData?.accessToken) {
     setAuthTokens(authData.accessToken, authData.refreshToken)
     setUserProfile(authData.user || null)
     return authData
   }
-  
+
   return res
 }
 
@@ -50,7 +50,7 @@ export const fetchMe = async () => {
     url: '/auth/me',
     method: 'get'
   })
-  
+
   const profile = res?.data || res
   if (profile && profile.userId) {
     setUserProfile(profile)
@@ -83,19 +83,19 @@ export const refreshToken = async () => {
   if (!currentRefreshToken) {
     throw new Error('No refresh token available')
   }
-  
+
   const res = await request({
     url: '/auth/refresh',
     method: 'post',
     data: { refreshToken: currentRefreshToken }
   })
-  
+
   const authData = res?.data || res
   if (authData?.accessToken) {
     setAuthTokens(authData.accessToken, authData.refreshToken)
     setUserProfile(authData.user || null)
     return authData
   }
-  
+
   return res
 }

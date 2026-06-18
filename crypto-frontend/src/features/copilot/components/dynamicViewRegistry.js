@@ -51,7 +51,9 @@ export const DYNAMIC_VIEW_REGISTRY = Object.freeze({
 })
 
 export const normalizeDynamicViewType = (type) => {
-  const normalized = String(type || '').trim().toUpperCase()
+  const normalized = String(type || '')
+    .trim()
+    .toUpperCase()
   return normalized || 'UNKNOWN'
 }
 

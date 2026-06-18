@@ -14,18 +14,19 @@ const stubs = {
   'v-chart': { template: '<div />' }
 }
 
-const mountCard = (node) => shallowMount(EvidenceCard, {
-  props: {
-    node: {
-      nodeId: 'e-synthetic',
-      nodeType: 'FEATURE',
-      relevanceScore: 0.72,
-      payload: { value: 'unit' },
-      ...node
-    }
-  },
-  global: { stubs }
-})
+const mountCard = (node) =>
+  shallowMount(EvidenceCard, {
+    props: {
+      node: {
+        nodeId: 'e-synthetic',
+        nodeType: 'FEATURE',
+        relevanceScore: 0.72,
+        payload: { value: 'unit' },
+        ...node
+      }
+    },
+    global: { stubs }
+  })
 
 describe('EvidenceCard provenance display', () => {
   it('de-emphasizes SYNTHETIC evidence with a warning badge and tooltip', () => {

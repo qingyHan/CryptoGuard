@@ -6,8 +6,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
-from typing import Optional
+from datetime import UTC, datetime
 
 import clickhouse_connect
 
@@ -19,7 +18,7 @@ logger = logging.getLogger("app.llm.call_logger")
 
 class LlmCallLogger:
     def __init__(self) -> None:
-        self._client: Optional[clickhouse_connect.driver.AsyncClient] = None
+        self._client: clickhouse_connect.driver.AsyncClient | None = None
 
     async def _c(self):
         if self._client is None:
@@ -41,7 +40,7 @@ class LlmCallLogger:
                 "cog_llm_call_log",
                 [
                     [
-                        datetime.utcnow(),
+                        datetime.now(UTC).replace(tzinfo=None),
                         resp.purpose.value,
                         resp.correlation_id,
                         resp.model,
@@ -93,7 +92,7 @@ class LlmCallLogger:
             self._client = None
 
 
-_singleton: Optional[LlmCallLogger] = None
+_singleton: LlmCallLogger | None = None
 
 
 def get_llm_call_logger() -> LlmCallLogger:

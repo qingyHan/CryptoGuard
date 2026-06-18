@@ -9,7 +9,10 @@
       • Delta 颜色编码涨跌
       • 可选 trailing-icon 槽（status dot / 趋势箭头）
   -->
-  <div class="stat-tile" :class="[`stat-tile--${variant}`, { 'is-loading': loading, 'is-emphasis': emphasis }]">
+  <div
+    class="stat-tile"
+    :class="[`stat-tile--${variant}`, { 'is-loading': loading, 'is-emphasis': emphasis }]"
+  >
     <div class="stat-tile__head">
       <span class="stat-tile__label">{{ label }}</span>
       <span v-if="$slots.suffix" class="stat-tile__suffix">
@@ -21,7 +24,7 @@
       <span v-if="unit" class="stat-tile__unit">{{ unit }}</span>
     </div>
     <div v-if="delta !== null && delta !== undefined" class="stat-tile__delta" :class="deltaClass">
-      <span class="stat-tile__delta-arrow">{{ delta > 0 ? '↑' : (delta < 0 ? '↓' : '—') }}</span>
+      <span class="stat-tile__delta-arrow">{{ delta > 0 ? '↑' : delta < 0 ? '↓' : '—' }}</span>
       <span class="tabular">{{ Math.abs(delta).toFixed(2) }}%</span>
     </div>
     <div v-else-if="hint || $slots.hint" class="stat-tile__hint">
@@ -49,7 +52,7 @@ const props = defineProps({
   /** 加载占位（骨架闪烁） */
   loading: { type: Boolean, default: false },
   /** 重点强调（更大字号） */
-  emphasis: { type: Boolean, default: false },
+  emphasis: { type: Boolean, default: false }
 })
 
 const formattedValue = computed(() => {
@@ -128,28 +131,52 @@ const deltaClass = computed(() => {
   gap: 4px;
 }
 
-.stat-tile__delta.is-up    { color: var(--color-up); }
-.stat-tile__delta.is-down  { color: var(--color-down); }
-.stat-tile__delta.is-flat  { color: var(--color-text-tertiary); }
+.stat-tile__delta.is-up {
+  color: var(--color-up);
+}
+.stat-tile__delta.is-down {
+  color: var(--color-down);
+}
+.stat-tile__delta.is-flat {
+  color: var(--color-text-tertiary);
+}
 
-.stat-tile--muted .stat-tile__value     { color: var(--color-text-tertiary); }
-.stat-tile--warning .stat-tile__value   { color: var(--color-warning); }
-.stat-tile--danger .stat-tile__value    { color: var(--color-danger); }
-.stat-tile--cognition .stat-tile__value { color: var(--color-cognition); }
+.stat-tile--muted .stat-tile__value {
+  color: var(--color-text-tertiary);
+}
+.stat-tile--warning .stat-tile__value {
+  color: var(--color-warning);
+}
+.stat-tile--danger .stat-tile__value {
+  color: var(--color-danger);
+}
+.stat-tile--cognition .stat-tile__value {
+  color: var(--color-cognition);
+}
 
 .is-loading .stat-tile__value::after {
   content: '';
   display: inline-block;
   width: 60%;
   height: 18px;
-  background: linear-gradient(90deg, var(--color-slate-100), var(--color-slate-200), var(--color-slate-100));
+  background: linear-gradient(
+    90deg,
+    var(--color-slate-100),
+    var(--color-slate-200),
+    var(--color-slate-100)
+  );
   background-size: 200% 100%;
   border-radius: var(--radius-sm);
   animation: shimmer 1.4s ease-in-out infinite;
 }
 
 @keyframes shimmer {
-  0%, 100% { background-position: 0% 0; }
-  50% { background-position: 100% 0; }
+  0%,
+  100% {
+    background-position: 0% 0;
+  }
+  50% {
+    background-position: 100% 0;
+  }
 }
 </style>

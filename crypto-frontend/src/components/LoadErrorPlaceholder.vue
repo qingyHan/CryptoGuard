@@ -1,42 +1,21 @@
 <template>
   <div class="load-error-placeholder">
     <!-- Skeleton loading state -->
-    <div
-      v-if="loading"
-      class="skeleton-wrapper"
-    >
-      <el-skeleton
-        :rows="rows"
-        animated
-      />
+    <div v-if="loading" class="skeleton-wrapper">
+      <el-skeleton :rows="rows" animated />
     </div>
 
     <!-- Error state with retry -->
-    <div
-      v-else-if="error"
-      class="error-wrapper"
-    >
-      <el-result
-        icon="warning"
-        :title="title || '数据加载失败'"
-        :sub-title="errorMessage"
-      >
+    <div v-else-if="error" class="error-wrapper">
+      <el-result icon="warning" :title="title || '数据加载失败'" :sub-title="errorMessage">
         <template #extra>
-          <el-button
-            type="primary"
-            @click="$emit('retry')"
-          >
-            重新加载
-          </el-button>
+          <el-button type="primary" @click="$emit('retry')"> 重新加载 </el-button>
         </template>
       </el-result>
     </div>
 
     <!-- Empty state -->
-    <div
-      v-else-if="empty"
-      class="empty-wrapper"
-    >
+    <div v-else-if="empty" class="empty-wrapper">
       <el-empty :description="emptyText || '暂无数据'" />
     </div>
 

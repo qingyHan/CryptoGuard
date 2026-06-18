@@ -15,15 +15,16 @@ const stubs = {
   'v-chart': { template: '<div class="chart-stub" />' }
 }
 
-const mountRenderer = (props) => shallowMount(DynamicViewRenderer, {
-  props: {
-    title: 'DSL 视图',
-    symbol: 'BTCUSDT',
-    data: {},
-    ...props
-  },
-  global: { stubs }
-})
+const mountRenderer = (props) =>
+  shallowMount(DynamicViewRenderer, {
+    props: {
+      title: 'DSL 视图',
+      symbol: 'BTCUSDT',
+      data: {},
+      ...props
+    },
+    global: { stubs }
+  })
 
 describe('DynamicViewRenderer', () => {
   it('renders registered view metadata from the registry', () => {

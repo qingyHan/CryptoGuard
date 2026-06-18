@@ -20,6 +20,10 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 addopts = "-ra -q --strict-markers --cov=app --cov-report=term-missing"
+filterwarnings = [
+    "error",
+    "ignore:Using `httpx` with `starlette\\.testclient` is deprecated.*:starlette.exceptions.StarletteDeprecationWarning",
+]
 markers = [
     "integration: integration tests requiring external services",
     "slow: tests that take >5s to run",

@@ -1,11 +1,11 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
@@ -103,7 +103,6 @@ public class ReplayShareServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testListSharedReplays_按Symbol和点赞数进行画廊过滤检索() {
         // Arrange
         String symbol = "ETH_USDT";
@@ -122,7 +121,10 @@ public class ReplayShareServiceTest {
                 .downloads(12)
                 .build();
 
-        when(mysqlJdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+        when(mysqlJdbcTemplate.query(
+                anyString(),
+                MockitoGenericSupport.<ReplayShareService.SharedReplayDto>anyRowMapper(),
+                any(Object[].class)))
                 .thenReturn(List.of(mockDto));
 
         // Act
@@ -137,7 +139,10 @@ public class ReplayShareServiceTest {
 
         // 捕获 SQL 判定是否绑定了 symbol 及进行了 ORDER BY likes 排序
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(mysqlJdbcTemplate, times(1)).query(sqlCaptor.capture(), any(RowMapper.class), any(Object[].class));
+        verify(mysqlJdbcTemplate, times(1)).query(
+                sqlCaptor.capture(),
+                MockitoGenericSupport.<ReplayShareService.SharedReplayDto>anyRowMapper(),
+                any(Object[].class));
 
         String capturedSql = sqlCaptor.getValue();
         assertTrue(capturedSql.contains("WHERE symbol = ?"));

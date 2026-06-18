@@ -1,6 +1,8 @@
 """fetch_onchain_near - 取触发时刻附近的链上活动"""
 from __future__ import annotations
+
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 from app.data_access import get_java_client
 

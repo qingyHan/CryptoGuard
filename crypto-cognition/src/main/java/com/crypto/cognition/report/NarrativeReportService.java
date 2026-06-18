@@ -5,8 +5,6 @@ import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.Builder;
-import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -48,6 +46,7 @@ public class NarrativeReportService {
     private final HttpClient httpClient;
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public NarrativeReportService(
             WhyEngineService whyEngineService,
             JdbcTemplate mysqlJdbcTemplate,
@@ -67,6 +66,7 @@ public class NarrativeReportService {
     /**
      * 专门用于单元测试的包私有构造函数，支持注入 Mock 好的 HttpClient。
      */
+    @Deprecated(since = "3.0.0")
     NarrativeReportService(
             WhyEngineService whyEngineService,
             JdbcTemplate mysqlJdbcTemplate,
@@ -89,6 +89,7 @@ public class NarrativeReportService {
      * @param type 报告类型，"DAILY" 或 "WEEKLY"
      * @return 报告生成结果
      */
+    @Deprecated(since = "3.0.0")
     public NarrativeReportResult generateReport(String type) {
         log.info("开始生成叙事报告: 类型={}", type);
         LocalDateTime now = LocalDateTime.now();
@@ -313,6 +314,7 @@ public class NarrativeReportService {
     @lombok.Builder
     @lombok.NoArgsConstructor
     @lombok.AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class ReportAggregateRequestDto {
         private String reportType;
         private List<WhyResponse> analyses;
@@ -322,6 +324,7 @@ public class NarrativeReportService {
     @lombok.Data
     @lombok.NoArgsConstructor
     @lombok.AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class ReportAggregateResponseDto {
         private String markdownContent;
         private String executiveSummary;

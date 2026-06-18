@@ -17,7 +17,9 @@ export const buildDoubleTrackOption = (payload) => {
   const result = payload || {}
   const timestamps = Array.isArray(result.timestamps) ? result.timestamps : []
   const realPrices = Array.isArray(result.realPrices) ? result.realPrices : []
-  const counterfactualPrices = Array.isArray(result.counterfactualPrices) ? result.counterfactualPrices : []
+  const counterfactualPrices = Array.isArray(result.counterfactualPrices)
+    ? result.counterfactualPrices
+    : []
   const realRsi = Array.isArray(result.realRsi) ? result.realRsi : []
   const counterfactualRsi = Array.isArray(result.counterfactualRsi) ? result.counterfactualRsi : []
 
@@ -25,7 +27,7 @@ export const buildDoubleTrackOption = (payload) => {
     return { title: { text: '反事实模拟轨迹为空', textStyle: { color: '#64748b' } } }
   }
 
-  const formattedTimestamps = timestamps.map(timestamp => dayjs(timestamp).format('HH:mm'))
+  const formattedTimestamps = timestamps.map((timestamp) => dayjs(timestamp).format('HH:mm'))
   const targetLabel = result.targetTime ? dayjs(result.targetTime).format('HH:mm') : ''
 
   return {
@@ -86,16 +88,24 @@ export const buildDoubleTrackOption = (payload) => {
         data: realPrices,
         symbol: 'none',
         lineStyle: { color: '#8b5cf6', width: 2 },
-        markLine: targetLabel ? {
-          symbol: ['none', 'none'],
-          data: [
-            {
-              xAxis: targetLabel,
-              lineStyle: { color: '#eab308', type: 'dotted', width: 1.5 },
-              label: { show: true, position: 'end', formatter: '事件剔除点', color: '#eab308', fontSize: 9 }
+        markLine: targetLabel
+          ? {
+              symbol: ['none', 'none'],
+              data: [
+                {
+                  xAxis: targetLabel,
+                  lineStyle: { color: '#eab308', type: 'dotted', width: 1.5 },
+                  label: {
+                    show: true,
+                    position: 'end',
+                    formatter: '事件剔除点',
+                    color: '#eab308',
+                    fontSize: 9
+                  }
+                }
+              ]
             }
-          ]
-        } : undefined
+          : undefined
       },
       {
         name: '反事实价格 (Counterfactual)',
@@ -115,8 +125,16 @@ export const buildDoubleTrackOption = (payload) => {
         markLine: {
           symbol: ['none', 'none'],
           data: [
-            { yAxis: 70, lineStyle: { color: 'rgba(239, 68, 68, 0.4)', type: 'dashed' }, label: { show: false } },
-            { yAxis: 30, lineStyle: { color: 'rgba(16, 185, 129, 0.4)', type: 'dashed' }, label: { show: false } }
+            {
+              yAxis: 70,
+              lineStyle: { color: 'rgba(239, 68, 68, 0.4)', type: 'dashed' },
+              label: { show: false }
+            },
+            {
+              yAxis: 30,
+              lineStyle: { color: 'rgba(16, 185, 129, 0.4)', type: 'dashed' },
+              label: { show: false }
+            }
           ]
         }
       },

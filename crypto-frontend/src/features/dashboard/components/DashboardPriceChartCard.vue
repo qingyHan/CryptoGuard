@@ -31,11 +31,7 @@
             </div>
           </div>
         </template>
-        <v-chart
-          :option="chartOption"
-          style="height: 400px"
-          autoresize
-        />
+        <v-chart :option="chartOption" style="height: 400px" autoresize />
       </el-card>
     </el-col>
   </el-row>
@@ -54,14 +50,7 @@ import {
   GridComponent
 } from 'echarts/components'
 
-use([
-  CanvasRenderer,
-  LineChart,
-  TitleComponent,
-  TooltipComponent,
-  LegendComponent,
-  GridComponent
-])
+use([CanvasRenderer, LineChart, TitleComponent, TooltipComponent, LegendComponent, GridComponent])
 
 defineEmits(['update:modelValue', 'reload', 'symbols-loaded', 'interval-change'])
 
@@ -106,7 +95,12 @@ const intervals = [
 }
 
 @keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
 }
 </style>

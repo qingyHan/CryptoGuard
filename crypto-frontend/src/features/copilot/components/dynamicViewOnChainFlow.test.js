@@ -53,7 +53,7 @@ describe('dynamic view on-chain flow helpers', () => {
       roam: true,
       draggable: true
     })
-    expect(option.series[0].data.map(node => node.name)).toEqual([
+    expect(option.series[0].data.map((node) => node.name)).toEqual([
       '0x1234...cdef',
       '0xabcd...7890',
       '0xfeed...beef'
@@ -70,9 +70,11 @@ describe('dynamic view on-chain flow helpers', () => {
       lineStyle: { width: 3, curveness: 0.15 }
     })
     expect(option.series[0].links[1].lineStyle.width).toBe(6)
-    expect(option.tooltip.formatter({ dataType: 'edge', value: '1,235 USDT' }))
-      .toContain('大额资金转移')
-    expect(option.tooltip.formatter({ dataType: 'node', data: { value: '0x1234567890abcdef' } }))
-      .toContain('钱包地址')
+    expect(option.tooltip.formatter({ dataType: 'edge', value: '1,235 USDT' })).toContain(
+      '大额资金转移'
+    )
+    expect(
+      option.tooltip.formatter({ dataType: 'node', data: { value: '0x1234567890abcdef' } })
+    ).toContain('钱包地址')
   })
 })

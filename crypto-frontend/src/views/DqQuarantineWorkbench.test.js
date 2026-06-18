@@ -28,7 +28,8 @@ vi.mock('@/utils/websocket', () => ({
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template:
+    '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -113,9 +114,7 @@ describe('DqQuarantineWorkbench', () => {
             updatedAt: 1713600000000
           }
         ],
-        topReasons: [
-          { reason_code: 'LOW_DQ_SCORE', rejected_count: 5, affected_symbols: 2 }
-        ],
+        topReasons: [{ reason_code: 'LOW_DQ_SCORE', rejected_count: 5, affected_symbols: 2 }],
         items: [
           { std_symbol: 'BTC-USDT', exchange: 'OKX', reason_code: 'LOW_DQ_SCORE', dq_score: 0.31 }
         ]

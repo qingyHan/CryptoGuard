@@ -52,11 +52,7 @@
       <div class="subscription-block">
         <div class="block-title">订阅交易对</div>
         <div v-if="subscriptions.length" class="symbol-row">
-          <el-tag
-            v-for="symbol in subscriptions"
-            :key="symbol"
-            size="small"
-          >
+          <el-tag v-for="symbol in subscriptions" :key="symbol" size="small">
             {{ symbol }}
           </el-tag>
         </div>
@@ -66,11 +62,7 @@
       <div class="channel-block">
         <div class="block-title">渠道状态</div>
         <div class="channel-row">
-          <div
-            v-for="channel in channels"
-            :key="channel.channel"
-            class="channel-item"
-          >
+          <div v-for="channel in channels" :key="channel.channel" class="channel-item">
             <span>{{ channel.channel }}</span>
             <el-tag :type="channel.enabled ? 'success' : 'info'" size="small">
               {{ channel.status }}
@@ -91,12 +83,7 @@
       <div class="governance-item">
         <span>疲劳交易对</span>
         <div v-if="fatiguedSymbols.length" class="symbol-row compact">
-          <el-tag
-            v-for="symbol in fatiguedSymbols"
-            :key="symbol"
-            type="warning"
-            size="small"
-          >
+          <el-tag v-for="symbol in fatiguedSymbols" :key="symbol" type="warning" size="small">
             {{ symbol }}
           </el-tag>
         </div>
@@ -109,13 +96,7 @@
       </div>
     </div>
 
-    <el-table
-      :data="deliveries"
-      height="220"
-      size="small"
-      stripe
-      class="delivery-table"
-    >
+    <el-table :data="deliveries" height="220" size="small" stripe class="delivery-table">
       <el-table-column prop="symbol" label="交易对" width="110" />
       <el-table-column prop="severity" label="等级" width="90">
         <template #default="{ row }">
@@ -167,16 +148,20 @@ const props = defineProps({
 defineEmits(['read', 'retry'])
 
 const summary = computed(() => props.data?.summary || {})
-const subscriptions = computed(() => Array.isArray(props.data?.subscriptions) ? props.data.subscriptions : [])
-const channels = computed(() => Array.isArray(props.data?.channels) ? props.data.channels : [])
-const deliveries = computed(() => Array.isArray(props.data?.deliveries) ? props.data.deliveries : [])
+const subscriptions = computed(() =>
+  Array.isArray(props.data?.subscriptions) ? props.data.subscriptions : []
+)
+const channels = computed(() => (Array.isArray(props.data?.channels) ? props.data.channels : []))
+const deliveries = computed(() =>
+  Array.isArray(props.data?.deliveries) ? props.data.deliveries : []
+)
 const quietHours = computed(() => props.data?.quietHours || {})
 const fatigue = computed(() => props.data?.fatigue || {})
-const rules = computed(() => Array.isArray(props.data?.rules) ? props.data.rules : [])
-const fatiguedSymbols = computed(() => (
+const rules = computed(() => (Array.isArray(props.data?.rules) ? props.data.rules : []))
+const fatiguedSymbols = computed(() =>
   Array.isArray(fatigue.value?.fatiguedSymbols) ? fatigue.value.fatiguedSymbols : []
-))
-const enabledRuleCount = computed(() => rules.value.filter(rule => rule.enabled !== false).length)
+)
+const enabledRuleCount = computed(() => rules.value.filter((rule) => rule.enabled !== false).length)
 const quietWindowText = computed(() => {
   const start = quietHours.value?.startHourUtc ?? 22
   const end = quietHours.value?.endHourUtc ?? 7
@@ -211,15 +196,20 @@ const statusType = (status) => {
 }
 
 const statusText = (status) => {
-  return {
-    DELIVERED: '已送达',
-    FAILED: '失败',
-    SKIPPED: '跳过',
-    READ: '已读'
-  }[status] || status || '-'
+  return (
+    {
+      DELIVERED: '已送达',
+      FAILED: '失败',
+      SKIPPED: '跳过',
+      READ: '已读'
+    }[status] ||
+    status ||
+    '-'
+  )
 }
 
-const formatTime = (value) => formatDateTime(value, { showDate: false, showSeconds: true, fallback: '-' })
+const formatTime = (value) =>
+  formatDateTime(value, { showDate: false, showSeconds: true, fallback: '-' })
 </script>
 
 <style scoped>

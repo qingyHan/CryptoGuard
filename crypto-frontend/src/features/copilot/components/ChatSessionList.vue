@@ -18,12 +18,18 @@
           <div class="session-item-body">
             <div class="session-item-title">
               <el-icon class="icon"><ChatLineRound /></el-icon>
-              <span class="session-title-text">{{ session.title || session.symbol || 'BTC-USDT' }}</span>
+              <span class="session-title-text">{{
+                session.title || session.symbol || 'BTC-USDT'
+              }}</span>
             </div>
             <div class="session-item-meta">
               <span class="symbol-badge font-mono">{{ session.symbol || 'BTC-USDT' }}</span>
-              <span v-if="session.messageCount" class="msg-count">{{ session.messageCount }} 条</span>
-              <span class="session-item-time">{{ formatDateTime(session.updatedAt || session.createdAt) }}</span>
+              <span v-if="session.messageCount" class="msg-count"
+                >{{ session.messageCount }} 条</span
+              >
+              <span class="session-item-time">{{
+                formatDateTime(session.updatedAt || session.createdAt)
+              }}</span>
             </div>
           </div>
           <el-button
@@ -33,9 +39,7 @@
             @click.stop="$emit('delete', session.sessionId)"
           />
         </div>
-        <div v-if="sessions.length === 0" class="empty-sessions">
-          暂无历史会话
-        </div>
+        <div v-if="sessions.length === 0" class="empty-sessions">暂无历史会话</div>
       </div>
     </el-scrollbar>
   </div>

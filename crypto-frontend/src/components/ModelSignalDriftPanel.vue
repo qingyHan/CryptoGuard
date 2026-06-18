@@ -82,7 +82,9 @@
               <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
             </el-table-column>
             <el-table-column prop="drift_score" label="漂移分" width="90">
-              <template #default="{ row }">{{ formatNumber(row.drift_score || row.driftScore) }}</template>
+              <template #default="{ row }">{{
+                formatNumber(row.drift_score || row.driftScore)
+              }}</template>
             </el-table-column>
             <el-table-column prop="status" label="状态" width="90">
               <template #default="{ row }">
@@ -104,26 +106,29 @@ import { formatNumber } from '@/utils/formatters'
 import * as echarts from 'echarts/core'
 import { ScatterChart, LineChart } from 'echarts/charts'
 import { CanvasRenderer } from 'echarts/renderers'
-import {
+import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
+
+echarts.use([
+  CanvasRenderer,
+  ScatterChart,
+  LineChart,
   GridComponent,
   TooltipComponent,
   MarkLineComponent
-} from 'echarts/components'
-
-echarts.use([CanvasRenderer, ScatterChart, LineChart, GridComponent, TooltipComponent, MarkLineComponent])
+])
 
 const props = defineProps({
   signals: { type: Array, default: () => [] },
-  drifts:  { type: Array, default: () => [] }
+  drifts: { type: Array, default: () => [] }
 })
 
 const signalRows = computed(() => (props.signals || []).slice(0, 50))
-const driftRows  = computed(() => (props.drifts  || []).slice(0, 24))
+const driftRows = computed(() => (props.drifts || []).slice(0, 24))
 
 // 漂移状态统计
 const driftStatusCounts = computed(() => {
   const counts = { NORMAL: 0, WARNING: 0, ALERT: 0 }
-  driftRows.value.forEach(r => {
+  driftRows.value.forEach((r) => {
     const status = r.status || 'NORMAL'
     if (counts[status] !== undefined) counts[status]++
     else counts.NORMAL++
@@ -150,14 +155,14 @@ const timelineChartRef = ref(null)
 let chartInstance = null
 
 const SIGNAL_COLORS = {
-  BUY:  '#10b981',
+  BUY: '#10b981',
   SELL: '#ef4444',
   HOLD: '#94a3b8'
 }
 
 const SIGNAL_SYMBOLS = {
-  BUY:  'triangle',
-  SELL: 'path://M0,0 L10,0 L5,10 Z',  // downward triangle
+  BUY: 'triangle',
+  SELL: 'path://M0,0 L10,0 L5,10 Z', // downward triangle
   HOLD: 'circle'
 }
 
@@ -210,7 +215,7 @@ const buildTimelineOption = (rows) => {
       boundaryGap: true,
       axisLine: { lineStyle: { color: '#cbd5e1' } },
       axisLabel: { fontSize: 10, color: '#94a3b8', rotate: 30 },
-      data: rows.map(r => formatTime(r.ts || r.timestamp))
+      data: rows.map((r) => formatTime(r.ts || r.timestamp))
     },
     yAxis: {
       type: 'value',
@@ -240,10 +245,14 @@ const renderChart = () => {
   }
 }
 
-watch(signalRows, () => {
-  // next tick to ensure DOM is ready
-  setTimeout(renderChart, 100)
-}, { immediate: true, deep: true })
+watch(
+  signalRows,
+  () => {
+    // next tick to ensure DOM is ready
+    setTimeout(renderChart, 100)
+  },
+  { immediate: true, deep: true }
+)
 
 // Handle resize
 const onResize = () => {
@@ -261,9 +270,9 @@ let driftChartInstance = null
 const buildDriftTrendOption = (rows) => {
   if (!rows || rows.length === 0) return {}
   const sorted = [...rows].reverse()
-  const times = sorted.map(r => formatTime(r.ts || r.timestamp))
-  const scores = sorted.map(r => Number(r.drift_score || r.driftScore || 0))
-  const colors = sorted.map(r => {
+  const times = sorted.map((r) => formatTime(r.ts || r.timestamp))
+  const scores = sorted.map((r) => Number(r.drift_score || r.driftScore || 0))
+  const colors = sorted.map((r) => {
     const s = r.status
     if (s === 'ALERT') return '#ef4444'
     if (s === 'WARNING') return '#f59e0b'
@@ -291,29 +300,31 @@ const buildDriftTrendOption = (rows) => {
       splitLine: { lineStyle: { type: 'dashed', color: '#f1f5f9' } },
       axisLabel: { fontSize: 10, color: '#94a3b8' }
     },
-    series: [{
-      type: 'line',
-      data: scores,
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 6,
-      lineStyle: { color: '#6366f1', width: 2 },
-      areaStyle: {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(99, 102, 241, 0.25)' },
-          { offset: 1, color: 'rgba(99, 102, 241, 0.02)' }
-        ])
-      },
-      itemStyle: {
-        color: (params) => colors[params.dataIndex] || '#10b981'
-      },
-      markLine: {
-        silent: true,
-        symbol: 'none',
-        lineStyle: { type: 'dashed', color: '#f59e0b', width: 1 },
-        data: [{ yAxis: 0.5, label: { formatter: 'WARNING', fontSize: 10, color: '#f59e0b' } }]
+    series: [
+      {
+        type: 'line',
+        data: scores,
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        lineStyle: { color: '#6366f1', width: 2 },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: 'rgba(99, 102, 241, 0.25)' },
+            { offset: 1, color: 'rgba(99, 102, 241, 0.02)' }
+          ])
+        },
+        itemStyle: {
+          color: (params) => colors[params.dataIndex] || '#10b981'
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { type: 'dashed', color: '#f59e0b', width: 1 },
+          data: [{ yAxis: 0.5, label: { formatter: 'WARNING', fontSize: 10, color: '#f59e0b' } }]
+        }
       }
-    }]
+    ]
   }
 }
 
@@ -328,9 +339,13 @@ const renderDriftChart = () => {
   }
 }
 
-watch(driftRows, () => {
-  setTimeout(renderDriftChart, 120)
-}, { immediate: true, deep: true })
+watch(
+  driftRows,
+  () => {
+    setTimeout(renderDriftChart, 120)
+  },
+  { immediate: true, deep: true }
+)
 
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
@@ -407,9 +422,18 @@ onUnmounted(() => {
   border-radius: 2px;
 }
 
-.legend-dot.buy  { background: #10b981; clip-path: polygon(50% 0%, 0% 100%, 100% 100%); }
-.legend-dot.sell { background: #ef4444; clip-path: polygon(0% 0%, 100% 0%, 50% 100%); }
-.legend-dot.hold { background: #94a3b8; border-radius: 50%; }
+.legend-dot.buy {
+  background: #10b981;
+  clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+}
+.legend-dot.sell {
+  background: #ef4444;
+  clip-path: polygon(0% 0%, 100% 0%, 50% 100%);
+}
+.legend-dot.hold {
+  background: #94a3b8;
+  border-radius: 50%;
+}
 
 .timeline-chart {
   height: 200px;
@@ -455,4 +479,3 @@ onUnmounted(() => {
   background: rgba(239, 68, 68, 0.1);
 }
 </style>
-

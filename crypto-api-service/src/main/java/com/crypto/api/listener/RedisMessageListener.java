@@ -14,7 +14,6 @@ import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -171,8 +170,7 @@ public class RedisMessageListener implements MessageListener {
      */
     private void handlePriceMessage(String message) {
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> priceData = JsonUtil.fromJson(message, HashMap.class);
+            Map<String, Object> priceData = JsonUtil.fromJsonToMap(message);
 
             if (priceData != null && priceData.containsKey("symbol")) {
                 String symbol = (String) priceData.get("symbol");

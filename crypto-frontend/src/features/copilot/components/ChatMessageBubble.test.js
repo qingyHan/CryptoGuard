@@ -8,7 +8,13 @@ const agentMessage = {
   content: '### 诊断结论\n\n**风险** 可控',
   createdAt: '2026-06-18T01:02:03',
   steps: [
-    { stepNumber: 1, durationMs: 12, thought: '读取行情', action: 'query_market', observation: '{"price":100}' },
+    {
+      stepNumber: 1,
+      durationMs: 12,
+      thought: '读取行情',
+      action: 'query_market',
+      observation: '{"price":100}'
+    },
     { stepNumber: 2, durationMs: 8, thought: '形成结论', action: 'final_answer', observation: 'ok' }
   ],
   isTemplateFallback: true,
@@ -20,30 +26,32 @@ const agentMessage = {
   })
 }
 
-const mountBubble = (props = {}) => shallowMount(ChatMessageBubble, {
-  props: {
-    message: agentMessage,
-    symbol: 'BTC-USDT',
-    ...props
-  },
-  global: {
-    stubs: {
-      'el-icon': { template: '<i><slot /></i>' },
-      Cpu: { template: '<span />' },
-      User: { template: '<span />' },
-      ChatStepTimeline: {
-        name: 'ChatStepTimeline',
-        props: ['steps', 'isTemplateFallback', 'fallbackReason'],
-        template: '<section class="timeline-stub">{{ steps.length }} steps</section>'
-      },
-      DynamicViewRenderer: {
-        name: 'DynamicViewRenderer',
-        props: ['type', 'title', 'symbol', 'data'],
-        template: '<section class="dynamic-view-stub">{{ type }} {{ title }} {{ symbol }}</section>'
+const mountBubble = (props = {}) =>
+  shallowMount(ChatMessageBubble, {
+    props: {
+      message: agentMessage,
+      symbol: 'BTC-USDT',
+      ...props
+    },
+    global: {
+      stubs: {
+        'el-icon': { template: '<i><slot /></i>' },
+        Cpu: { template: '<span />' },
+        User: { template: '<span />' },
+        ChatStepTimeline: {
+          name: 'ChatStepTimeline',
+          props: ['steps', 'isTemplateFallback', 'fallbackReason'],
+          template: '<section class="timeline-stub">{{ steps.length }} steps</section>'
+        },
+        DynamicViewRenderer: {
+          name: 'DynamicViewRenderer',
+          props: ['type', 'title', 'symbol', 'data'],
+          template:
+            '<section class="dynamic-view-stub">{{ type }} {{ title }} {{ symbol }}</section>'
+        }
       }
     }
-  }
-})
+  })
 
 describe('ChatMessageBubble', () => {
   it('renders an agent message with timeline, markdown, dynamic view and time', () => {

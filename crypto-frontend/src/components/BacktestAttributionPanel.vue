@@ -96,16 +96,16 @@
               <div class="card-header"><span class="card-title">信号贡献</span></div>
             </template>
             <el-table :data="data.profitBySignal || []" height="220" stripe>
-              <el-table-column prop="signal"  label="信号"  min-width="140" />
-              <el-table-column prop="count"   label="次数"  width="80" />
-              <el-table-column prop="profit"  label="利润"  min-width="120">
+              <el-table-column prop="signal" label="信号" min-width="140" />
+              <el-table-column prop="count" label="次数" width="80" />
+              <el-table-column prop="profit" label="利润" min-width="120">
                 <template #default="{ row }">
                   <span :class="row.profit >= 0 ? 'text-success' : 'text-danger'">
                     {{ formatNumber(row.profit) }}
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column prop="winRate" label="胜率"  width="100">
+              <el-table-column prop="winRate" label="胜率" width="100">
                 <template #default="{ row }">{{ formatPct(row.winRate) }}</template>
               </el-table-column>
             </el-table>
@@ -122,8 +122,8 @@
 import { ref } from 'vue'
 import { formatNumber } from '@/utils/formatters'
 
-const props = defineProps({
-  data:    { type: Object, default: null },
+defineProps({
+  data: { type: Object, default: null },
   loading: { type: Boolean, default: false }
 })
 
@@ -178,8 +178,12 @@ const formatPct = (val) => {
   color: #1e293b;
 }
 
-.stat-value.up   { color: #10b981; }
-.stat-value.down { color: #ef4444; }
+.stat-value.up {
+  color: #10b981;
+}
+.stat-value.down {
+  color: #ef4444;
+}
 
 .inner-card {
   background: #f8fafc;
@@ -203,9 +207,18 @@ const formatPct = (val) => {
   font-size: 12px;
 }
 
-.pnl-item .label { color: #64748b; }
-.pnl-item .value { font-weight: 600; color: #1e293b; }
+.pnl-item .label {
+  color: #64748b;
+}
+.pnl-item .value {
+  font-weight: 600;
+  color: #1e293b;
+}
 
-.text-success { color: #10b981; }
-.text-danger  { color: #ef4444; }
+.text-success {
+  color: #10b981;
+}
+.text-danger {
+  color: #ef4444;
+}
 </style>

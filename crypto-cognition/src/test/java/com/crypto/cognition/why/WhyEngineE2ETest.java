@@ -4,6 +4,7 @@ import com.crypto.cognition.config.CognitionProperties;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.*;
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,7 +22,6 @@ import org.mockito.quality.Strictness;
 import java.io.IOException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -42,6 +42,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("WhyEngine — 代理端到端鲁棒性与故障隔离评测")
+@SuppressWarnings("deprecation") // E2E intentionally exercises the legacy Java Why fallback wrapper.
 class WhyEngineE2ETest {
 
     @Mock private EvidenceGraphBuilder graphBuilder;
@@ -92,7 +93,6 @@ class WhyEngineE2ETest {
 
     @Test
     @DisplayName("E2E 正常代理场景 — 模拟 Python 响应 200，代理端成功获得并解析分析结果")
-    @SuppressWarnings("unchecked")
     void testNormalProxyHappyPath() throws Exception {
         when(graphBuilder.buildFor(any(MarketEvent.class))).thenReturn(testGraph);
 
@@ -108,11 +108,11 @@ class WhyEngineE2ETest {
                 .correlationId("why-evt-999")
                 .build();
 
-        HttpResponse<String> mockResponse = mock(HttpResponse.class);
-        when(mockResponse.statusCode()).thenReturn(200);
-        when(mockResponse.body()).thenReturn(objectMapper.writeValueAsString(responseBody));
+        java.net.http.HttpResponse<String> mockResponse =
+                MockitoGenericSupport.httpResponse(200, objectMapper.writeValueAsString(responseBody));
 
-        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResponse);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(mockResponse);
 
         WhyResponse result = whyEngineService.analyze(triggerEvent);
 
@@ -198,7 +198,8 @@ class WhyEngineE2ETest {
         list.add(new Scenario(1, "Python服务连接超时异常，降级到本地规则模板",
             ctx -> {
                 lenient().when(ctx.graphBuilder.buildFor(any())).thenReturn(ctx.testGraph);
-                lenient().when(ctx.httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenThrow(new IOException("Connection timed out"));
+                lenient().when(ctx.httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                        .thenThrow(new IOException("Connection timed out"));
             },
             res -> {
                 assertNotNull(res);
@@ -211,9 +212,9 @@ class WhyEngineE2ETest {
         list.add(new Scenario(2, "Python服务返回500，降级到本地规则模板",
             ctx -> {
                 lenient().when(ctx.graphBuilder.buildFor(any())).thenReturn(ctx.testGraph);
-                HttpResponse<String> mockResp = mock(HttpResponse.class);
-                lenient().when(mockResp.statusCode()).thenReturn(500);
-                lenient().when(ctx.httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(mockResp);
+                java.net.http.HttpResponse<String> mockResp = MockitoGenericSupport.httpResponse(500, "");
+                lenient().when(ctx.httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                        .thenReturn(mockResp);
             },
             res -> {
                 assertNotNull(res);

@@ -25,7 +25,6 @@
       title="仪表盘加载失败"
       @retry="retryLoad"
     >
-
       <DataPipelineBar
         :okx-received="dataFlow.okxReceived"
         :kafka-buffered="dataFlow.kafkaBuffered"

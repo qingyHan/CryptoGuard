@@ -19,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -62,7 +63,7 @@ class FeatureSnapshotSchedulerTest {
 
         scheduler.buildFeatureSnapshots();
 
-        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
         verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
         FeatureSnapshotRecord record = captor.getValue().getFirst();
         assertNotNull(record);
@@ -126,7 +127,7 @@ class FeatureSnapshotSchedulerTest {
 
         scheduler.buildFeatureSnapshots();
 
-        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<FeatureSnapshotRecord>> captor = listCaptor();
         verify(featureModelRepository).insertFeatureSnapshots(captor.capture());
         List<String> timeframes = captor.getValue().stream()
                 .map(FeatureSnapshotRecord::timeframe)

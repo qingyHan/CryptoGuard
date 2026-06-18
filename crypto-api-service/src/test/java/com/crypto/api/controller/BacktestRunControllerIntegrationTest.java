@@ -11,7 +11,6 @@ import com.crypto.api.service.BacktestService;
 import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
-import com.crypto.common.entity.KlineData;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;

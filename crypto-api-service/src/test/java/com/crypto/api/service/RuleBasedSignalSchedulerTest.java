@@ -23,9 +23,9 @@ import java.util.List;
 import java.util.Map;
 
 import static java.util.Map.entry;
+import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -62,7 +62,7 @@ class RuleBasedSignalSchedulerTest {
 
         scheduler.runDriftMonitor();
 
-        ArgumentCaptor<List<ModelDriftRecord>> captor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ModelDriftRecord>> captor = listCaptor();
         verify(featureModelRepository).insertModelDrifts(captor.capture());
         List<ModelDriftRecord> records = captor.getValue();
         Assertions.assertNotNull(records);
@@ -127,7 +127,7 @@ class RuleBasedSignalSchedulerTest {
 
         scheduler.runInference();
 
-        ArgumentCaptor<List<ModelSignalRecord>> rawCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ModelSignalRecord>> rawCaptor = listCaptor();
         verify(featureModelRepository).insertModelSignals(rawCaptor.capture());
         List<ModelSignalRecord> rawSignals = rawCaptor.getValue();
         Assertions.assertEquals(2, rawSignals.size());
@@ -136,7 +136,7 @@ class RuleBasedSignalSchedulerTest {
         Assertions.assertTrue(rawSignals.stream().allMatch(item -> "technical-1m-v1".equals(item.featureVersion())));
         Assertions.assertTrue(rawSignals.stream().allMatch(item -> item.modelVersion() != null && !item.modelVersion().isBlank()));
 
-        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = listCaptor();
         verify(featureModelRepository).insertActiveModelSignals(activeCaptor.capture());
         List<ActiveModelSignalRecord> activeSignals = activeCaptor.getValue();
         Assertions.assertEquals(1, activeSignals.size());
@@ -184,7 +184,7 @@ class RuleBasedSignalSchedulerTest {
 
         scheduler.runInference();
 
-        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = listCaptor();
         verify(featureModelRepository).insertActiveModelSignals(activeCaptor.capture());
         List<ActiveModelSignalRecord> activeSignals = activeCaptor.getValue();
         Assertions.assertEquals(1, activeSignals.size());

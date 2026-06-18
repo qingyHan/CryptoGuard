@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from typing import Optional
 
 import asyncpg
 
@@ -26,7 +25,7 @@ class ChatSessionStore:
     """多轮对话会话与消息的 PostgreSQL 异步存储。"""
 
     def __init__(self) -> None:
-        self._pool: Optional[asyncpg.Pool] = None
+        self._pool: asyncpg.Pool | None = None
 
     async def _ensure(self) -> asyncpg.Pool:
         if self._pool is None:
@@ -119,9 +118,9 @@ class ChatSessionStore:
     async def upsert_session(
         self,
         session_id: str,
-        symbol: Optional[str],
-        user_id: Optional[int] = None,
-        title: Optional[str] = None,
+        symbol: str | None,
+        user_id: int | None = None,
+        title: str | None = None,
     ) -> None:
         pool = await self._ensure()
         async with pool.acquire() as conn:
@@ -146,8 +145,8 @@ class ChatSessionStore:
         session_id: str,
         role: str,
         content: str,
-        steps: Optional[list] = None,
-        view_spec: Optional[dict] = None,
+        steps: list | None = None,
+        view_spec: dict | None = None,
     ) -> ChatMessage:
         pool = await self._ensure()
         message_id = str(uuid.uuid4())
@@ -179,7 +178,7 @@ class ChatSessionStore:
             )
         return [ChatMessage(role=ChatRole(r["role"]), content=r["content"]) for r in rows]
 
-    async def list_sessions(self, user_id: Optional[int] = None) -> list[dict]:
+    async def list_sessions(self, user_id: int | None = None) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             # 严格按 user_id 隔离；IS NOT DISTINCT FROM 使 NULL=NULL 成立，
@@ -198,7 +197,7 @@ class ChatSessionStore:
             )
         return [dict(r) for r in rows]
 
-    async def get_messages(self, session_id: str, user_id: Optional[int] = None) -> list[dict]:
+    async def get_messages(self, session_id: str, user_id: int | None = None) -> list[dict]:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             # 仅当会话归属该 user_id 时才返回消息，防止越权读取他人对话
@@ -232,7 +231,7 @@ class ChatSessionStore:
             out.append(d)
         return out
 
-    async def delete_session(self, session_id: str, user_id: Optional[int] = None) -> bool:
+    async def delete_session(self, session_id: str, user_id: int | None = None) -> bool:
         pool = await self._ensure()
         async with pool.acquire() as conn:
             # 先校验归属：非本人会话直接拒绝，避免越权删除
@@ -255,7 +254,7 @@ class ChatSessionStore:
             self._pool = None
 
 
-_singleton: Optional[ChatSessionStore] = None
+_singleton: ChatSessionStore | None = None
 
 
 def get_session_store() -> ChatSessionStore:

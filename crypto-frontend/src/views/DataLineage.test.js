@@ -19,7 +19,8 @@ vi.mock('vue-echarts', () => ({
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template:
+    '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 describe('DataLineage', () => {
@@ -58,9 +59,8 @@ describe('DataLineage', () => {
     expect(wrapper.text()).toContain('风险')
     expect(wrapper.text()).toContain('dws_kline_1m · 退化')
     expect(wrapper.text()).toContain('WebSocket Push · 数据滞后')
-    expect(
-      wrapper.find('.echarts-stub').exists() ||
-      wrapper.find('v-chart-stub').exists()
-    ).toBe(true)
+    expect(wrapper.find('.echarts-stub').exists() || wrapper.find('v-chart-stub').exists()).toBe(
+      true
+    )
   })
 })

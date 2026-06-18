@@ -47,7 +47,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.crypto.api.security.JwtRevocationService;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -68,7 +68,7 @@ class WebSocketAuthIntegrationTest {
     @Autowired
     private WebSocketPushService webSocketPushService;
 
-    @MockBean
+    @MockitoBean
     private JwtRevocationService jwtRevocationService;
 
     private WebSocketStompClient stompClient;
@@ -84,7 +84,7 @@ class WebSocketAuthIntegrationTest {
     void shouldConnectThroughRealSockJsEndpointAndReceivePriceUpdate() throws Exception {
         TestSessionHandler sessionHandler = new TestSessionHandler();
         StompSession session = connect(buildAccessToken(), sessionHandler);
-        BlockingQueue<Map<String, Object>> payloads = new LinkedBlockingQueue<>();
+        BlockingQueue<Map<?, ?>> payloads = new LinkedBlockingQueue<>();
 
         session.subscribe("/topic/price/BTC-USDT", new StompFrameHandler() {
             @Override
@@ -93,9 +93,10 @@ class WebSocketAuthIntegrationTest {
             }
 
             @Override
-            @SuppressWarnings("unchecked")
             public void handleFrame(StompHeaders headers, Object payload) {
-                payloads.offer((Map<String, Object>) payload);
+                if (payload instanceof Map<?, ?> map) {
+                    payloads.offer(map);
+                }
             }
         });
 
@@ -105,7 +106,7 @@ class WebSocketAuthIntegrationTest {
                 "price", 65000.25d,
                 "source", "integration-test"));
 
-        Map<String, Object> payload = payloads.poll(5, TimeUnit.SECONDS);
+        Map<?, ?> payload = payloads.poll(5, TimeUnit.SECONDS);
         Assertions.assertNotNull(payload, "Did not receive websocket payload");
         Assertions.assertEquals("BTC-USDT", payload.get("symbol"));
         Assertions.assertEquals(65000.25d, ((Number) payload.get("price")).doubleValue(), 0.00001d);

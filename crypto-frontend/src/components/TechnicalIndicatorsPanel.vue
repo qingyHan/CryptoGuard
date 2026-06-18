@@ -42,7 +42,10 @@
           </div>
           <div class="macd-item">
             <span class="label">柱</span>
-            <span class="value" :class="getMacdHistogram(indicators.macd) > 0 ? 'text-success' : 'text-danger'">
+            <span
+              class="value"
+              :class="getMacdHistogram(indicators.macd) > 0 ? 'text-success' : 'text-danger'"
+            >
               {{ formatNumber(getMacdHistogram(indicators.macd)) }}
             </span>
           </div>
@@ -92,7 +95,16 @@
           </div>
           <div class="kdj-item">
             <span class="label">J</span>
-            <span class="value" :class="indicators.kdj?.j > 80 ? 'text-danger' : indicators.kdj?.j < 20 ? 'text-success' : ''">
+            <span
+              class="value"
+              :class="
+                indicators.kdj?.j > 80
+                  ? 'text-danger'
+                  : indicators.kdj?.j < 20
+                    ? 'text-success'
+                    : ''
+              "
+            >
               {{ formatNumber(indicators.kdj?.j) }}
             </span>
           </div>
@@ -153,7 +165,9 @@ const kdjStatus = computed(() => {
 </script>
 
 <style scoped>
-.indicator-card { height: 180px; }
+.indicator-card {
+  height: 180px;
+}
 
 .indicator-header {
   display: flex;
@@ -183,14 +197,18 @@ const kdjStatus = computed(() => {
   margin-top: 8px;
 }
 
-.macd-values, .bollinger-values, .kdj-values {
+.macd-values,
+.bollinger-values,
+.kdj-values {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-top: 12px;
 }
 
-.macd-item, .bollinger-item, .kdj-item {
+.macd-item,
+.bollinger-item,
+.kdj-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -199,19 +217,29 @@ const kdjStatus = computed(() => {
   border-radius: 6px;
 }
 
-.macd-item .label, .bollinger-item .label, .kdj-item .label {
+.macd-item .label,
+.bollinger-item .label,
+.kdj-item .label {
   font-size: 12px;
   color: #64748b;
 }
 
-.macd-item .value, .bollinger-item .value, .kdj-item .value {
+.macd-item .value,
+.bollinger-item .value,
+.kdj-item .value {
   font-size: 14px;
   font-weight: 600;
   color: #1e293b;
 }
 
-.bollinger-item.middle { background: #e0f2fe; }
+.bollinger-item.middle {
+  background: #e0f2fe;
+}
 
-.text-success { color: #10b981; }
-.text-danger  { color: #ef4444; }
+.text-success {
+  color: #10b981;
+}
+.text-danger {
+  color: #ef4444;
+}
 </style>

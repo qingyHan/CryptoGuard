@@ -7,8 +7,6 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from app.schemas import (
     AnalogySchema,
     CounterEvidenceSchema,
@@ -33,7 +31,6 @@ def render_template_narrative(
     - 保留 metadata 让前端知道这是 fallback
     """
     primary_node_id = ranked_nodes[0].node_id if ranked_nodes else "n/a"
-    secondary_nodes = [n.node_id for n in ranked_nodes[1:5]]
 
     # Summary — 至少含一个引用
     summary = (

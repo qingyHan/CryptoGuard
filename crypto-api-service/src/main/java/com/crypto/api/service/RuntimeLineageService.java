@@ -401,7 +401,6 @@ public class RuntimeLineageService {
         );
     }
 
-    @SuppressWarnings("unchecked")
     private NodeRuntime evaluateJobRuntime(NodeDefinition definition, RuntimeContext context) {
         List<Map<String, Object>> jobs = context.flinkJobs();
         Map<String, Object> matchedJob = jobs.stream()
@@ -660,7 +659,6 @@ public class RuntimeLineageService {
         return "RUNNING";
     }
 
-    @SuppressWarnings("unchecked")
     private List<String> toStringList(Object value) {
         if (!(value instanceof Iterable<?> iterable)) {
             return List.of();
@@ -674,7 +672,6 @@ public class RuntimeLineageService {
         return results;
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Long> toLongMap(Object value) {
         if (!(value instanceof Map<?, ?> rawMap)) {
             return Map.of();
@@ -825,7 +822,6 @@ public class RuntimeLineageService {
             Map<String, LatencyMonitorService.LatencySnapshot> latencySnapshots,
             Map<String, TableStorageSnapshot> tableStorage
     ) {
-        @SuppressWarnings("unchecked")
         List<Map<String, Object>> flinkJobs() {
             Object jobs = flinkStats.get("jobs");
             if (!(jobs instanceof List<?> rawJobs)) {
@@ -846,7 +842,6 @@ public class RuntimeLineageService {
             return result;
         }
 
-        @SuppressWarnings("unchecked")
         List<String> requiredFlinkJobs() {
             Object jobs = flinkStats.get("requiredJobs");
             if (!(jobs instanceof Iterable<?> iterable)) {

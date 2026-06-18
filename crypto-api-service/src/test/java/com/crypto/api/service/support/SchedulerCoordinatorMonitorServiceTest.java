@@ -2,6 +2,9 @@ package com.crypto.api.service.support;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -17,16 +20,19 @@ import java.util.concurrent.TimeUnit;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-@SuppressWarnings("unchecked")
+@ExtendWith(MockitoExtension.class)
 class SchedulerCoordinatorMonitorServiceTest {
+
+    @Mock
+    private StringRedisTemplate redisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> valueOperations;
 
     @Test
     void evaluateShouldReportRedisOwnedLock() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         LocalScheduledJobCoordinator localCoordinator = new LocalScheduledJobCoordinator();
@@ -59,8 +65,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldReportUnrecoveredRecentLocalFallbackAsDegraded() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(900_000L))))
                 .thenThrow(new IllegalStateException("redis down"));
@@ -92,8 +96,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldRecoverRecentFallbackAfterSuccessfulRedisRead() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(900_000L))))
                 .thenThrow(new IllegalStateException("redis down"));
@@ -125,10 +127,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldReportLocalModeActiveJob() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-
         LocalScheduledJobCoordinator localCoordinator = new LocalScheduledJobCoordinator();
         RedisScheduledJobCoordinator redisCoordinator = new RedisScheduledJobCoordinator(redisTemplate, localCoordinator);
         ReflectionTestUtils.setField(redisCoordinator, "coordinatorMode", "local");
@@ -167,8 +165,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldDegradeWhenCurrentInstanceLostDistributedLock() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(60L))))
                 .thenReturn(true);
@@ -229,8 +225,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldRequireExecutionGuardInRedisMode() {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         LocalScheduledJobCoordinator localCoordinator = new LocalScheduledJobCoordinator();
@@ -251,8 +245,6 @@ class SchedulerCoordinatorMonitorServiceTest {
 
     @Test
     void evaluateShouldExposeInterruptRequestWhenOwnershipLost() throws Exception {
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.setIfAbsent(eq("scheduler:lock:strategy-monitor"), anyString(), eq(Duration.ofMillis(60L))))
                 .thenReturn(true);

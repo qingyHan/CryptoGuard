@@ -1,17 +1,11 @@
 package com.crypto.cognition.cep;
 
-import com.crypto.cognition.llm.LlmGateway;
-import com.crypto.cognition.llm.LlmRequest;
-import com.crypto.cognition.llm.LlmResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
 /**
  * CepRuleCompiler 单元测试。
@@ -21,6 +15,7 @@ import static org.mockito.Mockito.when;
  * @since 2.0.0
  */
 @DisplayName("CepRuleCompiler — CEP 规则编译器")
+@SuppressWarnings("deprecation") // Test intentionally covers legacy Java CEP fallback compiler.
 class CepRuleCompilerTest {
 
     private ObjectMapper objectMapper;

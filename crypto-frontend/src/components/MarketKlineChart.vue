@@ -38,12 +38,7 @@
             style="width: 140px"
             @update:model-value="emit('update:symbol', $event)"
           >
-            <el-option
-              v-for="s in symbolOptions"
-              :key="s"
-              :label="s"
-              :value="s"
-            />
+            <el-option v-for="s in symbolOptions" :key="s" :label="s" :value="s" />
           </el-select>
           <el-select
             :model-value="interval"
@@ -51,21 +46,16 @@
             style="width: 110px"
             @update:model-value="emit('update:interval', $event)"
           >
-            <el-option label="1分钟"  value="1m" />
-            <el-option label="5分钟"  value="5m" />
+            <el-option label="1分钟" value="1m" />
+            <el-option label="5分钟" value="5m" />
             <el-option label="15分钟" value="15m" />
-            <el-option label="1小时"  value="1h" />
-            <el-option label="1天"    value="1d" />
+            <el-option label="1小时" value="1h" />
+            <el-option label="1天" value="1d" />
           </el-select>
         </div>
       </div>
     </template>
-    <VChart
-      v-loading="loading"
-      :option="chartOption"
-      style="height: 500px"
-      autoresize
-    />
+    <VChart v-loading="loading" :option="chartOption" style="height: 500px" autoresize />
   </el-card>
 </template>
 
@@ -99,19 +89,19 @@ use([
 ])
 
 const props = defineProps({
-  symbol:        { type: String,  default: '' },
-  interval:      { type: String,  default: '1m' },
-  symbolOptions: { type: Array,   default: () => [] },
-  loading:       { type: Boolean, default: false },
-  chartOption:   { type: Object,  default: () => ({}) },
+  symbol: { type: String, default: '' },
+  interval: { type: String, default: '1m' },
+  symbolOptions: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+  chartOption: { type: Object, default: () => ({}) },
   /** 切换信号叠加（与 sessionStorage 双向绑定） */
-  showSignals:   { type: Boolean, default: true },
+  showSignals: { type: Boolean, default: true },
   /** 切换支撑/压力线叠加 */
-  showLevels:    { type: Boolean, default: true },
+  showLevels: { type: Boolean, default: true },
   /** 当前可用的信号数量（用于标签显示） */
-  signalCount:   { type: Number,  default: 0 },
+  signalCount: { type: Number, default: 0 },
   /** 是否有可用支撑/压力数据（控制按钮可用状态） */
-  hasLevels:     { type: Boolean, default: false }
+  hasLevels: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
@@ -134,7 +124,7 @@ const showLevelsModel = computed({
 })
 
 const onToggleSignals = (value) => emit('update:showSignals', value)
-const onToggleLevels  = (value) => emit('update:showLevels', value)
+const onToggleLevels = (value) => emit('update:showLevels', value)
 
 /**
  * 当显示信号时，给出"最近信号"摘要标签。
@@ -143,19 +133,21 @@ const onToggleLevels  = (value) => emit('update:showLevels', value)
 const signalSummary = computed(() => {
   if (!props.showSignals || !hasSignals.value) return null
   const series = props.chartOption?.series
-  const candles = Array.isArray(series) ? series.find(s => s?.name === 'K线') : null
+  const candles = Array.isArray(series) ? series.find((s) => s?.name === 'K线') : null
   const points = candles?.markPoint?.data
   if (!Array.isArray(points) || points.length === 0) return null
   const last = points[points.length - 1]
   const signal = String(last?.value || last?.name || '').toUpperCase()
-  if (signal === 'BUY')  return { type: 'success', label: `最近信号：BUY` }
-  if (signal === 'SELL') return { type: 'danger',  label: `最近信号：SELL` }
+  if (signal === 'BUY') return { type: 'success', label: `最近信号：BUY` }
+  if (signal === 'SELL') return { type: 'danger', label: `最近信号：SELL` }
   return null
 })
 </script>
 
 <style scoped>
-.kline-card { margin-top: 20px; }
+.kline-card {
+  margin-top: 20px;
+}
 
 .card-header {
   display: flex;

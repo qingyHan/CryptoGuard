@@ -31,12 +31,7 @@
               class="symbol-selector"
               :disabled="messages.length > 0"
             >
-              <el-option
-                v-for="sym in symbolOptions"
-                :key="sym"
-                :label="sym"
-                :value="sym"
-              />
+              <el-option v-for="sym in symbolOptions" :key="sym" :label="sym" :value="sym" />
             </el-select>
           </div>
           <div class="header-right font-mono" v-if="activeSessionId">
@@ -160,8 +155,16 @@ onUnmounted(() => {
 // 斜杠建议状态
 const showSuggestions = ref(false)
 const suggestions = [
-  { cmd: '/rule ', desc: '[自然语言CEP编译] 输入自然语言，编译为 Flink CEP 规则（24h 滑动窗口安全阻断）', example: '/rule 当 ETH 发生大额鲸鱼转移时告警' },
-  { cmd: '/replay ', desc: '[What-If反事实回放] 格式: /replay [巨鲸大额哈希]，分析剔除大单冲击影响', example: '/replay 0xbc3a67d6db6c382f' }
+  {
+    cmd: '/rule ',
+    desc: '[自然语言CEP编译] 输入自然语言，编译为 Flink CEP 规则（24h 滑动窗口安全阻断）',
+    example: '/rule 当 ETH 发生大额鲸鱼转移时告警'
+  },
+  {
+    cmd: '/replay ',
+    desc: '[What-If反事实回放] 格式: /replay [巨鲸大额哈希]，分析剔除大单冲击影响',
+    example: '/replay 0xbc3a67d6db6c382f'
+  }
 ]
 
 const quickCommands = [
@@ -258,7 +261,7 @@ const handleSelectSession = async (sessionId) => {
     const list = await getChatSessionMessages(sessionId)
     messages.value = list
     if (list.length > 0) {
-      const sess = sessions.value.find(s => s.sessionId === sessionId)
+      const sess = sessions.value.find((s) => s.sessionId === sessionId)
       if (sess) {
         currentSymbol.value = sess.symbol || 'BTC-USDT'
       }
@@ -287,10 +290,10 @@ const handleDeleteSession = async (sessionId) => {
       cancelButtonText: '取消',
       type: 'warning'
     })
-    
+
     await deleteChatSession(sessionId)
     ElMessage.success('会话已成功删除')
-    
+
     if (activeSessionId.value === sessionId) {
       activeSessionId.value = ''
       messages.value = []
@@ -373,7 +376,7 @@ const handleSendMessage = async () => {
       const dryResult = dryRunRes.data || dryRunRes
 
       // 移除加载中通知
-      messages.value = messages.value.filter(m => !m.messageId.startsWith('cep-dryrun-loading-'))
+      messages.value = messages.value.filter((m) => !m.messageId.startsWith('cep-dryrun-loading-'))
 
       // 压入 Dry-run 诊断书
       messages.value.push({
@@ -384,7 +387,10 @@ const handleSendMessage = async () => {
         viewSpec: JSON.stringify({
           type: 'GENERIC',
           title: '触发时刻明细',
-          data: { triggerCount: dryResult.triggerCount || 0, triggerTimestamps: dryResult.triggerTimestamps || [] }
+          data: {
+            triggerCount: dryResult.triggerCount || 0,
+            triggerTimestamps: dryResult.triggerTimestamps || []
+          }
         }),
         createdAt: new Date().toISOString()
       })
@@ -392,7 +398,7 @@ const handleSendMessage = async () => {
       loading.value = false
       return
     } catch (err) {
-      messages.value = messages.value.filter(m => !m.messageId.startsWith('cep-dryrun-loading-'))
+      messages.value = messages.value.filter((m) => !m.messageId.startsWith('cep-dryrun-loading-'))
       messages.value.push({
         messageId: 'cep-err-' + Date.now(),
         sender: 'agent',
@@ -414,7 +420,7 @@ const handleSendMessage = async () => {
         excludeWhaleTxHash: txHash
       })
       const resultObj = replayRes.data || replayRes
-      
+
       messages.value.push({
         messageId: 'cf-replay-' + Date.now(),
         sender: 'agent',
@@ -446,11 +452,14 @@ const handleSendMessage = async () => {
   chatAbort.value = new AbortController()
   try {
     // sendChatMessage 已在 API 层解包+归一化，直接返回前端 agent 消息
-    const reply = await sendChatMessage({
-      sessionId: activeSessionId.value,
-      symbol: currentSymbol.value,
-      message: content
-    }, chatAbort.value.signal)
+    const reply = await sendChatMessage(
+      {
+        sessionId: activeSessionId.value,
+        symbol: currentSymbol.value,
+        message: content
+      },
+      chatAbort.value.signal
+    )
     messages.value.push(reply)
     if (reply.sessionId) {
       activeSessionId.value = reply.sessionId
@@ -510,7 +519,6 @@ const scrollToBottom = () => {
 const handleClose = (done) => {
   done()
 }
-
 </script>
 
 <style scoped lang="scss">
@@ -589,7 +597,7 @@ const handleClose = (done) => {
     .symbol-selector {
       width: 110px;
       margin-left: 8px;
-      
+
       :deep(.el-input__wrapper) {
         background: rgba(15, 23, 42, 0.6) !important;
         border: 1px solid rgba(255, 255, 255, 0.1) !important;

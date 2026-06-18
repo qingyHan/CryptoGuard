@@ -7,7 +7,8 @@ export const extractKlines = (payload) => {
   return Array.isArray(payload?.klines) ? payload.klines : []
 }
 
-const valueOf = (kline, objectKey, arrayIndex, fallback = 0) => Number(kline?.[objectKey] ?? kline?.[arrayIndex] ?? fallback)
+const valueOf = (kline, objectKey, arrayIndex, fallback = 0) =>
+  Number(kline?.[objectKey] ?? kline?.[arrayIndex] ?? fallback)
 const timeOf = (kline) => kline?.openTime ?? kline?.time ?? kline?.[0]
 
 export const buildKlineSummary = (payload) => {
@@ -22,7 +23,7 @@ export const buildKlineSummary = (payload) => {
 
   let high = -Infinity
   let low = Infinity
-  list.forEach(kline => {
+  list.forEach((kline) => {
     const h = valueOf(kline, 'high', 2, -Infinity)
     const l = valueOf(kline, 'low', 3, Infinity)
     if (h > high) high = h
@@ -118,25 +119,27 @@ export const buildKlineOption = (payload) => {
           borderColor: '#10b981',
           borderColor0: '#ef4444'
         },
-        markLine: triggerTimeLabel ? {
-          symbol: ['none', 'none'],
-          data: [
-            {
-              xAxis: triggerTimeLabel,
-              lineStyle: { color: '#a78bfa', type: 'dashed', width: 1.5 },
-              label: {
-                show: true,
-                position: 'end',
-                formatter: '预警点位',
-                color: '#a78bfa',
-                fontSize: 10,
-                backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                padding: [2, 4],
-                borderRadius: 4
-              }
+        markLine: triggerTimeLabel
+          ? {
+              symbol: ['none', 'none'],
+              data: [
+                {
+                  xAxis: triggerTimeLabel,
+                  lineStyle: { color: '#a78bfa', type: 'dashed', width: 1.5 },
+                  label: {
+                    show: true,
+                    position: 'end',
+                    formatter: '预警点位',
+                    color: '#a78bfa',
+                    fontSize: 10,
+                    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                    padding: [2, 4],
+                    borderRadius: 4
+                  }
+                }
+              ]
             }
-          ]
-        } : undefined
+          : undefined
       },
       {
         name: '成交量',

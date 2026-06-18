@@ -1,6 +1,5 @@
 package com.crypto.api.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.cognition.sidecar.CognitionRouteOwnership;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.entity.AlertRecordPO;
@@ -29,7 +28,6 @@ import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.llm.LlmGateway;
 import com.crypto.cognition.llm.LlmRequest;
 import com.crypto.cognition.llm.LlmResponse;
-import com.crypto.cognition.llm.FallbackStrategy;
 
 import com.crypto.cognition.ops.OpsCopilotService;
 import com.crypto.cognition.model.ModelDriftService;
@@ -45,6 +43,7 @@ import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -55,6 +54,7 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
+@SuppressWarnings("deprecation") // Unit tests intentionally cover P3 Java fallback legacy routes.
 class CognitionControllerTest {
 
     private WhyEngineService whyEngineService;
@@ -239,7 +239,7 @@ class CognitionControllerTest {
                 .holdCount(1)
                 .build();
 
-        when(clickHouseJdbcTemplate.query(anyString(), any(ResultSetExtractor.class)))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
                     ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
                     ResultSet rs = mock(ResultSet.class);
@@ -268,7 +268,7 @@ class CognitionControllerTest {
     @Test
     void shouldReturnEmptyKpiOnException() {
         // Given
-        when(clickHouseJdbcTemplate.query(anyString(), any(ResultSetExtractor.class)))
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenThrow(new RuntimeException("ClickHouse connection broken"));
 
         // When
@@ -590,4 +590,5 @@ class CognitionControllerTest {
         assertEquals("java-fallback", response.getSource());
         assertEquals(policy.fallbackReason(), response.getFallbackReason());
     }
+
 }

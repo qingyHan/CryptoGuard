@@ -67,15 +67,19 @@ class OrderbookSourceImplTest {
         assertThat(result.get("synthetic")).isEqualTo(false);
         assertThat(result.get("exchange")).isEqualTo("binance");
         assertThat(result).containsKey("asOf").containsKey("staleness");
-        @SuppressWarnings("unchecked")
-        List<List<Double>> bids = (List<List<Double>>) result.get("bids");
-        assertThat(bids.get(0)).containsExactly(60000.1, 1.5);
+        List<?> bids = (List<?>) result.get("bids");
+        List<?> firstBid = (List<?>) bids.getFirst();
+        assertThat(firstBid).hasSize(2);
+        assertThat(firstBid.get(0)).isEqualTo(60000.1);
+        assertThat(firstBid.get(1)).isEqualTo(1.5);
         // [P1-4] 真实盘口附带流动性指标
-        @SuppressWarnings("unchecked")
-        Map<String, Object> liq = (Map<String, Object>) result.get("liquidity");
+        Map<?, ?> liq = (Map<?, ?>) result.get("liquidity");
         assertThat(liq).isNotNull();
         assertThat((double) liq.get("spread")).isCloseTo(0.1, org.assertj.core.data.Offset.offset(1e-9)); // 60000.2-60000.1
-        assertThat(liq).containsKeys("relativeSpread", "imbalance1pct", "bidDepth1pct", "askDepth1pct");
+        assertThat(liq.containsKey("relativeSpread")).isTrue();
+        assertThat(liq.containsKey("imbalance1pct")).isTrue();
+        assertThat(liq.containsKey("bidDepth1pct")).isTrue();
+        assertThat(liq.containsKey("askDepth1pct")).isTrue();
         // 命中真实盘口时不应触碰行情服务
         org.mockito.Mockito.verifyNoInteractions(marketDataService);
     }

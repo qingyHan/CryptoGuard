@@ -24,6 +24,7 @@ import java.util.List;
  */
 @Slf4j
 @Component
+@SuppressWarnings("deprecation") // Scheduler remains attached to legacy Java report fallback until Python review fully owns it.
 public class NarrativeReportScheduler {
 
     private final NarrativeReportService reportService;

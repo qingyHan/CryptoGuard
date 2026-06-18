@@ -20,20 +20,21 @@ const quickCommands = [
   }
 ]
 
-const mountPanel = (props = {}) => shallowMount(ChatWelcomePanel, {
-  props: {
-    quickCommands,
-    ...props
-  },
-  global: {
-    stubs: {
-      'el-icon': { template: '<i><slot /></i>' },
-      Cpu: { template: '<span />' },
-      Aim: { template: '<span />' },
-      Histogram: { template: '<span />' }
+const mountPanel = (props = {}) =>
+  shallowMount(ChatWelcomePanel, {
+    props: {
+      quickCommands,
+      ...props
+    },
+    global: {
+      stubs: {
+        'el-icon': { template: '<i><slot /></i>' },
+        Cpu: { template: '<span />' },
+        Aim: { template: '<span />' },
+        Histogram: { template: '<span />' }
+      }
     }
-  }
-})
+  })
 
 describe('ChatWelcomePanel', () => {
   it('renders the welcome copy and all quick command labels', () => {

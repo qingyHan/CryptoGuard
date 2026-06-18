@@ -61,7 +61,10 @@ export function useAlertPresentation() {
 
   const formatPrice = (price) => {
     if (!price) return '0.00'
-    return Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    return Number(price).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })
   }
 
   const formatLargeNumber = (num) => {

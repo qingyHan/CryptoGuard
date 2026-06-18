@@ -24,8 +24,8 @@ describe('dynamic view trade burst helpers', () => {
   it('sorts trades by newest observed timestamp first without mutating the source', () => {
     const sorted = sortTradesByTimeDesc(payload)
 
-    expect(sorted.map(item => item.price)).toEqual([99, 101, 100])
-    expect(payload.trades.map(item => item.price)).toEqual([100, 99, 101])
+    expect(sorted.map((item) => item.price)).toEqual([99, 101, 100])
+    expect(payload.trades.map((item) => item.price)).toEqual([100, 99, 101])
   })
 
   it('builds buy and sell volume summary from maker flags', () => {

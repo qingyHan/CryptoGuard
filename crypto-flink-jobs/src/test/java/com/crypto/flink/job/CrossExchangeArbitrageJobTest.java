@@ -241,12 +241,10 @@ public class CrossExchangeArbitrageJobTest {
     /**
      * 辅助工具方法：从 Flink 仿真输出队列中提取并转换所有的 ArbitrageAlert 主流输出对象
      */
-    @SuppressWarnings("unchecked")
     private List<ArbitrageAlert> extractAlerts(ConcurrentLinkedQueue<Object> output) {
         List<ArbitrageAlert> alerts = new ArrayList<>();
         for (Object obj : output) {
-            if (obj instanceof StreamRecord) {
-                StreamRecord<Object> record = (StreamRecord<Object>) obj;
+            if (obj instanceof StreamRecord<?> record) {
                 if (record.getValue() instanceof ArbitrageAlert) {
                     alerts.add((ArbitrageAlert) record.getValue());
                 }

@@ -59,7 +59,9 @@ defineProps({
   text-align: center;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
   border-left: 3px solid #1890ff;
-  transition: transform 0.2s, box-shadow 0.2s;
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s;
 }
 
 .summary-item:hover {

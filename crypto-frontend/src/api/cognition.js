@@ -28,7 +28,8 @@ const normalizeStep = (s, idx) => ({
   observation: _stringify(s.observation)
 })
 
-const roleToSender = (role) => (role === 'assistant' ? 'agent' : role === 'user' ? 'user' : 'system')
+const roleToSender = (role) =>
+  role === 'assistant' ? 'agent' : role === 'user' ? 'user' : 'system'
 
 // viewSpec：后端 orchestrator 从 ReAct 证据合成的动态视图规格({type,title,data})。
 // DynamicViewRenderer 接受对象或字符串，直接透传即可（无证据时为 null，前端优雅跳过）。
@@ -56,7 +57,7 @@ const normalizeStoredMessage = (m) => ({
 
 /**
  * 获取预警智能追因与叙事分析数据 (Why-Engine)
- * 
+ *
  * @param {string|number} alertId 预警的 ID (支持 Long ID 或 UUID)
  * @returns {Promise<ApiResponse<WhyResponse>>}
  */
@@ -69,7 +70,7 @@ export const getWhyAnalysis = (alertId) => {
 
 /**
  * 提交风控决策反馈
- * 
+ *
  * @param {Object} feedback 反馈对象
  * @returns {Promise<ApiResponse<void>>}
  */
@@ -187,7 +188,7 @@ export const deleteChatSession = (sessionId) => {
 
 /**
  * 自然语言规则编译接口：将自然语言编译为 Flink CEP JSON
- * 
+ *
  * @param {Object} data { symbol, rule }
  * @returns {Promise<ApiResponse<string>>}
  */
@@ -201,7 +202,7 @@ export const compileCepRule = (data) => {
 
 /**
  * 30天历史数据 Dry-Run 诊断接口：在 Mini-Cluster 回放 CEP 规则并返回评估诊断
- * 
+ *
  * @param {Object} data { compiledRuleJson }
  * @returns {Promise<ApiResponse<Object>>}
  */
@@ -215,7 +216,7 @@ export const dryRunCepRule = (data) => {
 
 /**
  * What-If 反事实模拟沙箱接口：模拟排除指定鲸鱼大单时价格与 RSI 的双轨对比
- * 
+ *
  * @param {Object} data { symbol, targetTime, excludeWhaleTxHash }
  * @returns {Promise<ApiResponse<Object>>}
  */

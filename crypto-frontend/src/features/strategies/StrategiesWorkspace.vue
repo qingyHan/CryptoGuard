@@ -1,20 +1,10 @@
 <template>
   <PageShell>
     <template #actions>
-      <el-button
-        type="primary"
-        :icon="Plus"
-        @click="openStrategyDialog('create')"
-      >
+      <el-button type="primary" :icon="Plus" @click="openStrategyDialog('create')">
         创建策略
       </el-button>
-      <el-button
-        :icon="Refresh"
-        :loading="loading"
-        @click="loadStrategies"
-      >
-        刷新
-      </el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadStrategies"> 刷新 </el-button>
     </template>
 
     <el-card>
@@ -23,63 +13,34 @@
         :data="strategies"
         stripe
         style="width: 100%"
-        :header-cell-style="{background: '#f8f9fb', color: '#333', fontWeight: '600'}"
+        :header-cell-style="{ background: '#f8f9fb', color: '#333', fontWeight: '600' }"
       >
-        <el-table-column
-          prop="strategyName"
-          label="策略名称"
-          width="180"
-        >
+        <el-table-column prop="strategyName" label="策略名称" width="180">
           <template #default="{ row }">
             <span class="strategy-name">{{ row.strategyName }}</span>
           </template>
         </el-table-column>
-        <el-table-column
-          prop="strategyType"
-          label="策略类型"
-          width="120"
-          align="center"
-        >
+        <el-table-column prop="strategyType" label="策略类型" width="120" align="center">
           <template #default="{ row }">
-            <el-tag
-              :type="getStrategyTypeTag(row.strategyType)"
-              size="small"
-            >
+            <el-tag :type="getStrategyTypeTag(row.strategyType)" size="small">
               {{ getStrategyTypeName(row.strategyType) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column
-          prop="symbols"
-          label="交易对"
-          width="110"
-          align="center"
-        >
+        <el-table-column prop="symbols" label="交易对" width="110" align="center">
           <template #default="{ row }">
-            <el-tag
-              v-if="row.symbols === '*'"
-              type="info"
-              size="small"
-            >
-              全部
-            </el-tag>
-            <el-tag
-              v-else
-              type="primary"
-              size="small"
-            >
+            <el-tag v-if="row.symbols === '*'" type="info" size="small"> 全部 </el-tag>
+            <el-tag v-else type="primary" size="small">
               {{ row.symbols }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column
-          prop="parameters"
-          label="策略参数"
-          width="180"
-        >
+        <el-table-column prop="parameters" label="策略参数" width="180">
           <template #default="{ row }">
             <div class="params-display">
-              <template v-if="row.strategyType === 'PRICE_SPIKE' || row.strategyType === 'PRICE_DROP'">
+              <template
+                v-if="row.strategyType === 'PRICE_SPIKE' || row.strategyType === 'PRICE_DROP'"
+              >
                 <span class="param-item">阈值: {{ row.parameters?.threshold || 0 }}%</span>
                 <span class="param-item">窗口: {{ row.parameters?.timeWindow || 0 }}分钟</span>
               </template>
@@ -88,7 +49,9 @@
                 <span class="param-item">基准: {{ row.parameters?.baseWindow || 0 }}小时</span>
               </template>
               <template v-else-if="row.strategyType === 'WHALE_TRADE'">
-                <span class="param-item">金额: {{ (row.parameters?.minAmount || 0).toLocaleString() }}</span>
+                <span class="param-item"
+                  >金额: {{ (row.parameters?.minAmount || 0).toLocaleString() }}</span
+                >
               </template>
               <template v-else>
                 <span class="param-item">{{ JSON.stringify(row.parameters || {}) }}</span>
@@ -96,12 +59,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column
-          prop="enabled"
-          label="状态"
-          width="80"
-          align="center"
-        >
+        <el-table-column prop="enabled" label="状态" width="80" align="center">
           <template #default="{ row }">
             <el-switch
               v-model="row.enabled"
@@ -112,38 +70,20 @@
             />
           </template>
         </el-table-column>
-        <el-table-column
-          prop="triggerCount"
-          label="触发"
-          width="70"
-          align="center"
-        />
-        <el-table-column
-          prop="lastTriggerTime"
-          label="最后触发"
-          width="100"
-          align="center"
-        >
+        <el-table-column prop="triggerCount" label="触发" width="70" align="center" />
+        <el-table-column prop="lastTriggerTime" label="最后触发" width="100" align="center">
           <template #default="{ row }">
-            <span class="time-text">{{ row.lastTriggerTime ? formatTime(row.lastTriggerTime) : '-' }}</span>
+            <span class="time-text">{{
+              row.lastTriggerTime ? formatTime(row.lastTriggerTime) : '-'
+            }}</span>
           </template>
         </el-table-column>
-        <el-table-column
-          prop="description"
-          label="描述"
-          min-width="180"
-          show-overflow-tooltip
-        >
+        <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="desc-text">{{ row.description || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column
-          label="操作"
-          width="180"
-          fixed="right"
-          align="center"
-        >
+        <el-table-column label="操作" width="180" fixed="right" align="center">
           <template #default="{ row }">
             <div class="action-buttons">
               <el-button
@@ -177,54 +117,25 @@
       width="600px"
       @close="resetForm"
     >
-      <el-form
-        ref="formRef"
-        :model="strategyForm"
-        :rules="formRules"
-        label-width="120px"
-      >
-        <el-form-item
-          label="策略名称"
-          prop="strategyName"
-        >
-          <el-input
-            v-model="strategyForm.strategyName"
-            placeholder="请输入策略名称"
-          />
+      <el-form ref="formRef" :model="strategyForm" :rules="formRules" label-width="120px">
+        <el-form-item label="策略名称" prop="strategyName">
+          <el-input v-model="strategyForm.strategyName" placeholder="请输入策略名称" />
         </el-form-item>
 
-        <el-form-item
-          label="策略类型"
-          prop="strategyType"
-        >
+        <el-form-item label="策略类型" prop="strategyType">
           <el-select
             v-model="strategyForm.strategyType"
             placeholder="请选择策略类型"
             @change="onStrategyTypeChange"
           >
-            <el-option
-              label="价格暴涨预警"
-              value="PRICE_SPIKE"
-            />
-            <el-option
-              label="价格暴跌预警"
-              value="PRICE_DROP"
-            />
-            <el-option
-              label="交易量异常预警"
-              value="VOLUME_ANOMALY"
-            />
-            <el-option
-              label="巨鲸交易预警"
-              value="WHALE_TRADE"
-            />
+            <el-option label="价格暴涨预警" value="PRICE_SPIKE" />
+            <el-option label="价格暴跌预警" value="PRICE_DROP" />
+            <el-option label="交易量异常预警" value="VOLUME_ANOMALY" />
+            <el-option label="巨鲸交易预警" value="WHALE_TRADE" />
           </el-select>
         </el-form-item>
 
-        <el-form-item
-          label="监控交易对"
-          prop="symbols"
-        >
+        <el-form-item label="监控交易对" prop="symbols">
           <SymbolSelector
             v-model="strategyForm.symbols"
             placeholder="请选择交易对"
@@ -235,11 +146,13 @@
         </el-form-item>
 
         <!-- 策略参数 - 根据策略类型动态显示 -->
-        <div v-if="strategyForm.strategyType === 'PRICE_SPIKE' || strategyForm.strategyType === 'PRICE_DROP'">
-          <el-form-item
-            label="阈值(%)"
-            prop="parameters.threshold"
-          >
+        <div
+          v-if="
+            strategyForm.strategyType === 'PRICE_SPIKE' ||
+            strategyForm.strategyType === 'PRICE_DROP'
+          "
+        >
+          <el-form-item label="阈值(%)" prop="parameters.threshold">
             <el-input-number
               v-model="strategyForm.parameters.threshold"
               :min="0.1"
@@ -250,10 +163,7 @@
             <span class="param-hint">价格变化超过此百分比时触发</span>
           </el-form-item>
 
-          <el-form-item
-            label="时间窗口(分钟)"
-            prop="parameters.timeWindow"
-          >
+          <el-form-item label="时间窗口(分钟)" prop="parameters.timeWindow">
             <el-input-number
               v-model="strategyForm.parameters.timeWindow"
               :min="1"
@@ -265,10 +175,7 @@
         </div>
 
         <div v-else-if="strategyForm.strategyType === 'VOLUME_ANOMALY'">
-          <el-form-item
-            label="倍数"
-            prop="parameters.multiplier"
-          >
+          <el-form-item label="倍数" prop="parameters.multiplier">
             <el-input-number
               v-model="strategyForm.parameters.multiplier"
               :min="1"
@@ -279,10 +186,7 @@
             <span class="param-hint">交易量超过均值的倍数</span>
           </el-form-item>
 
-          <el-form-item
-            label="基准窗口(小时)"
-            prop="parameters.baseWindow"
-          >
+          <el-form-item label="基准窗口(小时)" prop="parameters.baseWindow">
             <el-input-number
               v-model="strategyForm.parameters.baseWindow"
               :min="1"
@@ -294,10 +198,7 @@
         </div>
 
         <div v-else-if="strategyForm.strategyType === 'WHALE_TRADE'">
-          <el-form-item
-            label="最小金额(USDT)"
-            prop="parameters.minAmount"
-          >
+          <el-form-item label="最小金额(USDT)" prop="parameters.minAmount">
             <el-input-number
               v-model="strategyForm.parameters.minAmount"
               :min="10000"
@@ -308,10 +209,7 @@
           </el-form-item>
         </div>
 
-        <el-form-item
-          label="策略描述"
-          prop="description"
-        >
+        <el-form-item label="策略描述" prop="description">
           <el-input
             v-model="strategyForm.description"
             type="textarea"
@@ -326,14 +224,8 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">
-          取消
-        </el-button>
-        <el-button
-          type="primary"
-          :loading="submitting"
-          @click="handleSubmit"
-        >
+        <el-button @click="dialogVisible = false"> 取消 </el-button>
+        <el-button type="primary" :loading="submitting" @click="handleSubmit">
           {{ dialogMode === 'create' ? '创建' : '保存' }}
         </el-button>
       </template>
@@ -343,7 +235,13 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { getStrategies, createStrategy, updateStrategy, deleteStrategy, toggleStrategy as toggleStrategyAPI } from '@/api/strategy'
+import {
+  getStrategies,
+  createStrategy,
+  updateStrategy,
+  deleteStrategy,
+  toggleStrategy as toggleStrategyAPI
+} from '@/api/strategy'
 import { formatDateTime } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
@@ -377,15 +275,9 @@ const formRules = {
     { required: true, message: '请输入策略名称', trigger: 'blur' },
     { min: 2, max: 100, message: '长度在 2 到 100 个字符', trigger: 'blur' }
   ],
-  strategyType: [
-    { required: true, message: '请选择策略类型', trigger: 'change' }
-  ],
-  symbols: [
-    { required: true, message: '请选择监控交易对', trigger: 'change' }
-  ],
-  description: [
-    { max: 500, message: '描述不能超过500个字符', trigger: 'blur' }
-  ]
+  strategyType: [{ required: true, message: '请选择策略类型', trigger: 'change' }],
+  symbols: [{ required: true, message: '请选择监控交易对', trigger: 'change' }],
+  description: [{ max: 500, message: '描述不能超过500个字符', trigger: 'blur' }]
 }
 
 // 加载策略列表
@@ -411,7 +303,7 @@ const loadStrategies = async () => {
     }
 
     // 处理策略数据，确保parameters是对象
-    data = data.map(item => {
+    data = data.map((item) => {
       let params = item.parameters
       if (typeof params === 'string') {
         try {
@@ -545,15 +437,11 @@ const handleSubmit = async () => {
 // 删除策略
 const handleDelete = async (strategy) => {
   try {
-    await ElMessageBox.confirm(
-      `确定要删除策略"${strategy.strategyName}"吗？`,
-      '删除确认',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
+    await ElMessageBox.confirm(`确定要删除策略"${strategy.strategyName}"吗？`, '删除确认', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
 
     if (import.meta.env.DEV) console.log('删除策略:', strategy.id)
     const result = await deleteStrategy(strategy.id)
@@ -603,20 +491,20 @@ const resetForm = () => {
 // 工具函数
 const getStrategyTypeName = (type) => {
   const types = {
-    'PRICE_SPIKE': '价格暴涨',
-    'PRICE_DROP': '价格暴跌',
-    'VOLUME_ANOMALY': '交易量异常',
-    'WHALE_TRADE': '巨鲸交易'
+    PRICE_SPIKE: '价格暴涨',
+    PRICE_DROP: '价格暴跌',
+    VOLUME_ANOMALY: '交易量异常',
+    WHALE_TRADE: '巨鲸交易'
   }
   return types[type] || type
 }
 
 const getStrategyTypeTag = (type) => {
   const tags = {
-    'PRICE_SPIKE': 'danger',
-    'PRICE_DROP': 'warning',
-    'VOLUME_ANOMALY': 'success',
-    'WHALE_TRADE': 'info'
+    PRICE_SPIKE: 'danger',
+    PRICE_DROP: 'warning',
+    VOLUME_ANOMALY: 'success',
+    WHALE_TRADE: 'info'
   }
   return tags[type] || 'info'
 }
@@ -635,144 +523,144 @@ onMounted(() => {
 /* PageShell 统一外边距/背景；标题与操作已移到 PageShell header，故移除本地 header 样式。
    以下规则不再包裹 .strategies-view（根已是 PageShell），直接 scoped 生效。 */
 :deep(.el-table) {
-    th {
-      background: #fafafa !important;
-      color: #606266;
-      font-weight: 600;
-    }
-
-    .el-table__row {
-      transition: all 0.3s;
-
-      &:hover {
-        background: #f0f9ff !important;
-        transform: translateY(-1px);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-      }
-    }
-  }
-
-  .strategy-name {
-    font-weight: 500;
-    color: #303133;
-  }
-
-  .time-text {
-    font-size: 12px;
-    color: #909399;
-  }
-
-  .desc-text {
-    font-size: 13px;
+  th {
+    background: #fafafa !important;
     color: #606266;
+    font-weight: 600;
   }
 
-  .params-display {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 4px 0;
+  .el-table__row {
+    transition: all 0.3s;
 
-    .param-item {
-      font-size: 12px;
-      color: #606266;
-      background: #f0f5ff;
-      padding: 3px 8px;
-      border-radius: 4px;
-      display: inline-flex;
-      align-items: center;
-      width: fit-content;
-      border-left: 2px solid #1890ff;
+    &:hover {
+      background: #f0f9ff !important;
+      transform: translateY(-1px);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     }
   }
+}
 
-  .param-hint {
-    margin-left: 10px;
+.strategy-name {
+  font-weight: 500;
+  color: #303133;
+}
+
+.time-text {
+  font-size: 12px;
+  color: #909399;
+}
+
+.desc-text {
+  font-size: 13px;
+  color: #606266;
+}
+
+.params-display {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+
+  .param-item {
     font-size: 12px;
-    color: #999;
-    font-style: italic;
+    color: #606266;
+    background: #f0f5ff;
+    padding: 3px 8px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    border-left: 2px solid #1890ff;
+  }
+}
+
+.param-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #999;
+  font-style: italic;
+}
+
+/* 对话框头部由 global.css 统一为白底 + border-bottom，不再覆盖紫色渐变 */
+:deep(.el-dialog) {
+  .el-dialog__body {
+    padding: 24px;
   }
 
-  /* 对话框头部由 global.css 统一为白底 + border-bottom，不再覆盖紫色渐变 */
-  :deep(.el-dialog) {
-    .el-dialog__body {
-      padding: 24px;
+  .el-dialog__footer {
+    padding: 12px 20px;
+    background: #fafafa;
+    border-radius: 0 0 8px 8px;
+  }
+}
+
+:deep(.el-form-item__label) {
+  font-weight: 500;
+  color: #303133;
+}
+
+:deep(.el-switch.is-checked .el-switch__core) {
+  background-color: #52c41a;
+  border-color: #52c41a;
+}
+
+:deep(.el-button--link) {
+  padding: 0 8px;
+
+  &.el-button--primary {
+    color: #1890ff;
+
+    &:hover {
+      color: #40a9ff;
     }
+  }
 
-    .el-dialog__footer {
-      padding: 12px 20px;
-      background: #fafafa;
-      border-radius: 0 0 8px 8px;
+  &.el-button--danger {
+    color: #ff4d4f;
+
+    &:hover {
+      color: #ff7875;
     }
   }
+}
 
-  :deep(.el-form-item__label) {
-    font-weight: 500;
-    color: #303133;
-  }
+/* 操作按钮样式 - 与交易对管理统一 */
+.action-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
 
-  :deep(.el-switch.is-checked .el-switch__core) {
-    background-color: #52c41a;
-    border-color: #52c41a;
-  }
+.action-btn {
+  padding: 6px 12px !important;
+  border-radius: 6px !important;
+  font-size: 13px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
 
-  :deep(.el-button--link) {
-    padding: 0 8px;
+.action-btn .el-icon {
+  font-size: 14px;
+}
 
-    &.el-button--primary {
-      color: #1890ff;
+.edit-btn {
+  background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
+  border: none !important;
+  color: #fff !important;
+}
 
-      &:hover {
-        color: #40a9ff;
-      }
-    }
+.edit-btn:hover {
+  background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
+}
 
-    &.el-button--danger {
-      color: #ff4d4f;
+.delete-btn {
+  background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
+  border: none !important;
+  color: #d46a6a !important;
+}
 
-      &:hover {
-        color: #ff7875;
-      }
-    }
-  }
-
-  /* 操作按钮样式 - 与交易对管理统一 */
-  .action-buttons {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-  }
-
-  .action-btn {
-    padding: 6px 12px !important;
-    border-radius: 6px !important;
-    font-size: 13px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 4px !important;
-  }
-
-  .action-btn .el-icon {
-    font-size: 14px;
-  }
-
-  .edit-btn {
-    background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
-    border: none !important;
-    color: #fff !important;
-  }
-
-  .edit-btn:hover {
-    background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
-  }
-
-  .delete-btn {
-    background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
-    border: none !important;
-    color: #d46a6a !important;
-  }
-
-  .delete-btn:hover {
-    background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
-  }
+.delete-btn:hover {
+  background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
+}
 </style>

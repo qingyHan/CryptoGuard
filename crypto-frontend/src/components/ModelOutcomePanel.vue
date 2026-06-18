@@ -10,9 +10,7 @@
           <el-tag size="small" :type="gateTagType">
             {{ gate.gateStatus || 'NO_GATE' }}
           </el-tag>
-          <el-tag size="small" :type="registryTagType">
-            Registry {{ registryStatusText }}
-          </el-tag>
+          <el-tag size="small" :type="registryTagType"> Registry {{ registryStatusText }} </el-tag>
           <el-tag size="small" :type="summary.hitRate >= 55 ? 'success' : 'warning'">
             命中率 {{ formatPercent(summary.hitRate) }}
           </el-tag>
@@ -32,7 +30,8 @@
       <div class="summary-item">
         <div class="summary-label">命中 / 失误 / 中性</div>
         <div class="summary-value">
-          {{ summary.hitCount || 0 }} / {{ summary.missCount || 0 }} / {{ summary.neutralCount || 0 }}
+          {{ summary.hitCount || 0 }} / {{ summary.missCount || 0 }} /
+          {{ summary.neutralCount || 0 }}
         </div>
       </div>
       <div class="summary-item">
@@ -70,12 +69,7 @@
     </div>
 
     <div v-if="registryReasonTags.length > 0" class="registry-reasons">
-      <el-tag
-        v-for="reason in registryReasonTags"
-        :key="reason"
-        size="small"
-        type="warning"
-      >
+      <el-tag v-for="reason in registryReasonTags" :key="reason" size="small" type="warning">
         {{ reason }}
       </el-tag>
     </div>
@@ -91,14 +85,20 @@
           <template #default="{ row }">{{ row.modelVersion || row.model_version || '-' }}</template>
         </el-table-column>
         <el-table-column prop="featureVersion" label="特征版本" min-width="130">
-          <template #default="{ row }">{{ row.featureVersion || row.feature_version || '-' }}</template>
+          <template #default="{ row }">{{
+            row.featureVersion || row.feature_version || '-'
+          }}</template>
         </el-table-column>
         <el-table-column prop="trainingWindow" label="训练窗口" min-width="160">
-          <template #default="{ row }">{{ row.trainingWindow || row.training_window || '-' }}</template>
+          <template #default="{ row }">{{
+            row.trainingWindow || row.training_window || '-'
+          }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="110" />
         <el-table-column prop="artifactSha256" label="Artifact Hash" min-width="150">
-          <template #default="{ row }">{{ shortHash(row.artifactSha256 || row.artifact_sha256) }}</template>
+          <template #default="{ row }">{{
+            shortHash(row.artifactSha256 || row.artifact_sha256)
+          }}</template>
         </el-table-column>
       </el-table>
     </div>
@@ -141,7 +141,9 @@
           <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
         </el-table-column>
         <el-table-column prop="horizon_minutes" label="窗口" width="90">
-          <template #default="{ row }">{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template>
+          <template #default="{ row }"
+            >{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template
+          >
         </el-table-column>
         <el-table-column prop="sample_count" label="样本数" width="90">
           <template #default="{ row }">{{ row.sample_count || row.sampleCount || 0 }}</template>
@@ -169,7 +171,9 @@
           <template #default="{ row }">{{ row.model_name || row.modelName || '-' }}</template>
         </el-table-column>
         <el-table-column prop="horizon_minutes" label="窗口" width="90">
-          <template #default="{ row }">{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template>
+          <template #default="{ row }"
+            >{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template
+          >
         </el-table-column>
         <el-table-column prop="sample_count" label="样本数" width="90">
           <template #default="{ row }">{{ row.sample_count || row.sampleCount || 0 }}</template>
@@ -186,7 +190,14 @@
         </el-table-column>
         <el-table-column prop="latest_signal_ts" label="最近信号" min-width="150">
           <template #default="{ row }">
-            {{ formatTime(row.latest_signal_ts || row.latestSignalTs || row.latest_evaluated_at || row.latestEvaluatedAt) }}
+            {{
+              formatTime(
+                row.latest_signal_ts ||
+                  row.latestSignalTs ||
+                  row.latest_evaluated_at ||
+                  row.latestEvaluatedAt
+              )
+            }}
           </template>
         </el-table-column>
       </el-table>
@@ -220,7 +231,9 @@
         </template>
       </el-table-column>
       <el-table-column prop="horizon_minutes" label="窗口" width="90">
-        <template #default="{ row }">{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template>
+        <template #default="{ row }"
+          >{{ row.horizon_minutes || row.horizonMinutes || 0 }}m</template
+        >
       </el-table-column>
       <el-table-column prop="gate_status" label="门控" width="130">
         <template #default="{ row }">{{ row.gate_status || row.gateStatus || '-' }}</template>
@@ -278,7 +291,9 @@ const outcomeRows = computed(() => (props.items || []).slice(0, 12))
 const scorecardRows = computed(() => (props.scorecards || []).slice(0, 8))
 const activeScorecardRows = computed(() => (props.activeScorecards || []).slice(0, 8))
 const gateHistoryRows = computed(() => (props.gateHistory || []).slice(0, 5))
-const pathTypeText = computed(() => props.summary?.pathType === 'COMPARE' ? '模型对比路径' : '线上生效路径')
+const pathTypeText = computed(() =>
+  props.summary?.pathType === 'COMPARE' ? '模型对比路径' : '线上生效路径'
+)
 const governanceDecision = computed(() => props.governance?.decision || {})
 const registrySnapshot = computed(() => props.physicalRegistry || {})
 const registryEntryRows = computed(() => (registrySnapshot.value.entries || []).slice(0, 6))

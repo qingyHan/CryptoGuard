@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildKlineOption,
-  buildKlineSummary,
-  extractKlines
-} from './dynamicViewKline'
+import { buildKlineOption, buildKlineSummary, extractKlines } from './dynamicViewKline'
 
 describe('dynamic view kline helpers', () => {
   const objectPayload = {

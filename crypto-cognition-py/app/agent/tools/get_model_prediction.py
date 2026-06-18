@@ -1,6 +1,8 @@
 """get_model_prediction - 获取某时刻的模型推理结果"""
 from __future__ import annotations
+
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 from app.data_access import get_java_client
 

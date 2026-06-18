@@ -1,14 +1,14 @@
-import re
 import logging
-from typing import List, Set, Optional
+import re
+
 from app.observability.metrics import record_agent_citation_lint_rejection
-from app.schemas import WhyResponse, EvidenceNodeSchema
+from app.schemas import WhyResponse
 
 logger = logging.getLogger("why_engine.linter")
 
 CITATION_PATTERN = re.compile(r"\[([a-zA-Z0-9_\-]+)\]")
 
-def has_nested_or_unbalanced_brackets(text: Optional[str]) -> bool:
+def has_nested_or_unbalanced_brackets(text: str | None) -> bool:
     if not text:
         return False
     depth = 0
@@ -23,21 +23,21 @@ def has_nested_or_unbalanced_brackets(text: Optional[str]) -> bool:
                 return True
     return depth != 0
 
-def extract_citations(text: str) -> List[str]:
+def extract_citations(text: str) -> list[str]:
     return CITATION_PATTERN.findall(text)
 
 class CitationLinter:
-    def verify(self, response: WhyResponse, valid_node_ids: Set[str]) -> bool:
+    def verify(self, response: WhyResponse, valid_node_ids: set[str]) -> bool:
         ok = self._verify(response, valid_node_ids)
         if not ok:
             record_agent_citation_lint_rejection()
         return ok
 
-    def _verify(self, response: WhyResponse, valid_node_ids: Set[str]) -> bool:
+    def _verify(self, response: WhyResponse, valid_node_ids: set[str]) -> bool:
         if not response:
             logger.warning("Linter 校验失败：WhyResponse 实体为 None")
             return False
-        
+
         logger.debug(f"开始执行引用校验，图谱有效节点集: {valid_node_ids}")
 
         # 1. 校验核心摘要 (Summary)

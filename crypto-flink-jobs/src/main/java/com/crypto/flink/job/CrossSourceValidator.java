@@ -28,7 +28,6 @@ import org.apache.flink.util.ParameterTool;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
 import java.io.Serializable;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;

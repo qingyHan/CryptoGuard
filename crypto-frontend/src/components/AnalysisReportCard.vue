@@ -18,8 +18,7 @@
             {{ trendText }}
           </div>
           <div class="report-detail">
-            强度: {{ trend.strength || '-' }} |
-            变化: {{ formatPercent(trend.priceChange) }}
+            强度: {{ trend.strength || '-' }} | 变化: {{ formatPercent(trend.priceChange) }}
           </div>
         </div>
       </el-col>
@@ -30,9 +29,7 @@
           <div class="report-value" :class="sentimentClass">
             {{ sentimentText }}
           </div>
-          <div class="report-detail">
-            情绪指数: {{ sentiment.score || '-' }} / 100
-          </div>
+          <div class="report-detail">情绪指数: {{ sentiment.score || '-' }} / 100</div>
         </div>
       </el-col>
       <!-- 波动率 -->
@@ -44,7 +41,9 @@
           </div>
           <div class="report-detail">
             历史平均: {{ formatVolatility(volatility.average) }} |
-            <span :class="volatility.current > volatility.average ? 'text-warning' : 'text-success'">
+            <span
+              :class="volatility.current > volatility.average ? 'text-warning' : 'text-success'"
+            >
               {{ volatility.current > volatility.average ? '偏高' : '正常' }}
             </span>
           </div>
@@ -156,7 +155,13 @@ const sentimentText = computed(() => {
   margin-top: 8px;
 }
 
-.text-success { color: #10b981; }
-.text-danger  { color: #ef4444; }
-.text-warning { color: #f59e0b; }
+.text-success {
+  color: #10b981;
+}
+.text-danger {
+  color: #ef4444;
+}
+.text-warning {
+  color: #f59e0b;
+}
 </style>

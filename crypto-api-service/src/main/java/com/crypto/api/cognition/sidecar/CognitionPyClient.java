@@ -2,6 +2,7 @@ package com.crypto.api.cognition.sidecar;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,9 @@ import java.util.Map;
 @Slf4j
 @Component
 public class CognitionPyClient {
+
+    private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
+    };
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -126,9 +130,14 @@ public class CognitionPyClient {
         }
     }
 
-    @SuppressWarnings("unchecked")
     public Map<String, Object> generateBrief(Map<String, Object> request) throws CognitionPyException {
-        return post("/api/cognition/brief/generate", request, Map.class);
+        String path = "/api/cognition/brief/generate";
+        JsonNode node = post(path, request);
+        try {
+            return objectMapper.convertValue(node, STRING_OBJECT_MAP_TYPE);
+        } catch (IllegalArgumentException e) {
+            throw new CognitionPyException(path, -2, "Deserialize failed to Map: " + e.getMessage(), e);
+        }
     }
 
     /** DELETE 调用；返回原始 JsonNode。 */

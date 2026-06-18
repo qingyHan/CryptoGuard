@@ -59,7 +59,7 @@ export const routes = [
           title: '运行总览',
           eyebrow: 'OVERVIEW',
           description: '实时管道健康度、核心市场指标与最新预警态势的一站式驾驶舱。',
-          icon: 'DataAnalysis',
+          icon: 'DataAnalysis'
         }
       },
       {
@@ -70,7 +70,7 @@ export const routes = [
           title: '行情中心',
           eyebrow: 'MARKET',
           description: '多源融合行情、K 线、价差与信任度评分，跨交易所一致视角。',
-          icon: 'TrendCharts',
+          icon: 'TrendCharts'
         }
       },
       {
@@ -81,7 +81,7 @@ export const routes = [
           title: '预警管理',
           eyebrow: 'ALERTS',
           description: '聚合、分发与协同处置异常事件，含 Why-Engine 智能追因。',
-          icon: 'BellFilled',
+          icon: 'BellFilled'
         }
       },
       {
@@ -92,7 +92,7 @@ export const routes = [
           title: '套利监控',
           eyebrow: 'ARBITRAGE',
           description: '跨所价差追踪、机会评估与执行护栏配置。',
-          icon: 'TrendCharts',
+          icon: 'TrendCharts'
         }
       },
       {
@@ -103,7 +103,7 @@ export const routes = [
           title: '策略配置',
           eyebrow: 'STRATEGIES',
           description: '管理预警与交易策略的参数、阈值与生命周期。',
-          icon: 'Setting',
+          icon: 'Setting'
         }
       },
       {
@@ -114,7 +114,7 @@ export const routes = [
           title: '深度分析',
           eyebrow: 'ANALYSIS',
           description: '技术指标、模型信号、漂移监测与多时框共振的协同分析台。',
-          icon: 'PieChart',
+          icon: 'PieChart'
         }
       },
       {
@@ -125,7 +125,7 @@ export const routes = [
           title: '质量隔离台',
           eyebrow: 'DATA QUALITY',
           description: '受质疑数据点的隔离、诊断与处置闭环（DQ Quarantine）。',
-          icon: 'WarningFilled',
+          icon: 'WarningFilled'
         }
       },
       {
@@ -136,7 +136,7 @@ export const routes = [
           title: '策略回测',
           eyebrow: 'BACKTEST',
           description: '基于历史数据复现策略表现，评估收益、回撤与稳健性。',
-          icon: 'Histogram',
+          icon: 'Histogram'
         }
       },
       {
@@ -147,7 +147,7 @@ export const routes = [
           title: '模拟盘',
           eyebrow: 'PAPER TRADING',
           description: '以实时 Bar 驱动回测撮合口径，跟踪持仓、成交与绩效。',
-          icon: 'Histogram',
+          icon: 'Histogram'
         }
       },
       {
@@ -159,7 +159,7 @@ export const routes = [
           eyebrow: 'SYMBOLS',
           description: '采集源映射、状态切换、候选池审核与批量同步。',
           icon: 'Coin',
-          roles: ['ROLE_ADMIN'],
+          roles: ['ROLE_ADMIN']
         }
       },
       {
@@ -171,7 +171,7 @@ export const routes = [
           eyebrow: 'STORAGE',
           description: '查看 ClickHouse 表占用、保留策略与定期清理任务。',
           icon: 'DataLine',
-          roles: ['ROLE_ADMIN', 'ROLE_OPS'],
+          roles: ['ROLE_ADMIN', 'ROLE_OPS']
         }
       },
       {
@@ -182,7 +182,7 @@ export const routes = [
           title: '数据血缘',
           eyebrow: 'LINEAGE',
           description: 'ODS→DWD→DWS→ADS 全链路拓扑与质量映射。',
-          icon: 'Share',
+          icon: 'Share'
         }
       }
     ]

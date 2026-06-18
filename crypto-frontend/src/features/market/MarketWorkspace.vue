@@ -42,9 +42,7 @@
         <div class="card-header">
           <div class="header-left">
             <span class="title">实时行情</span>
-            <el-tag size="small" type="info">
-              {{ marketData.length }} 个交易对
-            </el-tag>
+            <el-tag size="small" type="info"> {{ marketData.length }} 个交易对 </el-tag>
           </div>
           <div class="header-right">
             <el-input
@@ -89,7 +87,7 @@
       v-model:interval="klineInterval"
       v-model:show-signals="klineShowSignals"
       v-model:show-levels="klineShowLevels"
-      :symbol-options="marketData.map(i => i.symbol)"
+      :symbol-options="marketData.map((i) => i.symbol)"
       :loading="klineLoading"
       :chart-option="klineChartOption"
       :signal-count="klineSignalCount"
@@ -98,7 +96,8 @@
 
     <el-dialog v-model="preferenceDialogVisible" title="自选交易对" width="520px">
       <div class="preference-hint">
-        仅显示你选择的交易对。你可以直接输入交易对，系统会自动校验映射与数据源后加入自选。最多可选 {{ maxSelectable }} 个。
+        仅显示你选择的交易对。你可以直接输入交易对，系统会自动校验映射与数据源后加入自选。最多可选
+        {{ maxSelectable }} 个。
       </div>
       <div class="custom-symbol-form">
         <el-select v-model="customSymbolQuote" style="width: 120px" clearable placeholder="计价">
@@ -120,11 +119,7 @@
       </div>
       <el-checkbox-group v-model="editingSelectedSymbols">
         <el-row :gutter="12">
-          <el-col
-            v-for="item in availableSymbolOptions"
-            :key="item.symbol"
-            :span="12"
-          >
+          <el-col v-for="item in availableSymbolOptions" :key="item.symbol" :span="12">
             <el-checkbox :label="item.symbol" :value="item.symbol">
               {{ item.symbol }}
             </el-checkbox>
@@ -132,9 +127,7 @@
         </el-row>
       </el-checkbox-group>
       <template #footer>
-        <el-button @click="preferenceDialogVisible = false">
-          取消
-        </el-button>
+        <el-button @click="preferenceDialogVisible = false"> 取消 </el-button>
         <el-button type="primary" :loading="preferenceSaving" @click="savePreferenceSymbols">
           保存
         </el-button>

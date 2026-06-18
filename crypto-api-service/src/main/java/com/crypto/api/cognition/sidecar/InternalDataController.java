@@ -1,7 +1,6 @@
 package com.crypto.api.cognition.sidecar;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
@@ -37,6 +36,7 @@ import java.util.*;
 @Slf4j
 @RestController
 @RequestMapping("/api/internal")
+@SuppressWarnings("deprecation") // Internal sidecar tools still expose legacy Java replay fallback until retired.
 public class InternalDataController {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
@@ -409,7 +409,6 @@ public class InternalDataController {
         );
     }
 
-    @SuppressWarnings("unchecked")
     private static String extractReplayTxHash(Map<String, Object> body) {
         Object direct = body.get("excludeWhaleTxHash");
         if (direct != null) {

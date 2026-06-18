@@ -53,8 +53,7 @@ export function lttbDownsample(data, threshold) {
     for (let j = bucketStart; j <= bucketEnd; j++) {
       // 三角形面积 = 0.5 * |x1(y2-y3) + x2(y3-y1) + x3(y1-y2)|
       const area = Math.abs(
-        (prevX - avgX) * (data[j].y - prevY) -
-        (prevX - data[j].x) * (avgY - prevY)
+        (prevX - avgX) * (data[j].y - prevY) - (prevX - data[j].x) * (avgY - prevY)
       )
       if (area > maxArea) {
         maxArea = area
@@ -95,5 +94,5 @@ export function downsampleKlines(klines, maxPoints = 800) {
   }))
 
   const sampled = lttbDownsample(data, maxPoints)
-  return sampled.map(d => d.original)
+  return sampled.map((d) => d.original)
 }

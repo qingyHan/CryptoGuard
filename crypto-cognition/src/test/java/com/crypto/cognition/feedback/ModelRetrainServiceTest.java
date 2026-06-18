@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ResultSetExtractor;
 
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.crypto.cognition.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -42,9 +42,9 @@ public class ModelRetrainServiceTest {
         // Arrange
         String modelName = "signal_model";
         // 模拟 ClickHouse 查询结果: 总反馈 10 个，9 个接受 (ACCEPT)，1 个拒绝 (REJECT)，拒绝率 10%
-        when(clickHouseJdbcTemplate.query(any(String.class), any(ResultSetExtractor.class)))
+        when(clickHouseJdbcTemplate.query(any(String.class), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
-                    ResultSetExtractor extractor = invocation.getArgument(1);
+                    org.springframework.jdbc.core.ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
                     when(rs.next()).thenReturn(true);
                     when(rs.getInt("total_count")).thenReturn(10);
@@ -66,9 +66,9 @@ public class ModelRetrainServiceTest {
         // Arrange
         String modelName = "signal_model";
         // 模拟 ClickHouse 查询结果: 总反馈 10 个，6 个接受 (ACCEPT)，4 个拒绝 (REJECT)，拒绝率 40%
-        when(clickHouseJdbcTemplate.query(any(String.class), any(ResultSetExtractor.class)))
+        when(clickHouseJdbcTemplate.query(any(String.class), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
-                    ResultSetExtractor extractor = invocation.getArgument(1);
+                    org.springframework.jdbc.core.ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
                     when(rs.next()).thenReturn(true);
                     when(rs.getInt("total_count")).thenReturn(10);

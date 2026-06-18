@@ -3,7 +3,9 @@
     <template #header>
       <div class="card-header">
         <span class="card-title">📋 回测历史</span>
-        <el-button type="primary" size="small" :loading="loading" @click="fetchRuns">刷新</el-button>
+        <el-button type="primary" size="small" :loading="loading" @click="fetchRuns"
+          >刷新</el-button
+        >
       </div>
     </template>
 
@@ -65,7 +67,10 @@
           <div class="compare-label">{{ metric.label }}</div>
           <div class="compare-value">{{ metric.formatFn(getRunData(0)?.[metric.key]) }}</div>
           <div class="compare-value">{{ metric.formatFn(getRunData(1)?.[metric.key]) }}</div>
-          <div class="compare-diff" :class="diffClass(metric, getRunData(0)?.[metric.key], getRunData(1)?.[metric.key])">
+          <div
+            class="compare-diff"
+            :class="diffClass(metric, getRunData(0)?.[metric.key], getRunData(1)?.[metric.key])"
+          >
             {{ formatDiff(metric, getRunData(0)?.[metric.key], getRunData(1)?.[metric.key]) }}
           </div>
         </template>
@@ -77,7 +82,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { getRecentBacktestRuns } from '@/api/analysis'
 import { formatDateTime } from '@/utils/datetime'
 
@@ -89,7 +94,7 @@ const fetchRuns = async () => {
   loading.value = true
   try {
     const res = await getRecentBacktestRuns(20)
-    runs.value = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : [])
+    runs.value = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : []
   } catch (err) {
     console.error('获取回测历史失败:', err)
     runs.value = []
@@ -106,13 +111,13 @@ const toggleSelect = (runId, checked) => {
   if (checked) {
     if (selectedRuns.value.length < 2) selectedRuns.value.push(runId)
   } else {
-    selectedRuns.value = selectedRuns.value.filter(id => id !== runId)
+    selectedRuns.value = selectedRuns.value.filter((id) => id !== runId)
   }
 }
 
 const getRunData = (index) => {
   const runId = selectedRuns.value[index]
-  return runs.value.find(r => r.runId === runId)
+  return runs.value.find((r) => r.runId === runId)
 }
 
 const handleRowClick = (row) => {
@@ -144,7 +149,10 @@ function formatNumber(val) {
 }
 
 function formatCash(val) {
-  return Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return Number(val || 0).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })
 }
 
 function formatTime(date) {
@@ -191,9 +199,17 @@ function diffClass(metric, a, b) {
   color: #1e293b;
 }
 
-.positive { color: #16a34a; font-weight: 600; }
-.negative { color: #ef4444; font-weight: 600; }
-.drawdown { color: #b45309; }
+.positive {
+  color: #16a34a;
+  font-weight: 600;
+}
+.negative {
+  color: #ef4444;
+  font-weight: 600;
+}
+.drawdown {
+  color: #b45309;
+}
 
 /* 对比面板 */
 .compare-section {
@@ -241,6 +257,10 @@ function diffClass(metric, a, b) {
   font-weight: 600;
 }
 
-.diff-better { color: #16a34a; }
-.diff-worse { color: #ef4444; }
+.diff-better {
+  color: #16a34a;
+}
+.diff-worse {
+  color: #ef4444;
+}
 </style>

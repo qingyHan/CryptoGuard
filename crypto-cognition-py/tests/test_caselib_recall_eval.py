@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_PATH = ROOT / "promptfoo" / "eval_caselib_recall.py"
 LABELS_PATH = ROOT / "promptfoo" / "golden_set" / "caselib_recall_labels.jsonl"

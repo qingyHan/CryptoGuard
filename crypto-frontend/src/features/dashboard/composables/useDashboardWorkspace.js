@@ -6,8 +6,11 @@ import { getAlerts } from '@/api/alert'
 import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
 import { resolveDashboardRefreshPlan } from '@/utils/dashboardRefreshPolicy'
-import { getConnectionStatus, subscribeToPriceUpdate, unsubscribeFromPriceUpdate } from '@/utils/websocket'
-
+import {
+  getConnectionStatus,
+  subscribeToPriceUpdate,
+  unsubscribeFromPriceUpdate
+} from '@/utils/websocket'
 
 export function useDashboardWorkspace() {
   const appStore = useAppStore()
@@ -84,9 +87,11 @@ export function useDashboardWorkspace() {
     if (!Array.isArray(jobs) || jobs.length === 0) {
       return null
     }
-    return jobs.find(job => String(job?.status || '').toUpperCase() === 'RUNNING')
-      || jobs.find(job => activeFlinkStates.has(String(job?.status || '').toUpperCase()))
-      || jobs[0]
+    return (
+      jobs.find((job) => String(job?.status || '').toUpperCase() === 'RUNNING') ||
+      jobs.find((job) => activeFlinkStates.has(String(job?.status || '').toUpperCase())) ||
+      jobs[0]
+    )
   }
 
   // 服务状态 — synced to Pinia
@@ -95,8 +100,8 @@ export function useDashboardWorkspace() {
   const systemStatusType = computed(() => {
     const s = serviceStatus.value
     const statuses = [s.kafka, s.flink, s.api]
-    if (statuses.every(v => v === 'healthy')) return 'success'
-    if (statuses.some(v => v === 'error')) return 'danger'
+    if (statuses.every((v) => v === 'healthy')) return 'success'
+    if (statuses.some((v) => v === 'error')) return 'danger'
     return 'warning'
   })
 
@@ -121,10 +126,12 @@ export function useDashboardWorkspace() {
   const latestAlerts = computed(() => appStore.latestAlerts)
   const unreadAlertCount = computed(() => appStore.unreadAlertCount)
   const klineData = ref([])
-  const dashboardRefreshPlan = computed(() => resolveDashboardRefreshPlan({
-    websocketConnected: wsConnected.value,
-    priceSubscriptionsCount: realtimeSubscriptionCount.value
-  }))
+  const dashboardRefreshPlan = computed(() =>
+    resolveDashboardRefreshPlan({
+      websocketConnected: wsConnected.value,
+      priceSubscriptionsCount: realtimeSubscriptionCount.value
+    })
+  )
 
   // 格式化K线时间显示
   const formatKlineTime = (timestamp) => {
@@ -154,7 +161,7 @@ export function useDashboardWorkspace() {
     },
     xAxis: {
       type: 'category',
-      data: klineData.value.map(k => formatKlineTime(k.timestamp)),
+      data: klineData.value.map((k) => formatKlineTime(k.timestamp)),
       boundaryGap: false,
       axisLabel: {
         rotate: priceInterval.value === '1h' ? 30 : 0,
@@ -168,29 +175,31 @@ export function useDashboardWorkspace() {
         formatter: '${value}'
       }
     },
-    series: [{
-      name: '价格',
-      type: 'line',
-      data: klineData.value.map(k => k.close),
-      smooth: true,
-      lineStyle: {
-        width: 2,
-        color: '#1890ff'
-      },
-      areaStyle: {
-        color: {
-          type: 'linear',
-          x: 0,
-          y: 0,
-          x2: 0,
-          y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(24, 144, 255, 0.3)' },
-            { offset: 1, color: 'rgba(24, 144, 255, 0.05)' }
-          ]
+    series: [
+      {
+        name: '价格',
+        type: 'line',
+        data: klineData.value.map((k) => k.close),
+        smooth: true,
+        lineStyle: {
+          width: 2,
+          color: '#1890ff'
+        },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(24, 144, 255, 0.3)' },
+              { offset: 1, color: 'rgba(24, 144, 255, 0.05)' }
+            ]
+          }
         }
       }
-    }],
+    ],
     grid: {
       left: '3%',
       right: '4%',
@@ -200,7 +209,6 @@ export function useDashboardWorkspace() {
   }))
 
   // DQ趋势图表选项已移至 DataQualityPanel.vue
-
 
   // 加载市场数据（仅后端数据源）
   const loadMarketData = async () => {
@@ -220,7 +228,9 @@ export function useDashboardWorkspace() {
         console.warn('后端市场数据获取失败:', e.message)
       }
 
-      const hasValidPrice = dataList.some(item => parseFloat(item.price || item.lastPrice || 0) > 0)
+      const hasValidPrice = dataList.some(
+        (item) => parseFloat(item.price || item.lastPrice || 0) > 0
+      )
       if (!hasValidPrice) {
         console.warn('后端暂未返回有效市场价格')
       }
@@ -230,7 +240,7 @@ export function useDashboardWorkspace() {
 
       // 使用共享的 normalizeSymbol 工具函数
       if (dataList.length > 0) {
-        dataList.forEach(item => {
+        dataList.forEach((item) => {
           const symbol = normalizeSymbolUtil(item.symbol)
           const price = parseFloat(item.price || item.lastPrice || 0)
           const change = parseFloat(item.change24h || item.changePercent24h || 0)
@@ -287,7 +297,7 @@ export function useDashboardWorkspace() {
 
   const syncCoreRealtimeSubscriptions = () => {
     if (!wsConnected.value && !getConnectionStatus()) {
-      Array.from(priceSubscriptions).forEach(symbol => {
+      Array.from(priceSubscriptions).forEach((symbol) => {
         unsubscribeFromPriceUpdate(symbol)
       })
       priceSubscriptions.clear()
@@ -295,7 +305,7 @@ export function useDashboardWorkspace() {
       return
     }
 
-    coreRealtimeSymbols.forEach(symbol => {
+    coreRealtimeSymbols.forEach((symbol) => {
       if (!priceSubscriptions.has(symbol)) {
         const sub = subscribeToPriceUpdate(symbol, applyRealtimeCorePrice)
         if (sub) {
@@ -350,8 +360,8 @@ export function useDashboardWorkspace() {
       if (klineList.length > 0) {
         // 转换数据格式并按时间排序
         klineData.value = klineList
-          .filter(item => item && (item.openTime || item.timestamp))
-          .map(item => ({
+          .filter((item) => item && (item.openTime || item.timestamp))
+          .map((item) => ({
             timestamp: item.openTime || item.timestamp,
             open: parseFloat(item.open || item.openPrice || 0),
             high: parseFloat(item.high || item.highPrice || 0),
@@ -359,7 +369,7 @@ export function useDashboardWorkspace() {
             close: parseFloat(item.close || item.closePrice || item.price || 0),
             volume: parseFloat(item.volume || item.vol || 0)
           }))
-          .filter(item => item.close > 0)
+          .filter((item) => item.close > 0)
           .sort((a, b) => {
             const ta = parseDateTime(a.timestamp)?.getTime() || 0
             const tb = parseDateTime(b.timestamp)?.getTime() || 0
@@ -382,7 +392,12 @@ export function useDashboardWorkspace() {
   // 加载预警数据
   const loadAlerts = async () => {
     try {
-      const res = await getAlerts({ current: 1, size: 10, orderBy: 'trigger_time', orderDirection: 'desc' })
+      const res = await getAlerts({
+        current: 1,
+        size: 10,
+        orderBy: 'trigger_time',
+        orderDirection: 'desc'
+      })
 
       // 处理不同的响应格式
       let records = []
@@ -408,14 +423,14 @@ export function useDashboardWorkspace() {
 
       if (records.length > 0) {
         // Sync alerts to Pinia store (single source of truth)
-        records.slice(0, 10).forEach(a => appStore.addAlert(a))
-        const unread = records.filter(a => !a.isRead && a.isRead !== 1).length
+        records.slice(0, 10).forEach((a) => appStore.addAlert(a))
+        const unread = records.filter((a) => !a.isRead && a.isRead !== 1).length
         appStore.setUnreadCount(unread)
 
         // 统计预警数量
         coreData.activeAlerts = total
-        coreData.criticalAlerts = records.filter(a => a.severity === 'CRITICAL').length
-        coreData.highAlerts = records.filter(a => a.severity === 'HIGH').length
+        coreData.criticalAlerts = records.filter((a) => a.severity === 'CRITICAL').length
+        coreData.highAlerts = records.filter((a) => a.severity === 'HIGH').length
         coreData.newAlerts = unread
 
         if (records[0] && records[0].triggerTime) {
@@ -462,7 +477,10 @@ export function useDashboardWorkspace() {
           dataFlow.throughput = rps
 
           const kafkaStatus = kafkaData.status || 'STARTING'
-          appStore.updateServiceStatus('kafka', (kafkaStatus === 'RUNNING' || kafkaStatus === 'running') ? 'healthy' : 'warning')
+          appStore.updateServiceStatus(
+            'kafka',
+            kafkaStatus === 'RUNNING' || kafkaStatus === 'running' ? 'healthy' : 'warning'
+          )
         } else {
           appStore.updateServiceStatus('kafka', 'warning')
         }
@@ -480,13 +498,17 @@ export function useDashboardWorkspace() {
           }
 
           if (flinkJob) {
-            const processed = parseInt(flinkJob.recordsProcessed) || parseInt(flinkJob.totalProcessed) || 0
+            const processed =
+              parseInt(flinkJob.recordsProcessed) || parseInt(flinkJob.totalProcessed) || 0
 
             dataFlow.flinkProcessed = processed
             dataFlow.totalProcessed = dataFlow.flinkProcessed
 
             const status = flinkJob.status || 'STARTING'
-            appStore.updateServiceStatus('flink', (status === 'RUNNING' || status === 'running') ? 'healthy' : 'warning')
+            appStore.updateServiceStatus(
+              'flink',
+              status === 'RUNNING' || status === 'running' ? 'healthy' : 'warning'
+            )
           } else {
             appStore.updateServiceStatus('flink', 'warning')
           }
@@ -496,8 +518,10 @@ export function useDashboardWorkspace() {
 
         // 更新ClickHouse数据（仅真实值）
         if (overview.clickhouse) {
-          const stored = parseInt(overview.clickhouse.recordsWritten) ||
-                        parseInt(overview.clickhouse.totalWrites) || 0
+          const stored =
+            parseInt(overview.clickhouse.recordsWritten) ||
+            parseInt(overview.clickhouse.totalWrites) ||
+            0
           dataFlow.clickhouseStored = stored
         } else {
           dataFlow.clickhouseStored = 0
@@ -512,7 +536,8 @@ export function useDashboardWorkspace() {
       try {
         const alertRes = await getAlerts({ current: 1, size: 10 })
         if (alertRes) {
-          dataFlow.alertsGenerated = alertRes.total || (alertRes.records && alertRes.records.length) || 0
+          dataFlow.alertsGenerated =
+            alertRes.total || (alertRes.records && alertRes.records.length) || 0
         }
       } catch (alertError) {
         console.warn('获取预警统计失败:', alertError)
@@ -525,7 +550,8 @@ export function useDashboardWorkspace() {
           dqStats.avgScore = Number(dq.avgScore || 0)
           dqStats.missingRate = Number(dq.missingRate || 0)
           dqStats.outlierRate = Number(dq.outlierRate || 0)
-          dqStats.coverage = dq.coverage !== undefined ? Number(dq.coverage) : (1 - dqStats.missingRate)
+          dqStats.coverage =
+            dq.coverage !== undefined ? Number(dq.coverage) : 1 - dqStats.missingRate
         }
       } catch (dqError) {
         console.warn('获取DQ指标失败:', dqError)
@@ -560,9 +586,9 @@ export function useDashboardWorkspace() {
   const loadDqTrend = async () => {
     try {
       const res = await getDqTrend(60)
-      const rows = Array.isArray(res) ? res : (res?.data || [])
+      const rows = Array.isArray(res) ? res : res?.data || []
       if (rows.length > 0) {
-        const normalized = rows.map(row => ({
+        const normalized = rows.map((row) => ({
           ts: row.ts || row.timestamp || row.time,
           avgScore: row.avg_score ?? row.avgScore ?? 0
         }))
@@ -576,9 +602,9 @@ export function useDashboardWorkspace() {
   const loadSourceTrend = async () => {
     try {
       const res = await getSourceTrend(60)
-      const rows = Array.isArray(res) ? res : (res?.data || [])
+      const rows = Array.isArray(res) ? res : res?.data || []
       if (rows.length > 0) {
-        const normalized = rows.map(row => ({
+        const normalized = rows.map((row) => ({
           ts: row.ts || row.timestamp || row.time,
           global_coverage: row.global_coverage ?? row.globalCoverage ?? 0
         }))
@@ -694,7 +720,7 @@ export function useDashboardWorkspace() {
     if (dqTimer) {
       clearInterval(dqTimer)
     }
-    Array.from(priceSubscriptions).forEach(symbol => {
+    Array.from(priceSubscriptions).forEach((symbol) => {
       unsubscribeFromPriceUpdate(symbol)
     })
     priceSubscriptions.clear()

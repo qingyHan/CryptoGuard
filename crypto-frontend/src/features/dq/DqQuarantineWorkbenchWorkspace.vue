@@ -9,70 +9,86 @@
           variant="card"
           compact
         />
-      <div class="stat-card" :class="incidentCardClass">
-        <div class="stat-label">自动升级态</div>
-        <div class="stat-value compact">{{ dqZh(incident.status || 'STARTING') }}</div>
-        <div class="incident-meta">{{ incidentStatusText }}</div>
-      </div>
-      <div class="stat-card" :class="lifecycleCardClass">
-        <div class="stat-label">事件生命周期</div>
-        <div class="stat-value compact">{{ dqZh(incident.lifecycleStatus || 'OPEN') }}</div>
-        <div class="incident-meta">
-          {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
+        <div class="stat-card" :class="incidentCardClass">
+          <div class="stat-label">自动升级态</div>
+          <div class="stat-value compact">{{ dqZh(incident.status || 'STARTING') }}</div>
+          <div class="incident-meta">{{ incidentStatusText }}</div>
         </div>
-      </div>
-      <div class="stat-card" :class="remediationCardClass">
-        <div class="stat-label">自动处置基线</div>
-        <div class="stat-value compact">{{ remediation.active ? dqZh(remediation.action) : '无' }}</div>
-        <div class="incident-meta">
-          {{ remediation.active ? `${remediation.exchange || '未知'} / ${remediation.suppressedSymbolCount || 0} 对` : remediationReasonText }}
+        <div class="stat-card" :class="lifecycleCardClass">
+          <div class="stat-label">事件生命周期</div>
+          <div class="stat-value compact">{{ dqZh(incident.lifecycleStatus || 'OPEN') }}</div>
+          <div class="incident-meta">
+            {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
+          </div>
         </div>
-      </div>
-      <div class="stat-card" :class="autonomyCardClass">
-        <div class="stat-label">采集执行闭环</div>
-        <div class="stat-value compact">{{ dqZh(autonomy.status || 'UNKNOWN') }}</div>
-        <div class="incident-meta">
-          {{ autonomy.collectorCompliant ? '采集器已执行' : firstAutonomyReason }}
+        <div class="stat-card" :class="remediationCardClass">
+          <div class="stat-label">自动处置基线</div>
+          <div class="stat-value compact">
+            {{ remediation.active ? dqZh(remediation.action) : '无' }}
+          </div>
+          <div class="incident-meta">
+            {{
+              remediation.active
+                ? `${remediation.exchange || '未知'} / ${remediation.suppressedSymbolCount || 0} 对`
+                : remediationReasonText
+            }}
+          </div>
         </div>
-      </div>
-      <div class="stat-card" :class="manualOverrideCardClass">
-        <div class="stat-label">人工接管态</div>
-        <div class="stat-value compact">{{ manualOverride.active ? dqZh(manualOverride.action) : '自动' }}</div>
-        <div class="incident-meta">
-          {{ manualOverride.active ? `${manualOverride.exchange || '全局'} / ${manualOverride.operator || '人工'}` : '未接管' }}
+        <div class="stat-card" :class="autonomyCardClass">
+          <div class="stat-label">采集执行闭环</div>
+          <div class="stat-value compact">{{ dqZh(autonomy.status || 'UNKNOWN') }}</div>
+          <div class="incident-meta">
+            {{ autonomy.collectorCompliant ? '采集器已执行' : firstAutonomyReason }}
+          </div>
         </div>
-      </div>
-      <div class="stat-card" :class="ackCardClass">
-        <div class="stat-label">事件确认态</div>
-        <div class="stat-value compact">{{ acknowledgement.active ? 'ACKED' : 'PENDING' }}</div>
-        <div class="incident-meta">
-          {{ acknowledgement.active ? `${acknowledgement.operator || 'ops'} / ${acknowledgement.ticketId || 'no-ticket'}` : '待人工确认' }}
+        <div class="stat-card" :class="manualOverrideCardClass">
+          <div class="stat-label">人工接管态</div>
+          <div class="stat-value compact">
+            {{ manualOverride.active ? dqZh(manualOverride.action) : '自动' }}
+          </div>
+          <div class="incident-meta">
+            {{
+              manualOverride.active
+                ? `${manualOverride.exchange || '全局'} / ${manualOverride.operator || '人工'}`
+                : '未接管'
+            }}
+          </div>
         </div>
-      </div>
-      <div class="stat-card warning">
-        <div class="stat-label">24h 隔离事件</div>
-        <div class="stat-value">{{ formatCount(summary.quarantined_last_24h) }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">累计隔离</div>
-        <div class="stat-value">{{ formatCount(summary.total_quarantined) }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">影响交易对</div>
-        <div class="stat-value">{{ formatCount(summary.affected_symbols) }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">影响来源</div>
-        <div class="stat-value">{{ formatCount(summary.affected_sources) }}</div>
-      </div>
-      <div class="stat-card highlight">
-        <div class="stat-label">平均被拒 DQ</div>
-        <div class="stat-value">{{ formatScore(summary.avg_rejected_dq_score) }}</div>
-      </div>
-      <div class="stat-card subtle">
-        <div class="stat-label">最近隔离</div>
-        <div class="stat-value compact">{{ formatTime(summary.latest_quarantined_at) }}</div>
-      </div>
+        <div class="stat-card" :class="ackCardClass">
+          <div class="stat-label">事件确认态</div>
+          <div class="stat-value compact">{{ acknowledgement.active ? 'ACKED' : 'PENDING' }}</div>
+          <div class="incident-meta">
+            {{
+              acknowledgement.active
+                ? `${acknowledgement.operator || 'ops'} / ${acknowledgement.ticketId || 'no-ticket'}`
+                : '待人工确认'
+            }}
+          </div>
+        </div>
+        <div class="stat-card warning">
+          <div class="stat-label">24h 隔离事件</div>
+          <div class="stat-value">{{ formatCount(summary.quarantined_last_24h) }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">累计隔离</div>
+          <div class="stat-value">{{ formatCount(summary.total_quarantined) }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">影响交易对</div>
+          <div class="stat-value">{{ formatCount(summary.affected_symbols) }}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">影响来源</div>
+          <div class="stat-value">{{ formatCount(summary.affected_sources) }}</div>
+        </div>
+        <div class="stat-card highlight">
+          <div class="stat-label">平均被拒 DQ</div>
+          <div class="stat-value">{{ formatScore(summary.avg_rejected_dq_score) }}</div>
+        </div>
+        <div class="stat-card subtle">
+          <div class="stat-label">最近隔离</div>
+          <div class="stat-value compact">{{ formatTime(summary.latest_quarantined_at) }}</div>
+        </div>
       </div>
     </template>
 
@@ -115,11 +131,15 @@
           <div class="control-summary">
             <div class="summary-row">
               <span class="summary-label">当前接管</span>
-              <span class="summary-value">{{ manualOverride.active ? manualOverride.action : '未接管' }}</span>
+              <span class="summary-value">{{
+                manualOverride.active ? manualOverride.action : '未接管'
+              }}</span>
             </div>
             <div class="summary-row">
               <span class="summary-label">接管说明</span>
-              <span class="summary-value small">{{ manualOverride.active ? (manualOverride.note || '-') : '未启用人工接管' }}</span>
+              <span class="summary-value small">{{
+                manualOverride.active ? manualOverride.note || '-' : '未启用人工接管'
+              }}</span>
             </div>
           </div>
 
@@ -131,7 +151,12 @@
               <el-option label="OKX" value="OKX" />
               <el-option label="Bybit" value="BYBIT" />
             </el-select>
-            <el-input-number v-model="manualForm.holdMinutes" :min="1" :max="360" controls-position="right" />
+            <el-input-number
+              v-model="manualForm.holdMinutes"
+              :min="1"
+              :max="360"
+              controls-position="right"
+            />
             <el-input
               v-model="manualForm.suppressedSymbolsInput"
               placeholder="抑制交易对，逗号分隔，如 BTC-USDT,ETH-USDT"
@@ -183,18 +208,27 @@
           <div class="control-summary">
             <div class="summary-row">
               <span class="summary-label">当前确认</span>
-              <span class="summary-value">{{ acknowledgement.active ? (acknowledgement.operator || 'ops') : '未确认' }}</span>
+              <span class="summary-value">{{
+                acknowledgement.active ? acknowledgement.operator || 'ops' : '未确认'
+              }}</span>
             </div>
             <div class="summary-row">
               <span class="summary-label">确认说明</span>
-              <span class="summary-value small">{{ acknowledgement.active ? (acknowledgement.note || '-') : '等待人工确认' }}</span>
+              <span class="summary-value small">{{
+                acknowledgement.active ? acknowledgement.note || '-' : '等待人工确认'
+              }}</span>
             </div>
           </div>
 
           <div class="control-grid">
             <el-input v-model="ackForm.operator" placeholder="确认人，例如 oncall-amy" />
             <el-input v-model="ackForm.ticketId" placeholder="工单号，可选" />
-            <el-input-number v-model="ackForm.holdMinutes" :min="1" :max="360" controls-position="right" />
+            <el-input-number
+              v-model="ackForm.holdMinutes"
+              :min="1"
+              :max="360"
+              controls-position="right"
+            />
             <el-input
               v-model="ackForm.note"
               type="textarea"
@@ -234,7 +268,9 @@
         </div>
         <div class="summary-row">
           <span class="summary-label">命令观测</span>
-          <span class="summary-value">{{ autonomy.collectorCommandObserved ? 'OBSERVED' : 'MISSING' }}</span>
+          <span class="summary-value">{{
+            autonomy.collectorCommandObserved ? 'OBSERVED' : 'MISSING'
+          }}</span>
         </div>
       </div>
       <div class="symbol-row">
@@ -247,7 +283,9 @@
         >
           {{ symbol }}
         </el-tag>
-        <span v-if="!(autonomy.expectedSuppressedSymbols || []).length" class="empty-state inline">无</span>
+        <span v-if="!(autonomy.expectedSuppressedSymbols || []).length" class="empty-state inline"
+          >无</span
+        >
       </div>
       <div v-if="(autonomy.reasons || []).length" class="autonomy-reasons">
         <el-tag v-for="reason in autonomy.reasons" :key="reason" type="danger" size="small">
@@ -321,7 +359,9 @@
               <span class="panel-hint">追踪谁接管了哪个交易所，以及何时释放</span>
             </div>
           </template>
-          <div v-if="manualOverrideHistory.length === 0" class="empty-state">最近暂无人工接管变更</div>
+          <div v-if="manualOverrideHistory.length === 0" class="empty-state">
+            最近暂无人工接管变更
+          </div>
           <div v-else class="reason-list">
             <div
               v-for="(entry, idx) in manualOverrideHistory.slice(0, 4)"
@@ -333,7 +373,9 @@
                 <span class="audit-time">{{ formatTime(entry.updatedAt) }}</span>
               </div>
               <div class="audit-main">{{ entry.action || 'NONE' }}</div>
-              <div class="audit-meta">{{ entry.exchange || 'GLOBAL' }} / {{ entry.operator || 'manual' }}</div>
+              <div class="audit-meta">
+                {{ entry.exchange || 'GLOBAL' }} / {{ entry.operator || 'manual' }}
+              </div>
               <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
             </div>
           </div>
@@ -348,7 +390,9 @@
               <span class="panel-hint">保留 incident 的人工确认链路</span>
             </div>
           </template>
-          <div v-if="acknowledgementHistory.length === 0" class="empty-state">最近暂无事件确认记录</div>
+          <div v-if="acknowledgementHistory.length === 0" class="empty-state">
+            最近暂无事件确认记录
+          </div>
           <div v-else class="reason-list">
             <div
               v-for="(entry, idx) in acknowledgementHistory.slice(0, 4)"
@@ -361,7 +405,9 @@
               </div>
               <div class="audit-main">{{ entry.operator || 'ops' }}</div>
               <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
-              <div class="audit-meta">{{ formatReasonText(entry.note || entry.incidentReason) }}</div>
+              <div class="audit-meta">
+                {{ formatReasonText(entry.note || entry.incidentReason) }}
+              </div>
             </div>
           </div>
         </el-card>
@@ -393,7 +439,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="原因码">
-          <el-select v-model="queryForm.reasonCode" clearable placeholder="全部" style="width: 180px">
+          <el-select
+            v-model="queryForm.reasonCode"
+            clearable
+            placeholder="全部"
+            style="width: 180px"
+          >
             <el-option
               v-for="reason in topReasons"
               :key="reason.reason_code"
@@ -410,13 +461,18 @@
 
       <div v-if="hasFilters" class="active-filters">
         <span class="filter-label">当前筛选</span>
-        <el-tag v-if="queryForm.symbol" closable @close="queryForm.symbol = ''; handleQuery()">
+        <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
           {{ queryForm.symbol }}
         </el-tag>
-        <el-tag v-if="queryForm.exchange" type="success" closable @close="queryForm.exchange = ''; handleQuery()">
+        <el-tag v-if="queryForm.exchange" type="success" closable @close="clearFilter('exchange')">
           {{ queryForm.exchange }}
         </el-tag>
-        <el-tag v-if="queryForm.reasonCode" type="warning" closable @close="queryForm.reasonCode = ''; handleQuery()">
+        <el-tag
+          v-if="queryForm.reasonCode"
+          type="warning"
+          closable
+          @close="clearFilter('reasonCode')"
+        >
           {{ queryForm.reasonCode }}
         </el-tag>
       </div>
@@ -440,7 +496,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="stage" label="阶段" width="120" />
-        <el-table-column prop="reason_detail" label="原因详情" min-width="220" show-overflow-tooltip />
+        <el-table-column
+          prop="reason_detail"
+          label="原因详情"
+          min-width="220"
+          show-overflow-tooltip
+        />
         <el-table-column prop="quarantined_at" label="隔离时间" width="180">
           <template #default="{ row }">
             {{ formatTime(row.quarantined_at) }}
@@ -477,11 +538,25 @@ const topReasons = ref([])
  * 杜绝中文界面里裸露英文枚举（中英混用）。未命中的码原样回退。
  */
 const DQ_STATUS_ZH = {
-  STARTING: '启动中', HEALTHY: '健康', DEGRADED: '退化', CRITICAL: '严重',
-  OPEN: '待处理', ACKNOWLEDGED: '已确认', RESOLVED: '已解除', ESCALATED: '已升级',
-  NONE: '无', AUTO: '自动', UNKNOWN: '未知', PENDING: '等待中',
-  COMPLIANT: '已合规', NON_COMPLIANT: '未合规', THROTTLE: '限流',
-  QUARANTINE: '隔离', WARN: '告警', SUPPRESS: '抑制', ACTIVE: '生效中',
+  STARTING: '启动中',
+  HEALTHY: '健康',
+  DEGRADED: '退化',
+  CRITICAL: '严重',
+  OPEN: '待处理',
+  ACKNOWLEDGED: '已确认',
+  RESOLVED: '已解除',
+  ESCALATED: '已升级',
+  NONE: '无',
+  AUTO: '自动',
+  UNKNOWN: '未知',
+  PENDING: '等待中',
+  COMPLIANT: '已合规',
+  NON_COMPLIANT: '未合规',
+  THROTTLE: '限流',
+  QUARANTINE: '隔离',
+  WARN: '告警',
+  SUPPRESS: '抑制',
+  ACTIVE: '生效中'
 }
 const dqZh = (code) => DQ_STATUS_ZH[code] || code || '—'
 
@@ -667,12 +742,16 @@ const loadData = async () => {
       ...manualOverride.value,
       ...(data.manualOverride || {})
     }
-    manualOverrideHistory.value = Array.isArray(data.manualOverrideHistory) ? data.manualOverrideHistory : []
+    manualOverrideHistory.value = Array.isArray(data.manualOverrideHistory)
+      ? data.manualOverrideHistory
+      : []
     acknowledgement.value = {
       ...acknowledgement.value,
       ...(data.acknowledgement || {})
     }
-    acknowledgementHistory.value = Array.isArray(data.acknowledgementHistory) ? data.acknowledgementHistory : []
+    acknowledgementHistory.value = Array.isArray(data.acknowledgementHistory)
+      ? data.acknowledgementHistory
+      : []
     autonomy.value = {
       ...autonomy.value,
       ...(autonomyRes?.data || {})
@@ -696,6 +775,11 @@ const resetQuery = () => {
   loadData()
 }
 
+const clearFilter = (field) => {
+  queryForm[field] = ''
+  loadData()
+}
+
 const applyReason = (reasonCode) => {
   queryForm.reasonCode = reasonCode || ''
   loadData()
@@ -707,7 +791,7 @@ const parseSuppressedSymbols = (value) => {
   }
   return String(value)
     .split(/[\s,，]+/)
-    .map(item => item.trim())
+    .map((item) => item.trim())
     .filter(Boolean)
 }
 
@@ -803,8 +887,10 @@ const mergeLiveItem = (event) => {
     stage: event.stage
   }
   const eventKey = `${normalized.std_symbol}:${normalized.quarantined_at}:${normalized.reason_code}:${normalized.exchange}`
-  const deduped = items.value.filter(existing =>
-    `${existing.std_symbol}:${existing.quarantined_at}:${existing.reason_code}:${existing.exchange}` !== eventKey
+  const deduped = items.value.filter(
+    (existing) =>
+      `${existing.std_symbol}:${existing.quarantined_at}:${existing.reason_code}:${existing.exchange}` !==
+      eventKey
   )
   items.value = [normalized, ...deduped].slice(0, 120)
   liveEventAt.value = normalized.quarantined_at
@@ -897,7 +983,7 @@ function formatReasonText(value, { fallback = '-' } = {}) {
   if (raw === 'ack-pending') return '等待人工确认'
   if (raw.includes('sourceHealth=')) {
     const fields = Object.fromEntries(
-      raw.split(',').flatMap(part => {
+      raw.split(',').flatMap((part) => {
         const [key, val] = part.split('=')
         return key && val !== undefined ? [[key.trim(), val.trim()]] : []
       })
@@ -910,7 +996,7 @@ function formatReasonText(value, { fallback = '-' } = {}) {
   }
   if (raw.startsWith('phase=')) {
     const parts = Object.fromEntries(
-      raw.split(',').flatMap(part => {
+      raw.split(',').flatMap((part) => {
         const [key, val] = part.split('=')
         return key && val !== undefined ? [[key.trim(), val.trim()]] : []
       })
@@ -1053,7 +1139,10 @@ onUnmounted(() => {
   align-items: flex-start;
   cursor: pointer;
   text-align: left;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .reason-chip:hover {

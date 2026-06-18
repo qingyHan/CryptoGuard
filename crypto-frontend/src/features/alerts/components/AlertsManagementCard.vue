@@ -7,13 +7,15 @@
           <el-button @click="$emit('mark-all-read')" :disabled="selectedAlerts.length === 0">
             批量标记已读 ({{ selectedAlerts.length }})
           </el-button>
-          <el-button type="danger" @click="$emit('batch-delete')" :disabled="selectedAlerts.length === 0">
+          <el-button
+            type="danger"
+            @click="$emit('batch-delete')"
+            :disabled="selectedAlerts.length === 0"
+          >
             <el-icon><Delete /></el-icon>
             批量删除 ({{ selectedAlerts.length }})
           </el-button>
-          <el-button type="warning" plain @click="$emit('clean-expired')">
-            清理过期预警
-          </el-button>
+          <el-button type="warning" plain @click="$emit('clean-expired')"> 清理过期预警 </el-button>
           <el-button type="primary" @click="$emit('load-alerts')" :loading="loading">
             <el-icon><Refresh /></el-icon>
             刷新
@@ -54,7 +56,12 @@
       </el-form-item>
 
       <el-form-item label="生命周期">
-        <el-select v-model="queryForm.lifecycleStatus" placeholder="全部" clearable style="width: 110px">
+        <el-select
+          v-model="queryForm.lifecycleStatus"
+          placeholder="全部"
+          clearable
+          style="width: 110px"
+        >
           <el-option label="待处理" value="OPEN" />
           <el-option label="已确认" value="ACKED" />
           <el-option label="已解除" value="RESOLVED" />
@@ -69,19 +76,10 @@
 
     <div class="active-filters" v-if="hasActiveFilters">
       <span class="filter-label">当前筛选:</span>
-      <el-tag
-        v-if="queryForm.symbol"
-        closable
-        @close="clearFilter('symbol')"
-      >
+      <el-tag v-if="queryForm.symbol" closable @close="clearFilter('symbol')">
         交易对: {{ queryForm.symbol }}
       </el-tag>
-      <el-tag
-        v-if="queryForm.alertType"
-        closable
-        @close="clearFilter('alertType')"
-        type="success"
-      >
+      <el-tag v-if="queryForm.alertType" closable @close="clearFilter('alertType')" type="success">
         类型: {{ getAlertTypeName(queryForm.alertType) }}
       </el-tag>
       <el-tag
@@ -92,12 +90,7 @@
       >
         严重程度: {{ getSeverityName(queryForm.severity) }}
       </el-tag>
-      <el-tag
-        v-if="queryForm.isRead !== ''"
-        closable
-        @close="clearFilter('isRead')"
-        type="info"
-      >
+      <el-tag v-if="queryForm.isRead !== ''" closable @close="clearFilter('isRead')" type="info">
         状态: {{ queryForm.isRead ? '已读' : '未读' }}
       </el-tag>
       <el-tag
@@ -159,13 +152,14 @@
         </template>
       </el-table-column>
       <el-table-column prop="currentPrice" label="当前价格" width="120">
-        <template #default="{ row }">
-          ${{ formatPrice(row.currentPrice) }}
-        </template>
+        <template #default="{ row }"> ${{ formatPrice(row.currentPrice) }} </template>
       </el-table-column>
       <el-table-column prop="changePercent" label="涨跌幅" width="100">
         <template #default="{ row }">
-          <span v-if="row.changePercent != null" :class="row.changePercent >= 0 ? 'price-up' : 'price-down'">
+          <span
+            v-if="row.changePercent != null"
+            :class="row.changePercent >= 0 ? 'price-up' : 'price-down'"
+          >
             {{ row.changePercent >= 0 ? '+' : '' }}{{ row.changePercent }}%
           </span>
           <span v-else class="no-data">-</span>
@@ -185,10 +179,22 @@
       <el-table-column label="操作" width="220" fixed="right" align="center">
         <template #default="{ row }">
           <div class="action-buttons">
-            <el-button type="primary" size="small" link @click="$emit('view-detail', row)" class="action-link">
+            <el-button
+              type="primary"
+              size="small"
+              link
+              @click="$emit('view-detail', row)"
+              class="action-link"
+            >
               详情
             </el-button>
-            <el-button type="info" size="small" link @click="$emit('view-why', row)" class="action-link">
+            <el-button
+              type="info"
+              size="small"
+              link
+              @click="$emit('view-why', row)"
+              class="action-link"
+            >
               智能追因
             </el-button>
             <el-dropdown trigger="click" @command="handleRowCommand($event, row)">
@@ -207,15 +213,12 @@
                   <el-dropdown-item command="start-chat">
                     <el-icon><ChatDotRound /></el-icon> 让 Copilot 解释
                   </el-dropdown-item>
-                  <el-dropdown-item
-                    command="resolve"
-                    v-if="row.lifecycleStatus !== 'RESOLVED'"
-                  >
+                  <el-dropdown-item command="resolve" v-if="row.lifecycleStatus !== 'RESOLVED'">
                     <el-icon><CircleCheck /></el-icon> 解除告警
                   </el-dropdown-item>
                   <el-dropdown-item command="delete" divided>
-                    <el-icon style="color:#ef4444"><Delete /></el-icon>
-                    <span style="color:#ef4444">删除</span>
+                    <el-icon style="color: #ef4444"><Delete /></el-icon>
+                    <span style="color: #ef4444">删除</span>
                   </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -246,7 +249,7 @@ import {
   Check,
   ChatDotRound,
   CircleCheck,
-  TrendCharts,
+  TrendCharts
 } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'

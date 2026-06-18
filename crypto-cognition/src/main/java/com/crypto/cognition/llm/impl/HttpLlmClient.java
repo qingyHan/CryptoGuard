@@ -45,6 +45,7 @@ public class HttpLlmClient {
      * @param timeoutSeconds 请求超时秒数
      * @param maxRetries     最大重试次数
      */
+    @Deprecated(since = "3.0.0")
     public HttpLlmClient(String modelId, String apiKey, String apiUrl,
                          int timeoutSeconds, int maxRetries) {
         this.modelId = modelId;
@@ -65,6 +66,7 @@ public class HttpLlmClient {
      * @return 调用响应
      * @throws LlmCallException 当所有重试均失败时抛出
      */
+    @Deprecated(since = "3.0.0")
     public LlmResponse call(LlmRequest request) {
         if (!isConfigured()) {
             throw new LlmCallException("LLM base_url, model and api_key are required", null);
@@ -106,10 +108,12 @@ public class HttpLlmClient {
     /**
      * 获取此客户端绑定的模型 ID。
      */
+    @Deprecated(since = "3.0.0")
     public String getModelId() {
         return hasText(modelId) ? modelId : "unconfigured";
     }
 
+    @Deprecated(since = "3.0.0")
     public boolean isConfigured() {
         return hasText(modelId) && hasText(apiKey) && hasText(apiUrl);
     }
@@ -208,28 +212,35 @@ public class HttpLlmClient {
     }
 
     /** LLM 调用通用异常 */
+    @Deprecated(since = "3.0.0")
     public static class LlmCallException extends RuntimeException {
+        @Deprecated(since = "3.0.0")
         public LlmCallException(String message, Throwable cause) {
             super(message, cause);
         }
     }
 
     /** 速率限制异常 (HTTP 429) */
+    @Deprecated(since = "3.0.0")
     public static class RateLimitException extends LlmCallException {
+        @Deprecated(since = "3.0.0")
         public RateLimitException(String message) {
             super(message, null);
         }
     }
 
     /** 服务端错误异常 (HTTP 5xx) */
+    @Deprecated(since = "3.0.0")
     public static class ServerErrorException extends LlmCallException {
         private final int statusCode;
 
+        @Deprecated(since = "3.0.0")
         public ServerErrorException(String message, int statusCode) {
             super(message, null);
             this.statusCode = statusCode;
         }
 
+        @Deprecated(since = "3.0.0")
         public int getStatusCode() {
             return statusCode;
         }

@@ -1,7 +1,6 @@
 package com.crypto.cognition.llm.impl;
 
 import com.crypto.cognition.llm.LlmResponse;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -31,6 +30,7 @@ public class ResponseCache {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
 
+    @Deprecated(since = "3.0.0")
     public ResponseCache(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = new ObjectMapper();
@@ -42,6 +42,7 @@ public class ResponseCache {
      * @param cacheKey 缓存键（明文，内部会 SHA256 哈希）
      * @return 缓存的响应，未命中返回 null
      */
+    @Deprecated(since = "3.0.0")
     public LlmResponse get(String cacheKey) {
         if (cacheKey == null) {
             return null;
@@ -75,6 +76,7 @@ public class ResponseCache {
      * @param cacheKey 缓存键（明文）
      * @param response 待缓存的响应
      */
+    @Deprecated(since = "3.0.0")
     public void put(String cacheKey, LlmResponse response) {
         if (cacheKey == null || response == null) {
             return;

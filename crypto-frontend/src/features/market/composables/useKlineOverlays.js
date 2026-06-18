@@ -16,7 +16,7 @@ import { getModelSignals, getSupportResistanceLevels } from '@/api/analysis'
 import { parseDateTime } from '@/utils/datetime'
 
 const STORAGE_KEY_SIGNALS = 'kline.overlay.signals'
-const STORAGE_KEY_LEVELS  = 'kline.overlay.levels'
+const STORAGE_KEY_LEVELS = 'kline.overlay.levels'
 // 拉取信号上限：已是 API 默认 120，对应当前 K线最长展示 100 根，足够覆盖
 const SIGNAL_LIMIT = 120
 // 支撑/压力位窗口默认 24 小时
@@ -195,22 +195,30 @@ const buildMarkLineData = (levels) => {
  */
 export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOverlays }) {
   const showSignals = ref(readToggle(STORAGE_KEY_SIGNALS, true))
-  const showLevels  = ref(readToggle(STORAGE_KEY_LEVELS, true))
+  const showLevels = ref(readToggle(STORAGE_KEY_LEVELS, true))
   const signals = ref([])
   const levels = ref(null)
   const overlayLoading = ref(false)
 
   const signalCount = computed(() => signals.value.length)
-  const hasLevels   = computed(() => Boolean(levels.value && Number(levels.value.support) > 0))
+  const hasLevels = computed(() => Boolean(levels.value && Number(levels.value.support) > 0))
 
-  watch(showSignals, (next) => {
-    writeToggle(STORAGE_KEY_SIGNALS, next)
-    applyAndForward()
-  }, { flush: 'sync' })
-  watch(showLevels, (next) => {
-    writeToggle(STORAGE_KEY_LEVELS, next)
-    applyAndForward()
-  }, { flush: 'sync' })
+  watch(
+    showSignals,
+    (next) => {
+      writeToggle(STORAGE_KEY_SIGNALS, next)
+      applyAndForward()
+    },
+    { flush: 'sync' }
+  )
+  watch(
+    showLevels,
+    (next) => {
+      writeToggle(STORAGE_KEY_LEVELS, next)
+      applyAndForward()
+    },
+    { flush: 'sync' }
+  )
 
   /**
    * 拉取当前 symbol 的最新信号 + 支撑压力位。
@@ -250,46 +258,42 @@ export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOve
     const snapshot = getKlineSnapshot && getKlineSnapshot()
     if (!snapshot || !Array.isArray(snapshot.openTimes) || snapshot.openTimes.length === 0) {
       // 没有 K 线就清空 overlay；防止箭头悬空
-      applyOverlays && applyOverlays({
-        markPoint: { data: [] },
-        markLine:  { data: [] }
-      })
+      applyOverlays &&
+        applyOverlays({
+          markPoint: { data: [] },
+          markLine: { data: [] }
+        })
       return
     }
     const markPointData = showSignals.value
-      ? buildMarkPointData(
-          signals.value,
-          snapshot.openTimes,
-          snapshot.candlesticks,
-          snapshot.times
-        )
+      ? buildMarkPointData(signals.value, snapshot.openTimes, snapshot.candlesticks, snapshot.times)
       : []
-    const markLineData = showLevels.value
-      ? buildMarkLineData(levels.value)
-      : []
-    applyOverlays && applyOverlays({
-      markPoint: {
-        data: markPointData,
-        // candlestick markPoint 默认 tooltip 没法读取自定义字段，这里把
-        // _signalMeta 提到 label.formatter 触发 hover 时可看到模型名/score
-        tooltip: markPointData.length > 0
-          ? {
-              formatter: (params) => {
-                const meta = params?.data?._signalMeta || {}
-                const model = meta.modelName || '—'
-                const score = meta.score == null ? '—' : Number(meta.score).toFixed(3)
-                const gate  = meta.gateStatus || '—'
-                return `${params.value || ''} 信号<br/>模型: ${model}<br/>评分: ${score}<br/>Gate: ${gate}`
-              }
-            }
-          : undefined
-      },
-      markLine: {
-        symbol: ['none', 'none'],
-        silent: true,
-        data: markLineData
-      }
-    })
+    const markLineData = showLevels.value ? buildMarkLineData(levels.value) : []
+    applyOverlays &&
+      applyOverlays({
+        markPoint: {
+          data: markPointData,
+          // candlestick markPoint 默认 tooltip 没法读取自定义字段，这里把
+          // _signalMeta 提到 label.formatter 触发 hover 时可看到模型名/score
+          tooltip:
+            markPointData.length > 0
+              ? {
+                  formatter: (params) => {
+                    const meta = params?.data?._signalMeta || {}
+                    const model = meta.modelName || '—'
+                    const score = meta.score == null ? '—' : Number(meta.score).toFixed(3)
+                    const gate = meta.gateStatus || '—'
+                    return `${params.value || ''} 信号<br/>模型: ${model}<br/>评分: ${score}<br/>Gate: ${gate}`
+                  }
+                }
+              : undefined
+        },
+        markLine: {
+          symbol: ['none', 'none'],
+          silent: true,
+          data: markLineData
+        }
+      })
   }
 
   return {

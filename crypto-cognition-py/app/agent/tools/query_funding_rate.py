@@ -13,7 +13,7 @@ mark 相对现货 index 的溢价）反映多空拥挤度。二者是判断"为�
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -36,7 +36,7 @@ def to_futures_symbol(symbol: str) -> str:
 class QueryFundingRateTool(AbstractTool):
     """可注入 transport 便于单测（不打真实外网）。"""
 
-    def __init__(self, transport: Optional[httpx.AsyncBaseTransport] = None) -> None:
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
 
     def schema(self) -> ToolSchema:
@@ -83,7 +83,7 @@ class QueryFundingRateTool(AbstractTool):
 
     @staticmethod
     def _shape(symbol: str, fut_symbol: str, data: dict[str, Any]) -> dict[str, Any]:
-        def _num(key: str) -> Optional[float]:
+        def _num(key: str) -> float | None:
             v = data.get(key)
             if v is None or v == "":
                 return None

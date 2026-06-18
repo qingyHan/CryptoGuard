@@ -35,7 +35,8 @@ vi.mock('@/utils/websocket', () => websocketApi)
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template:
+    '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -194,8 +195,14 @@ describe('Dashboard view', () => {
       subscribeReturn: true
     })
 
-    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
-    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('ETH-USDT', expect.any(Function))
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith(
+      'BTC-USDT',
+      expect.any(Function)
+    )
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith(
+      'ETH-USDT',
+      expect.any(Function)
+    )
     expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
     expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
@@ -238,7 +245,9 @@ describe('Dashboard view', () => {
       subscribeReturn: true
     })
 
-    const btcSubscription = websocketApi.subscribeToPriceUpdate.mock.calls.find(([symbol]) => symbol === 'BTC-USDT')
+    const btcSubscription = websocketApi.subscribeToPriceUpdate.mock.calls.find(
+      ([symbol]) => symbol === 'BTC-USDT'
+    )
     btcSubscription[1]({
       symbol: 'BTC-USDT',
       price: 12345.67,
@@ -260,7 +269,11 @@ describe('Dashboard view', () => {
       },
       flink: {
         jobs: [
-          { name: 'DWD ETL Job — ODS→DWD Trade Normalization', status: 'CANCELED', recordsProcessed: 0 },
+          {
+            name: 'DWD ETL Job — ODS→DWD Trade Normalization',
+            status: 'CANCELED',
+            recordsProcessed: 0
+          },
           { name: 'Kline Aggregation Job', status: 'RUNNING', recordsProcessed: 4321 }
         ]
       },

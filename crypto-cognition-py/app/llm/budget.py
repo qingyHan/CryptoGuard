@@ -7,7 +7,7 @@ Key 设计：
 调用方式：
     bc = BudgetController()
     if not bc.can_spend(tokens=2000, purpose=...):
-        raise BudgetExceeded
+        raise BudgetExceededError
     ... do LLM call ...
     bc.record_spent(tokens, purpose)
 
@@ -31,7 +31,7 @@ from app.settings import get_settings
 logger = logging.getLogger("app.llm.budget")
 
 
-class BudgetExceeded(Exception):
+class BudgetExceededError(Exception):
     """硬阈值超限抛此异常。"""
 
     def __init__(self, usage: int, limit: int, scope: str):

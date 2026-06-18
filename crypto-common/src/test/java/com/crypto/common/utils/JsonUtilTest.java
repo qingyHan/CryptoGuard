@@ -11,6 +11,7 @@ import java.lang.reflect.InvocationTargetException;
 import static org.junit.jupiter.api.Assertions.*;
 
 @DisplayName("JsonUtil — JSON工具类")
+@SuppressWarnings("deprecation") // This test intentionally verifies the legacy getObjectMapper() copy contract.
 class JsonUtilTest {
 
     @Test

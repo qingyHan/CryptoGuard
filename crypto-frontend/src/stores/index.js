@@ -8,11 +8,11 @@ export const useAppStore = defineStore('app', () => {
   // WebSocket 连接状态
   const wsConnected = ref(false)
   const wsReconnecting = ref(false)
-  
+
   // 系统状态
   const systemHealth = ref('healthy') // healthy, degraded, offline
   const lastDataUpdate = ref(null)
-  
+
   // 服务状态
   const serviceStatus = ref({
     api: 'unknown',
@@ -20,17 +20,17 @@ export const useAppStore = defineStore('app', () => {
     kafka: 'unknown',
     clickhouse: 'unknown'
   })
-  
+
   // [H-W5] 高频更新的 realtimePrices 改 shallowRef + Map，避免深度响应在每个 tick 都走全树 diff
   const realtimePrices = shallowRef(new Map())
   const latestAlerts = ref([])
   const latestNotifications = ref([])
   const unreadAlertCount = ref(0)
   const unreadNotificationCount = ref(0)
-  
+
   // 计算属性
   const isOnline = computed(() => wsConnected.value || systemHealth.value !== 'offline')
-  
+
   // Actions
   const setWsConnected = (status) => {
     wsConnected.value = status
@@ -39,14 +39,14 @@ export const useAppStore = defineStore('app', () => {
       systemHealth.value = 'healthy'
     }
   }
-  
+
   const setWsReconnecting = (status) => {
     wsReconnecting.value = status
     if (status) {
       systemHealth.value = 'degraded'
     }
   }
-  
+
   const updatePrice = (symbol, priceData) => {
     // [H-W5] Map.set 是 O(1)，外加 triggerRef 显式触发，比深响应 ref({}) 高效得多
     realtimePrices.value.set(symbol, {
@@ -73,13 +73,13 @@ export const useAppStore = defineStore('app', () => {
     }
     unreadNotificationCount.value++
   }
-  
+
   const updateServiceStatus = (service, status) => {
     if (serviceStatus.value[service] !== undefined) {
       serviceStatus.value[service] = status
     }
   }
-  
+
   const setUnreadCount = (count) => {
     unreadAlertCount.value = count
   }
@@ -87,7 +87,7 @@ export const useAppStore = defineStore('app', () => {
   const setUnreadNotificationCount = (count) => {
     unreadNotificationCount.value = count
   }
-  
+
   return {
     // State
     wsConnected,
@@ -121,7 +121,7 @@ export const useMarketStore = defineStore('market', () => {
   const symbols = ref(['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT', 'XRP-USDT', 'ADA-USDT'])
   const selectedSymbol = ref('BTC-USDT')
   const klineInterval = ref('1h')
-  
+
   // 市场数据缓存
   // [M-W1] 简易 LRU：每种 cache 容量上限 200，超出删除最早条目，
   // 避免长时间停留在 Market 页时无界增长。
@@ -169,7 +169,7 @@ export const useMarketStore = defineStore('market', () => {
     }
     evictOldest(klineDataCache.value, KLINE_CACHE_LIMIT)
   }
-  
+
   const getCachedKlineData = (symbol, interval, maxAge = 60000) => {
     const key = `${symbol}_${interval}`
     const cached = klineDataCache.value[key]
@@ -178,7 +178,7 @@ export const useMarketStore = defineStore('market', () => {
     }
     return null
   }
-  
+
   return {
     symbols,
     selectedSymbol,

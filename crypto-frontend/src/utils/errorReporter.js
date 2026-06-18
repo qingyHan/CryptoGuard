@@ -30,7 +30,7 @@ function normalize(scope, error, extra) {
     extra: extra || undefined,
     url: typeof window !== 'undefined' ? window.location?.href : undefined,
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
-    ts: new Date().toISOString(),
+    ts: new Date().toISOString()
   }
 }
 
@@ -53,7 +53,7 @@ function forwardToSentry(record, error) {
     if (sentry && typeof sentry.captureException === 'function') {
       sentry.captureException(error instanceof Error ? error : new Error(record.message), {
         tags: { scope: record.scope },
-        extra: record.extra,
+        extra: record.extra
       })
     }
   } catch {

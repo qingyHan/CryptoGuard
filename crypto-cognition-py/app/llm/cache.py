@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from typing import Optional
 
 import redis.asyncio as redis_aio
 from diskcache import Cache as DiskCache
@@ -47,11 +46,11 @@ class ResponseCache:
     def __init__(self) -> None:
         s = get_settings()
         self._settings = s
-        self._redis: Optional[redis_aio.Redis] = None
-        self._disk: Optional[DiskCache] = None
+        self._redis: redis_aio.Redis | None = None
+        self._disk: DiskCache | None = None
         self._backend = s.cache.cache_backend
 
-    async def _r(self) -> Optional[redis_aio.Redis]:
+    async def _r(self) -> redis_aio.Redis | None:
         if self._backend != "redis":
             return None
         if self._redis is None:
@@ -71,7 +70,7 @@ class ResponseCache:
             self._disk = DiskCache(self._settings.cache.disk_cache_path)
         return self._disk
 
-    async def get(self, key: str) -> Optional[LlmResponse]:
+    async def get(self, key: str) -> LlmResponse | None:
         try:
             if self._backend == "redis":
                 r = await self._r()
@@ -87,7 +86,7 @@ class ResponseCache:
             logger.debug("Cache get failed (non-fatal): %s", e)
         return None
 
-    async def put(self, key: str, value: LlmResponse, ttl_seconds: Optional[int] = None) -> None:
+    async def put(self, key: str, value: LlmResponse, ttl_seconds: int | None = None) -> None:
         ttl = ttl_seconds or self._settings.cache.cache_ttl_seconds
         try:
             payload = value.model_dump_json()
@@ -109,7 +108,7 @@ class ResponseCache:
             self._disk = None
 
 
-_singleton: Optional[ResponseCache] = None
+_singleton: ResponseCache | None = None
 
 
 def get_response_cache() -> ResponseCache:

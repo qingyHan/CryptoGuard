@@ -111,9 +111,9 @@ export const getCorrelationAnalysis = (symbols, hours = 24) => {
   return request({
     url: '/analysis/correlation',
     method: 'get',
-    params: { 
+    params: {
       symbols: symbols.join(','),
-      hours 
+      hours
     }
   })
 }

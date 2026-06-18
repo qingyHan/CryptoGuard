@@ -1,6 +1,5 @@
 package com.crypto.collector.service;
 
-import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.TradeEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -70,11 +68,10 @@ class TradeEventProcessorTest {
         }
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void processShouldDropOldestQueuedEventWhenIngressQueueIsFull() throws Exception {
         processor = newProcessor();
-        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+        when(kafkaTemplate.send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 1);
@@ -166,7 +163,7 @@ class TradeEventProcessorTest {
 
         assertEquals(1L, processor.getThrottledEventCount());
         verify(kafkaTemplate, timeout(1000).times(1))
-                .send(any(org.springframework.messaging.Message.class));
+                .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
 
         List<Map<String, Object>> hotKeys = processor.getIngressHotKeySnapshot(1);
         assertEquals(1, hotKeys.size());
@@ -174,7 +171,6 @@ class TradeEventProcessorTest {
         assertEquals(1L, ((Number) hotKeys.get(0).get("throttled")).longValue());
     }
 
-    @SuppressWarnings("unchecked")
     private TradeEventProcessor newProcessor() {
         TradeEventProcessor tradeEventProcessor = new TradeEventProcessor(
                 kafkaTemplate,
@@ -184,7 +180,7 @@ class TradeEventProcessorTest {
                 lakehouseParquetArchiveService,
                 tradeEventEnricher);
 
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
+        ValueOperations<String, Object> valueOperations = mock();
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressDropLogIntervalMs", 1L);

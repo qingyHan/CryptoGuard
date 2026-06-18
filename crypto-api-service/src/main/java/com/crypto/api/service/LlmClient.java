@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,10 @@ import java.util.Map;
 @Slf4j
 @Service
 public class LlmClient {
+
+    private static final ParameterizedTypeReference<Map<String, Object>> MAP_RESPONSE_TYPE =
+            new ParameterizedTypeReference<>() {
+            };
 
     @Value("${crypto.llm.base-url:}")
     private String baseUrl;
@@ -79,7 +84,6 @@ public class LlmClient {
      * @param userPrompt   用户消息
      * @return 模型回复文本，失败或未启用时返回 null
      */
-    @SuppressWarnings("unchecked")
     public String chatCompletion(String systemPrompt, String userPrompt) {
         if (!isEnabled()) {
             log.debug("Java legacy LLM 未显式启用或未配置，跳过非 Agent 归因推理");
@@ -102,14 +106,18 @@ public class LlmClient {
                     )
             );
 
-            ResponseEntity<Map> response = restTemplate.exchange(
-                    url, HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+            ResponseEntity<Map<String, Object>> response = restTemplate.exchange(
+                    url, HttpMethod.POST, new HttpEntity<>(body, headers), MAP_RESPONSE_TYPE);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                List<Map<String, Object>> choices = (List<Map<String, Object>>) response.getBody().get("choices");
-                if (choices != null && !choices.isEmpty()) {
-                    Map<String, Object> message = (Map<String, Object>) choices.get(0).get("message");
-                    return message != null ? String.valueOf(message.get("content")) : null;
+                Object choicesValue = response.getBody().get("choices");
+                if (choicesValue instanceof List<?> choices
+                        && !choices.isEmpty()
+                        && choices.getFirst() instanceof Map<?, ?> choice) {
+                    Object messageValue = choice.get("message");
+                    if (messageValue instanceof Map<?, ?> message) {
+                        return String.valueOf(message.get("content"));
+                    }
                 }
             }
             return null;

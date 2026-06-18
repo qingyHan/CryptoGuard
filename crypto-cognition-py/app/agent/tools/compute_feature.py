@@ -1,6 +1,8 @@
 """compute_feature_snapshot - 计算某时刻的技术特征快照"""
 from __future__ import annotations
+
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 from app.data_access import get_java_client
 

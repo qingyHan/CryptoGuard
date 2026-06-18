@@ -4,7 +4,6 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.FlinkMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
-import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisCallback;
@@ -431,17 +430,19 @@ public class DataFlowMonitorController {
      * @return 更新结果，包含是否成功和消息
      */
     @PostMapping("/update")
-    @SuppressWarnings("unchecked")
     public Map<String, Object> updateMonitorStats(@RequestBody Map<String, Object> stats) {
         Map<String, Object> result = new HashMap<>();
 
         try {
             // 更新各组件统计数据到Redis（设置5分钟过期时间）
             String component = (String) stats.get("component");
-            Map<String, Object> metrics = (Map<String, Object>) stats.get("metrics");
+            Object rawMetrics = stats.get("metrics");
 
-            if (component != null && metrics != null) {
-                for (Map.Entry<String, Object> entry : metrics.entrySet()) {
+            if (component != null && rawMetrics instanceof Map<?, ?> metrics) {
+                for (Map.Entry<?, ?> entry : metrics.entrySet()) {
+                    if (entry.getKey() == null) {
+                        continue;
+                    }
                     String key = "monitor:" + component + ":" + entry.getKey();
                     Object val = entry.getValue();
                     if (val != null) {

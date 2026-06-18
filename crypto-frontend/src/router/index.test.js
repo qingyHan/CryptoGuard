@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { canAccessRouteMeta, routes } from './index'
 
-const childRoute = (path) => routes
-  .flatMap(route => route.children || [])
-  .find(route => route.path === path)
+const childRoute = (path) =>
+  routes.flatMap((route) => route.children || []).find((route) => route.path === path)
 
 describe('router role metadata', () => {
   it('allows admin-only routes only for administrators', () => {

@@ -232,8 +232,8 @@ def _is_live_mode() -> bool:
 @pytest.mark.asyncio
 async def test_live_llm(cases, linter):
     """跑真 LLM 抽样评测，输出报告 promptfoo/golden_set/last_run_report.json"""
-    from app.why_engine.why_service import get_why_engine_service
     from app.schemas import WhyRequest
+    from app.why_engine.why_service import get_why_engine_service
 
     sample_size = int(os.getenv("GOLDEN_SAMPLE_SIZE", "20"))
     chosen = cases[:sample_size]

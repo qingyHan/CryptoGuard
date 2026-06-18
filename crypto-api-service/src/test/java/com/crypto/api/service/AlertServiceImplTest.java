@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
@@ -181,8 +182,7 @@ class AlertServiceImplTest {
         assertEquals(7L, incoming.getId());
         assertEquals(3, incoming.getDedupCount());
         assertEquals("suppressed", incoming.getRoutingChannel());
-        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor = lambdaUpdateWrapperCaptor();
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         assertTrue(updateCaptor.getValue().getSqlSet()
                 .contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
@@ -237,8 +237,7 @@ class AlertServiceImplTest {
 
         alertService.updateAlertExplanation(10L, "explanation text");
 
-        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor = lambdaUpdateWrapperCaptor();
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         String sqlSet = updateCaptor.getValue().getSqlSet();
         assertTrue(sqlSet.contains("metadata"));

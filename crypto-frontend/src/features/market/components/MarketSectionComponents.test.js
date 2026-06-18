@@ -96,7 +96,16 @@ describe('Market section components', () => {
           confidence: 0.95
         },
         rows: [
-          { source: 'okx', sourceLabel: 'OKX', price: 100.1, weight: 0.4, diff: -0.02, diffPct: -0.02, connected: true, activeSymbols: 2 }
+          {
+            source: 'okx',
+            sourceLabel: 'OKX',
+            price: 100.1,
+            weight: 0.4,
+            diff: -0.02,
+            diffPct: -0.02,
+            connected: true,
+            activeSymbols: 2
+          }
         ],
         selectedSources: ['okx', 'binance'],
         sourceOptions: ['okx', 'binance', 'bybit'],

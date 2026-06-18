@@ -11,10 +11,9 @@
 from __future__ import annotations
 
 import logging
-import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
-from app.llm.budget import BudgetExceeded, get_budget_controller
+from app.llm.budget import get_budget_controller
 from app.llm.cache import compute_cache_key, get_response_cache
 from app.llm.call_logger import get_llm_call_logger
 from app.llm.clients import LlmClient, primary_client, secondary_client
@@ -27,8 +26,8 @@ class LlmGateway:
     """统一 LLM 调用入口（生产级降级链 + 可观测）。"""
 
     def __init__(self) -> None:
-        self._primary: Optional[LlmClient] = None
-        self._secondary: Optional[LlmClient] = None
+        self._primary: LlmClient | None = None
+        self._secondary: LlmClient | None = None
         self._budget = get_budget_controller()
         self._cache = get_response_cache()
         self._logger = get_llm_call_logger()
@@ -38,7 +37,7 @@ class LlmGateway:
             self._primary = primary_client()
         return self._primary
 
-    def _ensure_secondary(self) -> Optional[LlmClient]:
+    def _ensure_secondary(self) -> LlmClient | None:
         if self._secondary is None:
             self._secondary = secondary_client()
         return self._secondary
@@ -46,7 +45,7 @@ class LlmGateway:
     async def complete(
         self,
         req: LlmRequest,
-        template_fallback: Optional[Callable[[], str]] = None,
+        template_fallback: Callable[[], str] | None = None,
     ) -> LlmResponse:
         """主调用入口。
 
@@ -114,7 +113,7 @@ class LlmGateway:
     def _template(
         self,
         req: LlmRequest,
-        template_fallback: Optional[Callable[[], str]],
+        template_fallback: Callable[[], str] | None,
         reason: str,
     ) -> LlmResponse:
         text = template_fallback() if template_fallback else "[fallback] LLM unavailable"
@@ -144,7 +143,7 @@ class LlmGateway:
         await self._logger.close()
 
 
-_singleton: Optional[LlmGateway] = None
+_singleton: LlmGateway | None = None
 
 
 def get_llm_gateway() -> LlmGateway:

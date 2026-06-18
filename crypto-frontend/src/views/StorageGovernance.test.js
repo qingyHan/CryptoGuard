@@ -15,7 +15,8 @@ vi.mock('@/api/storageAdmin', () => storageAdminApi)
 vi.mock('element-plus', () => {
   const makeComponent = (name) => ({
     name,
-    template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+    template:
+      '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
   })
 
   const makeStaticComponent = (name) => ({
@@ -50,7 +51,10 @@ vi.mock('element-plus', () => {
 })
 
 const stubs = {
-  PageShell: { template: '<section><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /></section>' },
+  PageShell: {
+    template:
+      '<section><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /></section>'
+  },
   'el-card': { template: '<section><slot name="header" /><slot /></section>' },
   'el-row': { template: '<div><slot /></div>' },
   'el-col': { template: '<div><slot /></div>' },
@@ -144,12 +148,31 @@ describe('StorageGovernance view', () => {
     storageAdminApi.getStorageOverview.mockResolvedValue({
       mysqlBytes: 1024,
       clickhouseBytes: 2048,
-      storageRisk: { level: 'HEALTHY', auditReportStatus: 'READY', dockerWslUsedBytes: 1, dockerWslTotalBytes: 10 },
+      storageRisk: {
+        level: 'HEALTHY',
+        auditReportStatus: 'READY',
+        dockerWslUsedBytes: 1,
+        dockerWslTotalBytes: 10
+      },
       latestJob: {}
     })
     storageAdminApi.getStorageUsageTrend.mockResolvedValue([
-      { ts: '2026-06-07T10:00:00', mysqlBytes: 100, clickhouseBytes: 200, kafkaBytes: 0, lakehouseBytes: 0, totalBytes: 300 },
-      { ts: '2026-06-07T10:05:00', mysqlBytes: 110, clickhouseBytes: 220, kafkaBytes: 0, lakehouseBytes: 0, totalBytes: 330 }
+      {
+        ts: '2026-06-07T10:00:00',
+        mysqlBytes: 100,
+        clickhouseBytes: 200,
+        kafkaBytes: 0,
+        lakehouseBytes: 0,
+        totalBytes: 300
+      },
+      {
+        ts: '2026-06-07T10:05:00',
+        mysqlBytes: 110,
+        clickhouseBytes: 220,
+        kafkaBytes: 0,
+        lakehouseBytes: 0,
+        totalBytes: 330
+      }
     ])
 
     const wrapper = shallowMount(StorageGovernance, {
@@ -165,7 +188,12 @@ describe('StorageGovernance view', () => {
 
   it('should show the collecting empty-state when trend has fewer than two samples', async () => {
     storageAdminApi.getStorageOverview.mockResolvedValue({
-      storageRisk: { level: 'HEALTHY', auditReportStatus: 'READY', dockerWslUsedBytes: 1, dockerWslTotalBytes: 10 },
+      storageRisk: {
+        level: 'HEALTHY',
+        auditReportStatus: 'READY',
+        dockerWslUsedBytes: 1,
+        dockerWslTotalBytes: 10
+      },
       latestJob: {}
     })
     storageAdminApi.getStorageUsageTrend.mockResolvedValue([

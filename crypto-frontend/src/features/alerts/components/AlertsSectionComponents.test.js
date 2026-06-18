@@ -58,7 +58,13 @@ describe('Alerts section components', () => {
   it('emits management actions from the alerts card shell', async () => {
     const wrapper = shallowMount(AlertsManagementCard, {
       props: {
-        queryForm: { symbol: 'BTC-USDT', alertType: '', severity: '', isRead: '', lifecycleStatus: '' },
+        queryForm: {
+          symbol: 'BTC-USDT',
+          alertType: '',
+          severity: '',
+          isRead: '',
+          lifecycleStatus: ''
+        },
         selectedAlerts: [{ id: 1 }],
         loading: false,
         alertList: [],

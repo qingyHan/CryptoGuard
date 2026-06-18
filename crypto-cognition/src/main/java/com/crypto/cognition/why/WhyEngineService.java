@@ -55,6 +55,7 @@ public class WhyEngineService {
     /**
      * 兼容原有测试与依赖注入的构造函数。
      */
+    @Deprecated(since = "3.0.0")
     public WhyEngineService(
             EvidenceGraphBuilder graphBuilder,
             EvidenceRanker ranker,
@@ -67,6 +68,7 @@ public class WhyEngineService {
      * 包含 CognitionProperties 的完整构造函数。
      */
     @Autowired
+    @Deprecated(since = "3.0.0")
     public WhyEngineService(
             EvidenceGraphBuilder graphBuilder,
             EvidenceRanker ranker,
@@ -87,6 +89,7 @@ public class WhyEngineService {
     /**
      * 专门用于单元测试的构造函数，支持注入 Mock HttpClient。
      */
+    @Deprecated(since = "3.0.0")
     WhyEngineService(
             EvidenceGraphBuilder graphBuilder,
             EvidenceRanker ranker,
@@ -108,6 +111,7 @@ public class WhyEngineService {
      * @param trigger 触发本次认知链路的 MarketEvent 实体
      * @return 结构化的因果叙事分析结果（永不为 null；最坏情况下自动触发本地降级模板响应）
      */
+    @Deprecated(since = "3.0.0")
     public WhyResponse analyze(MarketEvent trigger) {
         long startTime = System.currentTimeMillis();
         String correlationId = "why-" + trigger.getEventId();
@@ -186,6 +190,7 @@ public class WhyEngineService {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class WhyRequestDto {
         private MarketEvent trigger;
         private List<EvidenceNode> rankedNodes;

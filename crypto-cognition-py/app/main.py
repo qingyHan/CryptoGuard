@@ -20,8 +20,8 @@ from fastapi.responses import JSONResponse
 from app.routers import agent as router_agent
 from app.routers import brief as router_brief
 from app.routers import caselib as router_caselib
-from app.routers import health as router_health
 from app.routers import cognition_core as router_cognition_core
+from app.routers import health as router_health
 from app.routers import sandbox as router_sandbox
 from app.security import install_internal_auth_middleware
 from app.settings import get_settings

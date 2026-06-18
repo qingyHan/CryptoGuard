@@ -93,13 +93,12 @@ class UserSymbolPreferenceServiceTest {
         when(userSymbolPreferenceMapper.selectList(any())).thenReturn(List.of());
 
         Map<String, Object> view = service.getUserSymbolPreferenceView(1L, 2L);
-        @SuppressWarnings("unchecked")
-        List<String> selected = (List<String>) view.get("selectedSymbols");
+        List<?> selected = (List<?>) view.get("selectedSymbols");
         Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), selected);
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> available = (List<Map<String, Object>>) view.get("availableSymbols");
-        Assertions.assertEquals("Bitcoin", available.get(0).get("displayName"));
+        List<?> available = (List<?>) view.get("availableSymbols");
+        Map<?, ?> firstAvailable = (Map<?, ?>) available.getFirst();
+        Assertions.assertEquals("Bitcoin", firstAvailable.get("displayName"));
     }
 
     @Test

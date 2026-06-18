@@ -16,8 +16,6 @@ total                                       30 dim
 from __future__ import annotations
 
 import math
-from typing import Optional
-
 
 REGIME_INDEX = {"calm": 0, "trending": 1, "volatile": 2, "crisis": 3}
 
@@ -28,7 +26,7 @@ class FeatureVectorizer:
     DIM = 30
 
     @staticmethod
-    def _norm(v: Optional[float], lo: float, hi: float) -> float:
+    def _norm(v: float | None, lo: float, hi: float) -> float:
         """min-max 归一化到 [-1, 1]，越界裁剪"""
         if v is None or math.isnan(v) or math.isinf(v):
             return 0.0
@@ -36,7 +34,7 @@ class FeatureVectorizer:
         return 2.0 * (x - lo) / (hi - lo) - 1.0 if hi > lo else 0.0
 
     @staticmethod
-    def _z(v: Optional[float]) -> float:
+    def _z(v: float | None) -> float:
         if v is None or math.isnan(v) or math.isinf(v):
             return 0.0
         # 已是 z-score 形态，clip 到 [-3, 3] 再缩到 [-1, 1]
@@ -44,7 +42,7 @@ class FeatureVectorizer:
         return x / 3.0
 
     @staticmethod
-    def _ret(v: Optional[float]) -> float:
+    def _ret(v: float | None) -> float:
         """收益率：±10% 内线性映射到 [-1, 1]"""
         if v is None or math.isnan(v) or math.isinf(v):
             return 0.0
@@ -57,10 +55,10 @@ class FeatureVectorizer:
         macd_hist: dict[str, float] | None = None,
         vol_zscore: dict[str, float] | None = None,
         price_return: dict[str, float] | None = None,
-        trade_intensity_1m: Optional[float] = None,
-        spread_to_max_exchange: Optional[float] = None,
-        onchain_flow_5m_signed: Optional[float] = None,
-        regime: Optional[str] = None,
+        trade_intensity_1m: float | None = None,
+        spread_to_max_exchange: float | None = None,
+        onchain_flow_5m_signed: float | None = None,
+        regime: str | None = None,
     ) -> list[float]:
         """构造 30 维向量。所有缺失项以 0 填充（不会引入信号偏差）。
 

@@ -25,19 +25,42 @@
 
             <div class="form-row">
               <el-form-item label="初始资金">
-                <el-input-number v-model="accountForm.initialCash" :min="1" :step="1000" style="width: 100%" />
+                <el-input-number
+                  v-model="accountForm.initialCash"
+                  :min="1"
+                  :step="1000"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="仓位比例">
-                <el-input-number v-model="accountForm.positionSize" :min="0.01" :max="1" :step="0.05" style="width: 100%" />
+                <el-input-number
+                  v-model="accountForm.positionSize"
+                  :min="0.01"
+                  :max="1"
+                  :step="0.05"
+                  style="width: 100%"
+                />
               </el-form-item>
             </div>
 
             <div class="form-row">
               <el-form-item label="手续费率">
-                <el-input-number v-model="accountForm.feeRate" :min="0" :max="0.1" :step="0.0005" :precision="4" style="width: 100%" />
+                <el-input-number
+                  v-model="accountForm.feeRate"
+                  :min="0"
+                  :max="0.1"
+                  :step="0.0005"
+                  :precision="4"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="滑点 bps">
-                <el-input-number v-model="accountForm.slippageBps" :min="0" :step="1" style="width: 100%" />
+                <el-input-number
+                  v-model="accountForm.slippageBps"
+                  :min="0"
+                  :step="1"
+                  style="width: 100%"
+                />
               </el-form-item>
             </div>
 

@@ -5,13 +5,11 @@ import com.crypto.cognition.llm.LlmRequest;
 import com.crypto.cognition.llm.LlmResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementSetter;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,6 +21,8 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 3.4.0
  */
+@ExtendWith(MockitoExtension.class)
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java ops-copilot fallback.
 public class OpsCopilotServiceTest {
 
     @Mock
@@ -35,7 +35,6 @@ public class OpsCopilotServiceTest {
 
     @BeforeEach
     public void setUp() {
-        MockitoAnnotations.openMocks(this);
         opsCopilotService = new OpsCopilotService(llmGateway, clickHouseJdbcTemplate);
     }
 

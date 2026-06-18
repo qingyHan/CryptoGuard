@@ -1,8 +1,5 @@
 <template>
-  <div
-    class="message-wrapper"
-    :class="message.sender === 'user' ? 'is-user' : 'is-agent'"
-  >
+  <div class="message-wrapper" :class="message.sender === 'user' ? 'is-user' : 'is-agent'">
     <div class="message-avatar">
       <el-icon v-if="message.sender === 'user'"><User /></el-icon>
       <el-icon v-else><Cpu /></el-icon>
@@ -19,7 +16,10 @@
       <div class="message-bubble">
         <div class="message-content" v-html="renderMarkdown(message.content)"></div>
 
-        <div v-if="message.viewSpec && hasValidViewSpec(message.viewSpec)" class="inline-view-renderer">
+        <div
+          v-if="message.viewSpec && hasValidViewSpec(message.viewSpec)"
+          class="inline-view-renderer"
+        >
           <DynamicViewRenderer
             :type="getViewSpecType(message.viewSpec)"
             :title="getViewSpecTitle(message.viewSpec)"
@@ -184,12 +184,22 @@ const formatTimeOnly = (timestamp) => {
     margin: 10px 0 6px 0;
     line-height: 1.3;
   }
-  :deep(h1) { font-size: 16px; }
-  :deep(h2) { font-size: 14px; }
+  :deep(h1) {
+    font-size: 16px;
+  }
+  :deep(h2) {
+    font-size: 14px;
+  }
   :deep(h3),
-  :deep(h4) { font-size: 13px; color: #c084fc; }
+  :deep(h4) {
+    font-size: 13px;
+    color: #c084fc;
+  }
   :deep(h5),
-  :deep(h6) { font-size: 12px; color: #c084fc; }
+  :deep(h6) {
+    font-size: 12px;
+    color: #c084fc;
+  }
 
   :deep(p) {
     margin: 6px 0;
@@ -204,7 +214,9 @@ const formatTimeOnly = (timestamp) => {
   :deep(a) {
     color: #60a5fa;
     text-decoration: none;
-    &:hover { text-decoration: underline; }
+    &:hover {
+      text-decoration: underline;
+    }
   }
 
   :deep(ul),
@@ -212,8 +224,12 @@ const formatTimeOnly = (timestamp) => {
     margin: 6px 0;
     padding-left: 20px;
   }
-  :deep(ul) { list-style-type: square; }
-  :deep(ol) { list-style-type: decimal; }
+  :deep(ul) {
+    list-style-type: square;
+  }
+  :deep(ol) {
+    list-style-type: decimal;
+  }
   :deep(li) {
     margin-bottom: 4px;
   }

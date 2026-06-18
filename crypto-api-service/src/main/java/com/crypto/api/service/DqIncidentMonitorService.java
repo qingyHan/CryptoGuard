@@ -965,7 +965,6 @@ public class DqIncidentMonitorService {
         return "NOOP";
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> result = new LinkedHashMap<>();

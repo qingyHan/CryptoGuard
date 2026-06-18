@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildDepthOption,
-  buildDepthSummary,
-  extractOrderbookSides
-} from './dynamicViewOrderbook'
+import { buildDepthOption, buildDepthSummary, extractOrderbookSides } from './dynamicViewOrderbook'
 
 describe('dynamic view orderbook helpers', () => {
   const payload = {
@@ -60,8 +56,10 @@ describe('dynamic view orderbook helpers', () => {
         [102, 6]
       ]
     })
-    expect(option.tooltip.formatter([
-      { color: '#10b981', seriesName: '买单深度 (Bids)', value: [100, 2] }
-    ])).toContain('价格 <strong>$100.00</strong>')
+    expect(
+      option.tooltip.formatter([
+        { color: '#10b981', seriesName: '买单深度 (Bids)', value: [100, 2] }
+      ])
+    ).toContain('价格 <strong>$100.00</strong>')
   })
 })

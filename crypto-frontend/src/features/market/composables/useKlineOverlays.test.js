@@ -14,8 +14,8 @@ import { useKlineOverlays } from './useKlineOverlays'
 const fixedSnapshot = () => {
   // 5 根 1m K线，open_time 间隔 60s
   const baseMs = Date.parse('2026-05-17T10:00:00Z')
-  const openTimes = [0, 60_000, 120_000, 180_000, 240_000].map(o => baseMs + o)
-  const times = openTimes.map(ms => new Date(ms).toISOString())
+  const openTimes = [0, 60_000, 120_000, 180_000, 240_000].map((o) => baseMs + o)
+  const times = openTimes.map((ms) => new Date(ms).toISOString())
   // [open, close, low, high]
   const candlesticks = [
     [100, 101, 99, 102],
@@ -50,13 +50,15 @@ describe('useKlineOverlays', () => {
       symbol: symbolRef,
       timeframe: timeframeRef,
       getKlineSnapshot: () => snapshot,
-      applyOverlays: (overlay) => { appliedOverlay = overlay }
+      applyOverlays: (overlay) => {
+        appliedOverlay = overlay
+      }
     })
 
   it('builds BUY/SELL markPoint at low/high anchors when signal aligns with kline', async () => {
     analysisApi.getModelSignals.mockResolvedValue({
       items: [
-        { ts: snapshot.times[1], signal: 'BUY',  model_name: 'dl-v1', score: 0.78 },
+        { ts: snapshot.times[1], signal: 'BUY', model_name: 'dl-v1', score: 0.78 },
         { ts: snapshot.times[3], signal: 'SELL', model_name: 'dl-v1', score: 0.22 }
       ]
     })
@@ -110,7 +112,7 @@ describe('useKlineOverlays', () => {
     await overlay.fetchOverlays()
 
     expect(appliedOverlay.markLine.data).toHaveLength(5)
-    const yValues = appliedOverlay.markLine.data.map(d => d.yAxis)
+    const yValues = appliedOverlay.markLine.data.map((d) => d.yAxis)
     expect(yValues).toEqual([110, 105, 100, 95, 90])
     expect(overlay.hasLevels.value).toBe(true)
   })

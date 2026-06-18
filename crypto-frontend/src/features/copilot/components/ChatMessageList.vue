@@ -13,11 +13,7 @@
       :symbol="symbol"
     />
 
-    <ChatLoadingBubble
-      v-if="loading"
-      :stage="loadingStage"
-      :elapsed="loadingElapsed"
-    />
+    <ChatLoadingBubble v-if="loading" :stage="loadingStage" :elapsed="loadingElapsed" />
   </div>
 </template>
 
@@ -58,11 +54,12 @@ defineEmits(['apply-command'])
 
 const containerRef = ref(null)
 
-const scrollToBottom = () => nextTick(() => {
-  if (containerRef.value) {
-    containerRef.value.scrollTop = containerRef.value.scrollHeight
-  }
-})
+const scrollToBottom = () =>
+  nextTick(() => {
+    if (containerRef.value) {
+      containerRef.value.scrollTop = containerRef.value.scrollHeight
+    }
+  })
 
 defineExpose({ scrollToBottom })
 </script>

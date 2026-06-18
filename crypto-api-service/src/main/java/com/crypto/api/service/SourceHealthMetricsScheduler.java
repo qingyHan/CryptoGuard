@@ -108,10 +108,15 @@ public class SourceHealthMetricsScheduler {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> toMap(Object value) {
         if (value instanceof Map<?, ?> map) {
-            return (Map<String, Object>) map;
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            map.forEach((key, item) -> {
+                if (key != null) {
+                    result.put(String.valueOf(key), item);
+                }
+            });
+            return result;
         }
         if (value instanceof String str && !str.isBlank()) {
             try {

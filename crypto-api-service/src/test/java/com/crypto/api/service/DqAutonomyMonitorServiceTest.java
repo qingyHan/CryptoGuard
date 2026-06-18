@@ -1,6 +1,8 @@
 package com.crypto.api.service;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
@@ -11,7 +13,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -28,7 +32,7 @@ class DqAutonomyMonitorServiceTest {
                 List.of("BTC-USDT", "ETH-USDT"),
                 true,
                 true));
-        when(restTemplate.getForEntity(eq("http://collector/status"), eq(Map.class))).thenReturn(ResponseEntity.ok(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                 "collectorRole", "LEADER",
                 "loadSheddingActive", true,
                 "ingressLoadSheddingActive", false,
@@ -41,7 +45,7 @@ class DqAutonomyMonitorServiceTest {
                         "suppressedSymbols", List.of("BTC-USDT", "ETH-USDT"),
                         "forceLoadShedding", true,
                         "pauseExchange", true,
-                        "reason", "dqIncident=ALERT,exchange=BYBIT"))));
+                        "reason", "dqIncident=ALERT,exchange=BYBIT")));
 
         DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
 
@@ -65,7 +69,7 @@ class DqAutonomyMonitorServiceTest {
                 List.of("BTC-USDT"),
                 true,
                 false));
-        when(restTemplate.getForEntity(eq("http://collector/status"), eq(Map.class))).thenReturn(ResponseEntity.ok(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                 "collectorRole", "LEADER",
                 "loadSheddingActive", true,
                 "activeBinanceSymbols", List.of("btcusdt", "ethusdt"),
@@ -76,7 +80,7 @@ class DqAutonomyMonitorServiceTest {
                         "exchange", "BINANCE",
                         "suppressedSymbols", List.of("BTC-USDT"),
                         "forceLoadShedding", true,
-                        "pauseExchange", false))));
+                        "pauseExchange", false)));
 
         DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
 
@@ -99,12 +103,12 @@ class DqAutonomyMonitorServiceTest {
                 List.of(),
                 false,
                 false));
-        when(restTemplate.getForEntity(eq("http://collector/status"), eq(Map.class))).thenReturn(ResponseEntity.ok(Map.of(
+        stubCollectorStatus(restTemplate, Map.of(
                 "collectorRole", "LEADER",
                 "dqRemediation", Map.of(
                         "active", false,
                         "action", "NONE",
-                        "exchange", ""))));
+                        "exchange", "")));
 
         DqAutonomyMonitorService service = service(incidentMonitorService, restTemplate);
 
@@ -121,6 +125,18 @@ class DqAutonomyMonitorServiceTest {
         DqAutonomyMonitorService service = new DqAutonomyMonitorService(incidentMonitorService, restTemplate);
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/status");
         return service;
+    }
+
+    private void stubCollectorStatus(RestTemplate restTemplate, Map<String, Object> body) {
+        when(restTemplate.exchange(
+                eq("http://collector/status"),
+                eq(HttpMethod.GET),
+                isNull(),
+                anyCollectorStatusType())).thenReturn(ResponseEntity.ok(body));
+    }
+
+    private ParameterizedTypeReference<Map<String, Object>> anyCollectorStatusType() {
+        return any();
     }
 
     private DqIncidentMonitorService.DqRemediationPlan plan(

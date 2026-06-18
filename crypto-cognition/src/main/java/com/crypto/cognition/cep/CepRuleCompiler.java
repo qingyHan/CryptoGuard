@@ -46,7 +46,7 @@ public class CepRuleCompiler {
     /**
      * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper)}
      */
-    @Deprecated
+    @Deprecated(since = "3.0.0")
     public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper) {
         this(objectMapper, new CognitionProperties());
     }
@@ -54,7 +54,7 @@ public class CepRuleCompiler {
     /**
      * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper, CognitionProperties)}
      */
-    @Deprecated
+    @Deprecated(since = "3.0.0")
     public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
         this(objectMapper, cognitionProperties);
     }
@@ -62,6 +62,7 @@ public class CepRuleCompiler {
     /**
      * 兼容原有注入的 1 参数构造函数。
      */
+    @Deprecated(since = "3.0.0")
     public CepRuleCompiler(ObjectMapper objectMapper) {
         this(objectMapper, new CognitionProperties());
     }
@@ -70,6 +71,7 @@ public class CepRuleCompiler {
      * 支持 CognitionProperties 注入的 2 参数全装构造函数。
      */
     @Autowired
+    @Deprecated(since = "3.0.0")
     public CepRuleCompiler(ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
         this.objectMapper = objectMapper;
         this.cognitionProperties = cognitionProperties;
@@ -86,6 +88,7 @@ public class CepRuleCompiler {
      * @return 编译出的规范 JSON 串
      * @throws IllegalArgumentException 当检测到规则窗口违背安全护栏（> 24小时）时抛出
      */
+    @Deprecated(since = "3.0.0")
     public String compile(String naturalLanguage, String defaultSymbol) {
         log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
 
@@ -291,6 +294,7 @@ public class CepRuleCompiler {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class CepCompileRequestDto {
         private String naturalLanguage;
         private String defaultSymbol;
@@ -302,6 +306,7 @@ public class CepRuleCompiler {
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class CepCompileResponseDto {
         private String compiledRuleJson;
     }

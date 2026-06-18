@@ -15,6 +15,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyQueryWrapper;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyUpdateWrapper;
+import static com.crypto.api.testsupport.MockitoGenericSupport.queryWrapperCaptor;
+import static com.crypto.api.testsupport.MockitoGenericSupport.updateWrapperCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -26,7 +30,7 @@ class RiskConfigServiceTest {
     @Test
     void resolveShouldPreferRequestRiskAndExternalAccountSnapshot() {
         RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
-        when(mapper.selectOne(any(QueryWrapper.class))).thenReturn(RiskExecutionConfig.builder()
+        when(mapper.selectOne(anyQueryWrapper())).thenReturn(RiskExecutionConfig.builder()
                 .tenantId(1L)
                 .userId(42L)
                 .symbol("BTC-USDT")
@@ -108,7 +112,7 @@ class RiskConfigServiceTest {
     @Test
     void saveConfigShouldScopeUpdateToCurrentUser() {
         RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
-        when(mapper.update(any(RiskExecutionConfig.class), any(UpdateWrapper.class))).thenReturn(1);
+        when(mapper.update(any(RiskExecutionConfig.class), anyUpdateWrapper())).thenReturn(1);
         RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
 
         RiskExecutionConfig saved = service.saveConfig(1L, 42L, Map.of(
@@ -118,8 +122,7 @@ class RiskConfigServiceTest {
 
         assertEquals(7L, saved.getId());
         assertEquals(42L, saved.getUserId());
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<UpdateWrapper<RiskExecutionConfig>> captor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        ArgumentCaptor<UpdateWrapper<RiskExecutionConfig>> captor = updateWrapperCaptor();
         verify(mapper).update(any(RiskExecutionConfig.class), captor.capture());
         String sqlSegment = captor.getValue().getSqlSegment().toLowerCase();
         assertTrue(sqlSegment.contains("id"));
@@ -132,7 +135,7 @@ class RiskConfigServiceTest {
     @Test
     void saveConfigShouldRejectUpdateOutsideCurrentScope() {
         RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
-        when(mapper.update(any(RiskExecutionConfig.class), any(UpdateWrapper.class))).thenReturn(0);
+        when(mapper.update(any(RiskExecutionConfig.class), anyUpdateWrapper())).thenReturn(0);
         RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
 
         assertThrows(AccessDeniedException.class, () -> service.saveConfig(1L, 42L, Map.of(
@@ -144,7 +147,7 @@ class RiskConfigServiceTest {
     @Test
     void saveConfigShouldScopeTenantUpdateToTenantRowsOnly() {
         RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
-        when(mapper.update(any(RiskExecutionConfig.class), any(UpdateWrapper.class))).thenReturn(1);
+        when(mapper.update(any(RiskExecutionConfig.class), anyUpdateWrapper())).thenReturn(1);
         RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
 
         service.saveConfig(1L, 42L, Map.of(
@@ -152,8 +155,7 @@ class RiskConfigServiceTest {
                 "tenantScope", true,
                 "symbol", "*"), true);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<UpdateWrapper<RiskExecutionConfig>> captor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        ArgumentCaptor<UpdateWrapper<RiskExecutionConfig>> captor = updateWrapperCaptor();
         verify(mapper).update(any(RiskExecutionConfig.class), captor.capture());
         String sqlSegment = captor.getValue().getSqlSegment().toLowerCase();
         assertTrue(sqlSegment.contains("tenant_id"));
@@ -163,13 +165,12 @@ class RiskConfigServiceTest {
     @Test
     void deleteConfigShouldNotDeleteTenantScopeForRegularUser() {
         RiskExecutionConfigMapper mapper = mock(RiskExecutionConfigMapper.class);
-        when(mapper.delete(any(QueryWrapper.class))).thenReturn(1);
+        when(mapper.delete(anyQueryWrapper())).thenReturn(1);
         RiskConfigService service = new RiskConfigService(mapper, List.of(new NoopAccountPositionProvider()));
 
         assertTrue(service.deleteConfig(1L, 42L, 7L, false));
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<QueryWrapper<RiskExecutionConfig>> captor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper<RiskExecutionConfig>> captor = queryWrapperCaptor();
         verify(mapper).delete(captor.capture());
         String sqlSegment = captor.getValue().getSqlSegment().toLowerCase();
         assertTrue(sqlSegment.contains("user_id"));

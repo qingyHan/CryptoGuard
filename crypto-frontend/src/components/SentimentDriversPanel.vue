@@ -4,9 +4,7 @@
       <div class="card-header">
         <span class="card-title">🎯 情绪驱动因子</span>
         <div class="header-right">
-          <el-tag :type="scoreTagType" size="small" effect="dark">
-            {{ score }}/100
-          </el-tag>
+          <el-tag :type="scoreTagType" size="small" effect="dark"> {{ score }}/100 </el-tag>
           <el-tag :type="sentimentTagType" size="small">
             {{ sentimentLabel }}
           </el-tag>
@@ -87,7 +85,7 @@ const sentimentTagType = computed(() => {
 
 // ── 条形图工具
 const maxContribution = computed(() => {
-  const contributions = driverList.value.map(d => Number(d.contribution || 0))
+  const contributions = driverList.value.map((d) => Number(d.contribution || 0))
   return Math.max(...contributions, 1)
 })
 
@@ -239,9 +237,15 @@ const formatContribution = (val) => {
   flex-shrink: 0;
 }
 
-.driver-value.bullish { color: #10b981; }
-.driver-value.bearish { color: #ef4444; }
-.driver-value.neutral { color: #94a3b8; }
+.driver-value.bullish {
+  color: #10b981;
+}
+.driver-value.bearish {
+  color: #ef4444;
+}
+.driver-value.neutral {
+  color: #94a3b8;
+}
 
 .driver-tag {
   width: 24px;

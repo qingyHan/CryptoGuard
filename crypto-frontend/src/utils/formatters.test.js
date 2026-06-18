@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { formatPrice, formatVolume, formatChange, formatNumber, formatInteger, normalizeSymbol } from './formatters'
+import {
+  formatPrice,
+  formatVolume,
+  formatChange,
+  formatNumber,
+  formatInteger,
+  normalizeSymbol
+} from './formatters'
 
 describe('formatPrice', () => {
   it('should format a normal price', () => {

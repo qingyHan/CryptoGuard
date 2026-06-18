@@ -1,5 +1,6 @@
 package com.crypto.api.controller;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
@@ -30,6 +31,9 @@ import java.util.Set;
 @RestController
 @RequestMapping("/api/monitor")
 public class MonitorController {
+
+    private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
+    };
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final DataFlowMonitorController dataFlowMonitorController;
@@ -351,8 +355,7 @@ public class MonitorController {
         }
         if (value instanceof String str && !str.isBlank()) {
             try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> parsed = MAPPER.readValue(str, Map.class);
+                Map<String, Object> parsed = MAPPER.readValue(str, STRING_OBJECT_MAP_TYPE);
                 return parsed == null ? Map.of() : parsed;
             } catch (Exception e) {
                 return Map.of();

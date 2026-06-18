@@ -48,7 +48,7 @@ export const batchMarkAsRead = (alertIds) => {
   return request({
     url: '/alerts/batch-read',
     method: 'put',
-    data: alertIds  // 后端期望直接接收 Long[] 数组
+    data: alertIds // 后端期望直接接收 Long[] 数组
   })
 }
 

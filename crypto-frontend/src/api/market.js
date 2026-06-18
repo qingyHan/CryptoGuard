@@ -41,7 +41,7 @@ export const getMarketData = async (params) => {
   if (cached) {
     return Promise.resolve(cached)
   }
-  
+
   try {
     const data = await request({
       url: '/market/data',
@@ -99,14 +99,14 @@ export const getKlineData = async (symbol, interval, params) => {
       params: { interval, ...params },
       timeout: 15000
     })
-    
+
     // 处理不同的响应格式
     if (data && data.data && Array.isArray(data.data)) {
       return { data: data.data, count: data.count || data.data.length }
     } else if (Array.isArray(data)) {
       return { data, count: data.length }
     }
-    
+
     return { data: [], count: 0 }
   } catch (error) {
     devWarn(`Failed to get kline data for ${symbol}:`, error)
@@ -177,9 +177,8 @@ export const getRealtimePrice = getRealTimePrice
 /**
  * 获取多源价格
  */
-const normalizeSourcesParam = (sources) => (
+const normalizeSourcesParam = (sources) =>
   Array.isArray(sources) && sources.length > 0 ? sources.join(',') : undefined
-)
 
 export const getMarketPrice = (symbol, source = 'fused', sources = []) => {
   return request({

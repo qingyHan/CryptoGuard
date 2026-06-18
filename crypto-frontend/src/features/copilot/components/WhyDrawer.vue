@@ -7,7 +7,11 @@
     :before-close="handleClose"
     class="why-engine-drawer"
   >
-    <div v-loading="loading" element-loading-background="rgba(15, 23, 42, 0.85)" class="drawer-container">
+    <div
+      v-loading="loading"
+      element-loading-background="rgba(15, 23, 42, 0.85)"
+      class="drawer-container"
+    >
       <!-- 异常或空数据处理 -->
       <div v-if="errorMsg" class="error-state">
         <el-empty :description="errorMsg">
@@ -36,7 +40,9 @@
             <div class="auto-brief-summary">{{ alertBrief.summary }}</div>
             <div class="auto-brief-meta">
               <span v-if="briefHitRate">命中率 {{ formatRatioPercent(briefHitRate.winRate) }}</span>
-              <span v-if="briefHitRate">30m {{ formatReturnPercent(briefHitRate.avgReturn30m) }}</span>
+              <span v-if="briefHitRate"
+                >30m {{ formatReturnPercent(briefHitRate.avgReturn30m) }}</span
+              >
               <span v-if="alertBrief.isAdvisoryOnly !== false">只读建议</span>
             </div>
           </div>
@@ -61,7 +67,10 @@
                         :type="getNodeTypeTag(chunk.nodeType)"
                         size="small"
                         class="ref-badge"
-                        :class="{ 'is-linked': chunk.exists, 'is-active': activeNodeId === chunk.nodeId }"
+                        :class="{
+                          'is-linked': chunk.exists,
+                          'is-active': activeNodeId === chunk.nodeId
+                        }"
                         @click="chunk.exists && handleRefClick(chunk.nodeId)"
                         @mouseenter="chunk.exists && handleRefMouseEnter(chunk.nodeId)"
                         @mouseleave="chunk.exists && handleRefMouseLeave(chunk.nodeId)"
@@ -80,7 +89,7 @@
                   <div class="glow-indicator purple"></div>
                   <h3>判定链条与支撑证据 (Nodes)</h3>
                 </div>
-                
+
                 <div class="evidence-list" ref="evidenceListRef">
                   <div
                     v-for="node in orderedNodes"
@@ -121,7 +130,7 @@
               </div>
               <el-timeline class="sleek-timeline">
                 <el-timeline-item
-                  v-for="(node, index) in timelineNodes"
+                  v-for="node in timelineNodes"
                   :key="node.nodeId"
                   :timestamp="formatTime(node.createdAt)"
                   placement="top"
@@ -163,21 +172,24 @@
               size="small"
               class="verdict-btn accept"
               @click="setVerdict('ACCEPT')"
-            >✓ 接纳</el-button>
+              >✓ 接纳</el-button
+            >
             <el-button
               :type="verdict === 'REJECT' ? 'danger' : 'default'"
               :plain="verdict !== 'REJECT'"
               size="small"
               class="verdict-btn reject"
               @click="setVerdict('REJECT')"
-            >✗ 否决</el-button>
+              >✗ 否决</el-button
+            >
             <el-button
               :type="verdict === 'UNSURE' ? 'warning' : 'default'"
               :plain="verdict !== 'UNSURE'"
               size="small"
               class="verdict-btn unsure"
               @click="setVerdict('UNSURE')"
-            >? 存疑</el-button>
+              >? 存疑</el-button
+            >
           </div>
           <el-input
             v-model="rationale"
@@ -196,35 +208,54 @@
               :disabled="!verdict"
               :loading="submitting"
               @click="submitVerdict"
-            >提交反馈</el-button>
+              >提交反馈</el-button
+            >
           </div>
         </div>
         <div v-else class="feedback-submitted">
           <el-icon class="check-icon"><Check /></el-icon>
-          <span>感谢反馈 — 已记录为 <strong>{{ verdict }}</strong>，将进入下周再训练评估</span>
+          <span
+            >感谢反馈 — 已记录为 <strong>{{ verdict }}</strong
+            >，将进入下周再训练评估</span
+          >
         </div>
 
         <!-- 底部审计面板 -->
         <div class="audit-footer">
           <div class="audit-row">
             <span class="label">推理模型:</span>
-            <el-tag size="small" type="info" class="model-tag">{{ analysisData.model || 'DeepSeek-R1' }}</el-tag>
+            <el-tag size="small" type="info" class="model-tag">{{
+              analysisData.model || 'DeepSeek-R1'
+            }}</el-tag>
           </div>
           <div class="audit-row font-mono">
-            <span>时延: <strong class="text-glow">{{ analysisData.latency_ms || analysisData.latencyMs || 0 }}ms</strong></span>
-            <span>输入 Token: <strong class="text-glow">{{ analysisData.tokens_in || analysisData.tokensIn || 0 }}</strong></span>
-            <span>输出 Token: <strong class="text-glow">{{ analysisData.tokens_out || analysisData.tokensOut || 0 }}</strong></span>
+            <span
+              >时延:
+              <strong class="text-glow"
+                >{{ analysisData.latency_ms || analysisData.latencyMs || 0 }}ms</strong
+              ></span
+            >
+            <span
+              >输入 Token:
+              <strong class="text-glow">{{
+                analysisData.tokens_in || analysisData.tokensIn || 0
+              }}</strong></span
+            >
+            <span
+              >输出 Token:
+              <strong class="text-glow">{{
+                analysisData.tokens_out || analysisData.tokensOut || 0
+              }}</strong></span
+            >
           </div>
           <div class="audit-row border-top">
-            <span class="correlation-id" :title="analysisData.correlation_id || analysisData.correlationId">
+            <span
+              class="correlation-id"
+              :title="analysisData.correlation_id || analysisData.correlationId"
+            >
               Trace ID: {{ analysisData.correlation_id || analysisData.correlationId || '-' }}
             </span>
-            <el-button
-              type="text"
-              size="small"
-              class="copy-btn"
-              @click="copyTraceId"
-            >
+            <el-button type="text" size="small" class="copy-btn" @click="copyTraceId">
               复制 ID
             </el-button>
           </div>
@@ -264,11 +295,7 @@ const visible = computed({
   set: (val) => emit('update:modelValue', val)
 })
 
-const {
-  getAlertTypeName,
-  getAlertTypeTag,
-  formatTime
-} = useAlertPresentation()
+const { getAlertTypeName, getAlertTypeTag, formatTime } = useAlertPresentation()
 
 // 状态声明
 const loading = ref(false)
@@ -284,11 +311,11 @@ const briefHitRate = computed(() => {
 })
 
 // ┌─ Active Learning 反馈状态（卡 2.8）─┐
-const verdict = ref('')          // ACCEPT | REJECT | UNSURE
+const verdict = ref('') // ACCEPT | REJECT | UNSURE
 const rationale = ref('')
 const submitting = ref(false)
 const feedbackSubmitted = ref(false)
-const alertOpenedTs = ref(0)     // 用于计算 readTime → decisionTime 间隔
+const alertOpenedTs = ref(0) // 用于计算 readTime → decisionTime 间隔
 
 // 监听预警记录变更
 watch(
@@ -384,7 +411,9 @@ const orderedNodes = computed(() => {
 // 时序归因轴节点排序 (按照时间从早到晚排序)
 const timelineNodes = computed(() => {
   const nodes = analysisData.value?.nodes || []
-  return [...nodes].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+  return [...nodes].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  )
 })
 
 // AI 摘要切片解析器
@@ -461,7 +490,7 @@ const scrollToEvidenceNode = (nodeId) => {
 const triggerGlobalDrilldown = (node) => {
   const timestamp = props.alertRecord?.triggerTime || node.createdAt
   const symbol = props.alertRecord?.symbol || 'BTCUSDT'
-  
+
   // 1. 发射 Vue 组件事件
   emit('focus-market-event', {
     timestamp,
@@ -510,7 +539,7 @@ const getNodeBriefDescription = (node) => {
   if (!node.payload) return '无详情载荷'
   try {
     const payloadObj = typeof node.payload === 'string' ? JSON.parse(node.payload) : node.payload
-    
+
     switch (node.nodeType) {
       case 'MARKET_EVENT':
         return `市场事件：${payloadObj.message || '检测到异动'}`
@@ -522,13 +551,14 @@ const getNodeBriefDescription = (node) => {
           return `K线价格区间浮动：${diff >= 0 ? '+' : ''}${diff.toFixed(2)}% (样本数: ${payloadObj.length})`
         }
         return 'K线局部价格异动窗口快照'
-      case 'ORDERBOOK_SNAPSHOT':
+      case 'ORDERBOOK_SNAPSHOT': {
         const bids = payloadObj.bids || []
         const asks = payloadObj.asks || []
         const bidVol = bids.reduce((s, x) => s + Number(x[1] || 0), 0)
         const askVol = asks.reduce((s, x) => s + Number(x[1] || 0), 0)
         const imbalance = bidVol + askVol !== 0 ? ((bidVol - askVol) / (bidVol + askVol)) * 100 : 0
         return `盘口深度：挂单买卖失衡率 ${imbalance.toFixed(1)}%`
+      }
       case 'TRADE_BURST':
         if (Array.isArray(payloadObj)) {
           const totalVol = payloadObj.reduce((s, x) => s + Number(x.q || 0), 0)
@@ -637,7 +667,8 @@ const submitVerdict = async () => {
 const copyTraceId = () => {
   const traceId = analysisData.value?.correlation_id || analysisData.value?.correlationId
   if (!traceId) return
-  navigator.clipboard.writeText(traceId)
+  navigator.clipboard
+    .writeText(traceId)
     .then(() => ElMessage.success('Trace ID 已复制到剪贴板'))
     .catch(() => ElMessage.error('复制失败，请手动选择复制'))
 }
@@ -842,8 +873,12 @@ const copyTraceId = () => {
     background: linear-gradient(180deg, #c084fc 0%, #6366f1 100%);
     box-shadow: 0 0 8px rgba(192, 132, 252, 0.8);
 
-    &.purple { background: linear-gradient(180deg, #d8b4fe 0%, #a855f7 100%); }
-    &.blue { background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%); }
+    &.purple {
+      background: linear-gradient(180deg, #d8b4fe 0%, #a855f7 100%);
+    }
+    &.blue {
+      background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+    }
   }
 }
 

@@ -1,6 +1,8 @@
 """build_evidence_graph - 读取 Java 端 Evidence Graph 相关上下文"""
 from __future__ import annotations
+
 from typing import Any
+
 from app.agent.tools.base import AbstractTool, ToolSchema
 from app.data_access import get_java_client
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent.parent
 COVERAGE_PATH = ROOT / "promptfoo" / "golden_set_coverage.py"
 

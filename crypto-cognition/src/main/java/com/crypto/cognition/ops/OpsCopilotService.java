@@ -46,6 +46,7 @@ public class OpsCopilotService {
     private final ObjectMapper objectMapper;
 
     @Autowired
+    @Deprecated(since = "3.0.0")
     public OpsCopilotService(
             LlmGateway llmGateway,
             @Autowired(required = false) @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
@@ -62,6 +63,7 @@ public class OpsCopilotService {
      * @param stackTrace 详细错误堆栈
      * @return 智能诊断结论与自愈处方
      */
+    @Deprecated(since = "3.0.0")
     public DiagnosisResult diagnose(String serviceName, String errorMessage, String stackTrace) {
         log.info("Ops Copilot starting diagnosis for service: {}, error: {}", serviceName, errorMessage);
 
@@ -269,6 +271,7 @@ public class OpsCopilotService {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    @Deprecated(since = "3.0.0")
     public static class DiagnosisResult {
         /** 根本原因 */
         private String cause;

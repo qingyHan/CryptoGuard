@@ -29,14 +29,15 @@ const sessions = [
   }
 ]
 
-const mountList = (props = {}) => shallowMount(ChatSessionList, {
-  props: {
-    sessions,
-    activeSessionId: 'session-active',
-    ...props
-  },
-  global: { stubs }
-})
+const mountList = (props = {}) =>
+  shallowMount(ChatSessionList, {
+    props: {
+      sessions,
+      activeSessionId: 'session-active',
+      ...props
+    },
+    global: { stubs }
+  })
 
 describe('ChatSessionList', () => {
   it('renders sessions, metadata and active state', () => {

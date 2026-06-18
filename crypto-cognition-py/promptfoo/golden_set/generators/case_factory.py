@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -256,7 +256,7 @@ def generate_cases(seed: int = 20260524) -> list[Case]:
     """生成全部 8×5×5=200 案例（确定性 RNG）"""
     rnd = random.Random(seed)
     cases: list[Case] = []
-    base_ts = datetime(2026, 5, 1, 9, 0, 0, tzinfo=timezone.utc)
+    base_ts = datetime(2026, 5, 1, 9, 0, 0, tzinfo=UTC)
     serial = 1
 
     for ev in EVENT_TYPES:

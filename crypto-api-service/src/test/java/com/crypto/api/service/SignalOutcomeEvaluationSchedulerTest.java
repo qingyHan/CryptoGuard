@@ -21,6 +21,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -74,7 +75,7 @@ class SignalOutcomeEvaluationSchedulerTest {
 
         scheduler.runOutcomeEvaluationInternal();
 
-        ArgumentCaptor<List<ModelSignalOutcomeRecord>> captor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<ModelSignalOutcomeRecord>> captor = listCaptor();
         verify(featureModelRepository).insertSignalOutcomeEvaluations(captor.capture());
         List<ModelSignalOutcomeRecord> outcomes = captor.getValue();
         assertEquals(2, outcomes.size());

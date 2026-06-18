@@ -15,7 +15,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.longThat;
@@ -25,14 +24,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
-
-    @SuppressWarnings("unchecked")
     @Test
     void evaluateCurrentIncidentShouldStayPassWhenQuarantineIsStable() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -75,14 +72,12 @@ class DqIncidentMonitorServiceTest {
         assertEquals("LOW_DQ_SCORE", snapshot.topReasonCode());
         assertEquals("OKX", snapshot.topExchange());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void refreshShouldBroadcastWhenQuarantineBurstAndSourceDegraded() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -136,23 +131,21 @@ class DqIncidentMonitorServiceTest {
         assertTrue(remediationPlan.pauseExchange());
         assertEquals("EXCHANGE", remediationPlan.scope());
         assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), remediationPlan.suppressedSymbols());
-        verify(valueOperations).set(eq("monitor:dq:incident:current"), any(Map.class), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
-        verify(valueOperations).set(eq("control:collector:dq:remediation:current"), any(Map.class), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:remediation:audit"), any(Map.class));
-        verify(listOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), any(Map.class));
+        verify(valueOperations).set(eq("monitor:dq:incident:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
+        verify(valueOperations).set(eq("control:collector:dq:remediation:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(listOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(listOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
         verify(listOperations).trim("monitor:dq:remediation:audit", 0, 49);
         verify(listOperations).trim("monitor:dq:incident:lifecycle:audit", 0, 49);
-        verify(webSocketPushService).pushDqIncident(any(Map.class));
-        verify(webSocketPushService).broadcastSystemMessage(any(Map.class));
+        verify(webSocketPushService).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(webSocketPushService).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void refreshShouldNotBroadcastRepeatedPassSnapshot() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -184,16 +177,14 @@ class DqIncidentMonitorServiceTest {
         service.refreshInternal();
         service.refreshInternal();
 
-        verify(webSocketPushService, never()).broadcastSystemMessage(any(Map.class));
+        verify(webSocketPushService, never()).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void buildRemediationPlanShouldSuppressLowDqScoreBeforeBurstThreshold() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -241,14 +232,12 @@ class DqIncidentMonitorServiceTest {
         assertTrue(plan.reason().contains("lowDqScore=0.08"));
         assertEquals(true, gapReport.get("replayRecommended"));
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void manualOverrideShouldTakePrecedenceOverAutoPlan() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -305,17 +294,15 @@ class DqIncidentMonitorServiceTest {
         assertTrue(remediationPlan.active());
         assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", remediationPlan.action());
         assertTrue(remediationPlan.reason().contains("manualOverride"));
-        verify(valueOperations).set(eq("control:collector:dq:remediation:manual"), any(Map.class), anyLong(), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), any(Map.class));
+        verify(valueOperations).set(eq("control:collector:dq:remediation:manual"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), anyLong(), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(listOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
     }
-
-    @SuppressWarnings("unchecked")
     @Test
     void acknowledgeIncidentShouldPersistAcknowledgementAudit() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
-        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
-        ListOperations<String, Object> listOperations = mock(ListOperations.class);
+        RedisTemplate<String, Object> redisTemplate = mock();
+        ValueOperations<String, Object> valueOperations = mock();
+        ListOperations<String, Object> listOperations = mock();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -365,8 +352,8 @@ class DqIncidentMonitorServiceTest {
         assertEquals("ops-bob", acknowledgement.operator());
         assertEquals("ALERT", acknowledgement.incidentStatus());
         assertFalse(service.getCurrentSnapshot().operatorActionRequired());
-        verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), any(Map.class),
+        verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(),
                 longThat(ttl -> ttl > 0L && ttl <= 600000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:incident:ack:audit"), any(Map.class));
+        verify(listOperations).leftPush(eq("monitor:dq:incident:ack:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
     }
 }

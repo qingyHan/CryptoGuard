@@ -1,5 +1,6 @@
 package com.crypto.cognition.sandbox;
 
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -10,7 +11,6 @@ import org.springframework.jdbc.core.RowMapper;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
  * @since 2.0.0
  */
 @DisplayName("CounterfactualReplayService — 反事实 What-If 回放沙箱")
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java replay sandbox.
 class CounterfactualReplayServiceTest {
 
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -40,19 +41,18 @@ class CounterfactualReplayServiceTest {
 
     @Test
     @DisplayName("replay — 成功执行反事实模拟 (瞬间价格冲击剔除与指数衰减)")
-    @SuppressWarnings("unchecked")
     void testReplaySuccess() {
         // 1. 模拟链上大单查询结果: 1200 万美元
         when(clickHouseJdbcTemplate.query(
                 contains("dwd_onchain_transfer_norm"),
-                any(RowMapper.class),
+                MockitoGenericSupport.<Double>anyRowMapper(),
                 eq("mock-tx-hash-123")
         )).thenReturn(List.of(12000000.0));
 
         // 2. 模拟 K 线历史数据；生产路径不允许无数据时生成 mock 走势
         when(clickHouseJdbcTemplate.query(
                 contains("dws_kline_1m"),
-                any(RowMapper.class),
+                MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
                 eq("BTCUSDT"),
                 any(),
                 any()

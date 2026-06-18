@@ -1,7 +1,7 @@
 """LlmGateway 单元测试 — 验证三级降级链与缓存"""
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 

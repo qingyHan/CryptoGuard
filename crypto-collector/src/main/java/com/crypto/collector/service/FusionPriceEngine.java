@@ -149,7 +149,6 @@ public class FusionPriceEngine {
      * @param symbol 交易对符号
      * @return 转换后的 SourceQuote 对象，如果转换失败则返回 {@code null}
      */
-    @SuppressWarnings("unchecked")
     private SourceHealthService.SourceQuote toSourceQuote(String source, Object raw, String symbol) {
         if (raw == null) {
             return null;
@@ -158,8 +157,7 @@ public class FusionPriceEngine {
             BigDecimal price = null;
             BigDecimal dqScore = null;
 
-            if (raw instanceof Map) {
-                Map<String, Object> map = (Map<String, Object>) raw;
+            if (raw instanceof Map<?, ?> map) {
                 price = toBigDecimal(map.get("price"));
                 dqScore = toBigDecimal(map.get("dqScore"));
             }

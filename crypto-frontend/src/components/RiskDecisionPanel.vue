@@ -21,11 +21,7 @@
       </div>
       <div class="confidence-block">
         <span>信号置信度</span>
-        <el-progress
-          :percentage="confidence"
-          :stroke-width="8"
-          :color="confidenceColor"
-        />
+        <el-progress :percentage="confidence" :stroke-width="8" :color="confidenceColor" />
       </div>
     </div>
 
@@ -95,7 +91,9 @@
       </div>
       <div>
         <span>账户适配器</span>
-        <strong>{{ accountSnapshot.provider || riskConfig.accountProvider || 'CONFIG_FALLBACK' }}</strong>
+        <strong>{{
+          accountSnapshot.provider || riskConfig.accountProvider || 'CONFIG_FALLBACK'
+        }}</strong>
       </div>
       <div>
         <span>账户快照</span>
@@ -125,12 +123,7 @@
     </div>
 
     <div v-if="reasons.length" class="reason-row">
-      <el-tag
-        v-for="reason in reasons"
-        :key="reason"
-        size="small"
-        type="warning"
-      >
+      <el-tag v-for="reason in reasons" :key="reason" size="small" type="warning">
         {{ reason }}
       </el-tag>
     </div>
@@ -150,45 +143,53 @@ const portfolioRisk = computed(() => props.data?.portfolioRisk || {})
 const preTradeGate = computed(() => props.data?.preTradeGate || {})
 const riskConfig = computed(() => props.data?.riskConfig || {})
 const accountSnapshot = computed(() => props.data?.accountSnapshot || {})
-const reasons = computed(() => Array.isArray(props.data?.reasons) ? props.data.reasons : [])
+const reasons = computed(() => (Array.isArray(props.data?.reasons) ? props.data.reasons : []))
 const confidence = computed(() => Math.max(0, Math.min(Number(props.data?.confidence || 0), 100)))
 
 const statusText = computed(() => {
   const status = String(props.data?.decisionStatus || 'WATCH_ONLY')
-  return {
-    READY: '可执行',
-    WATCH_ONLY: '观察',
-    BLOCKED: '阻断'
-  }[status] || status
+  return (
+    {
+      READY: '可执行',
+      WATCH_ONLY: '观察',
+      BLOCKED: '阻断'
+    }[status] || status
+  )
 })
 
 const riskText = computed(() => {
   const level = String(props.data?.riskLevel || 'UNKNOWN')
-  return {
-    LOW: '低风险',
-    MEDIUM: '中风险',
-    HIGH: '高风险',
-    CRITICAL: '高危',
-    UNKNOWN: '未知'
-  }[level] || level
+  return (
+    {
+      LOW: '低风险',
+      MEDIUM: '中风险',
+      HIGH: '高风险',
+      CRITICAL: '高危',
+      UNKNOWN: '未知'
+    }[level] || level
+  )
 })
 
 const actionText = computed(() => {
   const action = String(props.data?.action || 'NO_TRADE')
-  return {
-    OPEN_LONG: '开多',
-    OPEN_SHORT: '开空',
-    NO_TRADE: '不交易'
-  }[action] || action
+  return (
+    {
+      OPEN_LONG: '开多',
+      OPEN_SHORT: '开空',
+      NO_TRADE: '不交易'
+    }[action] || action
+  )
 })
 
 const sideText = computed(() => {
   const side = String(props.data?.side || 'FLAT')
-  return {
-    LONG: 'LONG',
-    SHORT: 'SHORT',
-    FLAT: 'FLAT'
-  }[side] || side
+  return (
+    {
+      LONG: 'LONG',
+      SHORT: 'SHORT',
+      FLAT: 'FLAT'
+    }[side] || side
+  )
 })
 
 const statusType = computed(() => {
@@ -208,11 +209,13 @@ const riskType = computed(() => {
 
 const gateText = computed(() => {
   const status = String(preTradeGate.value?.status || 'PASS')
-  return {
-    PASS: '通过',
-    WARN: '警告',
-    BLOCK: '阻断'
-  }[status] || status
+  return (
+    {
+      PASS: '通过',
+      WARN: '警告',
+      BLOCK: '阻断'
+    }[status] || status
+  )
 })
 
 const gateType = computed(() => {

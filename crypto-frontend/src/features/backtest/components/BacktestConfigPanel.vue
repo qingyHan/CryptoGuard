@@ -6,12 +6,7 @@
       </div>
     </template>
 
-    <el-form
-      ref="formRef"
-      :model="form"
-      :rules="rules"
-      label-width="100px"
-    >
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
       <el-form-item label="回测策略" prop="strategy">
         <el-select v-model="form.strategy" placeholder="选择策略" style="width: 100%">
           <el-option
@@ -34,11 +29,21 @@
       </el-form-item>
 
       <el-form-item label="开始时间" prop="startTime">
-        <el-date-picker v-model="form.startTime" type="datetime" placeholder="选择开始时间" style="width: 100%" />
+        <el-date-picker
+          v-model="form.startTime"
+          type="datetime"
+          placeholder="选择开始时间"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <el-form-item label="结束时间" prop="endTime">
-        <el-date-picker v-model="form.endTime" type="datetime" placeholder="选择结束时间" style="width: 100%" />
+        <el-date-picker
+          v-model="form.endTime"
+          type="datetime"
+          placeholder="选择结束时间"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <el-form-item label="数据源" prop="dataSource">
@@ -56,7 +61,11 @@
       </el-form-item>
 
       <el-form-item label="K线周期" prop="interval">
-        <el-select v-model="form.interval" style="width: 100%" :disabled="form.engineMode === 'TICK'">
+        <el-select
+          v-model="form.interval"
+          style="width: 100%"
+          :disabled="form.engineMode === 'TICK'"
+        >
           <el-option label="1分钟" value="1m" />
           <el-option label="5分钟" value="5m" />
           <el-option label="15分钟" value="15m" />
@@ -65,19 +74,45 @@
       </el-form-item>
 
       <el-form-item label="初始资金" prop="initialCapital">
-        <el-input-number v-model="form.initialCapital" :min="1000" :max="10000000" :step="1000" style="width: 100%" />
+        <el-input-number
+          v-model="form.initialCapital"
+          :min="1000"
+          :max="10000000"
+          :step="1000"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <el-form-item label="手续费率">
-        <el-input-number v-model="form.feeRate" :min="0" :max="0.01" :step="0.0001" :precision="4" style="width: 100%" />
+        <el-input-number
+          v-model="form.feeRate"
+          :min="0"
+          :max="0.01"
+          :step="0.0001"
+          :precision="4"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <el-form-item label="滑点(bps)">
-        <el-input-number v-model="form.slippageBps" :min="0" :max="50" :step="1" style="width: 100%" />
+        <el-input-number
+          v-model="form.slippageBps"
+          :min="0"
+          :max="50"
+          :step="1"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <el-form-item label="仓位比例">
-        <el-input-number v-model="form.positionSize" :min="0.1" :max="1" :step="0.05" :precision="2" style="width: 100%" />
+        <el-input-number
+          v-model="form.positionSize"
+          :min="0.1"
+          :max="1"
+          :step="0.05"
+          :precision="2"
+          style="width: 100%"
+        />
       </el-form-item>
 
       <template v-if="form.strategy === 'MACD'">
@@ -99,10 +134,20 @@
           <el-input-number v-model="form.rsiPeriod" :min="5" :max="30" style="width: 100%" />
         </el-form-item>
         <el-form-item label="超卖阈值">
-          <el-input-number v-model="form.oversoldThreshold" :min="10" :max="40" style="width: 100%" />
+          <el-input-number
+            v-model="form.oversoldThreshold"
+            :min="10"
+            :max="40"
+            style="width: 100%"
+          />
         </el-form-item>
         <el-form-item label="超买阈值">
-          <el-input-number v-model="form.overboughtThreshold" :min="60" :max="90" style="width: 100%" />
+          <el-input-number
+            v-model="form.overboughtThreshold"
+            :min="60"
+            :max="90"
+            style="width: 100%"
+          />
         </el-form-item>
       </template>
 

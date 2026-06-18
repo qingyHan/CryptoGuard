@@ -1,18 +1,17 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ResultSetExtractor;
-import org.springframework.jdbc.core.RowMapper;
 
-import java.sql.Timestamp;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.crypto.cognition.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -22,6 +21,7 @@ import static org.mockito.Mockito.*;
  * @author Antigravity
  * @since 1.0.0
  */
+@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java monthly-report fallback.
 class MonthlyReviewServiceTest {
 
     private JdbcTemplate mysqlJdbcTemplate;
@@ -46,7 +46,6 @@ class MonthlyReviewServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void shouldGenerateReportUsingLocalFallbackWhenCognitionDisabled() {
         // Given
         Long userId = 88888L;
@@ -57,7 +56,7 @@ class MonthlyReviewServiceTest {
         // 模拟 ClickHouse 胜率查询 (返回 80% 胜率)
         when(clickHouseJdbcTemplate.query(
                 contains("cog_feedback_log"),
-                any(ResultSetExtractor.class),
+                anyResultSetExtractor(),
                 eq(202605)
         )).thenReturn(0.80f);
 
@@ -72,7 +71,7 @@ class MonthlyReviewServiceTest {
 
         when(mysqlJdbcTemplate.query(
                 contains("decision_journals"),
-                any(RowMapper.class),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
                 eq(userId),
                 eq("2026-05")
         )).thenReturn(mockHistory);
@@ -109,7 +108,6 @@ class MonthlyReviewServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void shouldGenerateReportUsingLocalFallbackWhenHttpExceptionOccurs() {
         // Given
         Long userId = 99999L;
@@ -122,14 +120,14 @@ class MonthlyReviewServiceTest {
         // 模拟 ClickHouse 胜率查询 (返回 70% 胜率)
         when(clickHouseJdbcTemplate.query(
                 anyString(),
-                any(ResultSetExtractor.class),
+                anyResultSetExtractor(),
                 eq(202605)
         )).thenReturn(0.70f);
 
         // 模拟 MySQL 决策轨迹查询为空
         when(mysqlJdbcTemplate.query(
                 anyString(),
-                any(RowMapper.class),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
                 eq(userId),
                 anyString()
         )).thenReturn(Collections.emptyList());
@@ -157,7 +155,6 @@ class MonthlyReviewServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void shouldCalculateDefaultAccuracyWhenNoSamplesFound() {
         // Given
         Long userId = 77777L;
@@ -166,13 +163,13 @@ class MonthlyReviewServiceTest {
         // 模拟 ClickHouse 胜率查询返回 0 total，返回默认基准 75% 胜率
         when(clickHouseJdbcTemplate.query(
                 anyString(),
-                any(ResultSetExtractor.class),
+                anyResultSetExtractor(),
                 anyInt()
         )).thenReturn(0.75f);
 
         when(mysqlJdbcTemplate.query(
                 anyString(),
-                any(RowMapper.class),
+                MockitoGenericSupport.<Map<String, Object>>anyRowMapper(),
                 anyLong(),
                 anyString()
         )).thenReturn(Collections.emptyList());

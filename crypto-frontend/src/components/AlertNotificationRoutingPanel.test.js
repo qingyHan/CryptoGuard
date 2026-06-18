@@ -19,9 +19,7 @@ describe('AlertNotificationRoutingPanel', () => {
             externalAuditSkipped: 0
           },
           subscriptions: ['BTC-USDT'],
-          channels: [
-            { channel: 'WEBHOOK', enabled: true, status: 'READY' }
-          ],
+          channels: [{ channel: 'WEBHOOK', enabled: true, status: 'READY' }],
           quietHours: { active: false, startHourUtc: 22, endHourUtc: 7 },
           fatigue: { fatiguedSymbols: [] },
           rules: [

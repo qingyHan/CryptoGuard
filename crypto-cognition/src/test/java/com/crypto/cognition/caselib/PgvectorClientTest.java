@@ -1,5 +1,6 @@
 package com.crypto.cognition.caselib;
 
+import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.caselib.model.CaseRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -15,7 +16,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -121,7 +121,7 @@ class PgvectorClientTest {
         double[] queryVector = new double[]{0.5, 0.5};
         int k = 5;
 
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(), any(), anyInt()))
+        when(jdbcTemplate.query(anyString(), MockitoGenericSupport.<CaseRecord>anyRowMapper(), any(), any(), anyInt()))
                 .thenReturn(Collections.emptyList());
 
         List<CaseRecord> results = pgvectorClient.findSimilar(queryVector, k);
@@ -130,7 +130,12 @@ class PgvectorClientTest {
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Object> paramCaptor = ArgumentCaptor.forClass(Object.class);
 
-        verify(jdbcTemplate).query(sqlCaptor.capture(), any(RowMapper.class), paramCaptor.capture(), paramCaptor.capture(), eq(5));
+        verify(jdbcTemplate).query(
+                sqlCaptor.capture(),
+                MockitoGenericSupport.<CaseRecord>anyRowMapper(),
+                paramCaptor.capture(),
+                paramCaptor.capture(),
+                eq(5));
 
         String sql = sqlCaptor.getValue();
         // 校验 SQL 余弦距离表达式是否满足 pgvector Cosine 规范： ORDER BY <=> 和 SELECT 1.0 - (<=>)
@@ -147,7 +152,7 @@ class PgvectorClientTest {
     @DisplayName("findPendingCases — 根据指定截止时间点，召回 PENDING 状态的所有案例进行回标")
     void testFindPendingCases() {
         LocalDateTime cutoff = LocalDateTime.now().minusHours(2);
-        when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Timestamp.class)))
+        when(jdbcTemplate.query(anyString(), MockitoGenericSupport.<CaseRecord>anyRowMapper(), any(Timestamp.class)))
                 .thenReturn(Collections.emptyList());
 
         List<CaseRecord> pending = pgvectorClient.findPendingCases(cutoff);
@@ -155,7 +160,7 @@ class PgvectorClientTest {
 
         verify(jdbcTemplate).query(
                 contains("WHERE status = 'PENDING' AND trigger_time <= ?"), 
-                any(RowMapper.class), 
+                MockitoGenericSupport.<CaseRecord>anyRowMapper(),
                 eq(Timestamp.valueOf(cutoff))
         );
     }
@@ -208,16 +213,7 @@ class PgvectorClientTest {
         when(rs.getDouble("similarity")).thenReturn(0.925);
 
         // 利用反射或间接方式测试内联 RowMapper 实例
-        RowMapper<CaseRecord> rowMapper = null;
-        try {
-            // 通过获取 PgvectorClient 依赖的内联子类加载
-            Class<?> rowMapperClass = Class.forName("com.crypto.cognition.caselib.PgvectorClient$CaseRecordRowMapper");
-            java.lang.reflect.Constructor<?> ctor = rowMapperClass.getDeclaredConstructor();
-            ctor.setAccessible(true);
-            rowMapper = (RowMapper<CaseRecord>) ctor.newInstance();
-        } catch (Exception e) {
-            fail("反射获取内嵌 CaseRecordRowMapper 失败: " + e.getMessage());
-        }
+        RowMapper<CaseRecord> rowMapper = newCaseRecordRowMapper();
 
         CaseRecord record = rowMapper.mapRow(rs, 1);
         assertNotNull(record);
@@ -229,5 +225,34 @@ class PgvectorClientTest {
         assertEquals(0.012, record.getMaxDrawdown2h());
         assertEquals("COMPLETED", record.getStatus());
         assertEquals(0.925, record.getSimilarity());
+    }
+
+    private static RowMapper<CaseRecord> newCaseRecordRowMapper() {
+        try {
+            Class<?> rowMapperClass = Class.forName("com.crypto.cognition.caselib.PgvectorClient$CaseRecordRowMapper");
+            java.lang.reflect.Constructor<?> ctor = rowMapperClass.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Object delegate = ctor.newInstance();
+            return (rs, rowNum) -> invokeCaseRecordRowMapper(delegate, rs, rowNum);
+        } catch (Exception e) {
+            fail("反射获取内嵌 CaseRecordRowMapper 失败: " + e.getMessage());
+            throw new AssertionError(e);
+        }
+    }
+
+    private static CaseRecord invokeCaseRecordRowMapper(Object delegate, ResultSet rs, int rowNum)
+            throws SQLException {
+        try {
+            java.lang.reflect.Method mapRow = delegate.getClass().getDeclaredMethod("mapRow", ResultSet.class, int.class);
+            mapRow.setAccessible(true);
+            return CaseRecord.class.cast(mapRow.invoke(delegate, rs, rowNum));
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof SQLException sqlException) {
+                throw sqlException;
+            }
+            throw new AssertionError(e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

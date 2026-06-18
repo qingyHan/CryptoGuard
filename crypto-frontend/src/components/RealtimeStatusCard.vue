@@ -6,22 +6,13 @@
   >
     <span class="realtime-dot" />
     <div class="realtime-copy">
-      <div
-        v-if="title"
-        class="stat-label"
-      >
+      <div v-if="title" class="stat-label">
         {{ title }}
       </div>
-      <div
-        class="stat-value"
-        :class="{ compact }"
-      >
+      <div class="stat-value" :class="{ compact }">
         {{ statusLabel }}
       </div>
-      <div
-        v-if="metaText"
-        class="stat-subtle"
-      >
+      <div v-if="metaText" class="stat-subtle">
         {{ metaText }}
       </div>
     </div>
@@ -47,7 +38,7 @@ const props = defineProps({
   variant: {
     type: String,
     default: 'card',
-    validator: value => ['card', 'inline', 'stat'].includes(value)
+    validator: (value) => ['card', 'inline', 'stat'].includes(value)
   },
   compact: { type: Boolean, default: false },
   showMeta: { type: Boolean, default: false }

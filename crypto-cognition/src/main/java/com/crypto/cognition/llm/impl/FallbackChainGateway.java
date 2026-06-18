@@ -42,6 +42,7 @@ public class FallbackChainGateway implements LlmGateway {
      * @param responseCache   响应缓存
      * @param callLogger      审计日志记录器
      */
+    @Deprecated(since = "3.0.0")
     public FallbackChainGateway(@org.springframework.beans.factory.annotation.Qualifier("primaryClient") HttpLlmClient primaryClient,
                                 @org.springframework.beans.factory.annotation.Qualifier("secondaryClient") HttpLlmClient secondaryClient,
                                 BudgetController budgetController,
@@ -55,6 +56,7 @@ public class FallbackChainGateway implements LlmGateway {
     }
 
     @Override
+    @Deprecated(since = "3.0.0")
     public LlmResponse complete(LlmRequest request) {
         // 步骤 1：检查缓存
         if (request.getCacheKey() != null) {

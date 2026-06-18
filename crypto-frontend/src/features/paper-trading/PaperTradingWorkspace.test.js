@@ -60,10 +60,12 @@ describe('PaperTradingWorkspace', () => {
     await wrapper.vm.startAccount()
     await flushPromises()
 
-    expect(paperTradingApi.startPaperTradingAccount).toHaveBeenCalledWith(expect.objectContaining({
-      symbol: 'BTC-USDT',
-      strategyType: 'MANUAL'
-    }))
+    expect(paperTradingApi.startPaperTradingAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        symbol: 'BTC-USDT',
+        strategyType: 'MANUAL'
+      })
+    )
     expect(wrapper.text()).toContain('paper-123456')
 
     wrapper.vm.barForm.signal = 'BUY'

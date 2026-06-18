@@ -1,6 +1,5 @@
 package com.crypto.api.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crypto.api.entity.AlertNotificationDelivery;
 import com.crypto.api.entity.AlertNotificationRule;
@@ -33,6 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyQueryWrapper;
+import static com.crypto.api.testsupport.MockitoGenericSupport.anyUpdateWrapper;
+import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
+import static com.crypto.api.testsupport.MockitoGenericSupport.updateWrapperCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -66,7 +69,7 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void routeAlertShouldPushToSubscribedUserAndPersistDelivery() {
         AlertNotificationRoutingService service = service();
-        when(symbolPreferenceMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+        when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder()
                         .tenantId(1L)
                         .userId(42L)
@@ -85,7 +88,7 @@ class AlertNotificationRoutingServiceTest {
 
         assertEquals(1, result.deliveredCount());
         assertEquals(0, result.failedCount());
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
         verify(webSocketPushService).pushToUser(eq("alice"), payloadCaptor.capture());
         assertEquals("ALERT", payloadCaptor.getValue().get("type"));
         assertEquals("BTC-USDT", payloadCaptor.getValue().get("symbol"));
@@ -103,7 +106,7 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void routeCriticalAlertShouldAuditExternalChannelsWithoutPretendingDelivery() {
         AlertNotificationRoutingService service = service();
-        when(symbolPreferenceMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+        when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder()
                         .tenantId(1L)
                         .userId(42L)
@@ -141,7 +144,7 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void routeAlertShouldPersistSkippedWhenNoSubscribers() {
         AlertNotificationRoutingService service = service();
-        when(symbolPreferenceMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+        when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of());
 
         AlertNotificationRoutingService.AlertNotificationRoutingResult result =
                 service.routeAlert(alert("alert-002", "ETH-USDT"));
@@ -183,7 +186,7 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void routeAlertShouldSkipDisabledSubscribedUser() {
         AlertNotificationRoutingService service = service();
-        when(symbolPreferenceMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+        when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder()
                         .tenantId(1L)
                         .userId(42L)
@@ -212,7 +215,7 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void getNotificationOverviewShouldExposeSubscriptionsChannelsAndSummary() {
         AlertNotificationRoutingService service = service();
-        when(deliveryMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+        when(deliveryMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 AlertNotificationDelivery.builder()
                         .tenantId(1L)
                         .userId(42L)
@@ -241,7 +244,7 @@ class AlertNotificationRoutingServiceTest {
                         .deliveryStatus("SKIPPED")
                         .channel("EMAIL")
                         .build()));
-        when(symbolPreferenceMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+        when(symbolPreferenceMapper.selectList(anyQueryWrapper())).thenReturn(List.of(
                 UserSymbolPreference.builder().symbol("BTC-USDT").build()));
 
         Map<String, Object> overview = service.getNotificationOverview(1L, 42L, 20);
@@ -262,11 +265,11 @@ class AlertNotificationRoutingServiceTest {
     @Test
     void markDeliveryReadShouldRestrictByTenantAndUser() {
         AlertNotificationRoutingService service = service();
-        when(deliveryMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(deliveryMapper.update(isNull(), anyUpdateWrapper())).thenReturn(1);
 
         assertTrue(service.markDeliveryRead(1L, 42L, 9L));
 
-        verify(deliveryMapper).update(isNull(), any(UpdateWrapper.class));
+        verify(deliveryMapper).update(isNull(), anyUpdateWrapper());
     }
 
     @Test
@@ -285,7 +288,7 @@ class AlertNotificationRoutingServiceTest {
                 .deliveryStatus("FAILED")
                 .createdAt(LocalDateTime.of(2026, 4, 30, 12, 0))
                 .build();
-        when(deliveryMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(failedWebhook));
+        when(deliveryMapper.selectList(anyQueryWrapper())).thenReturn(List.of(failedWebhook));
         when(externalChannelClient.send(eq("WEBHOOK"), any(AlertRecord.class), eq("alice")))
                 .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
 
@@ -343,7 +346,7 @@ class AlertNotificationRoutingServiceTest {
                 webSocketPushService,
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
-        when(ruleMapper.update(any(AlertNotificationRule.class), any(UpdateWrapper.class))).thenReturn(1);
+        when(ruleMapper.update(any(AlertNotificationRule.class), anyUpdateWrapper())).thenReturn(1);
 
         AlertNotificationRule rule = service.saveNotificationRule(1L, 42L, Map.of(
                 "id", 7L,
@@ -356,9 +359,7 @@ class AlertNotificationRoutingServiceTest {
         assertEquals(7L, rule.getId());
         assertEquals(1L, rule.getTenantId());
         assertEquals(42L, rule.getUserId());
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<UpdateWrapper<AlertNotificationRule>> wrapperCaptor =
-                ArgumentCaptor.forClass(UpdateWrapper.class);
+        ArgumentCaptor<UpdateWrapper<AlertNotificationRule>> wrapperCaptor = updateWrapperCaptor();
         verify(ruleMapper).update(any(AlertNotificationRule.class), wrapperCaptor.capture());
         String sqlSegment = wrapperCaptor.getValue().getSqlSegment().toLowerCase();
         assertTrue(sqlSegment.contains("id"));
@@ -377,7 +378,7 @@ class AlertNotificationRoutingServiceTest {
                 webSocketPushService,
                 externalChannelClient,
                 () -> LocalDateTime.of(2026, 4, 30, 12, 0));
-        when(ruleMapper.update(any(AlertNotificationRule.class), any(UpdateWrapper.class))).thenReturn(0);
+        when(ruleMapper.update(any(AlertNotificationRule.class), anyUpdateWrapper())).thenReturn(0);
 
         assertThrows(AccessDeniedException.class, () -> service.saveNotificationRule(1L, 42L, Map.of(
                 "id", 7L,

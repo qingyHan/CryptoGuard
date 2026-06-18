@@ -11,9 +11,9 @@ import asyncio
 import json
 import time
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
-
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LABELS_PATH = ROOT / "promptfoo" / "golden_set" / "caselib_recall_labels.jsonl"
@@ -162,7 +162,7 @@ async def _main() -> None:
     report = await evaluate_labels(labels, recall_fn=recall_fn, k=args.k)
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
-        Path(args.output).write_text(payload + "\n", encoding="utf-8")
+        await asyncio.to_thread(Path(args.output).write_text, payload + "\n", encoding="utf-8")
     print(payload)
 
 

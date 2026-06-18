@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 from tenacity import (
@@ -55,7 +55,7 @@ class JavaApiClient:
         s = get_settings()
         self._base_url = s.java.java_api_base_url.rstrip("/")
         self._token = s.java.java_api_internal_token
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
 
     async def _ensure(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -69,7 +69,7 @@ class JavaApiClient:
             )
         return self._client
 
-    async def _get(self, path: str, params: Optional[dict[str, Any]] = None) -> Any:
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         client = await self._ensure()
         retryer = AsyncRetrying(
             stop=stop_after_attempt(3),
@@ -110,8 +110,8 @@ class JavaApiClient:
         self,
         symbol: str,
         timeframe: str = "1m",
-        start_ts: Optional[str] = None,
-        end_ts: Optional[str] = None,
+        start_ts: str | None = None,
+        end_ts: str | None = None,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         params = {"symbol": symbol, "tf": timeframe, "limit": limit}
@@ -124,9 +124,9 @@ class JavaApiClient:
 
     async def get_alerts(
         self,
-        symbol: Optional[str] = None,
-        start_ts: Optional[str] = None,
-        end_ts: Optional[str] = None,
+        symbol: str | None = None,
+        start_ts: str | None = None,
+        end_ts: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"limit": limit}
@@ -139,7 +139,7 @@ class JavaApiClient:
         data = await self._get("/api/internal/alerts", params)
         return data.get("alerts", []) if isinstance(data, dict) else data
 
-    async def get_alert_by_id(self, alert_id: str) -> Optional[dict[str, Any]]:
+    async def get_alert_by_id(self, alert_id: str) -> dict[str, Any] | None:
         try:
             return await self._get(f"/api/internal/alert/{alert_id}")
         except JavaApiError as e:
@@ -150,8 +150,8 @@ class JavaApiClient:
     async def get_arbitrage(
         self,
         symbol: str,
-        start_ts: Optional[str] = None,
-        end_ts: Optional[str] = None,
+        start_ts: str | None = None,
+        end_ts: str | None = None,
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"symbol": symbol}
         if start_ts:
@@ -168,7 +168,7 @@ class JavaApiClient:
         data = await self._get("/api/internal/onchain", params)
         return data.get("events", []) if isinstance(data, dict) else data
 
-    async def get_model_prediction(self, symbol: str, ts: str) -> Optional[dict[str, Any]]:
+    async def get_model_prediction(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:
             return await self._get("/api/internal/model/prediction", {"symbol": symbol, "ts": ts})
         except JavaApiError as e:
@@ -178,7 +178,7 @@ class JavaApiClient:
 
     async def get_historical_hit_rate(
         self, symbol: str, signal: str, horizon_minutes: int = 30
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         data = await self._get(
             "/api/internal/model/outcome/hit-rate",
             {"symbol": symbol, "signal": signal, "horizonMinutes": horizon_minutes},
@@ -187,7 +187,7 @@ class JavaApiClient:
             return None
         return data.get("historicalHitRate")
 
-    async def get_feature_snapshot(self, symbol: str, ts: str) -> Optional[dict[str, Any]]:
+    async def get_feature_snapshot(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:
             return await self._get("/api/internal/feature/snapshot", {"symbol": symbol, "ts": ts})
         except JavaApiError as e:
@@ -195,7 +195,7 @@ class JavaApiClient:
                 return None
             raise
 
-    async def get_orderbook_snapshot(self, symbol: str, ts: str) -> Optional[dict[str, Any]]:
+    async def get_orderbook_snapshot(self, symbol: str, ts: str) -> dict[str, Any] | None:
         try:
             return await self._get("/api/internal/orderbook", {"symbol": symbol, "ts": ts})
         except JavaApiError as e:
@@ -212,7 +212,7 @@ class JavaApiClient:
         return data.get("cases", []) if isinstance(data, dict) else data
 
     async def get_suspect_events(
-        self, symbol: str, start_ts: Optional[str] = None, end_ts: Optional[str] = None
+        self, symbol: str, start_ts: str | None = None, end_ts: str | None = None
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"symbol": symbol}
         if start_ts:
@@ -233,7 +233,7 @@ class JavaApiClient:
             self._client = None
 
 
-_singleton: Optional[JavaApiClient] = None
+_singleton: JavaApiClient | None = None
 
 
 def get_java_client() -> JavaApiClient:

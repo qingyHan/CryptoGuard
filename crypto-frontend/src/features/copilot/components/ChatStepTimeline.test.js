@@ -24,19 +24,20 @@ const steps = [
   }
 ]
 
-const mountTimeline = (props = {}) => shallowMount(ChatStepTimeline, {
-  props: {
-    steps,
-    ...props
-  },
-  global: {
-    stubs: {
-      'el-collapse': Passthrough,
-      'el-collapse-item': Passthrough,
-      'el-scrollbar': Passthrough
+const mountTimeline = (props = {}) =>
+  shallowMount(ChatStepTimeline, {
+    props: {
+      steps,
+      ...props
+    },
+    global: {
+      stubs: {
+        'el-collapse': Passthrough,
+        'el-collapse-item': Passthrough,
+        'el-scrollbar': Passthrough
+      }
     }
-  }
-})
+  })
 
 describe('ChatStepTimeline', () => {
   it('renders evidence counts, fallback marker and step details', () => {

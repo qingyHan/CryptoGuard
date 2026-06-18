@@ -67,7 +67,8 @@ vi.mock('element-plus', async (importOriginal) => {
 
 const makeComponent = (name) => ({
   name,
-  template: '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
+  template:
+    '<div><slot name="header" /><slot name="meta" /><slot name="actions" /><slot /><slot name="prefix" /><slot name="footer" /></div>'
 })
 
 const makeStaticComponent = (name) => ({
@@ -198,9 +199,7 @@ function mockHappyPath() {
       { symbol: 'ETH-USDT', displayName: 'ETH-USDT', quoteCurrency: 'USDT' }
     ]
   })
-  preferenceApi.getUserSupportedQuoteCurrencies.mockResolvedValue([
-    { quoteCurrency: 'USDT' }
-  ])
+  preferenceApi.getUserSupportedQuoteCurrencies.mockResolvedValue([{ quoteCurrency: 'USDT' }])
   preferenceApi.updateUserSymbolPreferences.mockResolvedValue({})
   preferenceApi.addCustomUserSymbolPreference.mockResolvedValue({
     addedSymbol: 'SOL-USDT',
@@ -257,8 +256,14 @@ describe('Market view', () => {
     })
 
     expect(wrapper.text()).toContain('下次同步')
-    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
-    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith('ETH-USDT', expect.any(Function))
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith(
+      'BTC-USDT',
+      expect.any(Function)
+    )
+    expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledWith(
+      'ETH-USDT',
+      expect.any(Function)
+    )
     expect(marketApi.getMarketList).toHaveBeenCalledTimes(1)
     expect(marketApi.getMarketKline).toHaveBeenCalledTimes(1)
 
@@ -325,7 +330,10 @@ describe('Market view', () => {
 
     expect(preferenceApi.updateUserSymbolPreferences).toHaveBeenCalledWith(['ETH-USDT'])
     expect(websocketApi.unsubscribeFromPriceUpdate).toHaveBeenCalledWith('BTC-USDT')
-    expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalledWith('BTC-USDT', expect.any(Function))
+    expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalledWith(
+      'BTC-USDT',
+      expect.any(Function)
+    )
     expect(websocketApi.subscribeToPriceUpdate).not.toHaveBeenCalled()
   })
 })

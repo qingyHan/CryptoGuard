@@ -1,9 +1,6 @@
 <template>
   <el-config-provider :locale="locale">
-    <div
-      id="app"
-      class="app-container"
-    >
+    <div id="app" class="app-container">
       <router-view />
     </div>
   </el-config-provider>
@@ -23,10 +20,13 @@ const locale = ref(zhCn)
   box-sizing: border-box;
 }
 
-html, body, #app {
+html,
+body,
+#app {
   width: 100%;
   height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 .app-container {

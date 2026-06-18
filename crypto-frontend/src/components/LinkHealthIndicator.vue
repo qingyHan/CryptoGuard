@@ -1,6 +1,10 @@
 <template>
   <div class="link-health" :class="freshnessClass" role="status" aria-live="polite">
-    <span class="lh-ws" :class="{ live: wsConnected }" :title="wsConnected ? '实时通道在线' : '实时通道离线'">
+    <span
+      class="lh-ws"
+      :class="{ live: wsConnected }"
+      :title="wsConnected ? '实时通道在线' : '实时通道离线'"
+    >
       <span class="lh-dot" />
       <span class="lh-ws-text">{{ wsConnected ? 'LIVE' : 'OFFLINE' }}</span>
     </span>
@@ -19,8 +23,8 @@ import { useAppStore } from '@/stores'
 defineOptions({ name: 'LinkHealthIndicator' })
 
 // 新鲜度阈值（毫秒）
-const FRESH_MS = 5_000      // < 5s 实时
-const NORMAL_MS = 30_000    // < 30s 正常；>= 滞后
+const FRESH_MS = 5_000 // < 5s 实时
+const NORMAL_MS = 30_000 // < 30s 正常；>= 滞后
 
 const appStore = useAppStore()
 
@@ -28,7 +32,9 @@ const appStore = useAppStore()
 const now = ref(Date.now())
 let timer = null
 onMounted(() => {
-  timer = setInterval(() => { now.value = Date.now() }, 1000)
+  timer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
 })
 onUnmounted(() => {
   if (timer) clearInterval(timer)

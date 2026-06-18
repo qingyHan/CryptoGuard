@@ -4,7 +4,10 @@
       <el-icon><Cpu /></el-icon>
     </div>
     <h3>加密资产智能协同大脑</h3>
-    <p>基于「思考-行动-观察」(ReAct) 推理框架，调用项目内行情 / 告警 / 套利 / 链上数据进行多轮分析与追因。</p>
+    <p>
+      基于「思考-行动-观察」(ReAct) 推理框架，调用项目内行情 / 告警 / 套利 /
+      链上数据进行多轮分析与追因。
+    </p>
     <div class="quick-commands">
       <div
         v-for="item in quickCommands"

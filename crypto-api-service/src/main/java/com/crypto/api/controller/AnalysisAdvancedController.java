@@ -767,9 +767,17 @@ public class AnalysisAdvancedController {
                 stringOrDefault(safePayload.get("reason"), defaultReason));
     }
 
-    @SuppressWarnings("unchecked")
     private Map<String, Object> mapValue(Object value) {
-        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            map.forEach((key, item) -> {
+                if (key != null) {
+                    result.put(String.valueOf(key), item);
+                }
+            });
+            return result;
+        }
+        return Map.of();
     }
 
     private String toJson(Object value) {

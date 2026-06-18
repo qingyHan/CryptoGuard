@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import time
 import re
-from typing import Any, Optional
+import time
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,9 +27,9 @@ class BriefGenerateRequest(_Base):
     severity: str
     trigger_time: int
     metadata: dict[str, Any] = Field(default_factory=dict)
-    message: Optional[str] = None
-    current_price: Optional[float] = None
-    change_percent: Optional[float] = None
+    message: str | None = None
+    current_price: float | None = None
+    change_percent: float | None = None
 
 
 class EvidenceRef(_Base):
@@ -45,8 +45,8 @@ class HistoricalHitRate(_Base):
 
 
 class FundingContext(_Base):
-    funding_rate_pct: Optional[float] = None
-    basis_pct: Optional[float] = None
+    funding_rate_pct: float | None = None
+    basis_pct: float | None = None
 
 
 class BriefResponse(_Base):
@@ -55,9 +55,9 @@ class BriefResponse(_Base):
     severity: str
     summary: str
     evidence_refs: list[EvidenceRef] = Field(default_factory=list)
-    historical_hit_rate: Optional[HistoricalHitRate] = None
-    net_spread_pct: Optional[float] = None
-    funding_context: Optional[FundingContext] = None
+    historical_hit_rate: HistoricalHitRate | None = None
+    net_spread_pct: float | None = None
+    funding_context: FundingContext | None = None
     recommendation: str
     is_advisory_only: bool = True
     model: str
@@ -189,7 +189,7 @@ def _sanitize_recommendation(answer: str) -> str:
     return _first_300_chars(text) or "仅供人工复核；系统保持只读分析状态。"
 
 
-async def _load_historical_hit_rate(req: BriefGenerateRequest) -> Optional[HistoricalHitRate]:
+async def _load_historical_hit_rate(req: BriefGenerateRequest) -> HistoricalHitRate | None:
     signal = _direction_signal(req.metadata)
     if signal is None:
         return None
@@ -202,7 +202,7 @@ async def _load_historical_hit_rate(req: BriefGenerateRequest) -> Optional[Histo
     return HistoricalHitRate(**payload)
 
 
-def _direction_signal(metadata: dict[str, Any]) -> Optional[str]:
+def _direction_signal(metadata: dict[str, Any]) -> str | None:
     for key in ("directionSignal", "direction_signal", "modelSignal", "model_signal", "signal", "tradeDirection"):
         value = metadata.get(key)
         if value is None:
@@ -213,7 +213,7 @@ def _direction_signal(metadata: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _net_spread_pct(req: BriefGenerateRequest) -> Optional[float]:
+def _net_spread_pct(req: BriefGenerateRequest) -> float | None:
     if req.alert_type != "ARBITRAGE_OPPORTUNITY":
         return None
     for key in ("netSpreadPct", "net_spread_pct", "spreadPct", "spread_pct"):

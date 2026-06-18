@@ -3,6 +3,7 @@ package com.crypto.api.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -30,13 +31,16 @@ class RateLimitInterceptorTest {
     private final Map<String, Long> fakeRedisCounters = new HashMap<>();
 
     @BeforeEach
-    @SuppressWarnings({"unchecked", "null"})
+    @SuppressWarnings("null")
     void setUp() {
         fakeRedisCounters.clear();
         redisTemplate = mock(StringRedisTemplate.class);
 
         // Simulate the Lua INCR script: increment key counter each call
-        when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
+        when(redisTemplate.execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class)))
                 .thenAnswer(invocation -> {
                     List<String> keys = invocation.getArgument(1);
                     String key = keys.get(0);
@@ -114,11 +118,14 @@ class RateLimitInterceptorTest {
         assertEquals(429, response.getStatus());
     }
 
-    @SuppressWarnings({"unchecked", "null"})
+    @SuppressWarnings("null")
     @Test
     void shouldAllowFirstGeneralRequestWhenRedisDown() throws Exception {
         // Simulate Redis failure
-        when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
+        when(redisTemplate.execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class)))
                 .thenThrow(new RuntimeException("Redis connection refused"));
 
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/market/price");
@@ -130,10 +137,13 @@ class RateLimitInterceptorTest {
         assertTrue(allowed);
     }
 
-    @SuppressWarnings({"unchecked", "null"})
+    @SuppressWarnings("null")
     @Test
     void shouldUseLocalFallbackLimitWhenRedisDown() throws Exception {
-        when(redisTemplate.execute(any(RedisScript.class), any(List.class), any(String.class)))
+        when(redisTemplate.execute(
+                ArgumentMatchers.<RedisScript<Long>>any(),
+                ArgumentMatchers.<List<String>>any(),
+                any(String.class)))
                 .thenThrow(new RuntimeException("Redis connection refused"));
 
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");

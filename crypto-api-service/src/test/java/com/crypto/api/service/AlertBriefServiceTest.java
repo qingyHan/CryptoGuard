@@ -27,6 +27,8 @@ import java.util.concurrent.Executor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static com.crypto.api.testsupport.MockitoGenericSupport.lambdaUpdateWrapperCaptor;
+import static com.crypto.api.testsupport.MockitoGenericSupport.mapCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -85,13 +87,12 @@ class AlertBriefServiceTest {
 
         service.submitBriefGeneration(alert);
 
-        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        ArgumentCaptor<LambdaUpdateWrapper<AlertRecordPO>> updateCaptor = lambdaUpdateWrapperCaptor();
         verify(alertRecordMapper).update(any(), updateCaptor.capture());
         assertTrue(updateCaptor.getValue().getSqlSet()
                 .contains("typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler"));
 
-        ArgumentCaptor<Map<String, Object>> briefCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Object>> briefCaptor = mapCaptor();
         verify(webSocketPushService).pushAlertBrief(briefCaptor.capture());
         assertEquals("alert-brief-1", briefCaptor.getValue().get("alertId"));
         assertEquals(true, briefCaptor.getValue().get("isAdvisoryOnly"));
