@@ -6,6 +6,7 @@ import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.cognition.sidecar.CognitionRouteOwnership;
 import com.crypto.api.cognition.sidecar.CognitionPyClient;
 import com.crypto.api.security.CurrentUserContext;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -179,7 +180,7 @@ public class CognitionController {
             }
         }
 
-        return ApiResponse.success(whyResponse);
+        return javaFallbackSuccess("/api/cognition/why/{alertId}", whyResponse);
     }
 
     /**
@@ -316,7 +317,7 @@ public class CognitionController {
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("userId", userId);
-        return forwardToPy(() -> cognitionPyClient.post("/api/cognition/agent/chat", payload), "对话");
+        return forwardToPy(() -> cognitionPyClient.post(pythonPath("/api/cognition/chat"), payload), "对话");
     }
 
     /**
@@ -325,7 +326,7 @@ public class CognitionController {
     @GetMapping("/chat/sessions")
     public ApiResponse<JsonNode> listSessions() {
         String q = userIdQuery();
-        return forwardToPy(() -> cognitionPyClient.get("/api/cognition/agent/sessions" + q), "会话列表");
+        return forwardToPy(() -> cognitionPyClient.get(pythonPath("/api/cognition/chat/sessions") + q), "会话列表");
     }
 
     /**
@@ -336,7 +337,8 @@ public class CognitionController {
         String q = userIdQuery();
         return forwardToPy(
                 () -> cognitionPyClient.get(
-                        "/api/cognition/agent/sessions/" + sessionId + "/messages" + q),
+                        pythonPath("/api/cognition/chat/sessions/{sessionId}/messages",
+                                Map.of("sessionId", sessionId)) + q),
                 "会话消息");
     }
 
@@ -347,8 +349,17 @@ public class CognitionController {
     public ApiResponse<JsonNode> deleteSession(@PathVariable("sessionId") String sessionId) {
         String q = userIdQuery();
         return forwardToPy(
-                () -> cognitionPyClient.delete("/api/cognition/agent/sessions/" + sessionId + q),
+                () -> cognitionPyClient.delete(pythonPath("/api/cognition/chat/sessions/{sessionId}",
+                        Map.of("sessionId", sessionId)) + q),
                 "删除会话");
+    }
+
+    private static String pythonPath(String javaPath) {
+        return CognitionRouteOwnership.require(javaPath).pythonPath();
+    }
+
+    private static String pythonPath(String javaPath, Map<String, String> pathVariables) {
+        return CognitionRouteOwnership.require(javaPath).pythonPath(pathVariables);
     }
 
     /** 当前登录用户 id 的查询串（?userId=N）；匿名/无登录态时返回空串。 */
@@ -392,7 +403,7 @@ public class CognitionController {
         String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
         log.info("自然语言规则编译请求: symbol={}, rule='{}'", symbol, request.getRule());
         String compiledJson = cepRuleCompiler.compile(request.getRule(), symbol);
-        return ApiResponse.success(compiledJson);
+        return javaFallbackSuccess("/api/cognition/cep/compile", compiledJson);
     }
 
     @Data
@@ -626,7 +637,7 @@ public class CognitionController {
         OpsCopilotService.DiagnosisResult result = opsCopilotService.diagnose(
                 request.getServiceName(), request.getErrorMessage(), request.getStackTrace()
         );
-        return ApiResponse.success(result);
+        return javaFallbackSuccess("/api/cognition/ops/diagnose", result);
     }
 
     @Data
@@ -798,6 +809,12 @@ public class CognitionController {
             @RequestParam("month") int month) {
         log.info("接收到手动触发生成月度报告请求: userId={}, period={}-{}", userId, year, month);
         String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
-        return ApiResponse.success(report);
+        return javaFallbackSuccess("/api/cognition/report/monthly", report);
+    }
+
+    private static <T> ApiResponse<T> javaFallbackSuccess(String javaPath, T data) {
+        CognitionRouteOwnership.Policy policy = CognitionRouteOwnership.require(javaPath);
+        return ApiResponse.success(data)
+                .withFallbackMetadata("java-fallback", policy.fallbackReason());
     }
 }

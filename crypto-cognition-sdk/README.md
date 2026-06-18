@@ -50,7 +50,7 @@ asyncio.run(main())
 
 ```bash
 export COGNITION_BASE_URL=http://crypto-cognition-py:8090
-export COGNITION_API_TOKEN=...     # X-Internal-Token，可选
+export COGNITION_API_TOKEN=...     # X-Internal-Token；受保护资源必填
 ```
 
 ## 资源（Resource）总览

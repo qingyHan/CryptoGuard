@@ -150,6 +150,21 @@ import { CandlestickChart, LineChart, BarChart, PieChart, GraphChart } from 'ech
 import { GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkPointComponent, TitleComponent } from 'echarts/components'
 import { Right } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import { devWarn } from '@/utils/devLog'
+import { getDynamicViewMeta } from './dynamicViewRegistry'
+import { buildKlineOption, buildKlineSummary, extractKlines } from './dynamicViewKline'
+import { buildDepthOption, buildDepthSummary } from './dynamicViewOrderbook'
+import {
+  buildTradeRatioOption,
+  buildTradeSummary,
+  sortTradesByTimeDesc
+} from './dynamicViewTradeBurst'
+import { buildOnChainGraphOption, extractOnChainTransfers } from './dynamicViewOnChainFlow'
+import {
+  buildDoubleTrackOption,
+  extractSandboxNarrative,
+  renderSandboxNarrative
+} from './dynamicViewCounterfactual'
 
 // 注册所需图表组件
 use([
@@ -192,7 +207,7 @@ const parsedData = computed(() => {
   try {
     return typeof props.data === 'string' ? JSON.parse(props.data) : props.data
   } catch (e) {
-    console.warn('解析 DSL 看板数据源失败:', e)
+    devWarn('解析 DSL 看板数据源失败:', e)
     return {}
   }
 })
@@ -207,615 +222,82 @@ const prettyJson = computed(() => {
 })
 
 // 辅助方法：场景类型名称与标记映射
+const viewMeta = computed(() => getDynamicViewMeta(props.type))
+
 const viewTypeName = computed(() => {
-  const map = {
-    KLINE_TREND: 'K线趋势图',
-    ORDERBOOK_AREA: '盘口深度图',
-    ORDERBOOK_SNAPSHOT: '盘口深度图',
-    TRADE_BURST: '成交大单脉冲',
-    ONCHAIN_FLOW: '巨鲸链上流水',
-    COUNTERFACTUAL_DOUBLE_TRACK: '反事实模拟沙箱',
-    SANDBOX_REPLAY: '反事实模拟沙箱'
-  }
-  return map[props.type] || '量化数据看板'
+  return viewMeta.value.name
 })
 
 const viewTypeTagType = computed(() => {
-  const map = {
-    KLINE_TREND: 'success',
-    ORDERBOOK_AREA: 'warning',
-    ORDERBOOK_SNAPSHOT: 'warning',
-    TRADE_BURST: 'danger',
-    ONCHAIN_FLOW: 'info',
-    COUNTERFACTUAL_DOUBLE_TRACK: 'primary',
-    SANDBOX_REPLAY: 'primary'
-  }
-  return map[props.type] || 'info'
+  return viewMeta.value.tagType
 })
 
 const viewTypeClass = computed(() => {
-  return props.type.toLowerCase().replace('_', '-')
+  return viewMeta.value.className
 })
 
 // ══════════════════════════════════════════════════════════
 // 1. K 线走势分析 (KLINE_TREND) 属性处理
 // ══════════════════════════════════════════════════════════
 const klines = computed(() => {
-  if (Array.isArray(parsedData.value)) {
-    return parsedData.value
-  }
-  return parsedData.value.klines || []
+  return extractKlines(parsedData.value)
 })
 
 const klineSummary = computed(() => {
-  const list = klines.value
-  if (!list || list.length === 0) return null
-  
-  const first = list[0]
-  const last = list[list.length - 1]
-  const firstClose = Number(first.close || first[4] || 0)
-  const lastClose = Number(last.close || last[4] || 0)
-  const change = ((lastClose - firstClose) / firstClose) * 100
-
-  let high = -Infinity
-  let low = Infinity
-  list.forEach(k => {
-    const h = Number(k.high || k[2] || -Infinity)
-    const l = Number(k.low || k[3] || Infinity)
-    if (h > high) high = h
-    if (l < low) low = l
-  })
-
-  return {
-    change,
-    high,
-    low,
-    interval: parsedData.value.interval || '1m'
-  }
+  return buildKlineSummary(parsedData.value)
 })
 
 const klineOption = computed(() => {
-  const list = klines.value
-  const categoryData = []
-  const values = []
-  const volumes = []
-
-  list.forEach((k) => {
-    // 兼容对象表示法及数组表示法
-    const time = k.openTime || k.time || k[0]
-    const open = Number(k.open || k[1])
-    const close = Number(k.close || k[4])
-    const low = Number(k.low || k[3])
-    const high = Number(k.high || k[2])
-    const vol = Number(k.volume || k[5] || 0)
-
-    categoryData.push(dayjs(time).format('MM-DD HH:mm'))
-    values.push([open, close, low, high])
-    volumes.push(vol)
-  })
-
-  // 标出中间点 (通常是预警触发时刻)
-  const midIndex = Math.floor(list.length / 2)
-  const triggerTimeLabel = list[midIndex] ? dayjs(list[midIndex].openTime || list[midIndex][0]).format('MM-DD HH:mm') : ''
-
-  return {
-    backgroundColor: 'transparent',
-    grid: [
-      { left: '8%', right: '4%', height: '65%', top: '5%' },
-      { left: '8%', right: '4%', top: '75%', height: '18%' }
-    ],
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'cross', lineStyle: { color: 'rgba(255,255,255,0.15)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' }
-    },
-    xAxis: [
-      {
-        type: 'category',
-        data: categoryData,
-        boundaryGap: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 10 },
-        splitLine: { show: false }
-      },
-      {
-        type: 'category',
-        gridIndex: 1,
-        data: categoryData,
-        boundaryGap: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { show: false },
-        splitLine: { show: false }
-      }
-    ],
-    yAxis: [
-      {
-        scale: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 10 },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
-      },
-      {
-        scale: true,
-        gridIndex: 1,
-        splitNumber: 2,
-        axisLabel: { show: false },
-        axisLine: { show: false },
-        axisTick: { show: false },
-        splitLine: { show: false }
-      }
-    ],
-    series: [
-      {
-        type: 'candlestick',
-        data: values,
-        itemStyle: {
-          color: '#10b981',
-          color0: '#ef4444',
-          borderColor: '#10b981',
-          borderColor0: '#ef4444'
-        },
-        markLine: triggerTimeLabel ? {
-          symbol: ['none', 'none'],
-          data: [
-            {
-              xAxis: triggerTimeLabel,
-              lineStyle: { color: '#a78bfa', type: 'dashed', width: 1.5 },
-              label: {
-                show: true,
-                position: 'end',
-                formatter: '预警点位',
-                color: '#a78bfa',
-                fontSize: 10,
-                backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                padding: [2, 4],
-                borderRadius: 4
-              }
-            }
-          ]
-        } : undefined
-      },
-      {
-        name: '成交量',
-        type: 'bar',
-        xAxisIndex: 1,
-        yAxisIndex: 1,
-        data: volumes,
-        itemStyle: {
-          color: (params) => {
-            const val = values[params.dataIndex]
-            if (val && val[1] >= val[0]) {
-              return 'rgba(16, 185, 129, 0.4)'
-            }
-            return 'rgba(239, 68, 68, 0.4)'
-          }
-        }
-      }
-    ]
-  }
+  return buildKlineOption(parsedData.value)
 })
 
 // ══════════════════════════════════════════════════════════
 // 2. 盘口深度 (ORDERBOOK_AREA) 属性处理
 // ══════════════════════════════════════════════════════════
-const bids = computed(() => parsedData.value.bids || [])
-const asks = computed(() => parsedData.value.asks || [])
-
 const depthSummary = computed(() => {
-  const bList = bids.value
-  const aList = asks.value
-  if (bList.length === 0 || aList.length === 0) return null
-
-  const bestBid = Number(bList[0][0])
-  const bestAsk = Number(aList[0][0])
-  const midPrice = (bestBid + bestAsk) / 2
-
-  let bidTotal = 0
-  let askTotal = 0
-  bList.forEach(b => bidTotal += Number(b[1]))
-  aList.forEach(a => askTotal += Number(a[1]))
-
-  const imbalance = (bidTotal - askTotal) / (bidTotal + askTotal)
-
-  return {
-    midPrice,
-    bidTotal,
-    askTotal,
-    imbalance
-  }
+  return buildDepthSummary(parsedData.value)
 })
 
 const depthOption = computed(() => {
-  const bList = [...bids.value].sort((a, b) => Number(a[0]) - Number(b[0])) // 升序，以便连续画线
-  const aList = [...asks.value].sort((a, b) => Number(a[0]) - Number(b[0]))
-
-  // 累加深度计算
-  let cumBidVol = 0
-  const bidPoints = []
-  for (let i = bList.length - 1; i >= 0; i--) {
-    cumBidVol += Number(bList[i][1])
-    bidPoints.push([Number(bList[i][0]), cumBidVol])
-  }
-  bidPoints.reverse() // 还原回价格升序
-
-  let cumAskVol = 0
-  const askPoints = []
-  for (let i = 0; i < aList.length; i++) {
-    cumAskVol += Number(aList[i][1])
-    askPoints.push([Number(aList[i][0]), cumAskVol])
-  }
-
-  return {
-    backgroundColor: 'transparent',
-    grid: { left: '8%', right: '5%', top: '10%', bottom: '15%' },
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'line', lineStyle: { color: 'rgba(255,255,255,0.1)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' },
-      formatter: (params) => {
-        let res = ''
-        params.forEach(p => {
-          res += `<span style="display:inline-block;margin-right:5px;border-radius:10px;width:9px;height:9px;background-color:${p.color}"></span>`
-          res += `${p.seriesName}: 价格 <strong>$${Number(p.value[0]).toFixed(2)}</strong>, 深度总量 <strong>${Number(p.value[1]).toFixed(2)}</strong><br/>`
-        })
-        return res
-      }
-    },
-    xAxis: {
-      type: 'value',
-      scale: true,
-      axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-      axisLabel: { color: '#64748b', fontSize: 10 },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
-    },
-    yAxis: {
-      type: 'value',
-      axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-      axisLabel: { color: '#64748b', fontSize: 10 },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
-    },
-    series: [
-      {
-        name: '买单深度 (Bids)',
-        type: 'line',
-        data: bidPoints,
-        step: 'end',
-        symbol: 'none',
-        lineStyle: { color: '#10b981', width: 2 },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0, y: 0, x2: 0, y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(16, 185, 129, 0.25)' },
-              { offset: 1, color: 'rgba(16, 185, 129, 0.01)' }
-            ]
-          }
-        }
-      },
-      {
-        name: '卖单深度 (Asks)',
-        type: 'line',
-        data: askPoints,
-        step: 'start',
-        symbol: 'none',
-        lineStyle: { color: '#ef4444', width: 2 },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0, y: 0, x2: 0, y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(239, 68, 68, 0.25)' },
-              { offset: 1, color: 'rgba(239, 68, 68, 0.01)' }
-            ]
-          }
-        }
-      }
-    ]
-  }
+  return buildDepthOption(parsedData.value)
 })
 
 // ══════════════════════════════════════════════════════════
 // 3. 成交脉冲 (TRADE_BURST) 属性处理
 // ══════════════════════════════════════════════════════════
-const trades = computed(() => {
-  if (Array.isArray(parsedData.value)) {
-    return parsedData.value
-  }
-  return parsedData.value.trades || []
-})
-
 const sortedTrades = computed(() => {
-  const list = trades.value
-  return [...list].sort((a, b) => {
-    const tA = new Date(a.eventTime || a.time || a.T || 0).getTime()
-    const tB = new Date(b.eventTime || b.time || b.T || 0).getTime()
-    return tB - tA // 最新的在最上面
-  })
+  return sortTradesByTimeDesc(parsedData.value)
 })
 
 const tradeSummary = computed(() => {
-  let buyVolume = 0
-  let sellVolume = 0
-  trades.value.forEach(t => {
-    const vol = Number(t.price || 0) * Number(t.qty || 0)
-    if (t.maker || t.m) {
-      sellVolume += vol
-    } else {
-      buyVolume += vol
-    }
-  })
-
-  const total = buyVolume + sellVolume
-  const buyPct = total > 0 ? (buyVolume / total) * 100 : 50
-  const sellPct = total > 0 ? (sellVolume / total) * 100 : 50
-
-  return {
-    buyVolume,
-    sellVolume,
-    buyPct,
-    sellPct
-  }
+  return buildTradeSummary(parsedData.value)
 })
 
 const tradeRatioOption = computed(() => {
-  return {
-    backgroundColor: 'transparent',
-    tooltip: { trigger: 'item' },
-    series: [
-      {
-        name: '主动成交构成',
-        type: 'pie',
-        radius: ['55%', '80%'],
-        avoidLabelOverlap: false,
-        label: { show: false },
-        emphasis: { label: { show: false } },
-        labelLine: { show: false },
-        data: [
-          { value: tradeSummary.value.buyVolume, name: 'BUY 主动买入', itemStyle: { color: '#10b981' } },
-          { value: tradeSummary.value.sellVolume, name: 'SELL 主动卖出', itemStyle: { color: '#ef4444' } }
-        ]
-      }
-    ]
-  }
+  return buildTradeRatioOption(tradeSummary.value)
 })
 
 // ══════════════════════════════════════════════════════════
 // 4. 巨鲸链上转移 (ONCHAIN_FLOW) 属性处理
 // ══════════════════════════════════════════════════════════
 const onChainTransfers = computed(() => {
-  if (Array.isArray(parsedData.value)) {
-    return parsedData.value
-  }
-  return parsedData.value.transfers || []
+  return extractOnChainTransfers(parsedData.value)
 })
 
 const onChainGraphOption = computed(() => {
-  const transfers = onChainTransfers.value
-  if (transfers.length === 0) return { title: { text: '暂无链上转移数据', textStyle: { color: '#64748b' } } }
-
-  // 构造拓扑关系节点
-  const nodeMap = new Map()
-  const links = []
-
-  transfers.slice(0, 10).forEach((tx, idx) => {
-    const from = formatAddress(tx.fromAddress)
-    const to = formatAddress(tx.toAddress)
-    const amount = `${Math.round(tx.amount).toLocaleString()} ${tx.asset}`
-
-    // 来源节点
-    if (!nodeMap.has(from)) {
-      nodeMap.set(from, {
-        name: from,
-        value: tx.fromAddress,
-        symbolSize: 35,
-        category: 0,
-        itemStyle: { color: '#3b82f6', shadowBlur: 10, shadowColor: 'rgba(59, 130, 246, 0.4)' }
-      })
-    }
-    // 去向节点
-    if (!nodeMap.has(to)) {
-      nodeMap.set(to, {
-        name: to,
-        value: tx.toAddress,
-        symbolSize: 35,
-        category: 1,
-        itemStyle: { color: '#a78bfa', shadowBlur: 10, shadowColor: 'rgba(167, 139, 250, 0.4)' }
-      })
-    }
-
-    links.push({
-      source: from,
-      target: to,
-      value: amount,
-      lineStyle: { width: Math.min(6, 1 + tx.valueUsd / 2000000), curveness: 0.15 },
-      label: { show: true, formatter: amount, fontSize: 9, color: '#94a3b8' }
-    })
-  })
-
-  const nodes = Array.from(nodeMap.values())
-
-  return {
-    backgroundColor: 'transparent',
-    tooltip: {
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' },
-      formatter: (params) => {
-        if (params.dataType === 'edge') {
-          return `大额资金转移: <strong>${params.value}</strong>`
-        }
-        return `钱包地址: <strong>${params.data.value}</strong>`
-      }
-    },
-    series: [
-      {
-        type: 'graph',
-        layout: 'force',
-        data: nodes,
-        links: links,
-        roam: true,
-        draggable: true,
-        label: {
-          show: true,
-          position: 'bottom',
-          color: '#f1f5f9',
-          fontSize: 10
-        },
-        force: {
-          repulsion: 150,
-          edgeLength: 120,
-          gravity: 0.05
-        },
-        edgeSymbol: ['circle', 'arrow'],
-        edgeSymbolSize: [4, 8],
-        lineStyle: {
-          color: 'rgba(255,255,255,0.15)'
-        }
-      }
-    ]
-  }
+  return buildOnChainGraphOption(parsedData.value)
 })
 
 // ══════════════════════════════════════════════════════════
 // 5. 反事实双轨对比 (COUNTERFACTUAL_DOUBLE_TRACK) 属性处理
 // ══════════════════════════════════════════════════════════
-const sandboxNarrative = computed(() => parsedData.value.narrative || '')
+const sandboxNarrative = computed(() => extractSandboxNarrative(parsedData.value))
 const parsedSandboxNarrative = computed(() => {
-  const content = sandboxNarrative.value
-  if (!content) return ''
-  // 极简 markdown 规则转换为 HTML
-  return content
-    .replace(/### (.*)/g, '<h4 class="cf-narrative-title">$1</h4>')
-    .replace(/\n\n/g, '<br/>')
-    .replace(/- \*\*(.*?)\*\*：/g, '<li><strong>$1</strong>: ')
-    .replace(/`([^`]+)`/g, '<code class="cf-code font-mono">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-glow">$1</strong>')
+  return renderSandboxNarrative(sandboxNarrative.value)
 })
 
 const doubleTrackOption = computed(() => {
-  const res = parsedData.value
-  const ts = res.timestamps || []
-  const realP = res.realPrices || []
-  const cfP = res.counterfactualPrices || []
-  const realR = res.realRsi || []
-  const cfR = res.counterfactualRsi || []
-
-  if (ts.length === 0) return { title: { text: '反事实模拟轨迹为空', textStyle: { color: '#64748b' } } }
-
-  const formattedTimestamps = ts.map(t => dayjs(t).format('HH:mm'))
-
-  // 标出突变时刻 (通常是 targetTime)
-  const targetTime = res.targetTime
-  const targetLabel = targetTime ? dayjs(targetTime).format('HH:mm') : ''
-
-  return {
-    backgroundColor: 'transparent',
-    grid: [
-      { left: '8%', right: '5%', height: '42%', top: '5%' },
-      { left: '8%', right: '5%', top: '55%', height: '35%' }
-    ],
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'cross', lineStyle: { color: 'rgba(255,255,255,0.1)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' }
-    },
-    legend: {
-      data: ['真实价格 (Real)', '反事实价格 (Counterfactual)', '真实 RSI', '反事实 RSI'],
-      textStyle: { color: '#94a3b8', fontSize: 10 },
-      top: '0%'
-    },
-    xAxis: [
-      {
-        type: 'category',
-        data: formattedTimestamps,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
-        splitLine: { show: false }
-      },
-      {
-        type: 'category',
-        gridIndex: 1,
-        data: formattedTimestamps,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
-        splitLine: { show: false }
-      }
-    ],
-    yAxis: [
-      {
-        scale: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9, formatter: '${value}' },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
-      },
-      {
-        gridIndex: 1,
-        min: 0,
-        max: 100,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
-      }
-    ],
-    series: [
-      {
-        name: '真实价格 (Real)',
-        type: 'line',
-        data: realP,
-        symbol: 'none',
-        lineStyle: { color: '#8b5cf6', width: 2 },
-        markLine: targetLabel ? {
-          symbol: ['none', 'none'],
-          data: [
-            {
-              xAxis: targetLabel,
-              lineStyle: { color: '#eab308', type: 'dotted', width: 1.5 },
-              label: { show: true, position: 'end', formatter: '事件剔除点', color: '#eab308', fontSize: 9 }
-            }
-          ]
-        } : undefined
-      },
-      {
-        name: '反事实价格 (Counterfactual)',
-        type: 'line',
-        data: cfP,
-        symbol: 'none',
-        lineStyle: { color: '#f59e0b', width: 1.5, type: 'dashed' }
-      },
-      {
-        name: '真实 RSI',
-        type: 'line',
-        xAxisIndex: 1,
-        yAxisIndex: 1,
-        data: realR,
-        symbol: 'none',
-        lineStyle: { color: '#8b5cf6', width: 1.5 },
-        markLine: {
-          symbol: ['none', 'none'],
-          data: [
-            { yAxis: 70, lineStyle: { color: 'rgba(239, 68, 68, 0.4)', type: 'dashed' }, label: { show: false } },
-            { yAxis: 30, lineStyle: { color: 'rgba(16, 185, 129, 0.4)', type: 'dashed' }, label: { show: false } }
-          ]
-        }
-      },
-      {
-        name: '反事实 RSI',
-        type: 'line',
-        xAxisIndex: 1,
-        yAxisIndex: 1,
-        data: cfR,
-        symbol: 'none',
-        lineStyle: { color: '#f59e0b', width: 1.2, type: 'dashed' }
-      }
-    ]
-  }
+  return buildDoubleTrackOption(parsedData.value)
 })
 
 // ══════════════════════════════════════════════════════════

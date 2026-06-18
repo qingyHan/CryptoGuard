@@ -1,5 +1,14 @@
 package com.crypto.common.constants;
 
+import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.entity.ArbitrageAlertEvent;
+import com.crypto.common.entity.DepthEvent;
+import com.crypto.common.entity.DqRejectedTradeEvent;
+import com.crypto.common.entity.KlineData;
+import com.crypto.common.entity.OnChainTransferEvent;
+import com.crypto.common.entity.TradeEvent;
+
+import java.util.Map;
 import java.util.List;
 
 /**
@@ -122,6 +131,7 @@ public final class KafkaTopics {
                         CRYPTO_TRADES,
                         "v1.trade-event",
                         "TradeEvent JSON",
+                        TradeEvent.class,
                         "collector",
                         List.of("DataCollectorService"),
                         List.of("TradeIngestJob", "DwdEtlJob"),
@@ -130,6 +140,7 @@ public final class KafkaTopics {
                         CRYPTO_TRADES_DWD,
                         "v1.trade-event.dwd",
                         "TradeEvent JSON",
+                        TradeEvent.class,
                         "realtime",
                         List.of("DwdEtlJob"),
                         List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
@@ -138,6 +149,7 @@ public final class KafkaTopics {
                         CRYPTO_TRADES_DQ_QUARANTINE,
                         "v1.dq-rejected-trade",
                         "DqRejectedTradeEvent JSON",
+                        DqRejectedTradeEvent.class,
                         "data-quality",
                         List.of("DwdEtlJob"),
                         List.of("KafkaConsumerService"),
@@ -146,6 +158,7 @@ public final class KafkaTopics {
                         CRYPTO_KLINE,
                         "v1.kline-data",
                         "KlineData JSON",
+                        KlineData.class,
                         "realtime",
                         List.of("KlineAggregationJob"),
                         List.of("PriceCepAlertJob", "PriceAnomalyDetectionJob"),
@@ -154,6 +167,7 @@ public final class KafkaTopics {
                         CRYPTO_ALERTS,
                         "v1.alert-record",
                         "AlertRecord JSON",
+                        AlertRecord.class,
                         "alerting",
                         List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
                         List.of("KafkaConsumerService"),
@@ -162,6 +176,7 @@ public final class KafkaTopics {
                         CRYPTO_MARKET_STATS,
                         "v1.market-stats",
                         "Market statistics JSON",
+                        Map.class,
                         "market",
                         List.of(),
                         List.of("KafkaConsumerService"),
@@ -170,6 +185,7 @@ public final class KafkaTopics {
                         CRYPTO_ARBITRAGE,
                         "v1.arbitrage-alert",
                         "ArbitrageAlertEvent JSON",
+                        ArbitrageAlertEvent.class,
                         "arbitrage",
                         List.of("CrossExchangeArbitrageJob"),
                         List.of("KafkaConsumerService"),
@@ -178,6 +194,7 @@ public final class KafkaTopics {
                         CRYPTO_ONCHAIN_TRANSFERS,
                         "v1.onchain-transfer",
                         "OnChainTransferEvent JSON",
+                        OnChainTransferEvent.class,
                         "onchain",
                         List.of("ExternalOnChainSource"),
                         List.of("ExternalOnChainEtl", "AnalysisAdvancedController"),
@@ -186,6 +203,7 @@ public final class KafkaTopics {
                         CRYPTO_DEPTH,
                         "v1.depth-event",
                         "DepthEvent JSON",
+                        DepthEvent.class,
                         "market",
                         List.of("DepthCollectorService"),
                         List.of("DepthLiquidityJob"),
@@ -204,6 +222,7 @@ public final class KafkaTopics {
             String topic,
             String schemaVersion,
             String payload,
+            Class<?> payloadClass,
             String owner,
             List<String> producers,
             List<String> consumers,

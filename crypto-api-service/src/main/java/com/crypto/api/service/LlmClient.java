@@ -13,8 +13,10 @@ import java.util.Map;
 /**
  * 极简 LLM 客户端 — 支持 OpenAI / Gemini / Ollama 兼容 API。
  *
- * <p>通过配置 {@code crypto.llm.base-url} 和 {@code crypto.llm.api-key} 启用。
- * 未配置时所有调用返回 null，上层服务安全降级。</p>
+ * <p>P3 后该客户端仅保留为 Java 侧非 Agent legacy 告警归因路径。
+ * Agent 推理所有权必须在 Python sidecar；Java 侧即使配置了 base-url/api-key，
+ * 也必须额外显式设置 {@code crypto.llm.legacy-java-enabled=true} 才会启用。
+ * 默认所有调用返回 null，上层服务安全降级。</p>
  *
  * @author Qingyang Han
  * @since 1.0.0
@@ -28,6 +30,9 @@ public class LlmClient {
 
     @Value("${crypto.llm.api-key:}")
     private String apiKey;
+
+    @Value("${crypto.llm.legacy-java-enabled:false}")
+    private boolean legacyJavaEnabled;
 
     @Value("${crypto.llm.model:gpt-4o-mini}")
     private String model;
@@ -59,10 +64,11 @@ public class LlmClient {
     }
 
     /**
-     * 判断 LLM 是否已配置可用。
+     * 判断 Java legacy LLM 是否已显式允许且配置可用。
      */
     public boolean isEnabled() {
-        return baseUrl != null && !baseUrl.isBlank()
+        return legacyJavaEnabled
+                && baseUrl != null && !baseUrl.isBlank()
                 && apiKey != null && !apiKey.isBlank();
     }
 
@@ -76,7 +82,7 @@ public class LlmClient {
     @SuppressWarnings("unchecked")
     public String chatCompletion(String systemPrompt, String userPrompt) {
         if (!isEnabled()) {
-            log.debug("LLM 未配置，跳过推理");
+            log.debug("Java legacy LLM 未显式启用或未配置，跳过非 Agent 归因推理");
             return null;
         }
         try {

@@ -2,9 +2,21 @@ package com.crypto.flink.job;
 
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.metrics.SimpleCounter;
+import org.apache.flink.streaming.api.operators.KeyedProcessOperator;
+import org.apache.flink.streaming.api.operators.ProcessOperator;
+import org.apache.flink.streaming.api.watermark.Watermark;
+import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
+import org.apache.flink.streaming.util.KeyedOneInputStreamOperatorTestHarness;
+import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
+import org.apache.flink.util.OutputTag;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -62,6 +74,127 @@ class DwdEtlJobTest {
         assertNotNull(rejected);
         assertEquals("INVALID_PRICE", rejected.getReasonCode());
         assertEquals("price is null or <= 0", rejected.getReasonDetail());
+    }
+
+    @Test
+    void qualityGateMetricsShouldExposeAcceptedQuarantinedDroppedAndReasonCounts() {
+        Map<String, SimpleCounter> reasonCounters = new java.util.LinkedHashMap<>();
+        DwdEtlJob.DqQualityGateMetrics metrics = new DwdEtlJob.DqQualityGateMetrics(
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                reason -> reasonCounters.computeIfAbsent(reason, ignored -> new SimpleCounter()));
+
+        DqRejectedTradeEvent lowDq = DqRejectedTradeEvent.builder()
+                .reasonCode("LOW_DQ_SCORE")
+                .build();
+        DqRejectedTradeEvent invalidPrice = DqRejectedTradeEvent.builder()
+                .reasonCode("INVALID_PRICE")
+                .build();
+
+        metrics.recordInput();
+        metrics.recordAccepted();
+        metrics.recordInput();
+        metrics.recordQuarantined(lowDq);
+        metrics.recordInput();
+        metrics.recordQuarantined(invalidPrice);
+        metrics.recordNullDropped();
+
+        DwdEtlJob.DqQualityGateMetrics.Snapshot snapshot = metrics.snapshot();
+        assertEquals(3, snapshot.inputTotal());
+        assertEquals(1, snapshot.passedTotal());
+        assertEquals(2, snapshot.quarantinedTotal());
+        assertEquals(1, snapshot.nullDroppedTotal());
+        assertEquals(0, snapshot.lateEventTotal());
+        assertEquals(1, snapshot.quarantineReasonCounts().get("LOW_DQ_SCORE"));
+        assertEquals(1, snapshot.quarantineReasonCounts().get("INVALID_PRICE"));
+    }
+
+    @Test
+    void tradeQualityGateShouldCountLateEventsAgainstCurrentWatermark() throws Exception {
+        DwdEtlJob.DqQualityGateMetrics metrics = new DwdEtlJob.DqQualityGateMetrics(
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter(),
+                ignored -> new SimpleCounter());
+        OutputTag<DqRejectedTradeEvent> quarantineTag =
+                new OutputTag<>("dq-quarantine-events", Types.POJO(DqRejectedTradeEvent.class));
+        DwdEtlJob.TradeQualityGate gate = new DwdEtlJob.TradeQualityGate(quarantineTag, metrics);
+        ProcessOperator<TradeEvent, TradeEvent> operator = new ProcessOperator<>(gate);
+        OneInputStreamOperatorTestHarness<TradeEvent, TradeEvent> harness =
+                new OneInputStreamOperatorTestHarness<>(operator);
+        harness.open();
+        try {
+            harness.processWatermark(new Watermark(1710000001000L));
+            TradeEvent lateEvent = validTradeEvent()
+                    .eventTime(1710000000000L)
+                    .tradeTime(1710000000000L)
+                    .dqScore(new BigDecimal("0.91"))
+                    .build();
+
+            harness.processElement(lateEvent, lateEvent.getEventTime());
+
+            List<TradeEvent> output = extractTradeEvents(harness.getOutput());
+            DwdEtlJob.DqQualityGateMetrics.Snapshot snapshot = metrics.snapshot();
+
+            assertEquals(1, output.size());
+            assertEquals(1, snapshot.inputTotal());
+            assertEquals(1, snapshot.passedTotal());
+            assertEquals(0, snapshot.quarantinedTotal());
+            assertEquals(0, snapshot.nullDroppedTotal());
+            assertEquals(1, snapshot.lateEventTotal());
+        } finally {
+            harness.close();
+        }
+    }
+
+    @Test
+    void tradeDeduplicatorShouldCountDuplicateDrops() throws Exception {
+        DwdEtlJob.DeduplicationMetrics metrics = new DwdEtlJob.DeduplicationMetrics(
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter());
+        DwdEtlJob.TradeDeduplicator deduplicator = new DwdEtlJob.TradeDeduplicator(metrics);
+        KeyedProcessOperator<String, TradeEvent, TradeEvent> operator = new KeyedProcessOperator<>(deduplicator);
+        KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        operator,
+                        event -> event.getSymbol() + "|" + event.getTradeId(),
+                        Types.STRING);
+        harness.open();
+        try {
+            TradeEvent first = validTradeEvent().dqScore(new BigDecimal("0.91")).build();
+            TradeEvent duplicate = validTradeEvent()
+                    .dqScore(new BigDecimal("0.92"))
+                    .price(new BigDecimal("65001.00"))
+                    .build();
+
+            harness.processElement(first, first.getEventTime());
+            harness.processElement(duplicate, duplicate.getEventTime() + 1L);
+
+            List<TradeEvent> output = extractTradeEvents(harness.getOutput());
+            DwdEtlJob.DeduplicationMetrics.Snapshot snapshot = metrics.snapshot();
+
+            assertEquals(1, output.size());
+            assertEquals(new BigDecimal("65000.12"), output.get(0).getPrice());
+            assertEquals(2, snapshot.inputTotal());
+            assertEquals(1, snapshot.passedTotal());
+            assertEquals(1, snapshot.duplicateDroppedTotal());
+        } finally {
+            harness.close();
+        }
+    }
+
+    private List<TradeEvent> extractTradeEvents(ConcurrentLinkedQueue<Object> output) {
+        return output.stream()
+                .filter(StreamRecord.class::isInstance)
+                .map(StreamRecord.class::cast)
+                .map(record -> (TradeEvent) record.getValue())
+                .toList();
     }
 
     private TradeEvent.TradeEventBuilder validTradeEvent() {

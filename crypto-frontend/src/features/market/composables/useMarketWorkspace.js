@@ -29,6 +29,7 @@ import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketList, getMarketKline, getMarketPrice, getMarketSpread } from '@/api/market'
 import { getSourceHealth } from '@/api/monitor'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
+import { devError, devLog, devWarn } from '@/utils/devLog'
 import { clearPriceFlashFlags, mergeRealtimePriceUpdate } from '@/utils/marketRealtime'
 import { resolveMarketRefreshPlan } from '@/utils/marketRefreshPolicy'
 import {
@@ -556,7 +557,7 @@ export function useMarketWorkspace() {
       }
       syncRealtimeSubscriptions()
     } catch (error) {
-      console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+      devWarn('加载用户交易对偏好失败，使用默认交易对:', error)
     }
   }
 
@@ -571,7 +572,7 @@ export function useMarketWorkspace() {
         }
       }
     } catch (error) {
-      console.warn('加载计价货币列表失败，使用默认计价货币列表')
+      devWarn('加载计价货币列表失败，使用默认计价货币列表')
       quoteCurrencyOptions.value = defaultQuoteCurrencies.map(quoteCurrency => ({ quoteCurrency }))
     }
   }
@@ -689,7 +690,7 @@ export function useMarketWorkspace() {
           }
         }
       } catch (e) {
-        console.warn('后端市场数据获取失败:', e.message)
+        devWarn('后端市场数据获取失败:', e.message)
       }
 
       // 标准化所有数据的symbol并去重
@@ -704,7 +705,7 @@ export function useMarketWorkspace() {
       data = Array.from(symbolMap.values())
 
       if (data.length === 0) {
-        console.warn('后端暂未返回有效市场价格')
+        devWarn('后端暂未返回有效市场价格')
       }
 
       const newData = data.map(item => {
@@ -750,7 +751,7 @@ export function useMarketWorkspace() {
       scheduleFlashReset()
 
     } catch (error) {
-      console.error('Failed to fetch market data:', error)
+      devError('Failed to fetch market data:', error)
       loadError.value = error.message || '市场数据加载失败'
       syncLiveState()
     } finally {
@@ -784,7 +785,7 @@ export function useMarketWorkspace() {
         }, 0)
       }
     } catch (error) {
-      console.warn('多源连通性获取失败:', error)
+      devWarn('多源连通性获取失败:', error)
       sourceHealth.status = 'UNKNOWN'
       sourceHealth.selectedSourceCoverage = 0
       sourceHealth.connectedSources = []
@@ -842,7 +843,7 @@ export function useMarketWorkspace() {
         }
       })
     } catch (error) {
-      console.warn('多源对比数据获取失败:', error)
+      devWarn('多源对比数据获取失败:', error)
       compareStats.fusedPrice = null
       compareStats.spread = null
       compareStats.spreadPercent = null
@@ -881,14 +882,14 @@ export function useMarketWorkspace() {
           klineList = response
         }
       } catch (e) {
-        console.warn('后端K线数据获取失败:', e.message)
+        devWarn('后端K线数据获取失败:', e.message)
       }
 
       if (klineList.length === 0) {
-        console.warn(`${currentSymbol.value} 后端暂无K线数据`)
+        devWarn(`${currentSymbol.value} 后端暂无K线数据`)
       }
 
-      if (import.meta.env.DEV) console.log(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
+      devLog(`K线数据获取: ${currentSymbol.value}, 周期: ${klineInterval.value}, 数据量: ${klineList.length}`)
 
       if (klineList && klineList.length > 0) {
         // 按时间升序排列
@@ -942,9 +943,9 @@ export function useMarketWorkspace() {
         }
         klineOverlays.applyAndForward()
 
-        if (import.meta.env.DEV) console.log(`K线图更新成功: ${candlestickData.length}根K线`)
+        devLog(`K线图更新成功: ${candlestickData.length}根K线`)
       } else {
-        console.warn(`${currentSymbol.value} 暂无K线数据，等待Flink作业生成数据...`)
+        devWarn(`${currentSymbol.value} 暂无K线数据，等待Flink作业生成数据...`)
         // 显示空状态提示
         klineChartOption.value.xAxis[0].data = []
         klineChartOption.value.xAxis[1].data = []
@@ -955,7 +956,7 @@ export function useMarketWorkspace() {
         klineOverlays.applyAndForward()
       }
     } catch (error) {
-      console.error('Failed to fetch kline data:', error)
+      devError('Failed to fetch kline data:', error)
       // 显示错误状态
       klineChartOption.value.xAxis[0].data = []
       klineChartOption.value.xAxis[1].data = []
@@ -1059,7 +1060,7 @@ export function useMarketWorkspace() {
       syncRealtimeSubscriptions()
       startAutoRefresh()
     } catch (e) {
-      console.error('Market initial load failed:', e)
+      devError('Market initial load failed:', e)
       loadError.value = e.message || '市场数据加载失败'
     } finally {
       initialLoading.value = false

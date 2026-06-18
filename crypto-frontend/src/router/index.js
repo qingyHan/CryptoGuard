@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getUserProfile, fetchMe } from '@/api/auth'
 import { ensureAccessToken, getAccessToken, getRefreshToken } from '@/utils/request'
+export { canAccessRouteMeta } from './routeAccess'
+import { canAccessRouteMeta } from './routeAccess'
 
 // [M-W4] 冷启动 profile 缓存预热标记：首次访问受保护页前 fetchMe 一次。
 // 后续路由切换若仍有 access token 则跳过；token 失效由 request.js 401 单飞处理。
@@ -23,7 +25,7 @@ async function warmProfileIfNeeded() {
   }
 }
 
-const routes = [
+export const routes = [
   {
     path: '/login',
     name: 'Login',
@@ -48,6 +50,7 @@ const routes = [
       //   description —— 一句话页面意图，用于 PageShell description 槽
       //   icon        —— 侧栏图标
       //   module      —— 顶层模块归类，用于将来面包屑分组（可选）
+      //   roles       —— 前端 UX 级角色守卫；真实权限仍以后端接口校验为准
       {
         path: 'dashboard',
         name: 'Dashboard',
@@ -156,6 +159,7 @@ const routes = [
           eyebrow: 'SYMBOLS',
           description: '采集源映射、状态切换、候选池审核与批量同步。',
           icon: 'Coin',
+          roles: ['ROLE_ADMIN'],
         }
       },
       {
@@ -167,6 +171,7 @@ const routes = [
           eyebrow: 'STORAGE',
           description: '查看 ClickHouse 表占用、保留策略与定期清理任务。',
           icon: 'DataLine',
+          roles: ['ROLE_ADMIN', 'ROLE_OPS'],
         }
       },
       {
@@ -227,27 +232,11 @@ router.beforeEach(async (to, from, next) => {
 
   // [H-W4] 以下基于 localStorage profile 的角色判断仅作 UX gating（提前给出更友好的跳转），
   //        真实权限校验必须由后端接口在每次受保护操作上重新校验，否则可被本地篡改绕过。
-  if (to.path === '/symbol-management') {
-    const profile = getUserProfile()
-    const roles = Array.isArray(profile?.roles) ? profile.roles : []
-    const isAdmin = roles.some(role => String(role).toUpperCase() === 'ROLE_ADMIN')
-    if (!isAdmin) {
-      next('/dashboard')
-      return
-    }
-  }
-
-  if (to.path === '/storage-governance') {
-    const profile = getUserProfile()
-    const roles = Array.isArray(profile?.roles) ? profile.roles : []
-    const allowed = roles.some(role => {
-      const normalized = String(role).toUpperCase()
-      return normalized === 'ROLE_ADMIN' || normalized === 'ROLE_OPS'
-    })
-    if (!allowed) {
-      next('/dashboard')
-      return
-    }
+  const profile = getUserProfile()
+  const roles = Array.isArray(profile?.roles) ? profile.roles : []
+  if (!canAccessRouteMeta(to.meta, roles)) {
+    next('/dashboard')
+    return
   }
   next()
 })

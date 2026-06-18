@@ -28,6 +28,7 @@
 |------|------|
 | `app/main.py` | FastAPI 入口、路由集成、生命周期 |
 | `app/settings.py` | 集中配置（pydantic-settings） |
+| `app/security.py` | 入站 `X-Internal-Token` 鉴权 middleware |
 | `app/llm/` | LLM Gateway（3 级降级 + Budget + Cache + 调用日志） |
 | `app/why_engine/` | Why-Engine（Prompt + Citation Linter + 模板降级） |
 | `app/agent/` | ReAct Orchestrator + ToolRegistry + 10 Tool |
@@ -50,20 +51,23 @@ pip install -r requirements.txt
 # 2. 准备环境变量
 cp .env.example .env
 # 编辑 .env，至少填 COGNITION_LLM_PRIMARY_BASE_URL / MODEL / KEY
+export COGNITION_PY_INTERNAL_TOKEN=local-dev-token
 
 # 3. 启动（开发模式 + 热重载）
 uvicorn app.main:app --reload --port 8090
 
 # 4. 健康检查
 curl http://localhost:8090/health
-curl http://localhost:8090/ready
+curl -H "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN" http://localhost:8090/ready
 
 # 5. 列出可用工具
-curl http://localhost:8090/api/cognition/agent/tools | jq
+curl -H "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN" \
+  http://localhost:8090/api/cognition/agent/tools | jq
 
 # 6. 一次 Agent 推理（需要先启动 Java 端）
 curl -X POST http://localhost:8090/api/cognition/agent/run \
   -H 'Content-Type: application/json' \
+  -H "X-Internal-Token: $COGNITION_PY_INTERNAL_TOKEN" \
   -d '{"symbol":"BTC-USDT","query":"BTC 今早为什么跳水？"}' | jq
 ```
 
@@ -100,8 +104,8 @@ docker logs -f crypto-cognition-py
 | 路径 | 用途 |
 |------|------|
 | `GET /health` | Liveness |
-| `GET /ready` | Readiness（含依赖检查） |
-| `GET /metrics` | Prometheus 指标 |
+| `GET /ready` | Readiness（含依赖检查，需要 `X-Internal-Token`） |
+| `GET /metrics` | Prometheus 指标（公开，依赖网络边界限制） |
 | `POST /api/cognition/why/analyze` | Why-Engine 因果叙事 |
 | `POST /api/cognition/agent/run` | Agent ReAct 推理 |
 | `GET /api/cognition/agent/tools` | 列出全部工具签名 |
@@ -116,6 +120,7 @@ docker logs -f crypto-cognition-py
 ## 7. 工程纪律
 
 - **新功能必须 Python**，Java cognition 模块已 `@Deprecated`
+- `/api/cognition/**` 与 `/ready` 入站请求必须带 `X-Internal-Token`
 - 所有 LLM 调用必须经 `LlmGateway`（保证 fallback / budget / cache / 调用日志）
 - Tool 必须继承 `AbstractTool`，schema 必须显式声明
 - Prompt 模板放 `app/*/prompts/*.tmpl`，不在 Python 代码内 hardcode

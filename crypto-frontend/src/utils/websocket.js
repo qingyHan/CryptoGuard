@@ -8,6 +8,7 @@
 
 // [C-08 修复] accessToken 不再从 localStorage 读取，统一通过 request.js 的内存 getter 获取
 import { getAccessToken as getAccessTokenFromAuth, ensureAccessToken } from './request'
+import { devLog, devWarn, devError } from './devLog'
 
 const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT || '/ws'
 // [M-W2] @stomp/stompjs 的 reconnectDelay 是固定值；后端宕机时会形成 3s 高频重连风暴。
@@ -83,7 +84,7 @@ function emitEvent(event, payload) {
     try {
       callback(payload)
     } catch (error) {
-      console.error(`[WebSocket] Callback error for ${key}:`, error)
+      devError(`[WebSocket] Callback error for ${key}:`, error)
     }
   })
 }
@@ -123,13 +124,13 @@ export async function initWebSocket() {
   try {
     await ensureAccessToken()
   } catch (e) {
-    console.warn('[WebSocket] ensureAccessToken failed:', e && e.message)
+    devWarn('[WebSocket] ensureAccessToken failed:', e && e.message)
   }
 
   return new Promise((resolve) => {
     const token = getAccessToken()
     if (!token) {
-      console.warn('[WebSocket] Missing access token, skip authenticated socket connection')
+      devWarn('[WebSocket] Missing access token, skip authenticated socket connection')
       emitEvent('error', new Error('Missing access token'))
       resolve(false)
       return
@@ -147,7 +148,7 @@ export async function initWebSocket() {
     // [H-W8] 外层兜底超时：即使 import / activate 卡死，也保证 Promise 必定 settle
     const safetyTimer = setTimeout(() => {
       if (!settled) {
-        console.warn('[WebSocket] init safety timeout fired')
+        devWarn('[WebSocket] init safety timeout fired')
         finish(false)
       }
     }, 15000)
@@ -177,7 +178,7 @@ export async function initWebSocket() {
             emitEvent('disconnect')
           },
           onStompError: (frame) => {
-            console.error('[WebSocket] STOMP error:', frame.headers && frame.headers['message'])
+            devError('[WebSocket] STOMP error:', frame.headers && frame.headers['message'])
             isConnected = false
             emitEvent('error', frame)
             if (stompClient) {
@@ -187,7 +188,7 @@ export async function initWebSocket() {
             finish(false)
           },
           onWebSocketError: (event) => {
-            console.error('[WebSocket] WebSocket error:', event)
+            devError('[WebSocket] WebSocket error:', event)
             emitEvent('error', event)
             if (!isConnected) {
               if (stompClient) {
@@ -218,7 +219,7 @@ export async function initWebSocket() {
         stompClient.activate()
       })
       .catch((err) => {
-        console.warn('[WebSocket] dynamic import failed, polling fallback:', err && err.message)
+        devWarn('[WebSocket] dynamic import failed, polling fallback:', err && err.message)
         finish(false)
       })
   })
@@ -262,7 +263,7 @@ function safeSubscribe(key, destination, parseLabel, dispatchKey) {
       const payload = JSON.parse(message.body)
       callbacks[dispatchKey].forEach(cb => cb(payload))
     } catch (e) {
-      console.error(`[WebSocket] Failed to parse ${parseLabel} message:`, e)
+      devError(`[WebSocket] Failed to parse ${parseLabel} message:`, e)
     }
   })
   subscriptions.set(key, sub)
@@ -280,7 +281,7 @@ function subscribeToTopics() {
       const notification = JSON.parse(message.body)
       callbacks.onNotification.forEach(cb => cb(notification))
     } catch (e) {
-      console.error('[WebSocket] Failed to parse user notification:', e)
+      devError('[WebSocket] Failed to parse user notification:', e)
     }
   })
   subscriptions.set('user-notifications', notificationSub)
@@ -289,10 +290,10 @@ function subscribeToTopics() {
     try {
       const systemMsg = JSON.parse(message.body)
       if (import.meta.env.DEV) {
-        console.log('[WebSocket] System message:', systemMsg)
+        devLog('[WebSocket] System message:', systemMsg)
       }
     } catch (e) {
-      console.error('[WebSocket] Failed to parse system message:', e)
+      devError('[WebSocket] Failed to parse system message:', e)
     }
   })
   subscriptions.set('system', systemSub)
@@ -344,7 +345,7 @@ export function releaseFeatureTopic(feature) {
  */
 export function subscribeToPriceUpdate(symbol, callback) {
   if (!stompClient || !isConnected) {
-    console.warn('[WebSocket] Not connected, cannot subscribe to price updates')
+    devWarn('[WebSocket] Not connected, cannot subscribe to price updates')
     return null
   }
   
@@ -358,7 +359,7 @@ export function subscribeToPriceUpdate(symbol, callback) {
       const priceData = JSON.parse(message.body)
       callback(priceData)
     } catch (e) {
-      console.error(`[WebSocket] Failed to parse price update for ${symbol}:`, e)
+      devError(`[WebSocket] Failed to parse price update for ${symbol}:`, e)
     }
   })
   
@@ -454,7 +455,7 @@ export function getConnectionStatus() {
  */
 export function sendMessage(destination, body) {
   if (!stompClient || !isConnected) {
-    console.warn('[WebSocket] Not connected, cannot send message')
+    devWarn('[WebSocket] Not connected, cannot send message')
     return false
   }
   
@@ -465,7 +466,7 @@ export function sendMessage(destination, body) {
     })
     return true
   } catch (e) {
-    console.error('[WebSocket] Failed to send message:', e)
+    devError('[WebSocket] Failed to send message:', e)
     return false
   }
 }

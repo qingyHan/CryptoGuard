@@ -184,6 +184,16 @@ crypto:
     orderbook:
       # [P0-2] 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
       freshness-ms: ${COGNITION_ORDERBOOK_FRESHNESS_MS:15000}
+  llm:
+    # Java 侧仅保留非 Agent legacy 告警归因路径；Agent 推理所有权在 Python sidecar。
+    # 即使配置 base-url/api-key，默认也不会启用 Java 直连 LLM。
+    legacy-java-enabled: ${CRYPTO_LLM_LEGACY_JAVA_ENABLED:false}
+    base-url: ${CRYPTO_LLM_BASE_URL:}
+    api-key: ${CRYPTO_LLM_API_KEY:}
+    model: ${CRYPTO_LLM_MODEL:gpt-4o-mini}
+    max-tokens: ${CRYPTO_LLM_MAX_TOKENS:512}
+    connect-timeout-ms: ${CRYPTO_LLM_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${CRYPTO_LLM_READ_TIMEOUT_MS:30000}
   security:
     # [P1-7/S1] 可信反向代理网段（CIDR，逗号分隔）。仅当 TCP 对端落在这些网段内时才采信
     # X-Forwarded-For/X-Real-IP；直连请求一律以 remoteAddr 为准，防 XFF 伪造绕过限流/审计。

@@ -23,6 +23,9 @@ import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
+import org.apache.flink.metrics.Counter;
+import org.apache.flink.metrics.MetricGroup;
+import org.apache.flink.metrics.SimpleCounter;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -35,7 +38,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * DWD 明细数仓层 ETL 作业
@@ -61,6 +67,17 @@ public class DwdEtlJob {
     private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.30");
     private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.20");
     private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.10");
+    static final String DQ_METRIC_GROUP = "dwd_quality_gate";
+    static final String DQ_METRIC_INPUT_TOTAL = "input_total";
+    static final String DQ_METRIC_PASSED_TOTAL = "passed_total";
+    static final String DQ_METRIC_QUARANTINED_TOTAL = "quarantined_total";
+    static final String DQ_METRIC_NULL_DROPPED_TOTAL = "null_dropped_total";
+    static final String DQ_METRIC_LATE_EVENT_TOTAL = "late_event_total";
+    static final String DQ_METRIC_REASON_GROUP = "quarantine_reason";
+    static final String DEDUP_METRIC_GROUP = "dwd_deduplicator";
+    static final String DEDUP_METRIC_INPUT_TOTAL = "input_total";
+    static final String DEDUP_METRIC_PASSED_TOTAL = "passed_total";
+    static final String DEDUP_METRIC_DUPLICATE_DROPPED_TOTAL = "duplicate_dropped_total";
 
     public static void main(String[] args) throws Exception {
         // ========== 参数 ==========
@@ -286,14 +303,175 @@ public class DwdEtlJob {
         };
     }
 
+    static class DqQualityGateMetrics {
+        private final Counter inputTotal;
+        private final Counter passedTotal;
+        private final Counter quarantinedTotal;
+        private final Counter nullDroppedTotal;
+        private final Counter lateEventTotal;
+        private final Function<String, Counter> reasonCounterFactory;
+        private final Map<String, Counter> quarantineReasonCounters = new LinkedHashMap<>();
+
+        DqQualityGateMetrics(Counter inputTotal,
+                             Counter passedTotal,
+                             Counter quarantinedTotal,
+                             Counter nullDroppedTotal,
+                             Counter lateEventTotal,
+                             Function<String, Counter> reasonCounterFactory) {
+            this.inputTotal = Objects.requireNonNull(inputTotal, "inputTotal");
+            this.passedTotal = Objects.requireNonNull(passedTotal, "passedTotal");
+            this.quarantinedTotal = Objects.requireNonNull(quarantinedTotal, "quarantinedTotal");
+            this.nullDroppedTotal = Objects.requireNonNull(nullDroppedTotal, "nullDroppedTotal");
+            this.lateEventTotal = Objects.requireNonNull(lateEventTotal, "lateEventTotal");
+            this.reasonCounterFactory = Objects.requireNonNull(reasonCounterFactory, "reasonCounterFactory");
+        }
+
+        static DqQualityGateMetrics from(MetricGroup metricGroup) {
+            MetricGroup group = metricGroup.addGroup(DQ_METRIC_GROUP);
+            MetricGroup reasonGroup = group.addGroup(DQ_METRIC_REASON_GROUP);
+            return new DqQualityGateMetrics(
+                    group.counter(DQ_METRIC_INPUT_TOTAL),
+                    group.counter(DQ_METRIC_PASSED_TOTAL),
+                    group.counter(DQ_METRIC_QUARANTINED_TOTAL),
+                    group.counter(DQ_METRIC_NULL_DROPPED_TOTAL),
+                    group.counter(DQ_METRIC_LATE_EVENT_TOTAL),
+                    reason -> reasonGroup.counter(reason));
+        }
+
+        static DqQualityGateMetrics local() {
+            return new DqQualityGateMetrics(
+                    new SimpleCounter(),
+                    new SimpleCounter(),
+                    new SimpleCounter(),
+                    new SimpleCounter(),
+                    new SimpleCounter(),
+                    ignored -> new SimpleCounter());
+        }
+
+        void recordInput() {
+            inputTotal.inc();
+        }
+
+        void recordAccepted() {
+            passedTotal.inc();
+        }
+
+        void recordQuarantined(DqRejectedTradeEvent event) {
+            quarantinedTotal.inc();
+            quarantineReasonCounters
+                    .computeIfAbsent(normalizeReasonCode(event == null ? null : event.getReasonCode()), reasonCounterFactory)
+                    .inc();
+        }
+
+        void recordNullDropped() {
+            nullDroppedTotal.inc();
+        }
+
+        void recordLateEvent() {
+            lateEventTotal.inc();
+        }
+
+        Snapshot snapshot() {
+            Map<String, Long> reasonCounts = new LinkedHashMap<>();
+            quarantineReasonCounters.forEach((reason, counter) -> reasonCounts.put(reason, counter.getCount()));
+            return new Snapshot(
+                    inputTotal.getCount(),
+                    passedTotal.getCount(),
+                    quarantinedTotal.getCount(),
+                    nullDroppedTotal.getCount(),
+                    lateEventTotal.getCount(),
+                    Map.copyOf(reasonCounts));
+        }
+
+        private String normalizeReasonCode(String reasonCode) {
+            if (reasonCode == null || reasonCode.isBlank()) {
+                return "UNKNOWN";
+            }
+            return reasonCode.trim().toUpperCase().replaceAll("[^A-Z0-9_]", "_");
+        }
+
+        record Snapshot(
+                long inputTotal,
+                long passedTotal,
+                long quarantinedTotal,
+                long nullDroppedTotal,
+                long lateEventTotal,
+                Map<String, Long> quarantineReasonCounts
+        ) {
+        }
+    }
+
+    static class DeduplicationMetrics {
+        private final Counter inputTotal;
+        private final Counter passedTotal;
+        private final Counter duplicateDroppedTotal;
+
+        DeduplicationMetrics(Counter inputTotal,
+                             Counter passedTotal,
+                             Counter duplicateDroppedTotal) {
+            this.inputTotal = Objects.requireNonNull(inputTotal, "inputTotal");
+            this.passedTotal = Objects.requireNonNull(passedTotal, "passedTotal");
+            this.duplicateDroppedTotal = Objects.requireNonNull(duplicateDroppedTotal, "duplicateDroppedTotal");
+        }
+
+        static DeduplicationMetrics from(MetricGroup metricGroup) {
+            MetricGroup group = metricGroup.addGroup(DEDUP_METRIC_GROUP);
+            return new DeduplicationMetrics(
+                    group.counter(DEDUP_METRIC_INPUT_TOTAL),
+                    group.counter(DEDUP_METRIC_PASSED_TOTAL),
+                    group.counter(DEDUP_METRIC_DUPLICATE_DROPPED_TOTAL));
+        }
+
+        static DeduplicationMetrics local() {
+            return new DeduplicationMetrics(
+                    new SimpleCounter(),
+                    new SimpleCounter(),
+                    new SimpleCounter());
+        }
+
+        void recordInput() {
+            inputTotal.inc();
+        }
+
+        void recordPassed() {
+            passedTotal.inc();
+        }
+
+        void recordDuplicateDropped() {
+            duplicateDroppedTotal.inc();
+        }
+
+        Snapshot snapshot() {
+            return new Snapshot(
+                    inputTotal.getCount(),
+                    passedTotal.getCount(),
+                    duplicateDroppedTotal.getCount());
+        }
+
+        record Snapshot(
+                long inputTotal,
+                long passedTotal,
+                long duplicateDroppedTotal
+        ) {
+        }
+    }
+
     /**
      * 基于 Flink Keyed State 的精确去重
      *
      * 以 symbol|tradeId 为 key，首条写入后标记 seen=true，
      * TTL 设为 10 分钟（超过此时间窗口的重复交易视为新数据可重新接纳）。
      */
-    private static class TradeDeduplicator extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {
+    static class TradeDeduplicator extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {
         private transient ValueState<Boolean> seenState;
+        private transient DeduplicationMetrics metrics;
+
+        private TradeDeduplicator() {
+        }
+
+        TradeDeduplicator(DeduplicationMetrics metrics) {
+            this.metrics = metrics;
+        }
 
         @Override
         public void open(OpenContext openContext) throws Exception {
@@ -307,37 +485,74 @@ public class DwdEtlJob {
                     .build();
             desc.enableTimeToLive(ttlConfig);
             seenState = getRuntimeContext().getState(desc);
+            if (metrics == null) {
+                metrics = DeduplicationMetrics.from(getRuntimeContext().getMetricGroup());
+            }
         }
 
         @Override
         public void processElement(TradeEvent event, Context ctx, Collector<TradeEvent> out) throws Exception {
+            if (event == null) {
+                return;
+            }
+            metrics.recordInput();
             Boolean seen = seenState.value();
             if (seen == null || !seen) {
                 seenState.update(true);
+                metrics.recordPassed();
                 out.collect(event);
+            } else {
+                metrics.recordDuplicateDropped();
             }
-            // else: 重复数据，丢弃
         }
     }
 
-    private static class TradeQualityGate extends ProcessFunction<TradeEvent, TradeEvent> {
+    static class TradeQualityGate extends ProcessFunction<TradeEvent, TradeEvent> {
         private final OutputTag<DqRejectedTradeEvent> quarantineTag;
+        private transient DqQualityGateMetrics metrics;
 
-        private TradeQualityGate(OutputTag<DqRejectedTradeEvent> quarantineTag) {
+        TradeQualityGate(OutputTag<DqRejectedTradeEvent> quarantineTag) {
+            this(quarantineTag, null);
+        }
+
+        TradeQualityGate(OutputTag<DqRejectedTradeEvent> quarantineTag, DqQualityGateMetrics metrics) {
             this.quarantineTag = quarantineTag;
+            this.metrics = metrics;
+        }
+
+        @Override
+        public void open(OpenContext openContext) {
+            if (metrics == null) {
+                metrics = DqQualityGateMetrics.from(getRuntimeContext().getMetricGroup());
+            }
         }
 
         @Override
         public void processElement(TradeEvent event, Context ctx, Collector<TradeEvent> out) {
             if (event == null) {
+                metrics.recordNullDropped();
                 return;
+            }
+            metrics.recordInput();
+            if (isLateEvent(event, ctx)) {
+                metrics.recordLateEvent();
             }
             DqRejectedTradeEvent rejected = classifyForQuarantine(event);
             if (rejected != null) {
+                metrics.recordQuarantined(rejected);
                 ctx.output(quarantineTag, rejected);
                 return;
             }
+            metrics.recordAccepted();
             out.collect(event);
+        }
+
+        private boolean isLateEvent(TradeEvent event, Context ctx) {
+            if (event.getEventTime() == null) {
+                return false;
+            }
+            long currentWatermark = ctx.timerService().currentWatermark();
+            return currentWatermark != Long.MIN_VALUE && event.getEventTime() < currentWatermark;
         }
     }
 
@@ -398,4 +613,3 @@ public class DwdEtlJob {
     }
 
 }
-

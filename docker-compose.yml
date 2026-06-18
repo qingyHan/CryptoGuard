@@ -592,6 +592,8 @@ services:
       # Java callback
       JAVA_API_BASE_URL: http://crypto-api:8080
       JAVA_API_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
+      # Java -> Python inbound auth; default shares local internal token, can be split by env later.
+      COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
       # Budget
       BUDGET_DAILY_TOKENS: ${COGNITION_PY_BUDGET_DAILY:-5000000}
       BUDGET_MONTHLY_TOKENS: ${COGNITION_PY_BUDGET_MONTHLY:-150000000}

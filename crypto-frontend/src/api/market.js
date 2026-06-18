@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { devWarn } from '@/utils/devLog'
 
 export {
   getDataFlowOverview,
@@ -52,7 +53,7 @@ export const getMarketData = async (params) => {
   } catch (error) {
     // 如果请求失败，返回缓存数据（如果有）
     if (cached) {
-      console.warn('Market data request failed, using cached data')
+      devWarn('Market data request failed, using cached data')
       return cached
     }
     throw error
@@ -79,7 +80,7 @@ export const getMarketList = async (params) => {
     return data
   } catch (error) {
     if (cached) {
-      console.warn('Market data request failed, using cached data')
+      devWarn('Market data request failed, using cached data')
       return cached
     }
     throw error
@@ -108,7 +109,7 @@ export const getKlineData = async (symbol, interval, params) => {
     
     return { data: [], count: 0 }
   } catch (error) {
-    console.warn(`Failed to get kline data for ${symbol}:`, error)
+    devWarn(`Failed to get kline data for ${symbol}:`, error)
     return { data: [], count: 0 }
   }
 }

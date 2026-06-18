@@ -56,6 +56,16 @@ public class ApiResponse<T> implements Serializable {
     private String traceId;
 
     /**
+     * 响应来源。用于标记 Python-primary / Java-fallback 等跨运行时边界。
+     */
+    private String source;
+
+    /**
+     * Java fallback 被使用时的显式原因，便于审计认知链路所有权。
+     */
+    private String fallbackReason;
+
+    /**
      * 成功响应(无数据)
      *
      * @param <T> 数据类型
@@ -100,6 +110,12 @@ public class ApiResponse<T> implements Serializable {
                 .data(data)
                 .timestamp(DateTimeUtil.nowUtcInstant())
                 .build();
+    }
+
+    public ApiResponse<T> withFallbackMetadata(String source, String fallbackReason) {
+        this.source = source;
+        this.fallbackReason = fallbackReason;
+        return this;
     }
 
     /**

@@ -13,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -121,6 +123,12 @@ public class ReleaseGateService {
 
     @Value("${release-gate.dq-quarantine-max-events:50}")
     private long dqQuarantineMaxEvents = 50L;
+
+    @Value("${release-gate.pipeline-output-window-seconds:300}")
+    private int pipelineOutputWindowSeconds = 300;
+
+    @Value("${release-gate.pipeline-output-max-aggregation-lag-seconds:180}")
+    private long pipelineOutputMaxAggregationLagSeconds = 180L;
 
     public ReleaseGateSnapshot evaluate() {
         Map<String, SchemaTableCheck> schemaTables = new LinkedHashMap<>();
@@ -248,6 +256,11 @@ public class ReleaseGateService {
             failures.add("dq.quarantine");
         }
 
+        PipelineOutputCheck pipelineOutputCheck = evaluatePipelineOutput();
+        if (!pipelineOutputCheck.ready()) {
+            failures.add("pipeline.output");
+        }
+
         KafkaTopicMonitorService.TopicHealthSnapshot kafkaTopicCheck = kafkaTopicMonitorService.evaluate();
         if (!kafkaTopicCheck.ready()) {
             failures.add("kafka.topics");
@@ -278,6 +291,7 @@ public class ReleaseGateService {
                 && webSocketCheck.ready() && collectorCheck.ready()
                 && freshnessCheck.ready()
                 && dqQuarantineCheck.ready()
+                && pipelineOutputCheck.ready()
                 && kafkaTopicCheck.ready()
                 && kafkaTopicContractCheck.ready()
                 && storageIdempotenceCheck.ready()
@@ -295,6 +309,7 @@ public class ReleaseGateService {
                 collectorCheck,
                 freshnessCheck,
                 dqQuarantineCheck,
+                pipelineOutputCheck,
                 kafkaTopicCheck,
                 kafkaTopicContractCheck,
                 storageIdempotenceCheck,
@@ -511,6 +526,60 @@ public class ReleaseGateService {
                 reasons);
     }
 
+    private PipelineOutputCheck evaluatePipelineOutput() {
+        int safeWindowSeconds = Math.max(60, pipelineOutputWindowSeconds);
+        long safeMaxAggregationLagSeconds = Math.max(0L, pipelineOutputMaxAggregationLagSeconds);
+        long dwdTradeRows = storageStatsRepository.countRowsLastSeconds(
+                "dwd_trade_norm",
+                "event_time",
+                safeWindowSeconds);
+        long kline1mRows = storageStatsRepository.countRowsLastSeconds(
+                "dws_kline_1m",
+                "close_time",
+                safeWindowSeconds);
+        LocalDateTime latestDwdTradeAt = storageStatsRepository.queryMaxTime(
+                "dwd_trade_norm",
+                "event_time");
+        LocalDateTime latestKlineCloseAt = storageStatsRepository.queryMaxTime(
+                "dws_kline_1m",
+                "close_time");
+
+        List<String> reasons = new ArrayList<>();
+        if (dwdTradeRows <= 0L) {
+            reasons.add("dwd_trade_norm.noRecentRows");
+        }
+        if (kline1mRows <= 0L) {
+            reasons.add("dws_kline_1m.noRecentRows");
+        }
+        if (latestDwdTradeAt == null) {
+            reasons.add("dwd_trade_norm.missingLatestEventTime");
+        }
+        if (latestKlineCloseAt == null) {
+            reasons.add("dws_kline_1m.missingLatestCloseTime");
+        }
+
+        long aggregationLagSeconds = -1L;
+        if (latestDwdTradeAt != null && latestKlineCloseAt != null) {
+            aggregationLagSeconds = Math.max(Duration.between(latestKlineCloseAt, latestDwdTradeAt).getSeconds(), 0L);
+            if (aggregationLagSeconds > safeMaxAggregationLagSeconds) {
+                reasons.add("aggregationLagSeconds=" + aggregationLagSeconds + "/" + safeMaxAggregationLagSeconds);
+            }
+        }
+
+        boolean ready = reasons.isEmpty();
+        return new PipelineOutputCheck(
+                ready,
+                ready ? "PASS" : "FAIL",
+                safeWindowSeconds,
+                safeMaxAggregationLagSeconds,
+                dwdTradeRows,
+                kline1mRows,
+                latestDwdTradeAt == null ? null : DateTimeUtil.utcDateTimeToInstant(latestDwdTradeAt),
+                latestKlineCloseAt == null ? null : DateTimeUtil.utcDateTimeToInstant(latestKlineCloseAt),
+                aggregationLagSeconds,
+                reasons);
+    }
+
     private KafkaTopicContractCheck evaluateKafkaTopicContracts() {
         List<TopicContractItem> topics = new ArrayList<>();
         List<String> incompleteTopics = new ArrayList<>();
@@ -685,6 +754,7 @@ public class ReleaseGateService {
             CollectorIngressCheck collectorIngress,
             FreshnessCheck freshness,
             DqQuarantineCheck dqQuarantine,
+            PipelineOutputCheck pipelineOutput,
             KafkaTopicMonitorService.TopicHealthSnapshot kafkaTopics,
             KafkaTopicContractCheck kafkaTopicContract,
             StorageIdempotenceCheck storageIdempotence,
@@ -762,6 +832,21 @@ public class ReleaseGateService {
             long recentQuarantinedEvents,
             @JsonFormat(shape = JsonFormat.Shape.STRING)
             java.time.Instant latestQuarantinedAt,
+            List<String> reasons
+    ) {}
+
+    public record PipelineOutputCheck(
+            boolean ready,
+            String status,
+            int windowSeconds,
+            long maxAggregationLagSeconds,
+            long dwdTradeRows,
+            long kline1mRows,
+            @JsonFormat(shape = JsonFormat.Shape.STRING)
+            java.time.Instant latestDwdTradeAt,
+            @JsonFormat(shape = JsonFormat.Shape.STRING)
+            java.time.Instant latestKlineCloseAt,
+            long aggregationLagSeconds,
             List<String> reasons
     ) {}
 

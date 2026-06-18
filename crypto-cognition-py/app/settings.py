@@ -124,6 +124,21 @@ class JavaSidecarSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
 
+class SecuritySettings(BaseSettings):
+    """Python sidecar 入站鉴权配置。"""
+
+    internal_token: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "COGNITION_PY_INTERNAL_TOKEN",
+            "PY_SIDECAR_INTERNAL_TOKEN",
+            "JAVA_API_INTERNAL_TOKEN",
+        ),
+    )
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
+
+
 class ObservabilitySettings(BaseSettings):
     langfuse_enabled: bool = False
     langfuse_public_key: str = ""
@@ -185,6 +200,7 @@ class Settings:
         self.postgres = PostgresSettings()
         self.clickhouse = ClickHouseSettings()
         self.java = JavaSidecarSettings()
+        self.security = SecuritySettings()
         self.observability = ObservabilitySettings()
         self.agent = AgentSettings()
         self.why_engine = WhyEngineSettings()

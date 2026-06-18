@@ -23,6 +23,7 @@ from app.routers import caselib as router_caselib
 from app.routers import health as router_health
 from app.routers import cognition_core as router_cognition_core
 from app.routers import sandbox as router_sandbox
+from app.security import install_internal_auth_middleware
 from app.settings import get_settings
 
 # Logging config
@@ -69,6 +70,8 @@ app = FastAPI(
     version="3.1.0",
     lifespan=lifespan,
 )
+
+install_internal_auth_middleware(app)
 
 # Register routers — 全部端点定义在各自 router 模块
 app.include_router(router_health.router)

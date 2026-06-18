@@ -115,6 +115,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
       - name: Unit tests
         run: npm run test:unit
 
@@ -130,6 +133,9 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Core Playwright e2e smoke
+        run: npm run test:e2e:core
 
   cognition-py:
     name: Cognition Python sidecar tests
@@ -167,6 +173,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Install governance test dependencies
+        run: python -m pip install pytest
+
+      - name: Repository governance tests
+        run: python -m pytest tests -q
 
       - name: PowerShell syntax validation
         shell: pwsh

@@ -8,6 +8,7 @@
  */
 import { computed, onMounted, onBeforeUnmount } from 'vue'
 import { useAppStore } from '@/stores'
+import { devWarn } from '@/utils/devLog'
 import {
   initWebSocket,
   closeWebSocket,
@@ -76,13 +77,13 @@ export function useWebSocket(autoConnect = false) {
 
       const result = await initWebSocket()
       if (!result) {
-        console.warn('[useWebSocket] WebSocket连接失败，回退到HTTP轮询')
+        devWarn('[useWebSocket] WebSocket连接失败，回退到HTTP轮询')
         appStore.setWsConnected(false)
         appStore.setWsReconnecting(false)
       }
       return result
     } catch (error) {
-      console.warn('[useWebSocket] WebSocket不可用:', error.message)
+      devWarn('[useWebSocket] WebSocket不可用:', error.message)
       appStore.setWsConnected(false)
       appStore.setWsReconnecting(false)
       return false

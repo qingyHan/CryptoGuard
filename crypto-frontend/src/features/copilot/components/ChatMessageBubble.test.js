@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import { shallowMount } from '@vue/test-utils'
+import ChatMessageBubble from './ChatMessageBubble.vue'
+
+const agentMessage = {
+  messageId: 'agent-1',
+  sender: 'agent',
+  content: '### 诊断结论\n\n**风险** 可控',
+  createdAt: '2026-06-18T01:02:03',
+  steps: [
+    { stepNumber: 1, durationMs: 12, thought: '读取行情', action: 'query_market', observation: '{"price":100}' },
+    { stepNumber: 2, durationMs: 8, thought: '形成结论', action: 'final_answer', observation: 'ok' }
+  ],
+  isTemplateFallback: true,
+  fallbackReason: 'template_low_confidence',
+  viewSpec: JSON.stringify({
+    type: 'ORDERBOOK_SNAPSHOT',
+    title: '盘口快照',
+    data: { bids: [[100, 1]], asks: [[101, 2]] }
+  })
+}
+
+const mountBubble = (props = {}) => shallowMount(ChatMessageBubble, {
+  props: {
+    message: agentMessage,
+    symbol: 'BTC-USDT',
+    ...props
+  },
+  global: {
+    stubs: {
+      'el-icon': { template: '<i><slot /></i>' },
+      Cpu: { template: '<span />' },
+      User: { template: '<span />' },
+      ChatStepTimeline: {
+        name: 'ChatStepTimeline',
+        props: ['steps', 'isTemplateFallback', 'fallbackReason'],
+        template: '<section class="timeline-stub">{{ steps.length }} steps</section>'
+      },
+      DynamicViewRenderer: {
+        name: 'DynamicViewRenderer',
+        props: ['type', 'title', 'symbol', 'data'],
+        template: '<section class="dynamic-view-stub">{{ type }} {{ title }} {{ symbol }}</section>'
+      }
+    }
+  }
+})
+
+describe('ChatMessageBubble', () => {
+  it('renders an agent message with timeline, markdown, dynamic view and time', () => {
+    const wrapper = mountBubble()
+
+    expect(wrapper.classes()).toContain('is-agent')
+    expect(wrapper.find('.message-content').text()).toContain('诊断结论')
+    expect(wrapper.find('.message-content').html()).toContain('<strong>风险</strong>')
+    expect(wrapper.find('.message-time').text()).toBe('01:02:03')
+
+    const timeline = wrapper.findComponent({ name: 'ChatStepTimeline' })
+    expect(timeline.props('steps')).toEqual(agentMessage.steps)
+    expect(timeline.props('isTemplateFallback')).toBe(true)
+    expect(timeline.props('fallbackReason')).toBe('template_low_confidence')
+
+    const dynamicView = wrapper.findComponent({ name: 'DynamicViewRenderer' })
+    expect(dynamicView.props('type')).toBe('ORDERBOOK_SNAPSHOT')
+    expect(dynamicView.props('title')).toBe('盘口快照')
+    expect(dynamicView.props('symbol')).toBe('BTC-USDT')
+    expect(dynamicView.props('data')).toEqual({ bids: [[100, 1]], asks: [[101, 2]] })
+  })
+
+  it('renders a user message without agent-only views', () => {
+    const wrapper = mountBubble({
+      message: {
+        messageId: 'user-1',
+        sender: 'user',
+        content: '看一下 BTC',
+        createdAt: '2026-06-18T01:03:04',
+        viewSpec: '{}',
+        steps: []
+      }
+    })
+
+    expect(wrapper.classes()).toContain('is-user')
+    expect(wrapper.find('.message-content').text()).toContain('看一下 BTC')
+    expect(wrapper.findComponent({ name: 'ChatStepTimeline' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'DynamicViewRenderer' }).exists()).toBe(false)
+    expect(wrapper.find('.message-time').text()).toBe('01:03:04')
+  })
+})

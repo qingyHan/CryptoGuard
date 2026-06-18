@@ -40,6 +40,12 @@ vi.mock('sockjs-client', () => ({
   default: MockSockJS
 }))
 
+vi.mock('./devLog', () => ({
+  devError: vi.fn(),
+  devLog: vi.fn(),
+  devWarn: vi.fn()
+}))
+
 // happy-dom 20.x 中 localStorage 通过 Proxy 暴露方法，在 vi.resetModules 后
 // 这些方法的 this 绑定失效（typeof clear === 'function' 但 invoke 时抛 TypeError）。
 // 这里直接替换为内存 Map mock，绕过 Proxy 行为差异。

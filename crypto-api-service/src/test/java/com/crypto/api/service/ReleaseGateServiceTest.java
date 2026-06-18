@@ -48,6 +48,7 @@ class ReleaseGateServiceTest {
         stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        stubBusinessOutputReady(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
 
         long now = System.currentTimeMillis();
@@ -95,6 +96,7 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.collectorIngress().ready());
         assertTrue(snapshot.freshness().ready());
         assertTrue(snapshot.dqQuarantine().ready());
+        assertTrue(snapshot.pipelineOutput().ready());
         assertTrue(snapshot.kafkaTopics().ready());
         assertTrue(snapshot.kafkaTopicContract().ready());
         assertTrue(snapshot.storageIdempotence().ready());
@@ -220,6 +222,7 @@ class ReleaseGateServiceTest {
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(77L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at"))
                 .thenReturn(LocalDateTime.now().minusSeconds(30));
+        stubBusinessOutputReady(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(false);
 
         long now = System.currentTimeMillis();
@@ -271,6 +274,7 @@ class ReleaseGateServiceTest {
         assertFalse(snapshot.collectorIngress().ready());
         assertFalse(snapshot.freshness().ready());
         assertFalse(snapshot.dqQuarantine().ready());
+        assertTrue(snapshot.pipelineOutput().ready());
         assertFalse(snapshot.kafkaTopics().ready());
         assertFalse(snapshot.schedulerCoordinator().ready());
         assertTrue(snapshot.flinkCheckpoint().reasons().stream().anyMatch(reason -> reason.contains("missingRequiredJobs")));
@@ -306,6 +310,7 @@ class ReleaseGateServiceTest {
         stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        stubBusinessOutputReady(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         long now = System.currentTimeMillis();
         when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
@@ -362,6 +367,7 @@ class ReleaseGateServiceTest {
 
         stubCanonicalSchema(repository);
         stubIdempotentEngines(repository);
+        stubBusinessOutputReady(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         long now = System.currentTimeMillis();
         when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
@@ -402,6 +408,39 @@ class ReleaseGateServiceTest {
         assertFalse(snapshot.kafkaTopics().ready());
         assertTrue(snapshot.kafkaTopics().staleRequiredTopics().contains("crypto-trades-dwd"));
         assertTrue(snapshot.failures().contains("kafka.topics"));
+    }
+
+    @Test
+    void evaluateShouldFailWhenFlinkRunsButBusinessOutputOrAggregationReconciliationBreaks() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 2);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus);
+        LocalDateTime dwdLatest = LocalDateTime.of(2026, 6, 18, 1, 30);
+        LocalDateTime klineLatest = LocalDateTime.of(2026, 6, 18, 1, 20);
+        when(fixture.repository().countRowsLastSeconds("dwd_trade_norm", "event_time", 300)).thenReturn(20L);
+        when(fixture.repository().countRowsLastSeconds("dws_kline_1m", "close_time", 300)).thenReturn(0L);
+        when(fixture.repository().queryMaxTime("dwd_trade_norm", "event_time")).thenReturn(dwdLatest);
+        when(fixture.repository().queryMaxTime("dws_kline_1m", "close_time")).thenReturn(klineLatest);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.pipelineOutput().ready());
+        assertEquals(20L, snapshot.pipelineOutput().dwdTradeRows());
+        assertEquals(0L, snapshot.pipelineOutput().kline1mRows());
+        assertEquals(600L, snapshot.pipelineOutput().aggregationLagSeconds());
+        assertTrue(snapshot.pipelineOutput().reasons().contains("dws_kline_1m.noRecentRows"));
+        assertTrue(snapshot.pipelineOutput().reasons().contains("aggregationLagSeconds=600/180"));
+        assertTrue(snapshot.failures().contains("pipeline.output"));
     }
 
     @Test
@@ -567,6 +606,7 @@ class ReleaseGateServiceTest {
         stubIdempotentEngines(repository);
         when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
         when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        stubBusinessOutputReady(repository);
         when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
         long now = System.currentTimeMillis();
         when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
@@ -591,11 +631,20 @@ class ReleaseGateServiceTest {
                 .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
         when(restTemplate.getForEntity("http://collector/collector/status", Map.class))
                 .thenReturn(new ResponseEntity<>(collectorStatus, HttpStatus.OK));
-        return new ReleaseGateFixture(service);
+        return new ReleaseGateFixture(service, repository);
     }
 
     private void stubIdempotentEngines(StorageStatsRepository repository) {
         when(repository.queryTableEngine(anyString())).thenReturn("ReplacingMergeTree");
+    }
+
+    private void stubBusinessOutputReady(StorageStatsRepository repository) {
+        LocalDateTime latestDwd = LocalDateTime.of(2026, 6, 18, 1, 30);
+        LocalDateTime latestKline = LocalDateTime.of(2026, 6, 18, 1, 29);
+        when(repository.countRowsLastSeconds("dwd_trade_norm", "event_time", 300)).thenReturn(120L);
+        when(repository.countRowsLastSeconds("dws_kline_1m", "close_time", 300)).thenReturn(15L);
+        when(repository.queryMaxTime("dwd_trade_norm", "event_time")).thenReturn(latestDwd);
+        when(repository.queryMaxTime("dws_kline_1m", "close_time")).thenReturn(latestKline);
     }
 
     private ModelVersionRegistry healthyModelVersionRegistry() {
@@ -610,7 +659,7 @@ class ReleaseGateServiceTest {
         return new ModelVersionRegistry(properties);
     }
 
-    private record ReleaseGateFixture(ReleaseGateService service) {}
+    private record ReleaseGateFixture(ReleaseGateService service, StorageStatsRepository repository) {}
 
     private KafkaTopicMonitorService.TopicHealthSnapshot healthyKafkaTopics() {
         long now = System.currentTimeMillis();

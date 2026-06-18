@@ -2,11 +2,16 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { reportFrontendError, getRecentErrors, clearErrorBuffer } from './errorReporter'
 
 describe('errorReporter', () => {
+  let warnSpy
+
   beforeEach(() => {
     clearErrorBuffer()
     delete window.Sentry
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
+
   afterEach(() => {
+    warnSpy.mockRestore()
     delete window.Sentry
   })
 

@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test'
 
 const defaultAvailableSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
 const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
+const refreshTokenData = {
+  accessToken: 'e2e-access-token',
+  refreshToken: 'e2e-refresh-token'
+}
 
 const bootstrapSession = async (page, roles) => {
   await page.addInitScript(({ profileRoles }) => {
@@ -25,15 +29,47 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
     quoteCurrencies: [...defaultQuoteCurrencies]
   }
 
-  const ok = (route, data) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      code: 200,
-      message: 'Success',
-      data
-    })
+const ok = (route, data) => route.fulfill({
+  status: 200,
+  contentType: 'application/json',
+  body: JSON.stringify({
+    code: 200,
+    message: 'Success',
+    data
   })
+})
+
+const sockJsMockModule = `
+  export default class SockJS {
+    constructor(url) {
+      this.url = url
+      this.readyState = 1
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+`
+
+const stompMockModule = `
+  export class Client {
+    constructor(options = {}) {
+      this.options = options
+      this.subscriptions = new Map()
+    }
+    activate() {
+      Promise.resolve().then(() => this.options.onConnect?.({}))
+    }
+    deactivate() {
+      this.options.onDisconnect?.()
+    }
+    subscribe(destination, callback) {
+      const subscription = { destination, unsubscribe: () => this.subscriptions.delete(destination) }
+      this.subscriptions.set(destination, { callback, subscription })
+      return subscription
+    }
+  }
+`
 
   const normalizeSymbol = (raw, preferredQuote) => {
     if (!raw) return null
@@ -77,15 +113,41 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
 
   await page.route('**/*', async (route) => {
     const req = route.request()
-    const url = new URL(req.url())
+    const requestUrl = req.url()
+    if (/sockjs-client/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: sockJsMockModule
+      })
+    }
+    if (/stompjs/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: stompMockModule
+      })
+    }
+    const url = new URL(requestUrl)
     const path = url.pathname
     const method = req.method().toUpperCase()
+    if (path.startsWith('/ws/info')) {
+      return ok(route, {
+        websocket: false,
+        origins: ['*:*'],
+        cookie_needed: false,
+        entropy: 1
+      })
+    }
     if (!path.startsWith('/api/')) {
       await route.continue()
       return
     }
 
-    if (path.endsWith('/api/v2/auth/me')) {
+    if (path.endsWith('/api/auth/refresh')) {
+      return ok(route, refreshTokenData)
+    }
+    if (path.endsWith('/api/auth/me')) {
       return ok(route, {
         userId: 2001,
         tenantId: 1,
@@ -98,9 +160,9 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
       return ok(route, { count: 0 })
     }
     const isUserSymbolsGet = method === 'GET' &&
-      (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols'))
+      (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols'))
     const isUserSymbolsPut = method === 'PUT' &&
-      (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols'))
+      (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols'))
 
     if (isUserSymbolsGet) {
       return ok(route, {
@@ -114,7 +176,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
         maxSelectable: 20
       })
     }
-    if (path.endsWith('/api/v2/user/preferences/symbols/quote-currencies') && method === 'GET') {
+    if (path.endsWith('/api/user/preferences/symbols/quote-currencies') && method === 'GET') {
       const quoteStats = state.quoteCurrencies.map(quote => ({
         quoteCurrency: quote,
         symbolCount: state.availableSymbols.filter(symbol => symbol.endsWith(`-${quote}`)).length,
@@ -122,7 +184,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
       }))
       return ok(route, quoteStats)
     }
-    if (path.endsWith('/api/v2/user/preferences/symbols/custom') && method === 'POST') {
+    if (path.endsWith('/api/user/preferences/symbols/custom') && method === 'POST') {
       const payload = req.postDataJSON() || {}
       const normalized = normalizeSymbol(payload.symbol, payload.quoteCurrency)
       if (!normalized) {
@@ -255,7 +317,7 @@ test('symbol preference persists after save and reload', async ({ page }) => {
   await expect(symbolCheckboxInput(preferenceDialog, 'SOL-USDT')).toHaveClass(/is-checked/)
 
   const saveRequest = page.waitForResponse(response =>
-    response.url().includes('/api/v2/user/symbols') &&
+    response.url().includes('/api/user/symbols') &&
     response.request().method() === 'PUT'
   )
   await preferenceDialog.getByRole('button', { name: '保存' }).click()
@@ -282,7 +344,7 @@ test('custom symbol can be validated and added from preference dialog', async ({
 
   await preferenceDialog.getByPlaceholder('输入 BTCUSDT / BTCUSDC / ETHBTC').fill('DOGEUSDT')
   const addRequest = page.waitForResponse(response =>
-    response.url().includes('/api/v2/user/preferences/symbols/custom') &&
+    response.url().includes('/api/user/preferences/symbols/custom') &&
     response.request().method() === 'POST'
   )
   await preferenceDialog.getByRole('button', { name: '自动校验并添加' }).click()
@@ -303,7 +365,7 @@ test('custom btc-quote symbol can be validated and added from preference dialog'
 
   await preferenceDialog.getByPlaceholder('输入 BTCUSDT / BTCUSDC / ETHBTC').fill('ETHBTC')
   const addRequest = page.waitForResponse(response =>
-    response.url().includes('/api/v2/user/preferences/symbols/custom') &&
+    response.url().includes('/api/user/preferences/symbols/custom') &&
     response.request().method() === 'POST'
   )
   await preferenceDialog.getByRole('button', { name: '自动校验并添加' }).click()

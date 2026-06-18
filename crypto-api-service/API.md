@@ -40,6 +40,7 @@
 
 - `code`：`0` 表示成功；非 0 为业务错误码（见下）。
 - `data`：业务负载，可能是对象、数组或 `null`。
+- `source` / `fallbackReason`：可选跨运行时审计字段；仅 Java-fallback legacy 路由返回，普通响应省略。
 - 工厂方法：`ApiResponse.success(data)` / `ApiResponse.error(code, message)`。
 
 ### 业务错误码 `BizCode`（[`exception/BizCode.java`](src/main/java/com/crypto/api/exception/BizCode.java)）
@@ -118,7 +119,7 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 
 ### 回测 `BacktestRunController`（base `/api/backtests`）
 
-`POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /backtests/strategies`
+`POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /strategies`
 
 ### 模拟盘 `PaperTradingController`（base `/api/paper-trading`）
 
@@ -222,3 +223,15 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 - 运行期可取机读规格：`GET /v3/api-docs`；开发环境开放 Swagger UI（`/swagger-ui.html`）。
 - 契约测试（`src/test/java/com/crypto/api/openapi/*OpenApiContractTest`）会校验：规范路径存在且未弃用、
   且**任何 `/api/vN` 别名都不在规格中**。
+
+### 8.1 API.md 与 OpenAPI baseline 对齐清单
+
+下列精确路径来自 `crypto-api-service/api-baseline/openapi-*-baseline.json`。`tests/test_api_docs_contract.py`
+要求每条 baseline 路径在本文显式出现，避免人工联调文档与 CI 契约门禁漂移。
+
+- market：`/api/market/24h/{symbol}`、`/api/market/data`、`/api/market/kline`、`/api/market/kline/{symbol}`、`/api/market/list`、`/api/market/overview`、`/api/market/price`、`/api/market/price/{symbol}`、`/api/market/refresh/{symbol}`、`/api/market/spread`、`/api/market/statistics`、`/api/market/symbols`
+- analysis：`/api/analysis/anomaly`、`/api/analysis/anomaly/{symbol}`、`/api/analysis/attribution/{runId}`、`/api/analysis/backtest/runs/recent`、`/api/analysis/correlation`、`/api/analysis/dq/quarantine`、`/api/analysis/drift`、`/api/analysis/factors`、`/api/analysis/indicators/{symbol}`、`/api/analysis/levels/{symbol}`、`/api/analysis/model/drift`、`/api/analysis/model/gate`、`/api/analysis/model/governance`、`/api/analysis/model/outcomes`、`/api/analysis/model/registry/approve`、`/api/analysis/model/registry/promote`、`/api/analysis/model/registry/register`、`/api/analysis/model/registry/rollback`、`/api/analysis/model/scorecard`、`/api/analysis/model/signals`、`/api/analysis/onchain/exchange-flow`、`/api/analysis/overview`、`/api/analysis/quality-report`、`/api/analysis/report/{symbol}`、`/api/analysis/risk/decision`、`/api/analysis/sentiment/{symbol}`、`/api/analysis/timeframe/confluence`、`/api/analysis/trend/{symbol}`、`/api/analysis/volatility/{symbol}`
+- backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
+- paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
+- cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/dashboard/gallery`、`/api/cognition/dashboard/load/{id}`、`/api/cognition/dashboard/save`、`/api/cognition/dashboard/share`、`/api/cognition/dashboard/share/{shareCode}`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/model/drift-check`、`/api/cognition/model/retrain`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
+- monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`

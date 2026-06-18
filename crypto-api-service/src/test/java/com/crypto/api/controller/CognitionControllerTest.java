@@ -1,6 +1,7 @@
 package com.crypto.api.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.cognition.sidecar.CognitionRouteOwnership;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
@@ -151,6 +152,7 @@ class CognitionControllerTest {
         assertEquals("Success", response.getMessage());
         assertNotNull(response.getData());
         assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertJavaFallbackMetadata(response, "/api/cognition/why/{alertId}");
 
         ArgumentCaptor<MarketEvent> triggerCaptor = ArgumentCaptor.forClass(MarketEvent.class);
         verify(whyEngineService).analyze(triggerCaptor.capture());
@@ -189,8 +191,23 @@ class CognitionControllerTest {
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
         assertEquals(whyResponse.getSummary(), response.getData().getSummary());
+        assertJavaFallbackMetadata(response, "/api/cognition/why/{alertId}");
 
         verify(alertService).updateAlertExplanation(789L, whyResponse.getSummary());
+    }
+
+    @Test
+    void compileCepRuleShouldExposeJavaFallbackMetadata() {
+        CognitionController.CepCompileRequest request = new CognitionController.CepCompileRequest();
+        request.setSymbol("BTC-USDT");
+        request.setRule("5分钟上涨超过3%");
+        when(cepRuleCompiler.compile("5分钟上涨超过3%", "BTC-USDT")).thenReturn("{\"rule\":\"ok\"}");
+
+        ApiResponse<String> response = controller.compileCepRule(request);
+
+        assertEquals(200, response.getCode());
+        assertEquals("{\"rule\":\"ok\"}", response.getData());
+        assertJavaFallbackMetadata(response, "/api/cognition/cep/compile");
     }
 
     @Test
@@ -348,6 +365,7 @@ class CognitionControllerTest {
         assertEquals(0.98f, response.getData().getConfidence());
         assertEquals("CHECK_CODE", response.getData().getSuggestedAction());
         assertEquals(2, response.getData().getRemediationSteps().size());
+        assertJavaFallbackMetadata(response, "/api/cognition/ops/diagnose");
     }
 
     @Test
@@ -563,6 +581,13 @@ class CognitionControllerTest {
         // Then
         assertEquals(200, response.getCode());
         assertEquals(mockReport, response.getData());
+        assertJavaFallbackMetadata(response, "/api/cognition/report/monthly");
         verify(monthlyReviewService, times(1)).generateMonthlyReport(userId, year, month);
+    }
+
+    private static void assertJavaFallbackMetadata(ApiResponse<?> response, String route) {
+        CognitionRouteOwnership.Policy policy = CognitionRouteOwnership.require(route);
+        assertEquals("java-fallback", response.getSource());
+        assertEquals(policy.fallbackReason(), response.getFallbackReason());
     }
 }

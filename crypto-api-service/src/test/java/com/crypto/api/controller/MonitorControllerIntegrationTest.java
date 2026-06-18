@@ -226,6 +226,17 @@ class MonitorControllerIntegrationTest {
                         0L,
                         Instant.parse("2026-04-16T20:00:00Z"),
                         List.of()),
+                new ReleaseGateService.PipelineOutputCheck(
+                        true,
+                        "PASS",
+                        300,
+                        180L,
+                        120L,
+                        15L,
+                        Instant.parse("2026-04-16T20:00:00Z"),
+                        Instant.parse("2026-04-16T19:59:00Z"),
+                        60L,
+                        List.of()),
                 new KafkaTopicMonitorService.TopicHealthSnapshot(
                         "PASS",
                         true,
@@ -326,6 +337,8 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.freshness.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.latestQuarantinedAt").value("2026-04-16T20:00:00Z"))
+                .andExpect(jsonPath("$.data.pipelineOutput.status").value("PASS"))
+                .andExpect(jsonPath("$.data.pipelineOutput.aggregationLagSeconds").value(60))
                 .andExpect(jsonPath("$.data.kafkaTopicContract.status").value("PASS"))
                 .andExpect(jsonPath("$.data.storageIdempotence.status").value("PASS"))
                 .andExpect(jsonPath("$.data.modelRegistry.status").value("PASS"))

@@ -37,6 +37,43 @@ const ok = (route, data) =>
     body: JSON.stringify({ code: 200, message: 'Success', data })
   })
 
+const sockJsMockModule = `
+  export default class SockJS {
+    constructor(url) {
+      this.url = url
+      this.readyState = 1
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+`
+
+const stompMockModule = `
+  export class Client {
+    constructor(options = {}) {
+      this.options = options
+      this.subscriptions = new Map()
+    }
+    activate() {
+      Promise.resolve().then(() => this.options.onConnect?.({}))
+    }
+    deactivate() {
+      this.options.onDisconnect?.()
+    }
+    subscribe(destination, callback) {
+      const subscription = { destination, unsubscribe: () => this.subscriptions.delete(destination) }
+      this.subscriptions.set(destination, { callback, subscription })
+      return subscription
+    }
+  }
+`
+
+const refreshTokenData = {
+  accessToken: 'e2e-access-token',
+  refreshToken: 'e2e-refresh-token'
+}
+
 /** Mock run-ID returned for every POST /api/backtests/runs */
 const MOCK_RUN_ID = 'e2e-run-abc123'
 
@@ -77,18 +114,43 @@ const mockBacktestResult = {
 
 const setupBacktestMocks = async (page) => {
   await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url())
+    const requestUrl = route.request().url()
+    if (/sockjs-client/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: sockJsMockModule
+      })
+    }
+    if (/stompjs/i.test(requestUrl)) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/javascript',
+        body: stompMockModule
+      })
+    }
+
+    const url = new URL(requestUrl)
     const path = url.pathname
     const method = route.request().method().toUpperCase()
 
+    if (path.startsWith('/ws/info')) {
+      return ok(route, {
+        websocket: false,
+        origins: ['*:*'],
+        cookie_needed: false,
+        entropy: 1
+      })
+    }
     if (!path.startsWith('/api/')) {
       await route.continue()
       return
     }
 
-    if (path.endsWith('/api/v2/auth/me')) return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
+    if (path.endsWith('/api/auth/refresh')) return ok(route, refreshTokenData)
+    if (path.endsWith('/api/auth/me')) return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
     if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 2 })
-    if (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols')) {
+    if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
       return ok(route, {
         selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
         availableSymbols: [

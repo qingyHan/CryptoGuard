@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage, ElNotification } from 'element-plus'
+import { devError } from './devLog'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
 // [C-08 修复] accessToken 不再写入 localStorage，改为模块内存变量持有，
@@ -97,9 +98,9 @@ request.interceptors.response.use(
     return res
   },
   async (error) => {
-    // 不在生产 console.error，但保留 warn 便于追溯
+    // 不在生产直接调用 console；统一走日志入口，便于后续接入上报。
     if (import.meta.env.DEV) {
-      console.error('[Network Error]', error)
+      devError('[Network Error]', error)
     }
     const status = error.response ? error.response.status : null
     const originalConfig = error.config

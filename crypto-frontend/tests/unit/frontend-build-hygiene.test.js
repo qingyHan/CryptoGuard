@@ -30,4 +30,25 @@ describe('frontend build hygiene', () => {
     expect(viteConfig).toContain('chunkSizeWarningLimit: 800')
     expect(viteConfig).toMatch(/checks:\s*{\s*pluginTimings:\s*false\s*}/s)
   })
+
+  it('does not keep unused lodash-es as a direct dependency', () => {
+    const manifest = JSON.parse(readFileSync(resolve(projectRoot, 'package.json'), 'utf8'))
+
+    expect(manifest.dependencies).not.toHaveProperty('lodash-es')
+  })
+
+  it('routes high-frequency infrastructure logs through devLog utilities', () => {
+    const highFrequencyFiles = [
+      'src/api/market.js',
+      'src/composables/useWebSocket.js',
+      'src/features/market/composables/useMarketWorkspace.js',
+      'src/utils/request.js',
+      'src/utils/websocket.js'
+    ]
+
+    for (const file of highFrequencyFiles) {
+      const source = readFileSync(resolve(projectRoot, file), 'utf8')
+      expect(source, file).not.toContain('console.')
+    }
+  })
 })

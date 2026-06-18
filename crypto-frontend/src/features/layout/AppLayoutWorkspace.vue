@@ -197,6 +197,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
+import { canAccessRouteMeta } from '@/router/routeAccess'
 import GlobalRealtimeBanner from '@/components/GlobalRealtimeBanner.vue'
 import LinkHealthIndicator from '@/components/LinkHealthIndicator.vue'
 import { useAppStore } from '@/stores'
@@ -275,11 +276,11 @@ const allMenuRoutes = [
   },
   {
     path: '/symbol-management',
-    meta: { title: '交易对管理', icon: Coin }
+    meta: { title: '交易对管理', icon: Coin, roles: ['ROLE_ADMIN'] }
   },
   {
     path: '/storage-governance',
-    meta: { title: '存储治理', icon: DataLine }
+    meta: { title: '存储治理', icon: DataLine, roles: ['ROLE_ADMIN', 'ROLE_OPS'] }
   },
   {
     path: '/data-lineage',
@@ -287,17 +288,7 @@ const allMenuRoutes = [
   }
 ]
 
-const isAdmin = computed(() => userRoles.value.some(role => String(role).toUpperCase() === 'ROLE_ADMIN'))
-const isOps = computed(() => userRoles.value.some(role => String(role).toUpperCase() === 'ROLE_OPS'))
-const menuRoutes = computed(() => allMenuRoutes.filter(item => {
-  if (item.path === '/symbol-management') {
-    return isAdmin.value
-  }
-  if (item.path === '/storage-governance') {
-    return isAdmin.value || isOps.value
-  }
-  return true
-}))
+const menuRoutes = computed(() => allMenuRoutes.filter(item => canAccessRouteMeta(item.meta, userRoles.value)))
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')

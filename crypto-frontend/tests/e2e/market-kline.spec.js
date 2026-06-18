@@ -120,6 +120,14 @@ const marketRows = [
   { symbol: 'ETH-USDT', lastPrice: 2_510,  price: 2_510,  change24h: -0.8, volume24h: 450_000 }
 ]
 
+const authProfile = { userId: 4001, username: 'market-e2e', roles: ['ROLE_USER'] }
+
+const refreshTokenData = {
+  accessToken: 'e2e-access-token',
+  refreshToken: 'e2e-refresh-token',
+  user: authProfile
+}
+
 const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
   await page.route('**/*', async (route) => {
     const requestUrl = route.request().url()
@@ -146,13 +154,16 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
       return
     }
 
-    if (path.endsWith('/api/v2/auth/me')) {
-      return ok(route, { userId: 4001, username: 'market-e2e', roles: ['ROLE_USER'] })
+    if (path.endsWith('/api/auth/me')) {
+      return ok(route, authProfile)
+    }
+    if (path.endsWith('/api/auth/refresh')) {
+      return ok(route, refreshTokenData)
     }
     if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 0 })
 
     // Symbols preferences
-    if (path.endsWith('/api/v2/user/symbols') || path.endsWith('/api/v2/user/preferences/symbols')) {
+    if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
       return ok(route, {
         selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
         availableSymbols: [
@@ -226,15 +237,19 @@ test('clicking a symbol row triggers kline API request', async ({ page }) => {
   await setupMarketMocks(page)
 
   await page.goto('/market')
-  await expect(page.getByText('BTC-USDT').first()).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('ETH-USDT').first()).toBeVisible({ timeout: 10_000 })
 
   // Intercept the kline request before clicking
   const klineRequest = page.waitForResponse(
-    (res) => res.url().includes('/api/market/kline')
+    (res) => res.url().includes('/api/market/kline') && res.url().includes('ETH-USDT')
   )
 
-  // Click the first BTC-USDT occurrence (row or card)
-  await page.getByText('BTC-USDT').first().click()
+  // Click a non-default card action so selection changes and a fresh kline request is emitted.
+  await page
+    .locator('.market-card')
+    .filter({ hasText: 'ETH-USDT' })
+    .getByText('查看K线图')
+    .click()
 
   // Verify kline API was called
   const response = await klineRequest
@@ -265,7 +280,7 @@ test('kline chart area is visible after selecting a symbol', async ({ page }) =>
 
 test('market price display shows positive 24h change correctly', async ({ page }) => {
   await bootstrapSession(page)
-  await setupMarketMocks(page)
+  await setupMarketMocks(page, { realtimeSocket: true })
 
   await page.goto('/market')
 

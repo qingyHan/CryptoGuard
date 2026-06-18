@@ -35,6 +35,14 @@ vi.mock('@/api/market', () => marketApi)
 vi.mock('@/api/monitor', () => monitorApi)
 vi.mock('@/api/userPreference', () => preferenceApi)
 vi.mock('@/utils/websocket', () => websocketApi)
+vi.mock('@/utils/devLog', () => ({
+  devError: vi.fn(),
+  devLog: vi.fn(),
+  devWarn: vi.fn()
+}))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} })
+}))
 vi.mock('@/features/market/composables/useKlineOverlays', () => ({
   useKlineOverlays: () => ({
     showSignals: { value: true },

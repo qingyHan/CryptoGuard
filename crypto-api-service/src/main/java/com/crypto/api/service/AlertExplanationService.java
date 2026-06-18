@@ -7,12 +7,13 @@ import org.springframework.stereotype.Service;
 import java.util.Map;
 
 /**
- * 预警归因服务 — 在高优预警落库后异步生成 LLM 归因解释。
+ * 预警归因服务 — 在高优预警落库后异步生成 legacy LLM 归因解释。
  *
  * <p>事件触发式（非 Chat Bot）：仅对 HIGH/CRITICAL 预警自动生成归因，
  * 结果写回 alert metadata 的 {@code explanation} 字段。</p>
  *
- * <p>如果 LLM 未配置，本服务安全降级为 no-op。</p>
+ * <p>P3 后该路径明确为非 Agent legacy 路径；Agent 推理仍由 Python sidecar
+ * 单一拥有。Java legacy LLM 默认关闭，如果未显式启用或未配置，本服务安全降级为 no-op。</p>
  *
  * @author Qingyang Han
  * @since 1.0.0

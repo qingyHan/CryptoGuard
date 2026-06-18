@@ -27,4 +27,19 @@ class ApiResponseTest {
         assertTrue(json.contains("\"timestamp\":\""));
         assertTrue(json.matches(".*\\\"timestamp\\\":\\\"[^\\\"]+Z\\\".*"));
     }
+
+    @Test
+    @DisplayName("fallback metadata serializes without changing data shape")
+    void fallbackMetadata_serializesAtTopLevel() throws Exception {
+        ApiResponse<String> response = ApiResponse.success("compiled-json")
+                .withFallbackMetadata("java-fallback", "deterministic Java CEP parser fallback remains available");
+
+        String json = objectMapper.writeValueAsString(response);
+
+        assertEquals("compiled-json", response.getData());
+        assertEquals("java-fallback", response.getSource());
+        assertEquals("deterministic Java CEP parser fallback remains available", response.getFallbackReason());
+        assertTrue(json.contains("\"source\":\"java-fallback\""));
+        assertTrue(json.contains("\"fallbackReason\":\"deterministic Java CEP parser fallback remains available\""));
+    }
 }

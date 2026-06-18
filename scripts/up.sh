@@ -23,6 +23,83 @@ SUBMIT_JOBS=1
 log() { printf '\033[1;36m[up]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[up]\033[0m %s\n' "$*"; }
 
+random_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 24
+  else
+    date +%s | shasum | awk '{print $1}'
+  fi
+}
+
+env_key_exists() {
+  local key="$1"
+  [[ -f .env ]] || return 1
+  awk -F= -v k="${key}" '
+    $0 !~ /^[[:space:]]*#/ && $1 == k { found=1; exit }
+    END { if (!found) exit 1 }
+  ' .env
+}
+
+env_has_value() {
+  local key="$1"
+  [[ -f .env ]] || return 1
+  awk -F= -v k="${key}" '
+    $0 !~ /^[[:space:]]*#/ && $1 == k {
+      sub(/^[^=]*=/, "", $0)
+      if (length($0) > 0) found=1
+      exit
+    }
+    END { if (!found) exit 1 }
+  ' .env
+}
+
+replace_env_value() {
+  local key="$1"
+  local value="$2"
+  local tmp_file
+  tmp_file="$(mktemp)"
+  awk -v k="${key}" -v v="${value}" '
+    BEGIN { replaced=0 }
+    $0 !~ /^[[:space:]]*#/ && index($0, k "=") == 1 && replaced == 0 {
+      print k "=" v
+      replaced=1
+      next
+    }
+    { print }
+  ' .env > "${tmp_file}"
+  mv "${tmp_file}" .env
+}
+
+set_env_default() {
+  local key="$1"
+  local value="$2"
+
+  if ! env_key_exists "${key}"; then
+    printf '%s=%s\n' "${key}" "${value}" >> .env
+    return 0
+  fi
+
+  if ! env_has_value "${key}"; then
+    replace_env_value "${key}" "${value}"
+  fi
+}
+
+ensure_env() {
+  if [[ ! -f .env ]]; then
+    if [[ -f .env.example ]]; then
+      cp .env.example .env
+      log "已从 .env.example 生成 .env"
+    else
+      touch .env
+      warn "未找到 .env.example，已生成空 .env"
+    fi
+  fi
+
+  set_env_default JAVA_INTERNAL_TOKEN "$(random_secret)"
+}
+
+ensure_env
+
 # ── 0. 确保 podman machine 在跑 ───────────────────────────────
 if ! podman info >/dev/null 2>&1; then
   log "podman machine 未就绪，尝试启动…"
