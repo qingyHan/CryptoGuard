@@ -1,14 +1,29 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from app.agent.schemas import AgentResponse, ChatStep
-from app.routers.brief import BriefGenerateRequest, generate_brief
+from app.routers.brief import BriefGenerateRequest, BriefResponse, EvidenceRef, generate_brief
+
+DEFAULT_EVIDENCE_NODE = "brief:alert-1:0:query_alerts"
 
 
 class FakeOrchestrator:
-    def __init__(self, answer: str) -> None:
+    def __init__(
+        self,
+        answer: str,
+        steps: list[ChatStep] | None = None,
+        *,
+        grounded: bool = True,
+        evidence_count: int = 1,
+        data_missing_reason: str | None = None,
+    ) -> None:
         self.answer = answer
+        self.steps = steps
+        self.grounded = grounded
+        self.evidence_count = evidence_count
+        self.data_missing_reason = data_missing_reason
         self.requests: list[dict] = []
 
     async def run(self, session_id: str, symbol: str, query: str, chat_history=None) -> AgentResponse:
@@ -16,7 +31,7 @@ class FakeOrchestrator:
         return AgentResponse(
             session_id=session_id,
             answer=self.answer,
-            steps=[
+            steps=self.steps or [
                 ChatStep(
                     step_index=0,
                     action_name="query_alerts",
@@ -28,6 +43,9 @@ class FakeOrchestrator:
             total_tokens=17,
             total_latency_ms=12,
             correlation_id="brief-test",
+            grounded=self.grounded,
+            evidence_count=self.evidence_count,
+            data_missing_reason=self.data_missing_reason,
         )
 
 
@@ -52,9 +70,32 @@ def _req(**metadata):
     )
 
 
+def test_brief_response_schema_constrains_provenance_and_advisory_only():
+    evidence_schema = EvidenceRef.model_json_schema(by_alias=True)["properties"]["provenance"]
+    response_schema = BriefResponse.model_json_schema(by_alias=True)["properties"]["isAdvisoryOnly"]
+
+    assert evidence_schema["enum"] == ["OBSERVED", "DERIVED", "SYNTHETIC"]
+    assert response_schema["const"] is True
+
+    with pytest.raises(ValidationError):
+        EvidenceRef(node_id="node-1", type="query_kline", provenance="UNDECLARED")
+
+    with pytest.raises(ValidationError):
+        BriefResponse(
+            alert_id="alert-1",
+            symbol="BTC-USDT",
+            severity="HIGH",
+            summary="需要人工复核 [node-1]。",
+            recommendation="仅供人工复核。",
+            is_advisory_only=False,
+            model="agent-orchestrator",
+            generated_at=1781275841000,
+        )
+
+
 @pytest.mark.asyncio
 async def test_generate_brief_uses_direction_signal_for_historical_hit_rate(monkeypatch):
-    orchestrator = FakeOrchestrator("价差扩大，需要人工复核 [e0]。")
+    orchestrator = FakeOrchestrator(f"价差扩大，需要人工复核 [{DEFAULT_EVIDENCE_NODE}]。")
     java = FakeJavaClient({"sampleCount": 2, "winRate": 0.5, "avgReturn30m": 0.008})
     monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
     monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
@@ -67,12 +108,92 @@ async def test_generate_brief_uses_direction_signal_for_historical_hit_rate(monk
     assert response.historical_hit_rate.avg_return30m == 0.008
     assert java.calls == [{"symbol": "BTC-USDT", "signal": "BUY", "horizon_minutes": 30}]
     assert response.net_spread_pct == 0.25
-    assert response.evidence_refs[0].node_id == "e0"
+    assert response.evidence_refs[0].node_id == DEFAULT_EVIDENCE_NODE
+
+
+@pytest.mark.asyncio
+async def test_generate_brief_emits_stable_evidence_nodes_with_provenance_details(monkeypatch):
+    stable_node = "brief:alert-1:3:query_kline"
+    orchestrator = FakeOrchestrator(
+        "价差扩大，需要人工复核。",
+        steps=[
+            ChatStep(
+                step_index=3,
+                action_name="query_kline",
+                action_input={
+                    "symbol": "BTC-USDT",
+                    "timeframe": "1m",
+                    "windowStart": 1781275800000,
+                    "windowEnd": 1781275860000,
+                },
+                observation={
+                    "count": 2,
+                    "source": "clickhouse.dwd_kline",
+                    "provenance": "DERIVED",
+                    "observedAt": 1781275860000,
+                    "freshnessMs": 250,
+                    "klines": [{"close": 63586.6}, {"close": 63590.0}],
+                },
+                latency_ms=7,
+                is_final=False,
+            )
+        ],
+    )
+    java = FakeJavaClient()
+    monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
+    monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
+
+    response = await generate_brief(_req(directionSignal="BUY"))
+
+    assert stable_node in response.summary
+    ref = response.evidence_refs[0]
+    assert ref.node_id == stable_node
+    assert ref.type == "query_kline"
+    assert ref.tool_name == "query_kline"
+    assert ref.source == "clickhouse.dwd_kline"
+    assert ref.provenance == "DERIVED"
+    assert ref.observed_at == 1781275860000
+    assert ref.window_start == 1781275800000
+    assert ref.window_end == 1781275860000
+    assert ref.freshness_ms == 250
+    assert len(ref.payload_hash) == 64
+    assert response.model_dump(by_alias=True)["evidenceRefs"][0]["toolName"] == "query_kline"
+
+
+@pytest.mark.asyncio
+async def test_generate_brief_marks_failed_grounding_as_unavailable_not_observed(monkeypatch):
+    orchestrator = FakeOrchestrator(
+        "项目内证据不足。",
+        steps=[
+            ChatStep(
+                step_index=0,
+                action_name="query_alerts",
+                action_input={"symbol": "BTC-USDT"},
+                observation={"error": "RuntimeError: tool_execution_failed"},
+                is_final=False,
+            )
+        ],
+        grounded=False,
+        evidence_count=0,
+        data_missing_reason="project_evidence_unavailable",
+    )
+    java = FakeJavaClient()
+    monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
+    monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
+
+    response = await generate_brief(_req(directionSignal="BUY"))
+
+    assert response.grounded is False
+    assert response.evidence_count == 0
+    assert response.data_missing_reason == "project_evidence_unavailable"
+    assert all(ref.type != "query_alerts" for ref in response.evidence_refs)
+    assert response.evidence_refs[0].type == "evidence_unavailable"
+    assert response.evidence_refs[0].provenance == "DERIVED"
 
 
 @pytest.mark.asyncio
 async def test_generate_brief_returns_null_hit_rate_when_signal_unknown(monkeypatch):
-    orchestrator = FakeOrchestrator("当前缺少可确定方向信号 [e0]。")
+    orchestrator = FakeOrchestrator(f"当前缺少可确定方向信号 [{DEFAULT_EVIDENCE_NODE}]。")
     java = FakeJavaClient({"sampleCount": 1, "winRate": 1.0, "avgReturn30m": 0.01})
     monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
     monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
@@ -85,7 +206,7 @@ async def test_generate_brief_returns_null_hit_rate_when_signal_unknown(monkeypa
 
 @pytest.mark.asyncio
 async def test_generate_brief_sanitizes_executable_recommendations(monkeypatch):
-    orchestrator = FakeOrchestrator("立即下单买入 BTC [e0]。")
+    orchestrator = FakeOrchestrator(f"立即下单买入 BTC [{DEFAULT_EVIDENCE_NODE}]。")
     java = FakeJavaClient()
     monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
     monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
@@ -99,7 +220,7 @@ async def test_generate_brief_sanitizes_executable_recommendations(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_brief_sanitizes_english_execution_words(monkeypatch):
-    orchestrator = FakeOrchestrator("Place order to buy BTC now [e0].")
+    orchestrator = FakeOrchestrator(f"Place order to buy BTC now [{DEFAULT_EVIDENCE_NODE}].")
     java = FakeJavaClient()
     monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
     monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
@@ -113,7 +234,9 @@ async def test_generate_brief_sanitizes_english_execution_words(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_brief_does_not_over_sanitize_market_context_words(monkeypatch):
-    orchestrator = FakeOrchestrator("Orderbook imbalance shows buyer pressure easing [e0].")
+    orchestrator = FakeOrchestrator(
+        f"Orderbook imbalance shows buyer pressure easing [{DEFAULT_EVIDENCE_NODE}]."
+    )
     java = FakeJavaClient()
     monkeypatch.setattr("app.routers.brief.get_agent_orchestrator", lambda: orchestrator)
     monkeypatch.setattr("app.routers.brief.get_java_client", lambda: java)
@@ -134,8 +257,8 @@ async def test_generate_brief_degrades_uncited_summary_without_crashing(monkeypa
 
     response = await generate_brief(_req(directionSignal="BUY"))
 
-    assert "[e0]" in response.summary
-    assert response.evidence_refs[0].provenance == "OBSERVED"
+    assert f"[{DEFAULT_EVIDENCE_NODE}]" in response.summary
+    assert response.evidence_refs[0].provenance == "DERIVED"
 
 
 @pytest.mark.asyncio
@@ -148,7 +271,7 @@ async def test_generate_brief_replaces_invalid_citation_with_valid_evidence(monk
     response = await generate_brief(_req(directionSignal="BUY"))
 
     assert "[missing]" not in response.summary
-    assert "[e0]" in response.summary
+    assert f"[{DEFAULT_EVIDENCE_NODE}]" in response.summary
 
 
 @pytest.mark.asyncio
@@ -161,4 +284,4 @@ async def test_generate_brief_caps_summary_after_adding_required_citations(monke
     response = await generate_brief(_req(directionSignal="BUY"))
 
     assert len(response.summary) <= 300
-    assert "[e0]" in response.summary
+    assert f"[{DEFAULT_EVIDENCE_NODE}]" in response.summary

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "crypto-cognition-py"
 version = "1.0.0"
-description = "Crypto Cognition Python AI Sidecar — LLM Gateway, Why-Engine, Agent ReAct, Multi-Agent, Counterfactual Replay, NL→CEP Compiler, Case Library, Narrative Reports"
+description = "Crypto Cognition Python AI Sidecar — LLM Gateway, Why-Engine, Agent ReAct, Counterfactual Replay, NL→CEP Compiler, Case Library, Narrative Reports"
 requires-python = ">=3.11"
 readme = "README.md"
 license = {text = "Apache-2.0"}

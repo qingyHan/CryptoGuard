@@ -1,6 +1,8 @@
 package com.crypto.api.config;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,6 +49,26 @@ class SecurityConfigPropertiesTest {
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, props::validate);
         assertTrue(ex.getMessage().contains("at least 32 characters"));
+    }
+
+    @Test
+    void validate_replaceWithSecret_throwsInProductionProfile() {
+        SecurityConfigProperties props = new SecurityConfigProperties();
+        props.getJwt().setSecret("replace_with_a_generated_secret_at_least_32_chars");
+        ReflectionTestUtils.setField(props, "environment", new MockEnvironment().withProperty("spring.profiles.active", "production"));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, props::validate);
+        assertTrue(ex.getMessage().contains("replace_with"));
+    }
+
+    @Test
+    void validate_adminDefaultPattern_throwsInProdProfile() {
+        SecurityConfigProperties props = new SecurityConfigProperties();
+        props.getJwt().setSecret("admin123456admin123456admin123456admin123456");
+        ReflectionTestUtils.setField(props, "environment", new MockEnvironment().withProperty("spring.profiles.active", "prod"));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, props::validate);
+        assertTrue(ex.getMessage().contains("admin123456"));
     }
 
     @Test

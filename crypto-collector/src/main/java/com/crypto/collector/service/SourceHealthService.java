@@ -4,9 +4,11 @@ import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.common.constants.SourceConstants;
 import com.crypto.common.utils.MonitoringUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -37,8 +39,9 @@ public class SourceHealthService {
     private static final BigDecimal COVERAGE_EPSILON = new BigDecimal("0.0001");
 
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final SymbolMappingClient symbolMappingClient;
     private final BinanceProperties binanceProperties;
     private final BybitProperties bybitProperties;
@@ -56,7 +59,7 @@ public class SourceHealthService {
     /** Reference to the tracked-symbols set owned by DataCollectorService. */
     private volatile Set<String> trackedSymbols = ConcurrentHashMap.newKeySet();
 
-    public SourceHealthService(RedisTemplate<String, Object> redisTemplate,
+    public SourceHealthService(StringRedisTemplate redisTemplate,
                                SymbolMappingClient symbolMappingClient,
                                BinanceProperties binanceProperties,
                                BybitProperties bybitProperties,
@@ -113,11 +116,11 @@ public class SourceHealthService {
             symbolPayload.put("missingSourceList", new ArrayList<>(missingSources));
             symbolPayload.put("updatedAt", now);
 
-            redisTemplate.opsForValue().set("monitor:source:health:symbol:" + symbol, symbolPayload,
+            redisTemplate.opsForValue().set("monitor:source:health:symbol:" + symbol, toJson(symbolPayload),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:coverage:symbol:" + symbol, coverage,
+            redisTemplate.opsForValue().set("monitor:source:coverage:symbol:" + symbol, coverage.toPlainString(),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:degraded:symbol:" + symbol, degraded ? 1 : 0,
+            redisTemplate.opsForValue().set("monitor:source:degraded:symbol:" + symbol, degraded ? "1" : "0",
                     5, TimeUnit.MINUTES);
 
             symbolHealthCache.put(symbol,
@@ -185,11 +188,11 @@ public class SourceHealthService {
             payload.put("sourceActiveSymbols", sourceActiveSymbols);
             payload.put("updatedAt", now);
 
-            redisTemplate.opsForValue().set("monitor:source:health:global", payload,
+            redisTemplate.opsForValue().set("monitor:source:health:global", toJson(payload),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:coverage:global", globalCoverage,
+            redisTemplate.opsForValue().set("monitor:source:coverage:global", globalCoverage.toPlainString(),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:degraded_symbols", degradedSymbols,
+            redisTemplate.opsForValue().set("monitor:source:degraded_symbols", String.valueOf(degradedSymbols),
                     5, TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Failed to update global source health: {}", e.getMessage());
@@ -387,6 +390,14 @@ public class SourceHealthService {
             case "bybit" -> bybitProperties.isEnabled();
             default -> false;
         };
+    }
+
+    private String toJson(Map<String, Object> payload) {
+        try {
+            return OBJECT_MAPPER.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize source health payload", ex);
+        }
     }
 
     // ─── inner types ─────────────────────────────────────────────────

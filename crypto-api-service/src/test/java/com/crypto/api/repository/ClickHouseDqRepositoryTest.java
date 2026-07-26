@@ -1,9 +1,13 @@
 package com.crypto.api.repository;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
@@ -12,7 +16,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -67,5 +74,165 @@ class ClickHouseDqRepositoryTest {
                 eq("OKX"),
                 eq("LOW_DQ_SCORE"),
                 eq(500));
+    }
+
+    @Test
+    void queryDqMetricsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_dq_metrics_1m"),
+                eq(25)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> metrics = captureRepositoryLogs(() -> repository.queryDqMetrics(25));
+
+        assertEquals(List.of(), metrics);
+    }
+
+    @Test
+    void queryDqQuarantineSummaryShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("total_quarantined"),
+                anyString(),
+                anyString()))
+                .thenThrow(sensitiveFailure());
+
+        Map<String, Object> summary = captureRepositoryLogs(() -> repository.queryDqQuarantineSummary(999));
+
+        assertEquals(Map.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineReasonSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY reason_code"),
+                anyString(),
+                eq(20)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> summary = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineReasonSummary(999, 99));
+
+        assertEquals(List.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineSummaryByRecentMinutesShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("recent_quarantined"),
+                anyString()))
+                .thenThrow(sensitiveFailure());
+
+        Map<String, Object> summary = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineSummaryByRecentMinutes(9999));
+
+        assertEquals(Map.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineReasonSummaryByRecentMinutesShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY reason_code"),
+                anyString(),
+                eq(20)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> summary = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineReasonSummaryByRecentMinutes(9999, 99));
+
+        assertEquals(List.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineExchangeSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY exchange"),
+                anyString(),
+                eq(20)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> summary = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineExchangeSummary(9999, 99));
+
+        assertEquals(List.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineSymbolSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY std_symbol"),
+                anyString(),
+                eq("OKX"),
+                eq(20)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> summary = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineSymbolSummaryByRecentMinutes(9999, "OKX", 99));
+
+        assertEquals(List.of(), summary);
+    }
+
+    @Test
+    void queryDqQuarantineEventsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_dq_event_quarantine"),
+                eq("BTC-USDT"),
+                eq("OKX"),
+                eq("LOW_DQ_SCORE"),
+                eq(500)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> events = captureRepositoryLogs(() ->
+                repository.queryDqQuarantineEvents("btcusdt", "OKX", "LOW_DQ_SCORE", 999));
+
+        assertEquals(List.of(), events);
+    }
+
+    private static RuntimeException sensitiveFailure() {
+        return new RuntimeException(
+                "SELECT * FROM ads_dq_event_quarantine WHERE token='must-not-log' AND payload='{secret}'"
+        );
+    }
+
+    private static <T> T captureRepositoryLogs(SupplierWithResult<T> action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseDqRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            T result = action.get();
+            assertSanitizedFailureLog(appender);
+            return result;
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static void assertSanitizedFailureLog(ListAppender<ILoggingEvent> appender) {
+        StringBuilder logs = new StringBuilder();
+        for (ILoggingEvent event : appender.list) {
+            logs.append(event.getFormattedMessage()).append('\n');
+            if (event.getThrowableProxy() != null) {
+                logs.append(event.getThrowableProxy().getMessage()).append('\n');
+            }
+        }
+        String logText = logs.toString();
+        assertFalse(logText.contains("must-not-log"));
+        assertFalse(logText.contains("payload"));
+        assertFalse(logText.contains("SELECT *"));
+        assertTrue(logText.contains("RuntimeException"));
+    }
+
+    @FunctionalInterface
+    private interface SupplierWithResult<T> {
+        T get();
     }
 }

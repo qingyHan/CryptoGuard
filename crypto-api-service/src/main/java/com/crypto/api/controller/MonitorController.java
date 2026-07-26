@@ -1,13 +1,12 @@
 package com.crypto.api.controller;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.utils.MonitoringUtils;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -19,11 +18,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 统一监控接口。
@@ -32,9 +28,6 @@ import java.util.Set;
 @RequestMapping("/api/monitor")
 public class MonitorController {
 
-    private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
-    };
-
     private final RedisTemplate<String, Object> redisTemplate;
     private final DataFlowMonitorController dataFlowMonitorController;
     private final ClickHouseRepository clickHouseRepository;
@@ -42,11 +35,7 @@ public class MonitorController {
     private final ReleaseGateService releaseGateService;
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final DqAutonomyMonitorService dqAutonomyMonitorService;
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** 源心跳过期阈值，与 collector {@code collector.source-health.health-stale-ms} 默认值对齐。 */
-    private static final long SOURCE_HEARTBEAT_STALE_MS = 180_000L;
+    private final SourceHealthEvidenceService sourceHealthEvidenceService;
 
     public MonitorController(RedisTemplate<String, Object> redisTemplate,
             DataFlowMonitorController dataFlowMonitorController,
@@ -54,7 +43,8 @@ public class MonitorController {
             LatencyMonitorService latencyMonitorService,
             ReleaseGateService releaseGateService,
             DqIncidentMonitorService dqIncidentMonitorService,
-            DqAutonomyMonitorService dqAutonomyMonitorService) {
+            DqAutonomyMonitorService dqAutonomyMonitorService,
+            SourceHealthEvidenceService sourceHealthEvidenceService) {
         this.redisTemplate = redisTemplate;
         this.dataFlowMonitorController = dataFlowMonitorController;
         this.clickHouseRepository = clickHouseRepository;
@@ -62,6 +52,7 @@ public class MonitorController {
         this.releaseGateService = releaseGateService;
         this.dqIncidentMonitorService = dqIncidentMonitorService;
         this.dqAutonomyMonitorService = dqAutonomyMonitorService;
+        this.sourceHealthEvidenceService = sourceHealthEvidenceService;
     }
 
     @GetMapping("/latency")
@@ -214,48 +205,7 @@ public class MonitorController {
 
     @GetMapping("/sources")
     public ApiResponse<Map<String, Object>> sources(@RequestParam(required = false) String sources) {
-        Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
-        if (payload.isEmpty()) {
-            payload = new LinkedHashMap<>();
-            payload.put("trackedSymbols", 0);
-            payload.put("activeSymbols", 0);
-            payload.put("expectedSources", 3);
-            payload.put("healthySymbols", 0);
-            payload.put("degradedSymbols", 0);
-            payload.put("globalCoverage", MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:source:coverage:global")));
-            payload.put("sourceActiveSymbols", Map.of("okx", 0, "binance", 0, "bybit", 0));
-            payload.put("updatedAt", System.currentTimeMillis());
-            payload.put("status", "STARTING");
-        } else {
-            int activeSymbols = toInt(payload.get("activeSymbols"));
-            int degradedSymbols = toInt(payload.get("degradedSymbols"));
-            double globalCoverage = MonitoringUtils.toDouble(payload.get("globalCoverage"));
-            double minHealthyCoverage = MonitoringUtils.toDouble(payload.get("minHealthyCoverage"));
-            double degradedRatio = activeSymbols > 0 ? (double) degradedSymbols / activeSymbols : 0.0;
-            double normalizedRatio = Math.round(degradedRatio * 10000.0d) / 10000.0d;
-
-            String status;
-            String statusReason;
-            if (activeSymbols <= 0) {
-                status = "STARTING";
-                statusReason = "no-active-symbols";
-            } else if (degradedSymbols <= 0) {
-                status = "HEALTHY";
-                statusReason = "all-symbols-healthy";
-            } else if (normalizedRatio <= 0.05d && globalCoverage + 1e-6d >= minHealthyCoverage) {
-                status = "HEALTHY";
-                statusReason = "minor-degraded-ratio";
-            } else {
-                status = "DEGRADED";
-                statusReason = "coverage-or-ratio-threshold-exceeded";
-            }
-            payload.put("degradedRatio", normalizedRatio);
-            payload.put("status", status);
-            payload.put("statusReason", statusReason);
-            payload.putIfAbsent("updatedAt", System.currentTimeMillis());
-        }
-        enrichSelectedSourceHealth(payload, parseSources(sources));
-        return ApiResponse.success(payload);
+        return ApiResponse.success(sourceHealthEvidenceService.getSourceHealth(sources));
     }
 
     @GetMapping("/sources/trend")
@@ -263,105 +213,6 @@ public class MonitorController {
         int safeLimit = Math.max(10, Math.min(limit, 500));
         List<Map<String, Object>> rows = clickHouseRepository.querySourceHealthMetrics(safeLimit);
         return ApiResponse.success(rows);
-    }
-
-    private int toInt(Object value) {
-        if (value == null) {
-            return 0;
-        }
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        try {
-            return Integer.parseInt(value.toString());
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    private Set<String> parseSources(String sources) {
-        Set<String> selected = new LinkedHashSet<>();
-        if (sources != null && !sources.isBlank()) {
-            for (String part : sources.split(",")) {
-                String normalized = normalizeSource(part);
-                if (normalized != null) {
-                    selected.add(normalized);
-                }
-            }
-        }
-        if (selected.isEmpty()) {
-            selected.add("okx");
-            selected.add("binance");
-            selected.add("bybit");
-        }
-        return selected;
-    }
-
-    private String normalizeSource(String source) {
-        if (source == null || source.isBlank()) {
-            return null;
-        }
-        return switch (source.trim().toLowerCase()) {
-            case "okx", "binance", "bybit" -> source.trim().toLowerCase();
-            default -> null;
-        };
-    }
-
-    private void enrichSelectedSourceHealth(Map<String, Object> payload, Set<String> selectedSources) {
-        Map<String, Object> activeSymbols = toMap(payload.get("sourceActiveSymbols"));
-        Map<String, Object> connectivity = new LinkedHashMap<>();
-        List<String> connectedSources = selectedSources.stream()
-                .filter(source -> toInt(activeSymbols.get(source)) > 0)
-                .toList();
-        long now = System.currentTimeMillis();
-        for (String source : selectedSources) {
-            int active = toInt(activeSymbols.get(source));
-            // 被动心跳诊断：基于 collector 写入的 monitor:source:last_seen:{source}，
-            // 用于区分「源连不上（无心跳/心跳过期）」与「源在线但当前无该 symbol 行情」。
-            long lastSeen = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get("monitor:source:last_seen:" + source));
-            long ageMs = lastSeen > 0 ? Math.max(0L, now - lastSeen) : -1L;
-            boolean stale = lastSeen <= 0 || ageMs > SOURCE_HEARTBEAT_STALE_MS;
-            Map<String, Object> sourceConnectivity = new LinkedHashMap<>();
-            sourceConnectivity.put("connected", active > 0);
-            sourceConnectivity.put("activeSymbols", active);
-            sourceConnectivity.put("lastSeenMs", lastSeen);
-            sourceConnectivity.put("lastSeenAgeMs", ageMs);
-            sourceConnectivity.put("stale", stale);
-            connectivity.put(source, sourceConnectivity);
-        }
-        double selectedCoverage = selectedSources.isEmpty()
-                ? 0.0d
-                : Math.round(((double) connectedSources.size() / selectedSources.size()) * 10000.0d) / 10000.0d;
-        payload.put("selectedSources", List.copyOf(selectedSources));
-        payload.put("connectedSources", connectedSources);
-        payload.put("selectedSourceConnectivity", connectivity);
-        payload.put("selectedSourceCount", selectedSources.size());
-        payload.put("connectedSourceCount", connectedSources.size());
-        payload.put("selectedSourceCoverage", selectedCoverage);
-        payload.put("qualityMode", "selectedSources");
-    }
-
-    private Map<String, Object> toMap(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() == null) {
-                    continue;
-                }
-                result.put(String.valueOf(entry.getKey()), entry.getValue());
-            }
-            return result;
-        }
-        if (value instanceof String str && !str.isBlank()) {
-            try {
-                Map<String, Object> parsed = MAPPER.readValue(str, STRING_OBJECT_MAP_TYPE);
-                return parsed == null ? Map.of() : parsed;
-            } catch (Exception e) {
-                return Map.of();
-            }
-        }
-        return Map.of();
     }
 
     private record DqManualOverrideRequest(

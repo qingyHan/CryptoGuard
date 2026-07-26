@@ -8,7 +8,7 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -26,7 +26,7 @@ public class SourceHealthMetricsScheduler {
 
     private static final String JOB_NAME = "source-health-metrics-persist";
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageStatsRepository storageStatsRepository;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
@@ -36,7 +36,7 @@ public class SourceHealthMetricsScheduler {
     @Value("${crypto.monitor.sourcePersistIntervalMs:60000}")
     private long sourcePersistIntervalMs = 60_000L;
 
-    public SourceHealthMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
+    public SourceHealthMetricsScheduler(StringRedisTemplate redisTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             StorageStatsRepository storageStatsRepository,
             ScheduledJobCoordinator scheduledJobCoordinator) {

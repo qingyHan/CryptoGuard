@@ -38,6 +38,7 @@
           <DataQualityPanel
             :stats="dqStats"
             :source-health="sourceHealth"
+            :incident="dqIncident"
             :dq-trend="dqTrend"
             :source-trend="sourceTrend"
           />
@@ -79,6 +80,7 @@ const {
   coreData,
   dataFlow,
   dqStats,
+  dqIncident,
   dqTrend,
   sourceHealth,
   sourceTrend,

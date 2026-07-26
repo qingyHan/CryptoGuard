@@ -264,6 +264,7 @@ import SymbolSelector from '@/components/SymbolSelector.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
 import { formatDateTime } from '@/utils/datetime'
+import { devError } from '@/utils/devLog'
 import {
   numOrNull,
   grossPctOf,
@@ -373,7 +374,7 @@ const loadData = async () => {
     }
     items.value = Array.isArray(data.items) ? data.items : []
   } catch (error) {
-    console.error('加载套利工作台失败:', error)
+    devError('加载套利工作台失败:', error)
     ElMessage.error('加载套利工作台失败')
   } finally {
     loading.value = false

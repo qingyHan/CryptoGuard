@@ -129,7 +129,7 @@ class ClickHouseKlineRepository {
             return result;
         } catch (Exception e) {
             log.warn("查询canonical K线数据失败，回退legacy表：symbol={}, interval={}, err={}",
-                    dbSymbol, spec.interval(), e.getMessage());
+                    dbSymbol, spec.interval(), failureReason(e));
             return queryKlineData(symbol, interval, startTime, endTime, limit);
         }
     }
@@ -147,7 +147,7 @@ class ClickHouseKlineRepository {
                     dbSymbol, interval);
             return result.isEmpty() ? null : result.get(0);
         } catch (Exception e) {
-            log.error("从ClickHouse查询最新K线数据失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse查询最新K线数据失败：err={}", failureReason(e));
             return null;
         }
     }
@@ -173,7 +173,7 @@ class ClickHouseKlineRepository {
             return result.isEmpty() ? null : result.get(0);
         } catch (Exception e) {
             log.warn("查询canonical最新K线失败，回退legacy表：symbol={}, interval={}, err={}",
-                    dbSymbol, spec.interval(), e.getMessage());
+                    dbSymbol, spec.interval(), failureReason(e));
             return queryLatestKline(symbol, interval);
         }
     }
@@ -217,7 +217,7 @@ class ClickHouseKlineRepository {
 
             return orderByRequestedSymbols(normalizedSymbols, rows);
         } catch (Exception e) {
-            log.warn("从ClickHouse批量查询最新K线数据失败：interval={}, err={}", interval, e.getMessage());
+            log.warn("从ClickHouse批量查询最新K线数据失败：interval={}, err={}", interval, failureReason(e));
             return Map.of();
         }
     }
@@ -261,7 +261,8 @@ class ClickHouseKlineRepository {
 
             return orderByRequestedSymbols(normalizedSymbols, rows);
         } catch (Exception e) {
-            log.warn("批量查询canonical最新K线失败，回退legacy表：interval={}, err={}", spec.interval(), e.getMessage());
+            log.warn("批量查询canonical最新K线失败，回退legacy表：interval={}, err={}",
+                    spec.interval(), failureReason(e));
             return queryLatestKlinesBatch(normalizedSymbols, interval);
         }
     }
@@ -281,7 +282,7 @@ class ClickHouseKlineRepository {
                     dbSymbol, interval, toClickHouseDateTime(cutoff));
             return result.isEmpty() ? null : result.get(0);
         } catch (Exception e) {
-            log.error("查询{}分钟前K线数据失败：symbol={}, error={}", minutesOffset, symbol, e.getMessage());
+            log.error("查询{}分钟前K线数据失败：symbol={}, err={}", minutesOffset, dbSymbol, failureReason(e));
             return null;
         }
     }
@@ -298,7 +299,7 @@ class ClickHouseKlineRepository {
             return clickHouseJdbcTemplate.queryForObject(
                     sql, BigDecimal.class, dbSymbol, toClickHouseDateTime(cutoff));
         } catch (Exception e) {
-            log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, symbol, e.getMessage());
+            log.warn("获取{}分钟前价格失败: symbol={}, err={}", minutes, dbSymbol, failureReason(e));
             return null;
         }
     }
@@ -325,7 +326,7 @@ class ClickHouseKlineRepository {
         try {
             return clickHouseJdbcTemplate.queryForMap(sql, dbSymbol, toClickHouseDateTime(cutoff));
         } catch (Exception e) {
-            log.error("从ClickHouse查询24小时统计数据失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse查询24小时统计数据失败：err={}", failureReason(e));
             return Map.of();
         }
     }
@@ -362,7 +363,7 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.error("从ClickHouse批量查询24小时统计数据失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse批量查询24小时统计数据失败：err={}", failureReason(e));
             return Map.of();
         }
     }
@@ -398,7 +399,7 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("查询canonical 24h统计失败，回退legacy表：err={}", e.getMessage());
+            log.warn("查询canonical 24h统计失败，回退legacy表：err={}", failureReason(e));
             return query24hStatisticsBatch(normalizedSymbols);
         }
     }
@@ -430,7 +431,7 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("批量获取{}分钟前价格失败: err={}", minutes, e.getMessage());
+            log.warn("批量获取{}分钟前价格失败: err={}", minutes, failureReason(e));
             return Map.of();
         }
     }
@@ -461,9 +462,13 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
-            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, e.getMessage());
+            log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, failureReason(e));
             return getOpenPriceBeforeBatch(normalizedSymbols, minutes);
         }
+    }
+
+    private static String failureReason(Throwable cause) {
+        return cause == null ? "UnknownCause" : cause.getClass().getSimpleName();
     }
 
     private static int safeLimit(Integer limit) {

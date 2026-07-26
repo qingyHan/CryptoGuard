@@ -25,8 +25,13 @@ const marketApi = vi.hoisted(() => ({
   getKlineData: vi.fn()
 }))
 
+const cognitionApi = vi.hoisted(() => ({
+  getKpiReport: vi.fn()
+}))
+
 vi.mock('@/api/analysis', () => analysisApi)
 vi.mock('@/api/market', () => marketApi)
+vi.mock('@/api/cognition', () => cognitionApi)
 vi.mock('@/composables/useECharts', () => ({
   useECharts: () => ({
     chartRef: ref(null),
@@ -95,10 +100,11 @@ const stubs = {
       'governance',
       'physicalRegistry',
       'gate',
-      'gateHistory'
+      'gateHistory',
+      'feedbackKpi'
     ],
     template:
-      '<section>outcome {{ summary.hitRate }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }} {{ physicalRegistry.status }}</section>'
+      '<section>outcome {{ summary.hitRate }} {{ summary.avgMaxAdverseExcursionBps }} {{ items.length }} {{ scorecards.length }} {{ activeScorecards.length }} {{ recommendation.recommendedModel }} {{ gate.selectedModel }} {{ gateHistory.length }} {{ physicalRegistry.status }} {{ feedbackKpi.acceptedRecommendationRate }} {{ feedbackKpi.totalDecisions }} {{ feedbackKpi.agentChatCount }} {{ feedbackKpi.agentGroundedRate }} {{ feedbackKpi.agentTraceableRate }} {{ feedbackKpi.agentTraceableCount }} {{ feedbackKpi.agentFeedbackCount }} {{ feedbackKpi.agentHelpfulRate }} {{ feedbackKpi.agentAdoptionRate }} {{ feedbackKpi.decisionQualityFactCount }} {{ feedbackKpi.decisionQualitySuggestionCount }} {{ feedbackKpi.decisionQualityFeedbackLinkedCount }} {{ feedbackKpi.decisionQualityOutcomeLinkedCount }} {{ feedbackKpi.decisionQualityEvidenceLinkedCount }} {{ feedbackKpi.decisionQualityFeedbackLinkedRate }} {{ feedbackKpi.decisionQualityOutcomeLinkedRate }} {{ feedbackKpi.decisionQualityEvidenceLinkedRate }} {{ feedbackKpi.decisionQualityModelSignalSuggestionCount }} {{ feedbackKpi.decisionQualityModelSignalOutcomeLinkedCount }} {{ feedbackKpi.decisionQualityModelSignalOutcomeLinkedRate }} {{ feedbackKpi.decisionQualityReadinessStatus }} {{ feedbackKpi.decisionQualityReadinessReason }} {{ feedbackKpi.decisionQualityMinSuggestionCount }} {{ feedbackKpi.decisionQualityMaxSyntheticOutcomeRate }} {{ feedbackKpi.decisionQualitySyntheticOutcomeRate }} {{ feedbackKpi.decisionQualityOutcomeEvaluatedCount }} {{ feedbackKpi.decisionQualityOutcomeEvaluationCoverageRate }} {{ feedbackKpi.decisionQualityOutcomeEvaluationInvalidCount }} {{ feedbackKpi.decisionQualityOutcomeEvaluationInvalidRate }} {{ feedbackKpi.decisionQualityAvgOutcomeEvaluationLagMs }} {{ feedbackKpi.decisionQualityLatestOutcomeEvaluatedAtMs }} {{ feedbackKpi.decisionQualityScopeSymbol }} {{ feedbackKpi.decisionQualityScopeOutcomeHorizonMinutes }} {{ feedbackKpi.decisionQualityScopeLookbackHours }} {{ feedbackKpi.decisionQualityScopeWindowAnchor }} {{ feedbackKpi.decisionQualitySourceBreakdown.length }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].decisionSource }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeLinkedRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeHitRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].avgOutcomeAlignedReturnBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].avgOutcomeMaeBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeReturnSampleCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeMaeSampleCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].p10OutcomeAlignedReturnBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].p50OutcomeAlignedReturnBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].p95OutcomeMaeBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].observedOutcomeCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].derivedOutcomeCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].syntheticOutcomeCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].syntheticOutcomeRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].readinessStatus }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].readinessReason }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].minSuggestionCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].maxSyntheticOutcomeRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousSuggestionCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousOutcomeLinkedCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousOutcomeLinkedRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeLinkedRateDelta }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousOutcomeHitRate }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].outcomeHitRateDelta }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousAvgOutcomeAlignedReturnBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].avgOutcomeAlignedReturnBpsDelta }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousAvgOutcomeMaeBps }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].avgOutcomeMaeBpsDelta }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousOutcomeReturnSampleCount }} {{ feedbackKpi.decisionQualitySourceBreakdown[0] && feedbackKpi.decisionQualitySourceBreakdown[0].previousOutcomeMaeSampleCount }} {{ feedbackKpi.paperTradingSignalCount }} {{ feedbackKpi.paperTradingRealtimeRate }} {{ feedbackKpi.paperTradingTraceableRate }} {{ feedbackKpi.paperTradingTraceableCount }} {{ feedbackKpi.paperTradingOutcomeCount }} {{ feedbackKpi.paperTradingAvgReturnPct }} {{ feedbackKpi.paperTradingDirectionHitRate }} {{ feedbackKpi.paperTradingRiskBreachRate }} {{ feedbackKpi.paperTradingRiskBreachThresholdPct }} {{ feedbackKpi.paperTradingOutcomeMode }} {{ feedbackKpi.paperTradingRiskMetricType }} {{ feedbackKpi.paperTradingFixedHorizonOutcomeCount }} {{ feedbackKpi.paperTradingFixedHorizonHitRate }} {{ feedbackKpi.paperTradingFixedHorizonAvgAlignedReturnBps }} {{ feedbackKpi.paperTradingFixedHorizonAvgMaeBps }} {{ feedbackKpi.paperTradingFixedHorizonOutcomeMode }} {{ feedbackKpi.paperTradingFixedHorizonRiskMetricType }} {{ feedbackKpi.paperTradingFixedHorizonReadinessStatus }} {{ feedbackKpi.paperTradingFixedHorizonReadinessReason }} {{ feedbackKpi.paperTradingScopeSymbol }} {{ feedbackKpi.paperTradingScopeFeedMode }} {{ feedbackKpi.paperTradingScopeSignalSource }} {{ feedbackKpi.paperTradingScopeStrategyType }} {{ feedbackKpi.paperTradingScopeInterval }} {{ feedbackKpi.paperTradingScopeAccountId }}</section>'
   },
   MultiTimeframeConfluencePanel: {
     props: ['data'],
@@ -265,6 +271,7 @@ function mockHappyPath() {
       hitRate: 66.67,
       avgReturnBps: 8.5,
       avgAlignedReturnBps: 12.3,
+      avgMaxAdverseExcursionBps: 13,
       horizonMinutes: 15,
       pathType: 'ACTIVE',
       items: [{ outcome: 'HIT' }]
@@ -369,6 +376,129 @@ function mockHappyPath() {
     }
   })
   analysisApi.getBacktestAttribution.mockResolvedValue({ data: null })
+  cognitionApi.getKpiReport.mockResolvedValue({
+    data: {
+      totalDecisions: 10,
+      acceptCount: 6,
+      rejectCount: 3,
+      unsureCount: 1,
+      acceptedRecommendationRate: 0.6,
+      agentChatCount: 5,
+      agentGroundedCount: 4,
+      agentMissingEvidenceCount: 1,
+      agentGroundedRate: 0.8,
+      agentTraceableCount: 4,
+      agentTraceableRate: 0.8,
+      agentFeedbackCount: 3,
+      agentHelpfulCount: 2,
+      agentMisleadingCount: 1,
+      agentHelpfulRate: 0.6667,
+      agentAdoptedCount: 2,
+      agentIgnoredCount: 1,
+      agentAdoptionRate: 0.6667,
+      decisionQualityFactCount: 8,
+      decisionQualitySuggestionCount: 6,
+      decisionQualityFeedbackLinkedCount: 3,
+      decisionQualityOutcomeLinkedCount: 2,
+      decisionQualityEvidenceLinkedCount: 4,
+      decisionQualityFeedbackLinkedRate: 0.5,
+      decisionQualityOutcomeLinkedRate: 0.3333,
+      decisionQualityEvidenceLinkedRate: 0.6667,
+      decisionQualityModelSignalSuggestionCount: 3,
+      decisionQualityModelSignalOutcomeLinkedCount: 2,
+      decisionQualityModelSignalOutcomeLinkedRate: 0.6667,
+      decisionQualityReadinessStatus: 'INSUFFICIENT_SAMPLE',
+      decisionQualityReadinessReason: 'suggestion_sample_below_minimum',
+      decisionQualityMinSuggestionCount: 30,
+      decisionQualityMaxSyntheticOutcomeRate: 0.2,
+      decisionQualitySyntheticOutcomeRate: 0.5,
+      decisionQualityOutcomeEvaluatedCount: 2,
+      decisionQualityOutcomeEvaluationCoverageRate: 1,
+      decisionQualityOutcomeEvaluationInvalidCount: 1,
+      decisionQualityOutcomeEvaluationInvalidRate: 0.5,
+      decisionQualityAvgOutcomeEvaluationLagMs: 60000,
+      decisionQualityLatestOutcomeEvaluatedAtMs: 1717000060000,
+      decisionQualityScopeSymbol: 'BTC-USDT',
+      decisionQualityScopeOutcomeHorizonMinutes: '1',
+      decisionQualityScopeLookbackHours: '72',
+      decisionQualityScopeWindowAnchor: 'DECISION_TRIGGER_TS_MS',
+      decisionQualitySourceBreakdown: [
+        {
+          decisionSource: 'MODEL_SIGNAL',
+          suggestionCount: 3,
+          feedbackLinkedCount: 0,
+          outcomeLinkedCount: 2,
+          evidenceLinkedCount: 0,
+          feedbackLinkedRate: 0,
+          outcomeLinkedRate: 0.6667,
+          evidenceLinkedRate: 0,
+          previousSuggestionCount: 2,
+          previousOutcomeLinkedCount: 1,
+          previousOutcomeLinkedRate: 0.5,
+          outcomeLinkedRateDelta: 0.1667,
+          previousOutcomeHitRate: 0.25,
+          outcomeHitRateDelta: 0.25,
+          previousAvgOutcomeAlignedReturnBps: 4.25,
+          avgOutcomeAlignedReturnBpsDelta: 4,
+          previousAvgOutcomeMaeBps: 6.25,
+          avgOutcomeMaeBpsDelta: -1.5,
+          previousOutcomeReturnSampleCount: 2,
+          previousOutcomeMaeSampleCount: 2,
+          outcomeHitRate: 0.5,
+          avgOutcomeAlignedReturnBps: 8.25,
+          avgOutcomeMaeBps: 4.75,
+          outcomeReturnSampleCount: 2,
+          outcomeMaeSampleCount: 2,
+          p10OutcomeAlignedReturnBps: -2.5,
+          p50OutcomeAlignedReturnBps: 7.75,
+          p95OutcomeMaeBps: 19.5,
+          observedOutcomeCount: 0,
+          derivedOutcomeCount: 2,
+          syntheticOutcomeCount: 0,
+          syntheticOutcomeRate: 0,
+          readinessStatus: 'INSUFFICIENT_SAMPLE',
+          readinessReason: 'suggestion_sample_below_minimum',
+          minSuggestionCount: 30,
+          maxSyntheticOutcomeRate: 0.2
+        }
+      ],
+      paperTradingSignalCount: 3,
+      paperTradingRealtimeCount: 2,
+      paperTradingManualCount: 1,
+      paperTradingRealtimeRate: 0.6667,
+      paperTradingTraceableCount: 2,
+      paperTradingTraceableRate: 0.6667,
+      paperTradingOutcomeCount: 2,
+      paperTradingAvgReturnPct: 1.85,
+      paperTradingAvgMaxDrawdownPct: 0.55,
+      paperTradingAvgWinRatePct: 50,
+      paperTradingDirectionEvaluatedCount: 2,
+      paperTradingDirectionHitCount: 1,
+      paperTradingDirectionHitRate: 0.5,
+      paperTradingRiskEvaluatedCount: 2,
+      paperTradingRiskBreachCount: 1,
+      paperTradingRiskBreachRate: 0.5,
+      paperTradingRiskBreachThresholdPct: 2,
+      paperTradingOutcomeMode: 'CUMULATIVE_SNAPSHOT',
+      paperTradingRiskMetricType: 'SNAPSHOT_MAX_DRAWDOWN',
+      paperTradingFixedHorizonOutcomeCount: 2,
+      paperTradingFixedHorizonHitRate: 0.5,
+      paperTradingFixedHorizonAvgReturnBps: 12.5,
+      paperTradingFixedHorizonAvgAlignedReturnBps: 8.25,
+      paperTradingFixedHorizonAvgMaeBps: 4.75,
+      paperTradingFixedHorizonOutcomeMode: 'FIXED_HORIZON',
+      paperTradingFixedHorizonRiskMetricType: 'MAX_ADVERSE_EXCURSION',
+      paperTradingFixedHorizonReadinessStatus: 'UNAVAILABLE',
+      paperTradingFixedHorizonReadinessReason: 'fixed_horizon_read_model_unavailable',
+      paperTradingScopeSymbol: 'BTC-USDT',
+      paperTradingScopeFeedMode: 'ALL',
+      paperTradingScopeSignalSource: 'ALL',
+      paperTradingScopeStrategyType: 'ALL',
+      paperTradingScopeInterval: '1m',
+      paperTradingScopeAccountId: 'paper-1234567890',
+      mttdMs: 15000
+    }
+  })
   marketApi.getKlineData.mockResolvedValue({
     data: [
       { openTime: '2026-04-20T00:00:00Z', close: 100 },
@@ -424,10 +554,32 @@ describe('Analysis view', () => {
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelGovernance).toHaveBeenCalledWith('BTC-USDT', 72)
+    expect(cognitionApi.getKpiReport).toHaveBeenCalledTimes(1)
+    expect(cognitionApi.getKpiReport).toHaveBeenCalledWith({
+      symbol: 'BTC-USDT',
+      decisionQualityOutcomeHorizonMinutes: 1,
+      decisionQualityLookbackHours: 72,
+      decisionQualityWindowAnchor: 'DECISION_TRIGGER_TS_MS',
+      paperTradingInterval: '1m'
+    })
     expect(marketApi.getKlineData).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('report 上涨 乐观 0.02')
     expect(wrapper.text()).toContain('dq 0.97 0.93 WATCH SUPPRESS_SYMBOLS 1')
-    expect(wrapper.text()).toContain('outcome 66.67 1 1 1 stat-v1 stat-v1 1 PASS')
+    expect(wrapper.text()).toContain('outcome 66.67 13 1 1 1 stat-v1 stat-v1 1 PASS')
+    expect(wrapper.text()).toContain('0.6 10 5 0.8 0.8 4 3 0.6667 0.6667')
+    expect(wrapper.text()).toContain('8 6 3 2 4 0.5 0.3333 0.6667')
+    expect(wrapper.text()).toContain(
+      'INSUFFICIENT_SAMPLE suggestion_sample_below_minimum 30 0.2 0.5 2 1 1 0.5 60000 1717000060000'
+    )
+    expect(wrapper.text()).toContain(
+      'BTC-USDT 1 72 DECISION_TRIGGER_TS_MS 1 MODEL_SIGNAL 0.6667 0.5 8.25 4.75 2 2 -2.5 7.75 19.5 0 2 0 0'
+    )
+    expect(wrapper.text()).toContain('3 0.6667 0.6667 2 2 1.85 0.5 0.5 2')
+    expect(wrapper.text()).toContain('CUMULATIVE_SNAPSHOT SNAPSHOT_MAX_DRAWDOWN')
+    expect(wrapper.text()).toContain(
+      '2 0.5 8.25 4.75 FIXED_HORIZON MAX_ADVERSE_EXCURSION UNAVAILABLE fixed_horizon_read_model_unavailable'
+    )
+    expect(wrapper.text()).toContain('paper-1234567890')
     expect(wrapper.text()).toContain('onchain READY 1250000 1')
     expect(wrapper.text()).toContain('数据管道体征')
   })
@@ -446,6 +598,7 @@ describe('Analysis view', () => {
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(1)
     expect(analysisApi.getModelGovernance).toHaveBeenCalledTimes(1)
+    expect(cognitionApi.getKpiReport).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(120_000)
     await flushPromises()
@@ -465,5 +618,6 @@ describe('Analysis view', () => {
     expect(analysisApi.getModelOutcomes).toHaveBeenCalledTimes(2)
     expect(analysisApi.getModelOutcomeScorecard).toHaveBeenCalledTimes(2)
     expect(analysisApi.getModelGovernance).toHaveBeenCalledTimes(2)
+    expect(cognitionApi.getKpiReport).toHaveBeenCalledTimes(2)
   })
 })

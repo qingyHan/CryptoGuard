@@ -69,12 +69,20 @@ class CognitionRouteOwnershipTest {
         }
     }
 
+    /**
+     * 只有"Java 实现自己会先代理到 Python、失败再本地降级"的路由才算 JAVA_FALLBACK。
+     * 对应 WhyEngineService / CepRuleCompiler / MonthlyReviewService —— 三者都持有 HttpClient
+     * 直连 sidecar（经 SidecarRequestFactory 带内部令牌），Python 不可用时才落到模板或正则实现。
+     * <p>
+     * {@code /api/cognition/ops/diagnose} 不在此列：OpsCopilotService 只调用 Java LlmGateway，
+     * 从不请求 Python，因此它是 JAVA_ONLY，不能声明 pythonPath 假装有 Python 主路径。
+     * </p>
+     */
     @Test
     void fallbackRoutesShouldDeclarePythonPathAndFallbackReason() {
         List<String> routes = List.of(
                 "/api/cognition/why/{alertId}",
                 "/api/cognition/cep/compile",
-                "/api/cognition/ops/diagnose",
                 "/api/cognition/report/monthly"
         );
 
@@ -95,6 +103,7 @@ class CognitionRouteOwnershipTest {
                 "/api/cognition/kpi",
                 "/api/cognition/kpi/event",
                 "/api/cognition/cep/dryrun",
+                "/api/cognition/ops/diagnose",
                 "/api/cognition/model/drift-check",
                 "/api/cognition/model/retrain",
                 "/api/cognition/scaling/suggestions",

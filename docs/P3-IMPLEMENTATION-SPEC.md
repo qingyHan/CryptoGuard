@@ -218,7 +218,7 @@ P3 的目标不是继续堆新功能，而是把 P2 后已经可运行、可登�
 | `/api/cognition/sandbox/gallery` | 无 | Java-only | 公共画廊读取属 Java 业务控制面。 |
 | `/api/cognition/sandbox/gallery/{id}/like` | 无 | Java-only | 点赞写入属 Java 业务控制面。 |
 | `/api/cognition/diagnose` | 无 | Java-only legacy | DQ 诊断当前仍在 Java 侧，后续触及时再迁移或标注。 |
-| `/api/cognition/ops/diagnose` | `/api/cognition/ops/diagnose` | Java-fallback legacy | 已统一顶层 `source` / `fallbackReason`。 |
+| `/api/cognition/ops/diagnose` | 无实际调用 | Java-only legacy | **2026-07-26 更正**：`OpsCopilotService` 只调用 Java `LlmGateway`，从不请求 Python sidecar；原先声明的 pythonPath 是从未发生的主路径，已在 `CognitionRouteOwnership` 中改判 `JAVA_ONLY`。 |
 | `/api/cognition/report/monthly` | `/api/cognition/review/monthly` | Java-fallback legacy | 已统一顶层 `source` / `fallbackReason`；后续触及时可继续评估统一 route result。 |
 | `/api/cognition/model/*` | 无 | Java-only | 模型治理/漂移属于 Java 业务控制面。 |
 | `/api/cognition/dashboard/*` | 无 | Java-only | 用户看板 CRUD 属 Java 业务控制面。 |
@@ -289,7 +289,9 @@ P3 的目标不是继续堆新功能，而是把 P2 后已经可运行、可登�
 
 - `ApiResponse` 新增可选顶层 `source` / `fallbackReason` 字段，用于跨运行时边界审计；未改变既有 `data` 形态。
 - `CognitionController` 新增 `javaFallbackSuccess` helper，从 `CognitionRouteOwnership` 读取 Java fallback 路由的 `fallbackReason`。
-- `/api/cognition/why/{alertId}`、`/api/cognition/cep/compile`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly` 统一返回 `source=java-fallback` 与 registry 中的 `fallbackReason`。
+- `/api/cognition/why/{alertId}`、`/api/cognition/cep/compile`、`/api/cognition/report/monthly` 统一返回 `source=java-fallback` 与 registry 中的 `fallbackReason`。
+  > **2026-07-26 更正**：`/api/cognition/ops/diagnose` 当时也在此列，但 `OpsCopilotService` 从不请求 Python，
+  > 该路由已改判 `JAVA_ONLY` 并停止返回 fallback 元数据；`javaFallbackSuccess` 现在对非 fallback 路由 fail-fast。
 - Agent/Chat Python-primary 转发路径仍由 `CognitionRouteOwnership` 解析；`cep/dryrun`、`sandbox/replay` 等 Java-only 路由不附加 Java fallback 标记。
 
 测试：

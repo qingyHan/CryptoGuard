@@ -8,6 +8,7 @@ const cognitionApi = vi.hoisted(() => ({
   listChatSessions: vi.fn(),
   getChatSessionMessages: vi.fn(),
   deleteChatSession: vi.fn(),
+  trackKpiEvent: vi.fn(),
   compileCepRule: vi.fn(),
   dryRunCepRule: vi.fn(),
   replaySandbox: vi.fn()
@@ -85,7 +86,7 @@ const stubs = {
   ChatMessageList: {
     name: 'ChatMessageList',
     props: ['messages', 'loading', 'loadingStage', 'loadingElapsed', 'symbol', 'quickCommands'],
-    emits: ['apply-command'],
+    emits: ['apply-command', 'feedback'],
     template: `
       <section class="chat-message-list-stub">
         <span v-for="message in messages" :key="message.messageId">{{ message.content }}</span>
@@ -156,8 +157,15 @@ describe('ChatPanel characterization', () => {
       sessionId: 'session-new',
       sender: 'agent',
       content: '已完成诊断',
+      grounded: true,
+      evidenceCount: 2,
+      dataMissingReason: null,
+      isTemplateFallback: false,
+      fallbackReason: null,
+      steps: [{ action: 'query_kline' }, { action: 'final_answer' }],
       createdAt: '2026-06-18T00:01:00Z'
     })
+    cognitionApi.trackKpiEvent.mockResolvedValue()
   })
 
   afterEach(() => {
@@ -295,6 +303,86 @@ describe('ChatPanel characterization', () => {
     expect(wrapper.text()).toContain('已完成诊断')
     expect(wrapper.text()).toContain('Trace ID: session-...')
     expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(2)
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith({
+      eventType: 'agent_chat_response',
+      alertId: null,
+      symbol: 'BTC-USDT',
+      latencyMs: expect.any(Number),
+      extra: expect.objectContaining({
+        source: 'agent-chat',
+        sessionId: 'session-new',
+        messageId: 'agent-1',
+        grounded: true,
+        evidenceCount: 2,
+        dataMissingReason: null,
+        isTemplateFallback: false,
+        fallbackReason: null,
+        stepCount: 2,
+        decisionTraceId: 'agent:session-new:agent-1',
+        decisionTriggerTimestamp: Date.parse('2026-06-18T00:01:00Z')
+      })
+    })
+    const responseKpiEvent = cognitionApi.trackKpiEvent.mock.calls.find(
+      ([event]) => event.eventType === 'agent_chat_response'
+    )?.[0]
+    const responseTraceId = responseKpiEvent.extra.decisionTraceId
+    const responseTriggerTs = responseKpiEvent.extra.decisionTriggerTimestamp
+
+    const messageList = wrapper.findComponent({ name: 'ChatMessageList' })
+    await messageList.vm.$emit('feedback', {
+      message: messageList.props('messages').find((message) => message.sender === 'agent'),
+      feedback: 'HELPFUL'
+    })
+    await flushPromises()
+
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith({
+      eventType: 'agent_chat_feedback',
+      alertId: null,
+      symbol: 'BTC-USDT',
+      latencyMs: null,
+      extra: {
+        source: 'agent-chat',
+        sessionId: 'session-new',
+        messageId: 'agent-1',
+        feedback: 'HELPFUL',
+        grounded: true,
+        evidenceCount: 2,
+        dataMissingReason: null,
+        isTemplateFallback: false,
+        fallbackReason: null,
+        decisionTraceId: responseTraceId,
+        decisionTriggerTimestamp: responseTriggerTs
+      }
+    })
+
+    await messageList.vm.$emit('feedback', {
+      message: messageList.props('messages').find((message) => message.sender === 'agent'),
+      feedback: 'ADOPTED',
+      grounded: true,
+      evidenceCount: 2,
+      dataMissingReason: null
+    })
+    await flushPromises()
+
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith({
+      eventType: 'agent_chat_feedback',
+      alertId: null,
+      symbol: 'BTC-USDT',
+      latencyMs: null,
+      extra: {
+        source: 'agent-chat',
+        sessionId: 'session-new',
+        messageId: 'agent-1',
+        feedback: 'ADOPTED',
+        grounded: true,
+        evidenceCount: 2,
+        dataMissingReason: null,
+        isTemplateFallback: false,
+        fallbackReason: null,
+        decisionTraceId: responseTraceId,
+        decisionTriggerTimestamp: responseTriggerTs
+      }
+    })
   })
 
   it('shows slash suggestions and applies a selected shortcut into the input area', async () => {

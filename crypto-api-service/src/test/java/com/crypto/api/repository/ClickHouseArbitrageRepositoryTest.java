@@ -1,15 +1,21 @@
 package com.crypto.api.repository;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -67,5 +73,133 @@ class ClickHouseArbitrageRepositoryTest {
                 contains("GROUP BY symbol"),
                 anyString(),
                 eq(20));
+    }
+
+    @Test
+    void queryArbitrageSummaryShouldNotLogFailurePayloadWhenReturningEmptyMap() {
+        ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_arbitrage_alerts"),
+                anyString(),
+                anyString()))
+                .thenThrow(new RuntimeException(
+                        "SELECT * FROM ads_arbitrage_alerts WHERE token='must-not-log' AND payload='{secret}'"
+                ));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseArbitrageRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            Map<String, Object> summary = repository.queryArbitrageSummary(24);
+
+            assertEquals(Map.of(), summary);
+            assertSanitizedFailureLog(appender);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void queryArbitrageSymbolSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY symbol"),
+                anyString(),
+                eq(20)))
+                .thenThrow(new RuntimeException(
+                        "SELECT * FROM ads_arbitrage_alerts WHERE token='must-not-log' AND payload='{secret}'"
+                ));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseArbitrageRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            List<Map<String, Object>> summary = repository.queryArbitrageSymbolSummary(999, 99);
+
+            assertEquals(List.of(), summary);
+            assertSanitizedFailureLog(appender);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void queryArbitrageRouteSummaryShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("GROUP BY low_exchange, high_exchange"),
+                anyString(),
+                eq(20)))
+                .thenThrow(new RuntimeException(
+                        "SELECT * FROM ads_arbitrage_alerts WHERE token='must-not-log' AND payload='{secret}'"
+                ));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseArbitrageRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            List<Map<String, Object>> summary = repository.queryArbitrageRouteSummary(999, 99);
+
+            assertEquals(List.of(), summary);
+            assertSanitizedFailureLog(appender);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void queryArbitrageAlertsShouldNotLogFailurePayloadWhenReturningEmptyList() {
+        ClickHouseArbitrageRepository repository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_arbitrage_alerts"),
+                anyString(),
+                eq("BTC-USDT"),
+                eq("OKX"),
+                eq("OKX"),
+                eq(0.003d),
+                eq(500)))
+                .thenThrow(new RuntimeException(
+                        "SELECT * FROM ads_arbitrage_alerts WHERE token='must-not-log' AND payload='{secret}'"
+                ));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ClickHouseArbitrageRepository.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            List<Map<String, Object>> alerts = repository.queryArbitrageAlerts(
+                    "btcusdt", "OKX", 0.30d, 999, 999);
+
+            assertEquals(List.of(), alerts);
+            assertSanitizedFailureLog(appender);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static void assertSanitizedFailureLog(ListAppender<ILoggingEvent> appender) {
+        StringBuilder logs = new StringBuilder();
+        for (ILoggingEvent event : appender.list) {
+            logs.append(event.getFormattedMessage()).append('\n');
+            if (event.getThrowableProxy() != null) {
+                logs.append(event.getThrowableProxy().getMessage()).append('\n');
+            }
+        }
+        String logText = logs.toString();
+        assertFalse(logText.contains("must-not-log"));
+        assertFalse(logText.contains("payload"));
+        assertFalse(logText.contains("SELECT *"));
+        assertTrue(logText.contains("RuntimeException"));
     }
 }

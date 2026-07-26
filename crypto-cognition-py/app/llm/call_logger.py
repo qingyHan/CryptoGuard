@@ -16,6 +16,23 @@ from app.settings import get_settings
 logger = logging.getLogger("app.llm.call_logger")
 
 
+def compute_cost_usd(resp: LlmResponse) -> float:
+    """按配置的价目表折算本次调用成本（美元）。
+
+    价目未配置（两项单价都为 0）时返回 0.0——表示"未计价"，
+    不用估算值冒充真实成本。运维需要成本看板时，
+    通过 ``COGNITION_LLM_PRICE_INPUT_PER_1M_USD`` /
+    ``COGNITION_LLM_PRICE_OUTPUT_PER_1M_USD`` 注入实际单价。
+    """
+    llm = get_settings().llm
+    if not llm.price_input_per_1m_usd and not llm.price_output_per_1m_usd:
+        return 0.0
+    return (
+        resp.tokens_in * llm.price_input_per_1m_usd
+        + resp.tokens_out * llm.price_output_per_1m_usd
+    ) / 1_000_000
+
+
 class LlmCallLogger:
     def __init__(self) -> None:
         self._client: clickhouse_connect.driver.AsyncClient | None = None
@@ -32,8 +49,28 @@ class LlmCallLogger:
             )
         return self._client
 
-    async def record(self, resp: LlmResponse, cost_usd: float = 0.0) -> None:
-        """异步写入；失败仅 debug 日志。"""
+    @staticmethod
+    def resolve_status(resp: LlmResponse) -> str:
+        """区分 ok / template_fallback / unpriced。
+
+        ``unpriced`` 让看板能把"成本为 0 是因为没配价目"与"成本真的很低"区分开，
+        避免把一张全 0 的成本趋势图误读成"开销可忽略"。
+        """
+        if resp.is_template:
+            return "template_fallback"
+        llm = get_settings().llm
+        if not llm.price_input_per_1m_usd and not llm.price_output_per_1m_usd:
+            return "unpriced"
+        return "ok"
+
+    async def record(self, resp: LlmResponse, cost_usd: float | None = None) -> None:
+        """异步写入；失败仅 debug 日志。
+
+        ``cost_usd`` 缺省时按配置价目自动折算，调用方不必逐处传参——
+        历史实现依赖调用方传值，而 Gateway 从未传过，导致该列恒为 0。
+        """
+        if cost_usd is None:
+            cost_usd = compute_cost_usd(resp)
         try:
             c = await self._c()
             await c.insert(
@@ -48,7 +85,7 @@ class LlmCallLogger:
                         resp.tokens_in,
                         resp.tokens_out,
                         resp.latency_ms,
-                        "ok" if not resp.is_template else "template_fallback",
+                        self.resolve_status(resp),
                         cost_usd,
                         resp.cached,
                         resp.fallback_used,
@@ -75,7 +112,7 @@ class LlmCallLogger:
             logger.debug("LLM call log write failed: %s", e)
         # 结构化日志兜底
         logger.info(
-            "llm_call purpose=%s provider=%s model=%s tokens=%d+%d latency=%dms cached=%s fallback=%s",
+            "llm_call purpose=%s provider=%s model=%s tokens=%d+%d latency=%dms cached=%s fallback=%s cost_usd=%.6f",
             resp.purpose.value,
             resp.provider,
             resp.model,
@@ -84,6 +121,7 @@ class LlmCallLogger:
             resp.latency_ms,
             resp.cached,
             resp.fallback_used,
+            cost_usd,
         )
 
     async def close(self) -> None:

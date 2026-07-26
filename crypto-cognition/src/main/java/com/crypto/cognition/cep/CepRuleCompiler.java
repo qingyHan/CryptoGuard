@@ -1,6 +1,7 @@
 package com.crypto.cognition.cep;
 
 import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.config.SidecarRequestFactory;
 import com.crypto.cognition.llm.LlmGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -105,12 +105,11 @@ public class CepRuleCompiler {
 
                 String jsonPayload = objectMapper.writeValueAsString(requestDto);
 
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(targetUrl))
-                        .header("Content-Type", "application/json")
-                        .timeout(Duration.ofSeconds(15))
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
-                        .build();
+                HttpRequest request = SidecarRequestFactory.jsonPost(
+                        targetUrl,
+                        jsonPayload,
+                        Duration.ofSeconds(15),
+                        cognitionProperties.getPy().getInternalToken());
 
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 

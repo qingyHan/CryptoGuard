@@ -1,8 +1,10 @@
 package com.crypto.collector.service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Collector load-shedding decisions kept outside the WebSocket orchestrator so
@@ -30,6 +32,120 @@ final class CollectorLoadSheddingPolicy {
             selected.add(configuredSymbols.get(0));
         }
         return List.copyOf(selected);
+    }
+
+    static List<String> applyDqSuppression(
+            List<String> configuredSymbols,
+            DqRemediationCommand remediationPlan,
+            String exchange,
+            Function<String, String> stdResolver) {
+        List<String> configured = configuredSymbols == null ? List.of() : configuredSymbols;
+        if (remediationPlan == null
+                || !remediationPlan.active()
+                || exchange == null
+                || !exchange.equalsIgnoreCase(remediationPlan.exchange())) {
+            return List.copyOf(configured);
+        }
+        if (remediationPlan.pauseExchange()) {
+            return List.of();
+        }
+        if (remediationPlan.suppressedSymbols().isEmpty()) {
+            return List.copyOf(configured);
+        }
+
+        LinkedHashSet<String> suppressed = new LinkedHashSet<>();
+        for (String symbol : remediationPlan.suppressedSymbols()) {
+            String normalized = BinanceEndpointManager.normalizeToStdSymbol(symbol);
+            if (normalized != null && !normalized.isBlank()) {
+                suppressed.add(normalized);
+            }
+        }
+
+        List<String> filtered = new ArrayList<>();
+        for (String symbol : configured) {
+            String resolved = stdResolver == null ? null : stdResolver.apply(symbol);
+            String normalizedStd = BinanceEndpointManager.normalizeToStdSymbol(resolved);
+            if (normalizedStd == null || !suppressed.contains(normalizedStd)) {
+                filtered.add(symbol);
+            }
+        }
+        return List.copyOf(filtered);
+    }
+
+    static LoadProfilePlan planLoadProfile(
+            List<String> configuredOkxSymbols,
+            List<String> configuredBinanceSymbols,
+            List<String> configuredBybitSymbols,
+            DqRemediationCommand remediationPlan,
+            LoadSheddingDecision decision,
+            boolean currentIngressLoadSheddingActive,
+            List<String> okxCoreSymbols,
+            List<String> binanceCoreSymbols,
+            List<String> bybitCoreSymbols,
+            Function<String, String> binanceStdResolver) {
+        DqRemediationCommand remediation = remediationPlan == null
+                ? DqRemediationCommand.inactive("missing-plan")
+                : remediationPlan;
+        boolean nextIngressLoadSheddingActive = currentIngressLoadSheddingActive;
+        if (decision != null && decision.action() == LoadSheddingAction.ACTIVATE_REDUCED) {
+            nextIngressLoadSheddingActive = true;
+        } else if (decision != null && decision.action() == LoadSheddingAction.RESTORE_FULL) {
+            nextIngressLoadSheddingActive = false;
+        }
+
+        List<String> nextOkxSymbols = applyDqSuppression(
+                configuredOkxSymbols,
+                remediation,
+                "OKX",
+                Function.identity());
+        List<String> nextBinanceSymbols = applyDqSuppression(
+                configuredBinanceSymbols,
+                remediation,
+                "BINANCE",
+                binanceStdResolver);
+        List<String> nextBybitSymbols = applyDqSuppression(
+                configuredBybitSymbols,
+                remediation,
+                "BYBIT",
+                BinanceEndpointManager::normalizeToStdSymbol);
+
+        boolean effectiveLoadShedding = nextIngressLoadSheddingActive || remediation.forceLoadShedding();
+        if (effectiveLoadShedding) {
+            nextOkxSymbols = selectSymbols(nextOkxSymbols, okxCoreSymbols);
+            nextBinanceSymbols = selectSymbols(nextBinanceSymbols, binanceCoreSymbols);
+            nextBybitSymbols = selectSymbols(nextBybitSymbols, bybitCoreSymbols);
+        }
+
+        return new LoadProfilePlan(
+                nextOkxSymbols,
+                nextBinanceSymbols,
+                nextBybitSymbols,
+                effectiveLoadShedding,
+                nextIngressLoadSheddingActive,
+                buildLoadProfileReason(decision, remediation, nextIngressLoadSheddingActive, effectiveLoadShedding));
+    }
+
+    private static String buildLoadProfileReason(
+            LoadSheddingDecision decision,
+            DqRemediationCommand remediationPlan,
+            boolean ingressLoadShedding,
+            boolean effectiveLoadShedding) {
+        List<String> reasons = new ArrayList<>();
+        if (remediationPlan != null && remediationPlan.active()) {
+            reasons.add("dq_remediation:" + remediationPlan.action().toLowerCase());
+            if (!remediationPlan.exchange().isBlank()) {
+                reasons.add("exchange=" + remediationPlan.exchange());
+            }
+            if (!remediationPlan.reason().isBlank()) {
+                reasons.add(remediationPlan.reason());
+            }
+        }
+        if (ingressLoadShedding && decision != null) {
+            reasons.add("ingress:" + decision.reason());
+        } else if (!effectiveLoadShedding && decision != null) {
+            reasons.add(decision.reason());
+        }
+        return reasons.isEmpty() ? "steady" : String.join(",", reasons);
     }
 
     static LoadSheddingDecision evaluateTransition(
@@ -78,6 +194,15 @@ final class CollectorLoadSheddingPolicy {
             long nextPressureSinceMs,
             long nextRecoverySinceMs,
             LoadSheddingAction action,
+            String reason) {
+    }
+
+    record LoadProfilePlan(
+            List<String> okxSymbols,
+            List<String> binanceSymbols,
+            List<String> bybitSymbols,
+            boolean loadSheddingActive,
+            boolean ingressLoadSheddingActive,
             String reason) {
     }
 }

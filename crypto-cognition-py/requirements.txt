@@ -41,13 +41,9 @@ clickhouse-connect>=0.8.0
 
 # ── Observability ─────────────────────────────────────────────────────────
 prometheus-client>=0.21.0
-# langfuse: LLM 调用 tracing（可选；通过 ENV 控制开关）
-langfuse>=2.50.0
-# OpenTelemetry export（Jaeger / OTel Collector）
-opentelemetry-api>=1.27.0
-opentelemetry-sdk>=1.27.0
-opentelemetry-instrumentation-fastapi>=0.48b0
-opentelemetry-instrumentation-httpx>=0.48b0
+# 注：langfuse 与 opentelemetry-* 曾列于此，但 app/ 下从未有过接线代码，
+# 2026-07-26 移除。若要接链路追踪，请与初始化代码一并加回
+# （tests/test_no_unwired_observability_config.py 会校验依赖与实现不脱节）。
 
 # ── Logging ───────────────────────────────────────────────────────────────
 structlog>=24.4.0

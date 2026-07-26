@@ -1,6 +1,7 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.config.SidecarRequestFactory;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
@@ -13,7 +14,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -176,12 +176,11 @@ public class MonthlyReviewService {
 
             String jsonPayload = objectMapper.writeValueAsString(requestDto);
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(targetUrl))
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
-                    .build();
+            HttpRequest request = SidecarRequestFactory.jsonPost(
+                    targetUrl,
+                    jsonPayload,
+                    Duration.ofSeconds(20),
+                    cognitionProperties.getPy().getInternalToken());
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 

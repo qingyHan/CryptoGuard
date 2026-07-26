@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import { reportFrontendError } from '@/utils/errorReporter'
+import { devWarn } from '@/utils/devLog'
 import '@/assets/styles/global.css'
 
 const app = createApp(App)
@@ -11,7 +12,7 @@ const pinia = createPinia()
 
 if (import.meta.env.DEV) {
   app.config.warnHandler = (message) => {
-    console.warn(`[Vue warn] ${message}`)
+    devWarn(`[Vue warn] ${message}`)
   }
 }
 

@@ -8,7 +8,7 @@ from app.settings import get_settings
 
 
 @pytest.mark.asyncio
-async def test_complete_llm_requires_key_in_prod(monkeypatch):
+async def test_complete_llm_respects_prod_settings_gate(monkeypatch):
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.delenv("COGNITION_LLM_PRIMARY_BASE_URL", raising=False)
     monkeypatch.delenv("COGNITION_LLM_PRIMARY_MODEL", raising=False)
@@ -25,7 +25,7 @@ async def test_complete_llm_requires_key_in_prod(monkeypatch):
     monkeypatch.setattr(llm_client, "SECONDARY_KEY", "")
     get_settings.cache_clear()
 
-    with pytest.raises(RuntimeError, match="LLM base_url, model and api_key are required"):
+    with pytest.raises(RuntimeError, match="Production cognition sidecar settings missing required env"):
         await llm_client.complete_llm(None, "hello")
 
     get_settings.cache_clear()

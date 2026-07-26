@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import Layout from '@/features/layout/AppLayoutWorkspace.vue'
+import { useAppStore } from '@/stores'
 
 const routerMocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -24,6 +25,10 @@ const websocketApi = vi.hoisted(() => ({
   connected: { value: false }
 }))
 
+const devLog = vi.hoisted(() => ({
+  devError: vi.fn()
+}))
+
 vi.mock('vue-router', () => ({
   useRoute: () => ({
     path: '/dashboard',
@@ -34,6 +39,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('@/api/auth', () => authApi)
 vi.mock('@/api/alert', () => alertApi)
+vi.mock('@/utils/devLog', () => devLog)
 vi.mock('@/composables/useWebSocket', () => ({
   useWebSocket: () => websocketApi
 }))
@@ -114,6 +120,7 @@ describe('Layout view', () => {
     authApi.logout.mockResolvedValue({})
     alertApi.getUnreadCount.mockResolvedValue(0)
     websocketApi.connect.mockResolvedValue(true)
+    devLog.devError.mockReset()
   })
 
   afterEach(() => {
@@ -171,6 +178,28 @@ describe('Layout view', () => {
     const wrapper = await mountLayout()
 
     expect(wrapper.findComponent({ name: 'GlobalRealtimeBanner' }).exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('routes unread-count failures through devError while degrading global health', async () => {
+    const error = new Error('unread service unavailable')
+    authApi.getUserProfile.mockReturnValue({
+      username: 'user-a',
+      roles: ['ROLE_USER']
+    })
+    authApi.fetchMe.mockResolvedValue({
+      username: 'user-a',
+      roles: ['ROLE_USER']
+    })
+    alertApi.getUnreadCount.mockRejectedValue(error)
+
+    const wrapper = await mountLayout()
+    const appStore = useAppStore()
+
+    expect(appStore.unreadAlertCount).toBe(0)
+    expect(appStore.systemHealth).toBe('warning')
+    expect(devLog.devError).toHaveBeenCalledWith('Failed to fetch unread count:', error)
 
     wrapper.unmount()
   })

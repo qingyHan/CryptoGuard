@@ -1,6 +1,7 @@
 package com.crypto.cognition.why;
 
 import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.config.SidecarRequestFactory;
 import com.crypto.cognition.evidence.EvidenceGraphBuilder;
 import com.crypto.cognition.evidence.EvidenceRanker;
 import com.crypto.cognition.evidence.model.EvidenceGraph;
@@ -16,7 +17,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -36,9 +36,10 @@ import java.util.List;
  * @author Qingyang Han
  * @since 1.0.0
  * @deprecated since 3.0.0 — Why-Engine 主路径已迁移到 crypto-cognition-py
- * (Python sidecar)。本 Java 实现保留为 fallback：当 Python sidecar 不可达 / 熔断时，
- * 由 {@code CognitionRouter} 自动回落到本类执行；新增 Why-Engine 能力不再在此类开发。
- * 迁移路径见 plandoc/ADR-002-python-sidecar.md。
+ * (Python sidecar)。降级由本类自己完成：{@link #analyze} 先经
+ * {@link com.crypto.cognition.config.SidecarRequestFactory} 代理到 sidecar，
+ * 请求失败或非 200 时才回落到本地模板叙事。**没有**外部路由器代为切换。
+ * 新增 Why-Engine 能力不再在此类开发；迁移路径见 plandoc/ADR-002-python-sidecar.md。
  */
 @Deprecated(since = "3.0.0")
 @Slf4j
@@ -146,12 +147,11 @@ public class WhyEngineService {
 
             String jsonPayload = objectMapper.writeValueAsString(requestDto);
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(targetUrl))
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(30))
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
-                    .build();
+            HttpRequest request = SidecarRequestFactory.jsonPost(
+                    targetUrl,
+                    jsonPayload,
+                    Duration.ofSeconds(30),
+                    cognitionProperties.getPy().getInternalToken());
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 

@@ -6,6 +6,7 @@ import com.crypto.api.config.OpenApiConfig;
 import com.crypto.api.controller.CognitionController;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.UserDashboardService;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.FlinkDryRunService;
@@ -79,6 +80,9 @@ class CognitionOpenApiContractTest {
 
     @MockitoBean
     private FeedbackLogger feedbackLogger;
+
+    @MockitoBean
+    private KpiEventService kpiEventService;
 
     @MockitoBean
     @Qualifier("clickHouseJdbcTemplate")

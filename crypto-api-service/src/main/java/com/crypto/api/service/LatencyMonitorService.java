@@ -41,6 +41,11 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class LatencyMonitorService {
 
+    private static final long DEFAULT_HEALTHY_LAG_SECONDS = 120L;
+    private static final long DEFAULT_STALE_LAG_SECONDS = 300L;
+    private static final long FEATURE_SNAPSHOT_HEALTHY_LAG_SECONDS = 180L;
+    private static final long FEATURE_SNAPSHOT_STALE_LAG_SECONDS = 360L;
+
     private final StorageStatsRepository storageStatsRepository;
     private final MeterRegistry meterRegistry;
 
@@ -89,7 +94,7 @@ public class LatencyMonitorService {
                     .register(meterRegistry)
                     .record(lagSeconds, TimeUnit.SECONDS);
 
-            String status = lagSeconds <= 120 ? "HEALTHY" : lagSeconds <= 300 ? "DEGRADED" : "STALE";
+            String status = freshnessStatus(table, lagSeconds);
 
             // Update snapshot cache
             latencySnapshots.put(table, new LatencySnapshot(
@@ -113,6 +118,17 @@ public class LatencyMonitorService {
         } catch (Exception e) {
             log.debug("Failed to measure freshness for {}: {}", table, e.getMessage());
         }
+    }
+
+    static String freshnessStatus(String table, long lagSeconds) {
+        boolean featureSnapshot = "ads_feature_snapshot_1m".equals(table);
+        long healthyLag = featureSnapshot
+                ? FEATURE_SNAPSHOT_HEALTHY_LAG_SECONDS
+                : DEFAULT_HEALTHY_LAG_SECONDS;
+        long staleLag = featureSnapshot
+                ? FEATURE_SNAPSHOT_STALE_LAG_SECONDS
+                : DEFAULT_STALE_LAG_SECONDS;
+        return lagSeconds <= healthyLag ? "HEALTHY" : lagSeconds <= staleLag ? "DEGRADED" : "STALE";
     }
 
     /**

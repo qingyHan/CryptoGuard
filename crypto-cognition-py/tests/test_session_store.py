@@ -100,6 +100,26 @@ async def test_add_message_serializes_steps_to_json():
 
 
 @pytest.mark.asyncio
+async def test_add_message_persists_grounding_metadata():
+    conn = FakeConn()
+    store = _store_with(conn)
+    await store.add_message(
+        "sess-1",
+        "assistant",
+        "answer",
+        steps=[{"stepIndex": 1}],
+        grounded=True,
+        evidence_count=2,
+        data_missing_reason=None,
+    )
+    sql, args = conn.execute_calls[0]
+    assert "grounded" in sql
+    assert "evidence_count" in sql
+    assert "data_missing_reason" in sql
+    assert args[-3:] == (True, 2, None)
+
+
+@pytest.mark.asyncio
 async def test_get_history_maps_rows_to_chatmessages():
     conn = FakeConn()
     conn.fetch_result = [
@@ -123,6 +143,9 @@ async def test_get_messages_parses_steps_json():
             "role": "assistant",
             "content": "a",
             "steps": json.dumps([{"stepIndex": 1}]),
+            "grounded": True,
+            "evidence_count": 1,
+            "data_missing_reason": None,
             "created_at": "2026-05-31T00:00:00",
         },
         {
@@ -131,13 +154,21 @@ async def test_get_messages_parses_steps_json():
             "role": "user",
             "content": "q",
             "steps": None,
+            "grounded": None,
+            "evidence_count": None,
+            "data_missing_reason": None,
             "created_at": "2026-05-31T00:00:01",
         },
     ]
     store = _store_with(conn)
     msgs = await store.get_messages("sess-1")
     assert msgs[0]["steps"] == [{"stepIndex": 1}]
+    assert msgs[0]["grounded"] is True
+    assert msgs[0]["evidence_count"] == 1
+    assert msgs[0]["data_missing_reason"] is None
     assert msgs[1]["steps"] == []  # None → 空列表
+    assert msgs[1]["grounded"] is None
+    assert msgs[1]["evidence_count"] is None
 
 
 @pytest.mark.asyncio
@@ -165,6 +196,17 @@ async def test_get_messages_enforces_ownership_predicate():
     # 仅当会话归属该 user 时才返回消息
     assert "EXISTS" in sql and "user_id IS NOT DISTINCT FROM" in sql
     assert args == ("sess-1", 7)
+
+
+@pytest.mark.asyncio
+async def test_init_tables_adds_grounding_metadata_columns_for_existing_tables():
+    conn = FakeConn()
+    await ChatSessionStore._init_tables(FakePool(conn))
+
+    ddl = "\n".join(sql for sql, _ in conn.execute_calls)
+    assert "ADD COLUMN IF NOT EXISTS grounded BOOLEAN" in ddl
+    assert "ADD COLUMN IF NOT EXISTS evidence_count INTEGER" in ddl
+    assert "ADD COLUMN IF NOT EXISTS data_missing_reason TEXT" in ddl
 
 
 @pytest.mark.asyncio

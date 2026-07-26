@@ -24,6 +24,12 @@ public class PaperTradingEngine {
     private final String strategyType;
     private final BacktestParams params;
     private final BacktestTradingEngine tradingEngine;
+    private String feedMode;
+    private String interval;
+    private String signal;
+    private String signalSource;
+    private String dataSource;
+    private Long dataFreshnessMs;
 
     private PaperTradingEngine(String accountId, String symbol, String strategyType,
             BacktestParams params, BacktestTradingEngine tradingEngine) {
@@ -49,10 +55,14 @@ public class PaperTradingEngine {
     }
 
     public PaperTradingSnapshot onBar(PaperTradingBarRequest bar) {
+        if (isDuplicateOrStale(bar.getTimestamp())) {
+            return snapshot();
+        }
         String signal = normalizeSignal(bar.getSignal());
         String label = (bar.getSignalLabel() == null || bar.getSignalLabel().isBlank())
                 ? signal
                 : bar.getSignalLabel();
+        applyFeedMetadata(bar, signal);
         tradingEngine.onBar(bar.getTimestamp(), bar.getOpen(), bar.getClose(), signal, label);
         return snapshot();
     }
@@ -74,6 +84,13 @@ public class PaperTradingEngine {
                 .advisoryOnly(true)
                 .initialCash(params.getInitialCash())
                 .result(result)
+                .feedMode(feedMode)
+                .interval(resolveSnapshotInterval())
+                .lastBarTimestamp(lastProcessedBarTimestamp())
+                .signal(signal)
+                .signalSource(signalSource)
+                .dataSource(dataSource)
+                .dataFreshnessMs(dataFreshnessMs)
                 .engineState(tradingEngine.snapshotState())
                 .params(params)
                 .updatedAt(DateTimeUtil.nowUtcInstant().toEpochMilli())
@@ -86,6 +103,57 @@ public class PaperTradingEngine {
 
     public BacktestParams getParams() {
         return params;
+    }
+
+    public String getSymbol() {
+        return symbol;
+    }
+
+    public String getStrategyType() {
+        return strategyType;
+    }
+
+    private boolean isDuplicateOrStale(Long timestamp) {
+        if (timestamp == null) {
+            return false;
+        }
+        Long last = lastProcessedBarTimestamp();
+        return last != null && timestamp <= last;
+    }
+
+    private void applyFeedMetadata(PaperTradingBarRequest bar, String signal) {
+        this.feedMode = normalizeBlank(bar.getFeedMode(), "MANUAL_DEBUG");
+        this.interval = normalizeInterval(bar.getInterval(), params.getInterval());
+        this.signal = signal;
+        this.signalSource = normalizeBlank(bar.getSignalSource(),
+                "MANUAL_DEBUG".equals(feedMode) ? "MANUAL" : "SYSTEM");
+        this.dataSource = normalizeBlank(bar.getDataSource(),
+                "MANUAL_DEBUG".equals(feedMode) ? "MANUAL" : "UNKNOWN");
+        this.dataFreshnessMs = bar.getDataFreshnessMs();
+        if ((bar.getSignalLabel() == null || bar.getSignalLabel().isBlank()) && signal != null) {
+            this.signalSource = normalizeBlank(this.signalSource, "SYSTEM");
+        }
+    }
+
+    private String resolveSnapshotInterval() {
+        return normalizeInterval(interval, params.getInterval());
+    }
+
+    private Long lastProcessedBarTimestamp() {
+        BacktestResult result = tradingEngine.getResult();
+        if (result == null || result.getEquityCurve() == null || result.getEquityCurve().isEmpty()) {
+            return null;
+        }
+        return result.getEquityCurve().get(result.getEquityCurve().size() - 1).getTimestamp();
+    }
+
+    private static String normalizeBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String normalizeInterval(String value, String fallback) {
+        String resolved = value == null || value.isBlank() ? fallback : value;
+        return resolved == null || resolved.isBlank() ? null : resolved.trim().toLowerCase(Locale.ROOT);
     }
 
     private static String normalizeSignal(String signal) {

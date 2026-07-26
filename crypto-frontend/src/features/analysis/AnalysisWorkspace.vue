@@ -183,6 +183,7 @@
             :physical-registry="modelPhysicalRegistry"
             :gate="modelGate"
             :gate-history="modelGateHistory"
+            :feedback-kpi="decisionFeedbackKpi"
           />
         </el-col>
       </el-row>
@@ -259,6 +260,7 @@ const {
   modelOutcomeScorecards,
   modelActiveOutcomeScorecards,
   modelOutcomeSummary,
+  decisionFeedbackKpi,
   modelOutcomeRecommendation,
   modelGovernance,
   modelPhysicalRegistry,

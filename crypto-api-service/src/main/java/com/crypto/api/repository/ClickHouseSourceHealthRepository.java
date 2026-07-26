@@ -22,8 +22,12 @@ class ClickHouseSourceHealthRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, limit);
         } catch (Exception e) {
-            log.warn("查询源健康指标失败: {}", e.getMessage());
+            log.warn("查询源健康指标失败: reason={}", failureReason(e));
             return List.of();
         }
+    }
+
+    private static String failureReason(Exception e) {
+        return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 }

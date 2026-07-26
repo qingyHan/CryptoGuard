@@ -10,6 +10,7 @@ import org.springframework.core.env.Environment;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 安全配置属性
@@ -24,15 +25,18 @@ import java.util.List;
 public class SecurityConfigProperties {
 
     private static final List<String> KNOWN_WEAK_SECRET_PATTERNS = Arrays.asList(
+            "admin123456",
             "changeme",
             "replace_with",
             "local-dev",
             "local_dev",
+            "local-placeholder",
             "default",
             "test-secret",
             "test_secret",
             "example"
     );
+    private static final Set<String> PRODUCTION_PROFILES = Set.of("prod", "production");
 
     private JwtConfig jwt = new JwtConfig();
 
@@ -52,7 +56,7 @@ public class SecurityConfigProperties {
                     "JWT secret must be at least 32 characters. Generate one with: openssl rand -base64 48");
         }
         boolean isProdProfile = environment != null
-                && Arrays.asList(environment.getActiveProfiles()).contains("prod");
+                && Arrays.stream(environment.getActiveProfiles()).anyMatch(PRODUCTION_PROFILES::contains);
         String lowered = secret.toLowerCase();
         for (String pattern : KNOWN_WEAK_SECRET_PATTERNS) {
             if (lowered.contains(pattern)) {

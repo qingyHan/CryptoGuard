@@ -11,6 +11,9 @@
         :steps="message.steps"
         :is-template-fallback="message.isTemplateFallback"
         :fallback-reason="message.fallbackReason"
+        :grounded="inferredGrounded"
+        :evidence-count="inferredEvidenceCount"
+        :data-missing-reason="inferredDataMissingReason"
       />
 
       <div class="message-bubble">
@@ -32,18 +35,36 @@
       <div class="message-time font-mono">
         {{ formatTimeOnly(message.createdAt) }}
       </div>
+
+      <div v-if="isAgentMessage" class="feedback-actions">
+        <button type="button" class="feedback-action" @click="emitFeedback('HELPFUL')">有用</button>
+        <button
+          type="button"
+          class="feedback-action is-negative"
+          @click="emitFeedback('MISLEADING')"
+        >
+          误导
+        </button>
+        <button type="button" class="feedback-action is-adopted" @click="emitFeedback('ADOPTED')">
+          采纳参考
+        </button>
+        <button type="button" class="feedback-action is-muted" @click="emitFeedback('IGNORED')">
+          忽略
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import dayjs from 'dayjs'
 import { Cpu, User } from '@element-plus/icons-vue'
 import { renderMarkdown } from '@/utils/markdown'
 import DynamicViewRenderer from './DynamicViewRenderer.vue'
 import ChatStepTimeline from './ChatStepTimeline.vue'
 
-defineProps({
+const props = defineProps({
   message: {
     type: Object,
     required: true
@@ -52,6 +73,62 @@ defineProps({
     type: String,
     default: 'BTC-USDT'
   }
+})
+
+const emit = defineEmits(['feedback'])
+
+const PROJECT_EVIDENCE_ACTIONS = new Set([
+  'query_kline',
+  'query_alerts',
+  'query_arbitrage_events',
+  'query_ops_runtime',
+  'query_dq_suspect_events',
+  'query_funding_rate',
+  'fetch_onchain_near',
+  'recall_similar_cases',
+  'build_evidence_graph',
+  'get_model_prediction',
+  'compute_feature_snapshot'
+])
+
+const isAgentMessage = computed(() => props.message?.sender === 'agent')
+
+const emitFeedback = (feedback) => {
+  emit('feedback', {
+    message: props.message,
+    feedback,
+    grounded: inferredGrounded.value,
+    evidenceCount: inferredEvidenceCount.value,
+    dataMissingReason: inferredDataMissingReason.value
+  })
+}
+
+const inferredEvidenceCount = computed(() => {
+  if (Number.isFinite(props.message.evidenceCount)) {
+    return props.message.evidenceCount
+  }
+  return (props.message.steps || []).filter((step) => {
+    if (!PROJECT_EVIDENCE_ACTIONS.has(step.action)) return false
+    const observation = step.observation || ''
+    return !String(observation).includes('"error"')
+  }).length
+})
+
+const inferredGrounded = computed(() => {
+  if (typeof props.message.grounded === 'boolean') {
+    return props.message.grounded
+  }
+  return inferredEvidenceCount.value > 0
+})
+
+const inferredDataMissingReason = computed(() => {
+  if (props.message.dataMissingReason) {
+    return props.message.dataMissingReason
+  }
+  if (!inferredGrounded.value && props.message.isTemplateFallback) {
+    return props.message.fallbackReason || 'missing_project_evidence'
+  }
+  return null
 })
 
 const parseViewSpec = (spec) => {
@@ -165,6 +242,62 @@ const formatTimeOnly = (timestamp) => {
   color: #64748b;
   align-self: flex-end;
   margin-right: 4px;
+}
+
+.feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+}
+
+.feedback-action {
+  border: 1px solid rgba(34, 197, 94, 0.24);
+  background: rgba(34, 197, 94, 0.08);
+  color: #86efac;
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.feedback-action:hover {
+  border-color: rgba(34, 197, 94, 0.46);
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.feedback-action.is-negative {
+  border-color: rgba(248, 113, 113, 0.24);
+  background: rgba(248, 113, 113, 0.08);
+  color: #fca5a5;
+}
+
+.feedback-action.is-negative:hover {
+  border-color: rgba(248, 113, 113, 0.46);
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.feedback-action.is-adopted {
+  border-color: rgba(96, 165, 250, 0.24);
+  background: rgba(96, 165, 250, 0.08);
+  color: #93c5fd;
+}
+
+.feedback-action.is-adopted:hover {
+  border-color: rgba(96, 165, 250, 0.46);
+  background: rgba(96, 165, 250, 0.14);
+}
+
+.feedback-action.is-muted {
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.08);
+  color: #cbd5e1;
+}
+
+.feedback-action.is-muted:hover {
+  border-color: rgba(148, 163, 184, 0.46);
+  background: rgba(148, 163, 184, 0.14);
 }
 
 .is-user .message-time {

@@ -58,6 +58,60 @@ class DataCollectorServiceRateTest {
     }
 
     @Test
+    void applyDqSuppressionShouldKeepConfiguredSymbolsWhenCommandInactive() {
+        DqRemediationCommand command = DqRemediationCommand.inactive("missing-plan");
+
+        List<String> selected = CollectorLoadSheddingPolicy.applyDqSuppression(
+                List.of("btcusdt", "ethusdt"),
+                command,
+                "BINANCE",
+                DataCollectorServiceRateTest::normalizeBinanceStd);
+
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), selected);
+    }
+
+    @Test
+    void applyDqSuppressionShouldPauseMatchingExchange() {
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+                entry("active", true),
+                entry("action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD"),
+                entry("scope", "EXCHANGE"),
+                entry("exchange", "BYBIT"),
+                entry("suppressedSymbols", List.of("BTC-USDT")),
+                entry("pauseExchange", true),
+                entry("expireAt", 60_000L),
+                entry("updatedAt", 1_000L)), 10_000L);
+
+        List<String> selected = CollectorLoadSheddingPolicy.applyDqSuppression(
+                List.of("BTC-USDT", "ETH-USDT"),
+                command,
+                "BYBIT",
+                BinanceEndpointManager::normalizeToStdSymbol);
+
+        Assertions.assertEquals(List.of(), selected);
+    }
+
+    @Test
+    void applyDqSuppressionShouldFilterOnlyMatchingStdSymbolsInOrder() {
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+                entry("active", true),
+                entry("action", "SUPPRESS_SYMBOLS"),
+                entry("scope", "SYMBOL"),
+                entry("exchange", "BINANCE"),
+                entry("suppressedSymbols", List.of("BTC-USDT", "DOGE-USDT")),
+                entry("expireAt", 60_000L),
+                entry("updatedAt", 1_000L)), 10_000L);
+
+        List<String> selected = CollectorLoadSheddingPolicy.applyDqSuppression(
+                List.of("btcusdt", "ethusdt", "solusdt"),
+                command,
+                "BINANCE",
+                DataCollectorServiceRateTest::normalizeBinanceStd);
+
+        Assertions.assertEquals(List.of("ethusdt", "solusdt"), selected);
+    }
+
+    @Test
     void evaluateLoadSheddingTransitionShouldActivateAfterPressureWindow() {
         CollectorLoadSheddingPolicy.LoadSheddingDecision decision = CollectorLoadSheddingPolicy.evaluateTransition(
                 true,
@@ -136,6 +190,71 @@ class DataCollectorServiceRateTest {
     }
 
     @Test
+    void planLoadProfileShouldActivateCoreSymbolsWhenIngressPressureActivates() {
+        CollectorLoadSheddingPolicy.LoadProfilePlan plan = CollectorLoadSheddingPolicy.planLoadProfile(
+                List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
+                List.of("btcusdt", "ethusdt", "solusdt"),
+                List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
+                DqRemediationCommand.inactive("missing-plan"),
+                new CollectorLoadSheddingPolicy.LoadSheddingDecision(
+                        30_000L,
+                        0L,
+                        CollectorLoadSheddingPolicy.LoadSheddingAction.ACTIVATE_REDUCED,
+                        "ingress_pressure"),
+                false,
+                List.of("BTC-USDT", "ETH-USDT"),
+                List.of("btcusdt", "ethusdt"),
+                List.of("BTC-USDT", "ETH-USDT"),
+                DataCollectorServiceRateTest::normalizeBinanceStd);
+
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), plan.okxSymbols());
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), plan.binanceSymbols());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), plan.bybitSymbols());
+        Assertions.assertTrue(plan.loadSheddingActive());
+        Assertions.assertTrue(plan.ingressLoadSheddingActive());
+        Assertions.assertEquals("ingress:ingress_pressure", plan.reason());
+    }
+
+    @Test
+    void planLoadProfileShouldApplyDqSuppressionBeforeForcedCoreSelection() {
+        DqRemediationCommand command = DqRemediationCommand.fromPayload(Map.ofEntries(
+                entry("active", true),
+                entry("action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"),
+                entry("scope", "SYMBOL"),
+                entry("exchange", "BINANCE"),
+                entry("suppressedSymbols", List.of("BTC-USDT")),
+                entry("forceLoadShedding", true),
+                entry("reason", "dqIncident=ALERT"),
+                entry("expireAt", 60_000L),
+                entry("updatedAt", 1_000L)), 10_000L);
+
+        CollectorLoadSheddingPolicy.LoadProfilePlan plan = CollectorLoadSheddingPolicy.planLoadProfile(
+                List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
+                List.of("btcusdt", "ethusdt", "solusdt"),
+                List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"),
+                command,
+                new CollectorLoadSheddingPolicy.LoadSheddingDecision(
+                        0L,
+                        30_000L,
+                        CollectorLoadSheddingPolicy.LoadSheddingAction.NOOP,
+                        "pressure_recovered"),
+                false,
+                List.of("BTC-USDT", "ETH-USDT"),
+                List.of("btcusdt", "ethusdt"),
+                List.of("BTC-USDT", "ETH-USDT"),
+                DataCollectorServiceRateTest::normalizeBinanceStd);
+
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), plan.okxSymbols());
+        Assertions.assertEquals(List.of("ethusdt"), plan.binanceSymbols());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), plan.bybitSymbols());
+        Assertions.assertTrue(plan.loadSheddingActive());
+        Assertions.assertFalse(plan.ingressLoadSheddingActive());
+        Assertions.assertEquals(
+                "dq_remediation:reduce_load_and_suppress_symbols,exchange=BINANCE,dqIncident=ALERT",
+                plan.reason());
+    }
+
+    @Test
     void buildTrackedSymbolsSnapshotShouldNormalizeAndDeduplicateAcrossSources() {
         Set<String> tracked = CollectorSymbolPlanner.buildTrackedSymbolsSnapshot(
                 List.of("BTC-USDT", "ETH-USDT"),
@@ -170,5 +289,9 @@ class DataCollectorServiceRateTest {
         Assertions.assertEquals("OKX", command.exchange());
         Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), command.suppressedSymbols());
         Assertions.assertEquals("MITIGATING", command.toMap().get("incidentLifecycleStatus"));
+    }
+
+    private static String normalizeBinanceStd(String symbol) {
+        return BinanceEndpointManager.normalizeToStdSymbol(symbol);
     }
 }

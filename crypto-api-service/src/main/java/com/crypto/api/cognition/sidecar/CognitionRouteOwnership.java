@@ -96,10 +96,6 @@ public final class CognitionRouteOwnership {
                 "/api/cognition/cep/compile",
                 "deterministic Java CEP parser fallback remains available when Python is unavailable");
         javaFallback(policies,
-                "/api/cognition/ops/diagnose",
-                "/api/cognition/ops/diagnose",
-                "Java rule fallback remains available for ops diagnosis");
-        javaFallback(policies,
                 "/api/cognition/report/monthly",
                 "/api/cognition/review/monthly",
                 "Java template report fallback remains available when Python is unavailable");
@@ -113,6 +109,9 @@ public final class CognitionRouteOwnership {
         javaOnly(policies, "/api/cognition/sandbox/gallery");
         javaOnly(policies, "/api/cognition/sandbox/gallery/{id}/like");
         javaOnly(policies, "/api/cognition/diagnose");
+        // OpsCopilotService 只调用 Java LlmGateway，从不请求 Python sidecar；
+        // 声明 pythonPath 会把"从未发生的 Python 主路径"写进契约，因此归 JAVA_ONLY。
+        javaOnly(policies, "/api/cognition/ops/diagnose");
         javaOnly(policies, "/api/cognition/model/drift-check");
         javaOnly(policies, "/api/cognition/model/retrain");
         javaOnly(policies, "/api/cognition/scaling/suggestions");

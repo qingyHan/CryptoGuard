@@ -11,6 +11,7 @@
       :key="msg.messageId"
       :message="msg"
       :symbol="symbol"
+      @feedback="$emit('feedback', $event)"
     />
 
     <ChatLoadingBubble v-if="loading" :stage="loadingStage" :elapsed="loadingElapsed" />
@@ -50,7 +51,7 @@ defineProps({
   }
 })
 
-defineEmits(['apply-command'])
+defineEmits(['apply-command', 'feedback'])
 
 const containerRef = ref(null)
 

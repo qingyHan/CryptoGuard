@@ -1,6 +1,7 @@
 import json
 import logging
 
+from app.llm.schemas import LlmPurpose
 from app.llm_client import complete_llm
 
 logger = logging.getLogger("ops.dq_diagnoser")
@@ -49,7 +50,8 @@ class DqDiagnoser:
                 system_prompt=system_prompt,
                 user_message=user_message,
                 max_tokens=2000,
-                temperature=0.1
+                temperature=0.1,
+                purpose=LlmPurpose.OPS_DIAGNOSE
             )
             content = response.content.strip()
 

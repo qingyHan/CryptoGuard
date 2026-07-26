@@ -104,7 +104,8 @@
         }
       ],
       "title": "当前时段总花费 (Total LLM Cost)",
-      "type": "stat"
+      "type": "stat",
+      "description": "成本按 COGNITION_LLM_PRICE_INPUT_PER_1M_USD / COGNITION_LLM_PRICE_OUTPUT_PER_1M_USD 折算。未配置单价时 cost_usd 恒为 0 且 cog_llm_call_log.status=unpriced —— 此时本面板的 0 表示“未计价”，不代表开销为零。"
     },
     {
       "datasource": {
@@ -385,7 +386,8 @@
         }
       ],
       "title": "LLM 成本消费趋势（按模型细分）",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "同上：若曲线恒为 0，先确认是否配置了 LLM 单价（status=unpriced 即未计价）。"
     },
     {
       "datasource": {

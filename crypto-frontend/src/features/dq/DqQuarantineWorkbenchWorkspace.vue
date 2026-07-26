@@ -343,6 +343,17 @@
           <div class="audit-meta">
             {{ entry.exchange || 'GLOBAL' }} / {{ entry.scope || 'NONE' }}
           </div>
+          <div v-if="entry.triggerType" class="audit-meta">
+            来源：{{ formatAuditTrigger(entry.triggerType) }}
+          </div>
+          <div v-if="hasPreviousPlan(entry)" class="audit-meta">
+            前态：{{ formatRemediationTransition(entry) }}
+          </div>
+          <div v-if="entry.manualOverrideExpired" class="audit-meta">恢复原因：人工接管已过期</div>
+          <div v-if="entry.manualOverrideExpired" class="audit-meta">
+            {{ entry.manualOverrideOperator || 'manual' }} /
+            {{ entry.manualOverrideTicketId || 'no-ticket' }}
+          </div>
           <div class="audit-meta">
             {{ entry.pauseExchange ? '整所暂停' : `抑制 ${entry.suppressedSymbolCount || 0} 对` }}
           </div>
@@ -377,6 +388,7 @@
                 {{ entry.exchange || 'GLOBAL' }} / {{ entry.operator || 'manual' }}
               </div>
               <div class="audit-meta">{{ entry.ticketId || 'no-ticket' }}</div>
+              <div v-if="entry.changeType === 'MANUAL_EXPIRED'" class="audit-meta">自然过期</div>
             </div>
           </div>
         </el-card>
@@ -519,6 +531,7 @@ import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
 import { formatDateTime } from '@/utils/datetime'
+import { devError } from '@/utils/devLog'
 import {
   acknowledgeDqIncident,
   applyManualDqOverride,
@@ -559,6 +572,23 @@ const DQ_STATUS_ZH = {
   ACTIVE: '生效中'
 }
 const dqZh = (code) => DQ_STATUS_ZH[code] || code || '—'
+
+const AUDIT_TRIGGER_ZH = {
+  SCHEDULED_REFRESH: '定时刷新',
+  MANUAL_OVERRIDE_APPLIED: '人工接管',
+  MANUAL_OVERRIDE_RELEASED: '释放接管',
+  INCIDENT_ACKNOWLEDGED: '事件确认'
+}
+const formatAuditTrigger = (code) => AUDIT_TRIGGER_ZH[code] || code || '—'
+const hasPreviousPlan = (entry = {}) =>
+  Boolean(entry.previousAction || entry.previousExchange || entry.previousScope)
+const formatRemediationTransition = (entry = {}) => {
+  const previousAction = entry.previousAction || 'NONE'
+  const previousExchange = entry.previousExchange || 'GLOBAL'
+  const currentAction = entry.action || 'NONE'
+  const currentExchange = entry.exchange || 'GLOBAL'
+  return `${previousAction} / ${previousExchange} → ${currentAction} / ${currentExchange}`
+}
 
 const summary = ref({})
 const incident = ref({
@@ -757,7 +787,7 @@ const loadData = async () => {
       ...(autonomyRes?.data || {})
     }
   } catch (error) {
-    console.error('加载 DQ 隔离工作台失败:', error)
+    devError('加载 DQ 隔离工作台失败:', error)
     ElMessage.error('加载 DQ 隔离工作台失败')
   } finally {
     loading.value = false
@@ -816,7 +846,7 @@ const handleApplyManualOverride = async () => {
     ElMessage.success('已应用人工接管')
     await loadData()
   } catch (error) {
-    console.error('应用人工接管失败:', error)
+    devError('应用人工接管失败:', error)
     ElMessage.error('应用人工接管失败')
   } finally {
     actionLoading.value = false
@@ -838,7 +868,7 @@ const handleReleaseManualOverride = async () => {
     ElMessage.success('已释放人工接管')
     await loadData()
   } catch (error) {
-    console.error('释放人工接管失败:', error)
+    devError('释放人工接管失败:', error)
     ElMessage.error('释放人工接管失败')
   } finally {
     actionLoading.value = false
@@ -861,7 +891,7 @@ const handleAcknowledgeIncident = async () => {
     ElMessage.success('已确认当前 incident')
     await loadData()
   } catch (error) {
-    console.error('确认 incident 失败:', error)
+    devError('确认 incident 失败:', error)
     ElMessage.error('确认 incident 失败')
   } finally {
     actionLoading.value = false

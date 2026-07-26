@@ -44,9 +44,38 @@ public class StorageStatsRepository {
             "ads_dq_event_quarantine",
             "ads_dq_metrics_1m",
             "ads_source_health_1m",
-            "ads_arbitrage_alerts");
+            "ads_arbitrage_alerts",
+            "ods_onchain_transfer_raw",
+            "dwd_onchain_transfer_norm",
+            "dws_onchain_exchange_flow_1h",
+            "ads_onchain_exchange_flow_1h");
 
-    private static final Set<String> ALLOWED_TABLES = Set.copyOf(MONITORING_TABLES);
+    private static final Set<String> ALLOWED_TABLES = Set.of(
+            "trade_details",
+            "kline_data",
+            "ods_trade_raw",
+            "dwd_trade_norm",
+            "dws_fused_ticker_1s",
+            "dws_kline_1m",
+            "dws_kline_5m",
+            "dws_kline_15m",
+            "dws_kline_1h",
+            "ads_feature_snapshot_1m",
+            "ads_model_signal_1m",
+            "ads_model_signal_active_1m",
+            "ads_model_drift_1h",
+            "ads_signal_outcome_eval_1m",
+            "ads_dq_event_quarantine",
+            "ads_dq_metrics_1m",
+            "ads_source_health_1m",
+            "ads_arbitrage_alerts",
+            "ods_onchain_transfer_raw",
+            "dwd_onchain_transfer_norm",
+            "dws_onchain_exchange_flow_1h",
+            "ads_onchain_exchange_flow_1h",
+            "ads_decision_trace_event",
+            "ads_paper_trading_fixed_horizon_outcome_1m",
+            "ads_decision_quality_fact");
 
     private static final Set<String> ALLOWED_TIME_COLUMNS = Set.of(
             "insert_time",
@@ -89,7 +118,7 @@ public class StorageStatsRepository {
         } catch (Exception e) {
             // [A2] 个别表损坏不应清零全部统计：批量失败时退化为逐表查询，
             // 单表失败仅丢该表，其余表统计照常返回。
-            log.warn("批量存储统计失败，降级逐表查询: {}", e.getMessage());
+            log.warn("批量存储统计失败，降级逐表查询: reason={}", failureReason(e));
             return queryTableStorageStatsPerTable(safeTables);
         }
     }
@@ -106,7 +135,7 @@ public class StorageStatsRepository {
             try {
                 results.addAll(clickHouseJdbcTemplate.queryForList(perTableSql, table));
             } catch (Exception ex) {
-                log.warn("表 {} 存储统计查询失败（已跳过）: {}", table, ex.getMessage());
+                log.warn("表 {} 存储统计查询失败（已跳过）: reason={}", table, failureReason(ex));
             }
         }
         return results;
@@ -119,14 +148,14 @@ public class StorageStatsRepository {
         if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || seconds <= 0) {
             return 0L;
         }
-        LocalDateTime cutoff = DateTimeUtil.nowUtc().minusSeconds(seconds);
+        LocalDateTime cutoff = DateTimeUtil.nowUtc().minusSeconds(seconds).withNano(0);
         String sql = "SELECT count() FROM " + table +
                 " WHERE " + timeColumn + " >= ?";
         try {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, cutoff);
             return count == null ? 0L : count;
         } catch (Exception e) {
-            log.debug("统计{}最近{}秒写入失败: {}", table, seconds, e.getMessage());
+            log.debug("统计{}最近{}秒写入失败: reason={}", table, seconds, failureReason(e));
             return 0L;
         }
     }
@@ -142,7 +171,7 @@ public class StorageStatsRepository {
         try {
             return clickHouseJdbcTemplate.queryForObject(sql, LocalDateTime.class);
         } catch (Exception e) {
-            log.debug("查询{}最大时间失败: {}", table, e.getMessage());
+            log.debug("查询{}最大时间失败: reason={}", table, failureReason(e));
             return null;
         }
     }
@@ -159,7 +188,7 @@ public class StorageStatsRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, timestamp);
             return count != null && count > 0L;
         } catch (Exception e) {
-            log.debug("查询{}时间桶{}是否存在失败: {}", table, timestamp, e.getMessage());
+            log.debug("查询{}时间桶{}是否存在失败: reason={}", table, timestamp, failureReason(e));
             return false;
         }
     }
@@ -177,7 +206,7 @@ public class StorageStatsRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, String.class, table);
         } catch (Exception e) {
-            log.warn("查询{}列信息失败: {}", table, e.getMessage());
+            log.warn("查询{}列信息失败: reason={}", table, failureReason(e));
             return List.of();
         }
     }
@@ -195,7 +224,7 @@ public class StorageStatsRepository {
             String engine = clickHouseJdbcTemplate.queryForObject(sql, String.class, table);
             return engine == null ? "" : engine;
         } catch (Exception e) {
-            log.warn("查询{}表引擎失败: {}", table, e.getMessage());
+            log.warn("查询{}表引擎失败: reason={}", table, failureReason(e));
             return "";
         }
     }
@@ -206,6 +235,11 @@ public class StorageStatsRepository {
 
     private boolean isAllowedTimeColumn(String column) {
         return column != null && ALLOWED_TIME_COLUMNS.contains(column);
+    }
+
+    private static String failureReason(Throwable error) {
+        String simpleName = error == null ? "" : error.getClass().getSimpleName();
+        return simpleName.isBlank() ? "UnknownFailure" : simpleName;
     }
 
     private List<String> filterAllowedTables(List<String> tables) {

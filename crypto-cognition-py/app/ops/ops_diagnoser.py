@@ -1,5 +1,6 @@
 import logging
 
+from app.llm.schemas import LlmPurpose
 from app.llm_client import complete_llm
 
 logger = logging.getLogger("ops.ops_diagnoser")
@@ -27,7 +28,8 @@ class OpsDiagnoser:
                 system_prompt=system_prompt,
                 user_message=user_message,
                 max_tokens=2500,
-                temperature=0.3
+                temperature=0.3,
+                purpose=LlmPurpose.OPS_DIAGNOSE
             )
             return response.content
         except Exception as e:

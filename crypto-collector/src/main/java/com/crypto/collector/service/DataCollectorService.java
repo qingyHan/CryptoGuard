@@ -74,6 +74,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final BybitClientFactory        bybitClientFactory;
     private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
+    private CollectorLoadProfileMetrics loadProfileMetrics = CollectorLoadProfileMetrics.noop();
 
     /**
      * [P0-2] 旁路盘口深度采集（独立于 trade 链路，可经 crypto.collector.depth.enabled 开关）。
@@ -138,6 +139,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final AtomicReference<String> leadershipReason = new AtomicReference<>("booting");
     private final AtomicReference<String> observedLeaderInstanceId = new AtomicReference<>("");
     private final AtomicReference<String> observedLeaderRunId = new AtomicReference<>("");
+    private final BybitReconnectDispatcher bybitReconnectDispatcher = new BybitReconnectDispatcher();
     private volatile DqRemediationCommand currentDqRemediation = DqRemediationCommand.inactive("not-loaded");
 
     /** 非 Spring 管理的守护线程，在 @PostConstruct 中构造并启动。*/
@@ -352,6 +354,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
     }
 
+    @Autowired(required = false)
+    public void setLoadProfileMetrics(CollectorLoadProfileMetrics loadProfileMetrics) {
+        if (loadProfileMetrics != null) {
+            this.loadProfileMetrics = loadProfileMetrics;
+        }
+    }
+
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     /**
@@ -430,9 +439,9 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
         log.info("Collector runtime ready — okxConnections={}, okxSymbols={}, binanceConnections={}, binanceSymbols={}, bybit={}",
-                uniqueClientCount(clientMap.values()),
+                uniqueOpenClientCount(clientMap.values()),
                 clientMap.size(),
-                uniqueClientCount(binanceClientMap.values()),
+                uniqueOpenClientCount(binanceClientMap.values()),
                 binanceClientMap.size(),
                 bybitClient != null && bybitClient.isOpen());
 
@@ -590,8 +599,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     /** 返回所有交易所连接状态（供 CollectorHealthController 使用）。*/
     public Map<String, Object> getConnectionStatus() {
         Map<String, Object> status = new ConcurrentHashMap<>();
-        int okxConnectionCount = uniqueClientCount(clientMap.values());
-        int binanceConnectionCount = uniqueClientCount(binanceClientMap.values());
+        int okxConnectionCount = uniqueOpenClientCount(clientMap.values());
+        int binanceConnectionCount = uniqueOpenClientCount(binanceClientMap.values());
         int bybitCount = isBybitOpen() ? 1 : 0;
         String currentLeadershipStatus = leadershipStatus.get();
         status.put("totalConnections",  okxConnectionCount + binanceConnectionCount + bybitCount);
@@ -678,10 +687,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         // [H-C7] 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
         client.setOnCloseHandler(() -> {
             log.info("Bybit fast-reconnect triggered by remote close, symbols={}", targetSymbols.size());
-            try {
-                connectToBybit(targetSymbols, true);
-            } catch (Exception ex) {
-                log.warn("Bybit fast-reconnect failed: {}", ex.getMessage());
+            if (!collectorRuntimeActive.get() || shutdownRequested.get()) {
+                log.info("Bybit fast-reconnect deferred until collector runtime is active");
+                return;
+            }
+            if (!bybitReconnectDispatcher.submit(() -> reconnectBybitIfRuntimeActive(targetSymbols))) {
+                log.debug("Bybit fast-reconnect already in progress");
             }
         });
         try {
@@ -701,6 +712,17 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         } catch (RuntimeException e) {
             closeBybitClientQuietly(client, existing);
             throw e;
+        }
+    }
+
+    private synchronized void reconnectBybitIfRuntimeActive(List<String> targetSymbols) {
+        if (!collectorRuntimeActive.get() || shutdownRequested.get()) {
+            return;
+        }
+        try {
+            connectToBybit(targetSymbols, true);
+        } catch (Exception ex) {
+            log.warn("Bybit fast-reconnect failed, reason={}", ex.getClass().getSimpleName());
         }
     }
 
@@ -949,8 +971,13 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         });
     }
 
-    private int uniqueClientCount(java.util.Collection<?> clients) {
-        return new LinkedHashSet<>(clients).size();
+    private int uniqueOpenClientCount(
+            java.util.Collection<? extends org.java_websocket.client.WebSocketClient> clients) {
+        return (int) clients.stream()
+                .filter(java.util.Objects::nonNull)
+                .filter(org.java_websocket.client.WebSocketClient::isOpen)
+                .distinct()
+                .count();
     }
 
     private void initKafkaMonitorStats() {
@@ -988,49 +1015,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         pressureModeSinceMs.set(decision.nextPressureSinceMs());
         recoveryModeSinceMs.set(decision.nextRecoverySinceMs());
 
-        boolean nextIngressLoadSheddingActive = ingressLoadSheddingActive.get();
-        if (decision.action() == CollectorLoadSheddingPolicy.LoadSheddingAction.ACTIVATE_REDUCED) {
-            nextIngressLoadSheddingActive = true;
-        } else if (decision.action() == CollectorLoadSheddingPolicy.LoadSheddingAction.RESTORE_FULL) {
-            nextIngressLoadSheddingActive = false;
-        }
-
-        List<String> nextOkxSymbols = configuredOkxSymbols;
-        List<String> nextBinanceSymbols = configuredBinanceSymbols;
-        List<String> nextBybitSymbols = configuredBybitSymbols;
-        if (remediationPlan.active()) {
-            nextOkxSymbols = applySuppressedSymbols(
-                    configuredOkxSymbols,
-                    remediationPlan,
-                    "OKX",
-                    Function.identity());
-            nextBinanceSymbols = applySuppressedSymbols(
-                    configuredBinanceSymbols,
-                    remediationPlan,
-                    "BINANCE",
-                    binanceEndpointManager::resolveStdSymbol);
-            nextBybitSymbols = applySuppressedSymbols(
-                    configuredBybitSymbols,
-                    remediationPlan,
-                    "BYBIT",
-                    BinanceEndpointManager::normalizeToStdSymbol);
-        }
-
-        boolean effectiveLoadShedding = nextIngressLoadSheddingActive || remediationPlan.forceLoadShedding();
-        if (effectiveLoadShedding) {
-            nextOkxSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextOkxSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
-            nextBinanceSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextBinanceSymbols, normalizeBinanceSymbols(loadSheddingCoreSymbols));
-            nextBybitSymbols = CollectorLoadSheddingPolicy.selectSymbols(nextBybitSymbols, normalizeStdSymbols(loadSheddingCoreSymbols));
-        }
-
-        String reason = buildLoadProfileReason(decision, remediationPlan, nextIngressLoadSheddingActive, effectiveLoadShedding);
+        CollectorLoadSheddingPolicy.LoadProfilePlan plan = CollectorLoadSheddingPolicy.planLoadProfile(
+                configuredOkxSymbols,
+                configuredBinanceSymbols,
+                configuredBybitSymbols,
+                remediationPlan,
+                decision,
+                ingressLoadSheddingActive.get(),
+                normalizeStdSymbols(loadSheddingCoreSymbols),
+                normalizeBinanceSymbols(loadSheddingCoreSymbols),
+                normalizeStdSymbols(loadSheddingCoreSymbols),
+                binanceEndpointManager::resolveStdSymbol);
         applyLoadProfile(
-                nextOkxSymbols,
-                nextBinanceSymbols,
-                nextBybitSymbols,
-                effectiveLoadShedding,
-                nextIngressLoadSheddingActive,
-                reason);
+                plan.okxSymbols(),
+                plan.binanceSymbols(),
+                plan.bybitSymbols(),
+                plan.loadSheddingActive(),
+                plan.ingressLoadSheddingActive(),
+                plan.reason());
     }
 
     private void applyLoadProfile(
@@ -1043,43 +1045,40 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         List<String> normalizedOkx = normalizeOkxSymbols(nextOkxSymbols);
         List<String> normalizedBinance = normalizeBinanceSymbols(nextBinanceSymbols);
         List<String> normalizedBybit = normalizeStdSymbols(nextBybitSymbols);
-        LoadProfileState previousState = new LoadProfileState(
+        CollectorLoadProfileState previousState = new CollectorLoadProfileState(
                 activeOkxSymbols,
                 activeBinanceSymbols,
                 activeBybitSymbols,
                 loadSheddingActive.get(),
                 ingressLoadSheddingActive.get());
-        boolean changed = !normalizedOkx.equals(activeOkxSymbols)
-                || !normalizedBinance.equals(activeBinanceSymbols)
-                || !normalizedBybit.equals(activeBybitSymbols)
-                || loadSheddingActive.get() != activateLoadShedding
-                || ingressLoadSheddingActive.get() != activateIngressLoadShedding;
-        if (!changed) {
+        CollectorLoadProfileState targetState = new CollectorLoadProfileState(
+                normalizedOkx,
+                normalizedBinance,
+                normalizedBybit,
+                activateLoadShedding,
+                activateIngressLoadShedding);
+        if (!targetState.differsFrom(previousState)) {
             return;
         }
 
         log.warn("Collector load profile switching: reason={}, loadSheddingActive={}, okx {} -> {}, binance {} -> {}, bybit {} -> {}",
                 reason,
                 activateLoadShedding,
-                activeOkxSymbols,
-                normalizedOkx,
-                activeBinanceSymbols,
-                normalizedBinance,
-                activeBybitSymbols,
-                normalizedBybit);
+                previousState.okxSymbols(),
+                targetState.okxSymbols(),
+                previousState.binanceSymbols(),
+                targetState.binanceSymbols(),
+                previousState.bybitSymbols(),
+                targetState.bybitSymbols());
 
-        try {
-            switchSubscriptions(normalizedOkx, normalizedBinance, normalizedBybit);
-            commitLoadProfile(
-                    normalizedOkx,
-                    normalizedBinance,
-                    normalizedBybit,
-                    activateLoadShedding,
-                    activateIngressLoadShedding);
-        } catch (Exception e) {
-            log.error("Collector load profile switch failed: reason={}, err={}", reason, e.getMessage(), e);
-            rollbackLoadProfile(previousState, reason, e);
-        }
+        CollectorLoadProfileApplier.ApplyResult result = CollectorLoadProfileApplier.apply(
+                previousState,
+                targetState,
+                reason,
+                profile -> switchSubscriptions(profile.okxSymbols(), profile.binanceSymbols(), profile.bybitSymbols()),
+                this::commitLoadProfile);
+        loadProfileMetrics.record(result);
+        logLoadProfileApplyResult(reason, previousState, result);
     }
 
     private void switchSubscriptions(
@@ -1091,42 +1090,45 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         subscriptionSwitcher.rebuildBybit(bybitSymbols);
     }
 
-    private void commitLoadProfile(
-            List<String> okxSymbols,
-            List<String> binanceSymbols,
-            List<String> bybitSymbols,
-            boolean activateLoadShedding,
-            boolean activateIngressLoadShedding) {
-        activeOkxSymbols = okxSymbols;
-        activeBinanceSymbols = binanceSymbols;
-        activeBybitSymbols = bybitSymbols;
-        loadSheddingActive.set(activateLoadShedding);
-        ingressLoadSheddingActive.set(activateIngressLoadShedding);
+    private void commitLoadProfile(CollectorLoadProfileState profile) {
+        sourceHealthService.refreshExpectedSourceCoverageBaseline(
+                profile.okxSymbols(),
+                profile.binanceSymbols(),
+                profile.bybitSymbols());
+        activeOkxSymbols = profile.okxSymbols();
+        activeBinanceSymbols = profile.binanceSymbols();
+        activeBybitSymbols = profile.bybitSymbols();
+        loadSheddingActive.set(profile.loadSheddingActive());
+        ingressLoadSheddingActive.set(profile.ingressLoadSheddingActive());
         refreshTrackedSymbols();
-        sourceHealthService.refreshExpectedSourceCoverageBaseline(activeOkxSymbols, activeBinanceSymbols, activeBybitSymbols);
     }
 
-    private void rollbackLoadProfile(LoadProfileState previousState, String reason, Exception originalError) {
-        try {
-            switchSubscriptions(
-                    previousState.okxSymbols(),
-                    previousState.binanceSymbols(),
-                    previousState.bybitSymbols());
-            commitLoadProfile(
-                    previousState.okxSymbols(),
-                    previousState.binanceSymbols(),
-                    previousState.bybitSymbols(),
-                    previousState.loadSheddingActive(),
-                    previousState.ingressLoadSheddingActive());
+    private void logLoadProfileApplyResult(
+            String reason,
+            CollectorLoadProfileState previousState,
+            CollectorLoadProfileApplier.ApplyResult result) {
+        if (result.originalError() == null) {
+            return;
+        }
+        log.error("Collector load profile apply failed: reason={}, stage={}, err={}",
+                reason,
+                result.originalFailureStage(),
+                result.originalError().getMessage(),
+                result.originalError());
+        if (result.rollbackSucceeded()) {
             log.warn("Collector load profile rollback succeeded: reason={}, loadSheddingActive={}",
                     reason, previousState.loadSheddingActive());
-        } catch (Exception rollbackError) {
+            return;
+        }
+        if (result.rollbackError() != null) {
             log.error(
-                    "Collector load profile rollback failed after switch error: reason={}, originalErr={}, rollbackErr={}",
+                    "Collector load profile rollback failed after apply error: reason={}, originalStage={}, rollbackStage={}, originalErr={}, rollbackErr={}",
                     reason,
-                    originalError.getMessage(),
-                    rollbackError.getMessage(),
-                    rollbackError);
+                    result.originalFailureStage(),
+                    result.rollbackFailureStage(),
+                    result.originalError().getMessage(),
+                    result.rollbackError().getMessage(),
+                    result.rollbackError());
         }
     }
 
@@ -1202,62 +1204,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
     private Object loadDqRemediationPayload() {
         if (stringRedisTemplate != null) {
-            String raw = stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-            if (raw != null && !raw.isBlank()) {
-                return raw;
-            }
+            return stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
+        }
+        if (redisTemplate == null) {
+            return null;
         }
         return redisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-    }
-
-    private List<String> applySuppressedSymbols(
-            List<String> configuredSymbols,
-            DqRemediationCommand remediationPlan,
-            String exchange,
-            Function<String, String> stdResolver) {
-        if (!remediationPlan.active()
-                || !exchange.equalsIgnoreCase(remediationPlan.exchange())) {
-            return configuredSymbols == null ? List.of() : List.copyOf(configuredSymbols);
-        }
-        if (remediationPlan.pauseExchange()) {
-            return List.of();
-        }
-        if (remediationPlan.suppressedSymbols().isEmpty()) {
-            return configuredSymbols == null ? List.of() : List.copyOf(configuredSymbols);
-        }
-        LinkedHashSet<String> suppressed = new LinkedHashSet<>(normalizeStdSymbols(remediationPlan.suppressedSymbols()));
-        List<String> filtered = new ArrayList<>();
-        for (String symbol : configuredSymbols == null ? List.<String>of() : configuredSymbols) {
-            String resolved = stdResolver == null ? null : stdResolver.apply(symbol);
-            String normalizedStd = BinanceEndpointManager.normalizeToStdSymbol(resolved);
-            if (normalizedStd == null || !suppressed.contains(normalizedStd)) {
-                filtered.add(symbol);
-            }
-        }
-        return List.copyOf(filtered);
-    }
-
-    private String buildLoadProfileReason(
-            CollectorLoadSheddingPolicy.LoadSheddingDecision decision,
-            DqRemediationCommand remediationPlan,
-            boolean ingressLoadShedding,
-            boolean effectiveLoadShedding) {
-        List<String> reasons = new ArrayList<>();
-        if (remediationPlan.active()) {
-            reasons.add("dq_remediation:" + remediationPlan.action().toLowerCase());
-            if (!remediationPlan.exchange().isBlank()) {
-                reasons.add("exchange=" + remediationPlan.exchange());
-            }
-            if (!remediationPlan.reason().isBlank()) {
-                reasons.add(remediationPlan.reason());
-            }
-        }
-        if (ingressLoadShedding && decision != null) {
-            reasons.add("ingress:" + decision.reason());
-        } else if (!effectiveLoadShedding && decision != null) {
-            reasons.add(decision.reason());
-        }
-        return reasons.isEmpty() ? "steady" : String.join(",", reasons);
     }
 
     private String stringValue(Object value) {
@@ -1313,14 +1265,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         public void rebuildBybit(List<String> targetSymbols) throws URISyntaxException {
             rebuildBybitSubscriptions(targetSymbols);
         }
-    }
-
-    private record LoadProfileState(
-            List<String> okxSymbols,
-            List<String> binanceSymbols,
-            List<String> bybitSymbols,
-            boolean loadSheddingActive,
-            boolean ingressLoadSheddingActive) {
     }
 
 }

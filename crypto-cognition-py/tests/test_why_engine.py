@@ -4,6 +4,7 @@ import pytest
 
 from app.schemas import DriverSchema, EvidenceNodeSchema, MarketEventSchema, WhyRequest, WhyResponse
 from app.why_engine.linter import CitationLinter
+from app.why_engine.template_narrative import render_template_narrative
 from app.why_engine.why_service import WhyEngineService
 
 
@@ -78,3 +79,26 @@ async def test_why_service_and_linter():
         analogies=[]
     )
     assert not linter.verify(invalid_res3, valid_node_ids)
+
+
+def test_template_fallback_passes_the_same_citation_contract():
+    event = MarketEventSchema(
+        event_id="evt_fallback",
+        event_type="PRICE_SPIKE",
+        symbol="BTCUSDT",
+        trigger_time=datetime.now(),
+        message="BTC price spiked",
+        payload_json="{}",
+    )
+    node = EvidenceNodeSchema(
+        graph_id="g_fallback",
+        node_id="node_fallback",
+        node_type="MARKET_EVENT",
+        payload='{"message": "observed price spike"}',
+        relevance_score=0.9,
+        created_at=datetime.now(),
+    )
+
+    response = render_template_narrative(event, [node], "corr-fallback", "llm_gateway_error")
+
+    assert CitationLinter().verify(response, {node.node_id}) is True

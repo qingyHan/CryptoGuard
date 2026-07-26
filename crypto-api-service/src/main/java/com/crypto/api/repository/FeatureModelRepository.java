@@ -86,7 +86,7 @@ public class FeatureModelRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
-            log.warn("查询特征快照失败: {}", e.getMessage());
+            log.warn("查询特征快照失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -125,7 +125,7 @@ public class FeatureModelRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
         } catch (Exception e) {
-            log.warn("查询特征快照区间失败: {}", e.getMessage());
+            log.warn("查询特征快照区间失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -191,7 +191,8 @@ public class FeatureModelRepository {
                     sql, Long.class, safeSymbol, safeTimeframe, toClickHouseDateTime(ts));
             return count != null && count > 0;
         } catch (Exception e) {
-            log.debug("查询特征快照是否存在失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
+            log.debug("查询特征快照是否存在失败: symbol={}, ts={}, reason={}",
+                    safeSymbol, ts, failureReason(e));
             return false;
         }
     }
@@ -223,7 +224,8 @@ public class FeatureModelRepository {
                     sql, Long.class, safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(ts));
             return count != null && count > 0;
         } catch (Exception e) {
-            log.debug("查询模型信号是否存在失败: symbol={}, model={}, ts={}, err={}", stdSymbol, modelName, ts, e.getMessage());
+            log.debug("查询模型信号是否存在失败: symbol={}, model={}, ts={}, reason={}",
+                    safeSymbol, modelName, ts, failureReason(e));
             return false;
         }
     }
@@ -332,7 +334,8 @@ public class FeatureModelRepository {
                     sql, safeSymbol, safeTimeframe, toClickHouseDateTime(ts));
             return rows.isEmpty() ? Map.of() : rows.get(0);
         } catch (Exception e) {
-            log.debug("查询 latest active 模型信号失败: symbol={}, ts={}, err={}", stdSymbol, ts, e.getMessage());
+            log.debug("查询 latest active 模型信号失败: symbol={}, ts={}, reason={}",
+                    safeSymbol, ts, failureReason(e));
             return Map.of();
         }
     }
@@ -395,8 +398,8 @@ public class FeatureModelRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, safeSymbol, modelName, ts);
             return count != null && count > 0;
         } catch (Exception e) {
-            log.debug("查询模型漂移是否存在失败: symbol={}, model={}, ts={}, err={}",
-                    stdSymbol, modelName, ts, e.getMessage());
+            log.debug("查询模型漂移是否存在失败: symbol={}, model={}, ts={}, reason={}",
+                    safeSymbol, modelName, ts, failureReason(e));
             return false;
         }
     }
@@ -427,7 +430,7 @@ public class FeatureModelRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, params.toArray());
         } catch (Exception e) {
-            log.warn("查询待评估模型信号失败: {}", e.getMessage());
+            log.warn("查询待评估模型信号失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -462,8 +465,8 @@ public class FeatureModelRepository {
                     safeSymbol, safeTimeframe, modelName, toClickHouseDateTime(signalTs), horizonMinutes);
             return count != null && count > 0;
         } catch (Exception e) {
-            log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, err={}",
-                    stdSymbol, modelName, signalTs, horizonMinutes, e.getMessage());
+            log.debug("查询信号后验评估是否存在失败: symbol={}, model={}, ts={}, horizon={}, reason={}",
+                    safeSymbol, modelName, signalTs, horizonMinutes, failureReason(e));
             return false;
         }
     }
@@ -477,8 +480,8 @@ public class FeatureModelRepository {
         }
         String sql = "INSERT INTO ads_signal_outcome_eval_1m " +
                 "(std_symbol, timeframe, signal_ts, model_name, signal, score, horizon_minutes, evaluated_at, " +
-                "entry_price, exit_price, return_bps, aligned_return_bps, outcome) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                "entry_price, exit_price, return_bps, aligned_return_bps, max_adverse_excursion_bps, outcome) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
             @Override
             public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
@@ -495,7 +498,9 @@ public class FeatureModelRepository {
                 ps.setBigDecimal(10, record.exitPrice() == null ? BigDecimal.ZERO : record.exitPrice());
                 ps.setBigDecimal(11, record.returnBps() == null ? BigDecimal.ZERO : record.returnBps());
                 ps.setBigDecimal(12, record.alignedReturnBps() == null ? BigDecimal.ZERO : record.alignedReturnBps());
-                ps.setString(13, record.outcome());
+                ps.setBigDecimal(13, record.maxAdverseExcursionBps() == null
+                        ? BigDecimal.ZERO : record.maxAdverseExcursionBps());
+                ps.setString(14, record.outcome());
             }
 
             @Override
@@ -537,7 +542,7 @@ public class FeatureModelRepository {
             var signalResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return signalResult;
         } catch (Exception e) {
-            log.warn("查询模型信号失败: {}", e.getMessage());
+            log.warn("查询模型信号失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -581,7 +586,7 @@ public class FeatureModelRepository {
             var signalResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return signalResult;
         } catch (Exception e) {
-            log.warn("查询 active 模型信号失败: {}", e.getMessage());
+            log.warn("查询 active 模型信号失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -610,7 +615,7 @@ public class FeatureModelRepository {
             var driftResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return driftResult;
         } catch (Exception e) {
-            log.warn("查询模型漂移失败: {}", e.getMessage());
+            log.warn("查询模型漂移失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -625,7 +630,8 @@ public class FeatureModelRepository {
         }
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT std_symbol, timeframe, signal_ts, model_name, signal, score, " +
-                "horizon_minutes, evaluated_at, entry_price, exit_price, return_bps, aligned_return_bps, outcome " +
+                "horizon_minutes, evaluated_at, entry_price, exit_price, return_bps, aligned_return_bps, " +
+                "max_adverse_excursion_bps, outcome " +
                 "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? ");
         List<Object> params = new ArrayList<>();
         params.add(symbol);
@@ -644,7 +650,7 @@ public class FeatureModelRepository {
             var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return outcomeResult;
         } catch (Exception e) {
-            log.warn("查询信号后验评估失败: {}", e.getMessage());
+            log.warn("查询信号后验评估失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -663,7 +669,7 @@ public class FeatureModelRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT o.std_symbol, o.timeframe, o.signal_ts, o.model_name, o.signal, o.score, " +
                 "o.horizon_minutes, o.evaluated_at, o.entry_price, o.exit_price, " +
-                "o.return_bps, o.aligned_return_bps, o.outcome, " +
+                "o.return_bps, o.aligned_return_bps, o.max_adverse_excursion_bps, o.outcome, " +
                 "a.gate_status, a.gate_action, a.recommendation_status, a.latest_updated_at AS active_updated_at, " +
                 "1 AS active_path " +
                 "FROM ads_signal_outcome_eval_1m o " +
@@ -684,7 +690,7 @@ public class FeatureModelRepository {
             var outcomeResult = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return outcomeResult;
         } catch (Exception e) {
-            log.warn("查询 active-path 信号后验评估失败: {}", e.getMessage());
+            log.warn("查询 active-path 信号后验评估失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -710,6 +716,7 @@ public class FeatureModelRepository {
                 "round(if(count() = 0, 0, countIf(outcome = 'HIT') / count() * 100), 2) AS hit_rate, " +
                 "round(avg(return_bps), 2) AS avg_return_bps, " +
                 "round(avg(aligned_return_bps), 2) AS avg_aligned_return_bps, " +
+                "round(avg(max_adverse_excursion_bps), 2) AS avg_max_adverse_excursion_bps, " +
                 "max(signal_ts) AS latest_signal_ts, " +
                 "max(evaluated_at) AS latest_evaluated_at " +
                 "FROM ads_signal_outcome_eval_1m WHERE std_symbol = ? " +
@@ -729,7 +736,7 @@ public class FeatureModelRepository {
             var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return scorecards;
         } catch (Exception e) {
-            log.warn("查询信号后验评分卡失败: {}", e.getMessage());
+            log.warn("查询信号后验评分卡失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -755,6 +762,7 @@ public class FeatureModelRepository {
                 "round(if(count() = 0, 0, countIf(o.outcome = 'HIT') / count() * 100), 2) AS hit_rate, " +
                 "round(avg(o.return_bps), 2) AS avg_return_bps, " +
                 "round(avg(o.aligned_return_bps), 2) AS avg_aligned_return_bps, " +
+                "round(avg(o.max_adverse_excursion_bps), 2) AS avg_max_adverse_excursion_bps, " +
                 "max(o.signal_ts) AS latest_signal_ts, " +
                 "max(o.evaluated_at) AS latest_evaluated_at, " +
                 "argMax(a.gate_status, a.latest_updated_at) AS gate_status, " +
@@ -777,9 +785,13 @@ public class FeatureModelRepository {
             var scorecards = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return scorecards;
         } catch (Exception e) {
-            log.warn("查询 active-path 信号后验评分卡失败: {}", e.getMessage());
+            log.warn("查询 active-path 信号后验评分卡失败: reason={}", failureReason(e));
             return List.of();
         }
+    }
+
+    private static String failureReason(Exception e) {
+        return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 
     private String latestActiveSignalSubquery() {

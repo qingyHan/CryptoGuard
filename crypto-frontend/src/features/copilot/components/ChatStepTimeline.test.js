@@ -42,12 +42,15 @@ const mountTimeline = (props = {}) =>
 describe('ChatStepTimeline', () => {
   it('renders evidence counts, fallback marker and step details', () => {
     const wrapper = mountTimeline({
+      grounded: true,
+      evidenceCount: 1,
       isTemplateFallback: true,
       fallbackReason: 'template_low_confidence'
     })
 
     expect(wrapper.text()).toContain('2 steps')
     expect(wrapper.text()).toContain('1 tools')
+    expect(wrapper.text()).toContain('项目证据 1 项')
     expect(wrapper.text()).toContain('fallback: template_low_confidence')
     expect(wrapper.text()).toContain('展开智能体 ReAct 推理逻辑链 (共 2 步)')
     expect(wrapper.text()).toContain('第 1 步推理 (耗时: 12ms)')
@@ -60,5 +63,18 @@ describe('ChatStepTimeline', () => {
     const wrapper = mountTimeline({ steps: [] })
 
     expect(wrapper.find('.react-accordion-container').exists()).toBe(false)
+  })
+
+  it('shows an explicit missing evidence marker for ungrounded fallback answers', () => {
+    const wrapper = mountTimeline({
+      isTemplateFallback: true,
+      fallbackReason: 'missing_project_tool_call',
+      grounded: false,
+      evidenceCount: 0,
+      dataMissingReason: 'missing_project_tool_call'
+    })
+
+    expect(wrapper.text()).toContain('项目证据不足')
+    expect(wrapper.text()).toContain('missing_project_tool_call')
   })
 })

@@ -119,6 +119,35 @@ class PaperTradingControllerIntegrationTest {
     }
 
     @Test
+    void realtimeFeedShouldExposeReadOnlySimulationEndpoint() throws Exception {
+        PaperTradingSnapshot snapshot = snapshot("paper-abc");
+        snapshot.setFeedMode("REALTIME");
+        snapshot.setInterval("1m");
+        snapshot.setLastBarTimestamp(1713830400000L);
+        snapshot.setDataFreshnessMs(1200L);
+        snapshot.setSignalSource("MODEL");
+        snapshot.setDataSource("REALTIME_KLINE");
+        when(paperTradingService.feedRealtime(eq("paper-abc"), any())).thenReturn(snapshot);
+
+        mockMvc.perform(post("/api/paper-trading/accounts/paper-abc/feed/realtime")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "interval": "1m",
+                                  "signal": "BUY",
+                                  "signalSource": "MODEL"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.advisoryOnly").value(true))
+                .andExpect(jsonPath("$.data.feedMode").value("REALTIME"))
+                .andExpect(jsonPath("$.data.signalSource").value("MODEL"))
+                .andExpect(jsonPath("$.data.dataSource").value("REALTIME_KLINE"))
+                .andExpect(jsonPath("$.data.dataFreshnessMs").value(1200L));
+    }
+
+    @Test
     void performanceShouldReturnBacktestResultShape() throws Exception {
         when(paperTradingService.performance("paper-abc")).thenReturn(BacktestResult.builder()
                 .strategyName("Paper Trading - MANUAL")

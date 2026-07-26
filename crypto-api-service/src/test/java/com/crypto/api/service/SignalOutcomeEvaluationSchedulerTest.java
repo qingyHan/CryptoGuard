@@ -88,6 +88,7 @@ class SignalOutcomeEvaluationSchedulerTest {
         assertEquals("5m", buyOutcome.timeframe());
         assertTrue(buyOutcome.returnBps().compareTo(BigDecimal.ZERO) > 0);
         assertEquals(0, buyOutcome.returnBps().compareTo(buyOutcome.alignedReturnBps()));
+        assertEquals(0, buyOutcome.maxAdverseExcursionBps().compareTo(new BigDecimal("0.0000")));
 
         ModelSignalOutcomeRecord sellOutcome = outcomes.stream()
                 .filter(item -> "SELL".equals(item.signal()))
@@ -96,26 +97,29 @@ class SignalOutcomeEvaluationSchedulerTest {
         assertEquals("HIT", sellOutcome.outcome());
         assertTrue(sellOutcome.returnBps().compareTo(BigDecimal.ZERO) < 0);
         assertTrue(sellOutcome.alignedReturnBps().compareTo(BigDecimal.ZERO) > 0);
+        assertEquals(0, sellOutcome.maxAdverseExcursionBps().compareTo(new BigDecimal("190.0000")));
     }
 
     private List<KlineData> buildOutcomeKlines(LocalDateTime buyTs, LocalDateTime sellTs) {
         List<KlineData> klines = new ArrayList<>();
         LocalDateTime cursor = buyTs;
         while (!cursor.isAfter(sellTs.plusMinutes(5))) {
-            BigDecimal close = switch ((int) java.time.Duration.between(buyTs, cursor).toMinutes()) {
+            int minute = (int) java.time.Duration.between(buyTs, cursor).toMinutes();
+            BigDecimal close = switch (minute) {
                 case 0 -> new BigDecimal("100.00");
                 case 5 -> new BigDecimal("101.20");
                 case 10 -> new BigDecimal("110.00");
                 case 15 -> new BigDecimal("108.10");
                 default -> new BigDecimal("100.50");
             };
+            BigDecimal high = minute == 12 ? new BigDecimal("112.09") : close;
             klines.add(KlineData.builder()
                     .symbol("BTC-USDT")
                     .interval("1m")
                     .openTime(cursor)
                     .closeTime(cursor.plusSeconds(59))
                     .open(close)
-                    .high(close)
+                    .high(high)
                     .low(close)
                     .close(close)
                     .volume(BigDecimal.ONE)

@@ -1,7 +1,7 @@
 /**
  * 前端错误上报通道
  * ================
- * 替代此前 main.js 里"只 console.warn"的占位实现。统一收敛 Vue 错误、window.onerror、
+ * 替代此前 main.js 里"只在控制台 warning"的占位实现。统一收敛 Vue 错误、window.onerror、
  * 未处理的 promise rejection，提供：
  *   • 结构化错误记录（scope/message/stack/url/ts/userAgent + 额外上下文）
  *   • 去重 + 节流（同一签名错误在窗口期内只上报一次，避免刷屏/雪崩）
@@ -14,6 +14,7 @@
 
 const MAX_BUFFER = 50
 const DEDUPE_WINDOW_MS = 10_000
+const devConsole = globalThis.console
 
 const buffer = []
 const lastSeen = new Map() // signature -> timestamp
@@ -93,9 +94,8 @@ export function reportFrontendError(scope, error, extra) {
   if (isDuplicate) return
 
   // 开发环境保留 console 可见性
-  if (import.meta.env.DEV) {
-    // eslint-disable-next-line no-console
-    console.warn(`[FrontendError][${record.scope}]`, record.message, record.extra || '')
+  if (import.meta.env.DEV && devConsole?.warn) {
+    devConsole.warn(`[FrontendError][${record.scope}]`, record.message, record.extra || '')
   }
 
   forwardToSentry(record, error)

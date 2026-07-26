@@ -32,6 +32,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createBacktestRun, getBacktestRun, getAvailableStrategies } from '@/api/backtest'
 import { PageShell } from '@/components/layout'
+import { devError, devWarn } from '@/utils/devLog'
 import BacktestRunHistoryPanel from '@/components/BacktestRunHistoryPanel.vue'
 import BacktestConfigPanel from './components/BacktestConfigPanel.vue'
 import BacktestResultPanel from './components/BacktestResultPanel.vue'
@@ -137,7 +138,7 @@ const runBacktest = async () => {
     backtestResult.value = result
     ElMessage.success('回测完成')
   } catch (error) {
-    console.error('回测错误:', error)
+    devError('回测错误:', error)
     ElMessage.error('回测请求失败: ' + (error.message || '未知错误'))
   } finally {
     loading.value = false
@@ -186,7 +187,7 @@ const loadStrategies = async () => {
         .filter(Boolean)
     }
   } catch (error) {
-    console.warn('加载策略列表失败，使用默认列表:', error)
+    devWarn('加载策略列表失败，使用默认列表:', error)
   }
 }
 

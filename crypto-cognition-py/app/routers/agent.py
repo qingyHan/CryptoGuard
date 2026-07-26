@@ -58,6 +58,9 @@ class StoredChatMessage(_Base):
     content: str
     steps: list[ChatStep] = Field(default_factory=list)
     view_spec: dict | None = None
+    grounded: bool | None = None
+    evidence_count: int | None = None
+    data_missing_reason: str | None = None
     created_at: datetime
 
 
@@ -104,6 +107,9 @@ async def chat(req: AgentChatRequest) -> AgentResponse:
         resp.answer,
         steps=[s.model_dump(mode="json") for s in resp.steps],
         view_spec=resp.view_spec,
+        grounded=resp.grounded,
+        evidence_count=resp.evidence_count,
+        data_missing_reason=resp.data_missing_reason,
     )
     return resp
 

@@ -8,7 +8,9 @@ from app.agent.tools.get_model_prediction import GetModelPredictionTool
 from app.agent.tools.get_now import GetNowTool
 from app.agent.tools.query_alerts import QueryAlertsTool
 from app.agent.tools.query_arbitrage import QueryArbitrageEventsTool
+from app.agent.tools.query_dq_suspect_events import QueryDqSuspectEventsTool
 from app.agent.tools.query_kline import QueryKlineTool
+from app.agent.tools.query_ops_runtime import QueryOpsRuntimeTool
 from app.agent.tools.recall_cases import RecallSimilarCasesTool
 
 __all__ = [
@@ -23,6 +25,8 @@ __all__ = [
     "GetNowTool",
     "QueryAlertsTool",
     "QueryArbitrageEventsTool",
+    "QueryDqSuspectEventsTool",
     "QueryKlineTool",
+    "QueryOpsRuntimeTool",
     "RecallSimilarCasesTool",
 ]

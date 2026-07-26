@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +16,7 @@ from app.why_engine.linter import extract_citations
 
 router = APIRouter(prefix="/api/cognition/brief", tags=["brief"])
 MAX_SUMMARY_CHARS = 300
+EvidenceProvenance = Literal["OBSERVED", "DERIVED", "SYNTHETIC"]
 
 
 class _Base(BaseModel):
@@ -35,7 +38,14 @@ class BriefGenerateRequest(_Base):
 class EvidenceRef(_Base):
     node_id: str
     type: str
-    provenance: str
+    provenance: EvidenceProvenance
+    tool_name: str | None = None
+    source: str | None = None
+    observed_at: int | None = None
+    window_start: int | None = None
+    window_end: int | None = None
+    freshness_ms: int | None = None
+    payload_hash: str | None = None
 
 
 class HistoricalHitRate(_Base):
@@ -59,7 +69,10 @@ class BriefResponse(_Base):
     net_spread_pct: float | None = None
     funding_context: FundingContext | None = None
     recommendation: str
-    is_advisory_only: bool = True
+    is_advisory_only: Literal[True] = True
+    grounded: bool = False
+    evidence_count: int = 0
+    data_missing_reason: str | None = None
     model: str
     tokens_in: int = 0
     tokens_out: int = 0
@@ -98,7 +111,10 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
         chat_history=[],
     )
 
-    evidence_refs = _evidence_refs(agent_response.steps)
+    evidence_refs = _evidence_refs(req.alert_id, agent_response.steps)
+    successful_ref_count = sum(ref.type != "evidence_unavailable" for ref in evidence_refs)
+    evidence_count = min(max(0, agent_response.evidence_count), successful_ref_count)
+    grounded = bool(agent_response.grounded and evidence_count > 0)
     valid_node_ids = {ref.node_id for ref in evidence_refs}
     summary = _ensure_summary_citations(_first_300_chars(agent_response.answer), valid_node_ids)
     recommendation = _sanitize_recommendation(agent_response.answer)
@@ -115,6 +131,11 @@ async def generate_brief(req: BriefGenerateRequest) -> BriefResponse:
         funding_context=None,
         recommendation=recommendation,
         is_advisory_only=True,
+        grounded=grounded,
+        evidence_count=evidence_count,
+        data_missing_reason=None if grounded else (
+            agent_response.data_missing_reason or "missing_project_evidence"
+        ),
         model="agent-orchestrator",
         tokens_in=max(0, agent_response.total_tokens),
         tokens_out=0,
@@ -132,16 +153,54 @@ def _build_agent_query(req: BriefGenerateRequest) -> str:
     )
 
 
-def _evidence_refs(steps: list[Any]) -> list[EvidenceRef]:
+def _evidence_refs(alert_id: str, steps: list[Any]) -> list[EvidenceRef]:
     refs: list[EvidenceRef] = []
     for step in steps:
         action = getattr(step, "action_name", None)
-        if not action:
+        if not action or action == "final_answer":
             continue
-        refs.append(EvidenceRef(node_id=f"e{len(refs)}", type=str(action), provenance=_provenance(step)))
+        action_input = getattr(step, "action_input", None)
+        observation = getattr(step, "observation", None)
+        if not isinstance(observation, dict) or not observation or "error" in observation:
+            continue
+        refs.append(
+            EvidenceRef(
+                node_id=_evidence_node_id(alert_id, step, str(action), len(refs)),
+                type=str(action),
+                provenance=_provenance(step),
+                tool_name=str(action),
+                source=_source(step),
+                observed_at=_observed_at(observation),
+                window_start=_window_bound(action_input, observation, start=True),
+                window_end=_window_bound(action_input, observation, start=False),
+                freshness_ms=_freshness_ms(observation),
+                payload_hash=_payload_hash({"actionInput": action_input, "observation": observation}),
+            )
+        )
     if not refs:
-        refs.append(EvidenceRef(node_id="e0", type="agent_response", provenance="DERIVED"))
+        refs.append(
+            EvidenceRef(
+                node_id=f"brief:{_safe_node_segment(alert_id)}:0:evidence_unavailable",
+                type="evidence_unavailable",
+                provenance="DERIVED",
+                tool_name=None,
+                source="agent-orchestrator",
+                payload_hash=_payload_hash({}),
+            )
+        )
     return refs
+
+
+def _evidence_node_id(alert_id: str, step: Any, action: str, fallback_index: int) -> str:
+    step_index = getattr(step, "step_index", None)
+    if step_index is None:
+        step_index = fallback_index
+    return f"brief:{_safe_node_segment(alert_id)}:{step_index}:{_safe_node_segment(action)}"
+
+
+def _safe_node_segment(value: Any) -> str:
+    text = str(value or "unknown").strip()
+    return text or "unknown"
 
 
 def _provenance(step: Any) -> str:
@@ -150,11 +209,88 @@ def _provenance(step: Any) -> str:
         value = observation.get("provenance") or observation.get("dataProvenance")
         if str(value).upper() in {"OBSERVED", "DERIVED", "SYNTHETIC"}:
             return str(value).upper()
-    return "OBSERVED"
+    return "DERIVED"
+
+
+def _source(step: Any) -> str:
+    observation = getattr(step, "observation", None)
+    if isinstance(observation, dict):
+        value = _first_present(observation, "source", "dataSource", "exchange")
+        if value is not None:
+            return str(value)
+    action = getattr(step, "action_name", None)
+    return str(action or "agent-orchestrator")
+
+
+def _observed_at(observation: Any) -> int | None:
+    if not isinstance(observation, dict):
+        return None
+    return _int_value(
+        _first_present(
+            observation,
+            "observedAt",
+            "observed_at",
+            "asOf",
+            "as_of",
+            "eventTime",
+            "event_time",
+            "timestamp",
+        )
+    )
+
+
+def _window_bound(action_input: Any, observation: Any, *, start: bool) -> int | None:
+    keys = (
+        ("windowStart", "window_start", "startTime", "start_time", "start")
+        if start
+        else ("windowEnd", "window_end", "endTime", "end_time", "end")
+    )
+    if isinstance(observation, dict):
+        value = _first_present(observation, *keys)
+        if value is not None:
+            return _int_value(value)
+    if isinstance(action_input, dict):
+        value = _first_present(action_input, *keys)
+        if value is not None:
+            return _int_value(value)
+    return None
+
+
+def _freshness_ms(observation: Any) -> int | None:
+    if not isinstance(observation, dict):
+        return None
+    return _int_value(
+        _first_present(
+            observation,
+            "freshnessMs",
+            "freshness_ms",
+            "stalenessMs",
+            "staleness_ms",
+        )
+    )
+
+
+def _first_present(payload: dict[str, Any], *keys: str) -> Any | None:
+    for key in keys:
+        if key in payload and payload[key] is not None:
+            return payload[key]
+    return None
+
+
+def _int_value(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _payload_hash(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _ensure_summary_citations(summary: str, valid_node_ids: set[str]) -> str:
-    fallback = next(iter(valid_node_ids or {"e0"}))
+    fallback = next(iter(valid_node_ids or {"brief:unknown:0:agent_response"}))
     parts = [p.strip() for p in summary.replace("！", "。").replace("？", "。").split("。") if p.strip()]
     if not parts:
         return f"简报生成降级，当前仅保留可审查证据。 [{fallback}]"

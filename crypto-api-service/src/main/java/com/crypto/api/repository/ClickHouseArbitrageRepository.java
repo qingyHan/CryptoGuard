@@ -43,7 +43,7 @@ class ClickHouseArbitrageRepository {
                     sql, toClickHouseDateTime(last24HoursCutoff), toClickHouseDateTime(recentCutoff));
             return rows.isEmpty() ? Map.of() : rows.getFirst();
         } catch (Exception e) {
-            log.warn("查询套利摘要失败: {}", e.getMessage());
+            log.warn("查询套利摘要失败: {}", failureReason(e));
             return Map.of();
         }
     }
@@ -64,7 +64,7 @@ class ClickHouseArbitrageRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
-            log.warn("查询套利活跃交易对摘要失败: {}", e.getMessage());
+            log.warn("查询套利活跃交易对摘要失败: {}", failureReason(e));
             return List.of();
         }
     }
@@ -86,7 +86,7 @@ class ClickHouseArbitrageRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
-            log.warn("查询套利路线摘要失败: {}", e.getMessage());
+            log.warn("查询套利路线摘要失败: {}", failureReason(e));
             return List.of();
         }
     }
@@ -130,9 +130,13 @@ class ClickHouseArbitrageRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
-            log.warn("查询套利明细失败: {}", e.getMessage());
+            log.warn("查询套利明细失败: {}", failureReason(e));
             return List.of();
         }
+    }
+
+    private static String failureReason(Throwable cause) {
+        return cause == null ? "UnknownCause" : cause.getClass().getSimpleName();
     }
 
     private String normalizeNullableSymbol(String symbol) {

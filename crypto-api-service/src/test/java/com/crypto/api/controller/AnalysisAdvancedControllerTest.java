@@ -140,9 +140,12 @@ class AnalysisAdvancedControllerTest {
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
 
         when(analysisService.getModelSignalOutcomes("BTC-USDT", "stat-v1", 15, 120)).thenReturn(List.of(
-                Map.of("outcome", "HIT", "return_bps", 24.5d, "aligned_return_bps", 24.5d),
-                Map.of("outcome", "MISS", "return_bps", -10.0d, "aligned_return_bps", -10.0d),
-                Map.of("outcome", "HIT", "return_bps", 12.0d, "aligned_return_bps", 12.0d)));
+                Map.of("outcome", "HIT", "return_bps", 24.5d, "aligned_return_bps", 24.5d,
+                        "max_adverse_excursion_bps", 8.0d),
+                Map.of("outcome", "MISS", "return_bps", -10.0d, "aligned_return_bps", -10.0d,
+                        "max_adverse_excursion_bps", 20.0d),
+                Map.of("outcome", "HIT", "return_bps", 12.0d, "aligned_return_bps", 12.0d,
+                        "max_adverse_excursion_bps", 11.0d)));
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
                 new ModelGateMonitorService.ModelGateSnapshot(
                         "BTC-USDT", 24, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
@@ -161,8 +164,15 @@ class AnalysisAdvancedControllerTest {
         assertEquals(66.66666666666666d, (Double) data.get("hitRate"));
         assertEquals(8.833333333333334d, (Double) data.get("avgReturnBps"));
         assertEquals(8.833333333333334d, (Double) data.get("avgAlignedReturnBps"));
+        assertEquals(13.0d, (Double) data.get("avgMaxAdverseExcursionBps"));
         assertEquals(false, data.get("activePath"));
         assertEquals("COMPARE", data.get("pathType"));
+        assertEquals(3, data.get("sampleCount"));
+        assertEquals(3L, data.get("observedOutcomeCount"));
+        assertEquals(100.0d, (Double) data.get("outcomeCoverage"));
+        assertEquals(0.0d, (Double) data.get("syntheticExposure"));
+        assertEquals("OBSERVED_OUTCOME", data.get("metricScope"));
+        assertEquals("CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M", data.get("provenance"));
     }
 
     @Test

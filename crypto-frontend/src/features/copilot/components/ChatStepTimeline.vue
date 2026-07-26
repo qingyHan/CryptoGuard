@@ -3,6 +3,10 @@
     <div class="agent-evidence-strip">
       <span class="evidence-pill">{{ steps.length }} steps</span>
       <span class="evidence-pill">{{ toolStepCount }} tools</span>
+      <span v-if="grounded" class="evidence-pill grounded"> 项目证据 {{ evidenceCount }} 项 </span>
+      <span v-else-if="isTemplateFallback || dataMissingReason" class="evidence-pill missing">
+        项目证据不足
+      </span>
       <span v-if="isTemplateFallback" class="evidence-pill fallback">
         fallback: {{ fallbackReason || 'template' }}
       </span>
@@ -58,6 +62,18 @@ const props = defineProps({
   fallbackReason: {
     type: String,
     default: ''
+  },
+  grounded: {
+    type: Boolean,
+    default: false
+  },
+  evidenceCount: {
+    type: Number,
+    default: 0
+  },
+  dataMissingReason: {
+    type: String,
+    default: ''
   }
 })
 
@@ -99,6 +115,18 @@ const formatJsonString = (value) => {
       color: #fbbf24;
       background: rgba(251, 191, 36, 0.1);
       border-color: rgba(251, 191, 36, 0.22);
+    }
+
+    &.grounded {
+      color: #34d399;
+      background: rgba(52, 211, 153, 0.1);
+      border-color: rgba(52, 211, 153, 0.22);
+    }
+
+    &.missing {
+      color: #fb7185;
+      background: rgba(251, 113, 133, 0.1);
+      border-color: rgba(251, 113, 133, 0.22);
     }
   }
 

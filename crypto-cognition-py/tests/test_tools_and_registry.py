@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from app.agent.tool_registry import ToolRegistry
+from app.agent.tools.base import AbstractTool, ToolSchema
 from app.agent.tools.final_answer import FinalAnswerTool
 from app.agent.tools.get_now import GetNowTool
 
@@ -16,6 +17,8 @@ async def test_registry_has_all_default_tools():
         "query_kline",
         "query_alerts",
         "query_arbitrage_events",
+        "query_ops_runtime",
+        "query_dq_suspect_events",
         "query_funding_rate",
         "fetch_onchain_near",
         "recall_similar_cases",
@@ -39,6 +42,29 @@ async def test_get_now_tool():
     assert "iso" in result
     assert "epoch_ms" in result
     assert isinstance(result["epoch_ms"], int)
+
+
+class SensitiveFailingTool(AbstractTool):
+    def schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="sensitive_failing_tool",
+            description="Read internal evidence for test purposes.",
+            input_schema={"type": "object", "properties": {}},
+        )
+
+    async def invoke(self, args: dict) -> object:
+        raise RuntimeError("SELECT * FROM tool_payload WHERE token='must-not-log' AND payload='{secret}'")
+
+
+@pytest.mark.asyncio
+async def test_tool_execute_sanitizes_exception_payload():
+    obs = await SensitiveFailingTool().execute({})
+
+    assert obs.success is False
+    assert obs.error == "RuntimeError: tool_execution_failed"
+    assert "must-not-log" not in (obs.error or "")
+    assert "payload" not in (obs.error or "")
+    assert "SELECT *" not in (obs.error or "")
 
 
 @pytest.mark.asyncio

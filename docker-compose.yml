@@ -116,10 +116,10 @@ services:
     environment:
       POSTGRES_DB: crypto_analysis
       POSTGRES_USER: postgres
-      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_HOST_AUTH_METHOD: trust # local-only; production must use password auth outside this local compose
       TZ: Asia/Shanghai
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:5432:5432"
+      - "${HOST_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # 首次启动时自动执行 /docker-entrypoint-initdb.d/*.sql：启用 pgvector 扩展 + 建 cog_case_library
@@ -173,7 +173,7 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-crypto_data}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-      TZ: Asia/Shanghai
+      TZ: UTC
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_HTTP_HOST_PORT:-18123}:8123"
       - "${HOST_BIND_IP:-127.0.0.1}:${CLICKHOUSE_NATIVE_HOST_PORT:-19001}:9000"
@@ -190,6 +190,33 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
+
+  clickhouse-migrator:
+    image: clickhouse/clickhouse-server:24.11
+    container_name: crypto-clickhouse-migrator
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        for schema in /migrations/*.sql; do
+          echo "[clickhouse-migrator] applying $${schema}"
+          clickhouse-client --database crypto_data --multiquery --host clickhouse \
+            --user "$${CLICKHOUSE_USER}" --password "$${CLICKHOUSE_PASSWORD}" < "$${schema}"
+        done
+        echo "[clickhouse-migrator] schema applied successfully"
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+    volumes:
+      - ./docker/clickhouse/init:/migrations:ro
+    networks:
+      - crypto-network
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -515,7 +542,7 @@ services:
       COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
       COGNITION_PYTHON_ENGINE_URL: http://crypto-cognition-py:8090
       COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
-      COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-30000}
+      COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
       COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
     volumes:
       - ./deploy/reports:/app/reports:U
@@ -528,6 +555,8 @@ services:
         condition: service_completed_successfully
       clickhouse:
         condition: service_healthy
+      clickhouse-migrator:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       kafka:
@@ -564,7 +593,7 @@ services:
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:18090:8090"
     environment:
-      ENV: ${COGNITION_PY_ENV:-prod}
+      ENV: ${COGNITION_PY_ENV:-dev}
       LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
       WORKERS: ${COGNITION_PY_WORKERS:-4}
       # LLM API (OpenAI-compatible)
@@ -595,14 +624,12 @@ services:
       # Java -> Python inbound auth; default shares local internal token, can be split by env later.
       COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
       # Budget
+      AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}
       BUDGET_DAILY_TOKENS: ${COGNITION_PY_BUDGET_DAILY:-5000000}
       BUDGET_MONTHLY_TOKENS: ${COGNITION_PY_BUDGET_MONTHLY:-150000000}
       BUDGET_SLACK_WEBHOOK_URL: ${COGNITION_PY_SLACK_WEBHOOK:-}
-      # Observability
-      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      # Observability（sidecar 当前只暴露 Prometheus /metrics；
+      # LANGFUSE_*/OTEL_* 于 2026-07-26 移除，因为从未有对应接线代码）
       PROMETHEUS_ENABLED: "true"
     networks:
       - crypto-network
@@ -613,6 +640,8 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      clickhouse-migrator:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8090/health || exit 1"]

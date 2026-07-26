@@ -122,10 +122,18 @@ describe('Alerts section components', () => {
           message: 'unit alert',
           metadata: {
             brief: {
-              summary: '价差扩大 [e0]。',
+              summary: '价差扩大 [brief:alert-brief-1:0:query_alerts]。',
               recommendation: '建议人工复核，不执行交易。',
               historicalHitRate: { sampleCount: 42, winRate: 0.61, avgReturn30m: 0.008 },
-              evidenceRefs: [{ nodeId: 'e0', type: 'query_alerts', provenance: 'OBSERVED' }],
+              evidenceRefs: [
+                {
+                  nodeId: 'brief:alert-brief-1:0:query_alerts',
+                  type: 'query_alerts',
+                  toolName: 'query_alerts',
+                  source: 'java-internal-alerts',
+                  provenance: 'OBSERVED'
+                }
+              ],
               isAdvisoryOnly: true
             }
           }
@@ -139,5 +147,138 @@ describe('Alerts section components', () => {
     expect(wrapper.text()).toContain('历史命中率')
     expect(wrapper.text()).toContain('61.0%')
     expect(wrapper.text()).toContain('0.80%')
+  })
+
+  it('renders alert brief evidence refs and downgrades synthetic provenance', () => {
+    const wrapper = shallowMount(AlertsDetailDialog, {
+      props: {
+        modelValue: true,
+        alert: {
+          id: 1,
+          alertId: 'alert-brief-1',
+          symbol: 'BTC-USDT',
+          alertType: 'ARBITRAGE_OPPORTUNITY',
+          severity: 'HIGH',
+          currentPrice: 60000,
+          triggerTime: 1781275841000,
+          message: 'unit alert',
+          metadata: {
+            brief: {
+              summary: '价差扩大 [brief:alert-brief-1:0:query_alerts]。',
+              recommendation: '建议人工复核，不执行交易。',
+              evidenceRefs: [
+                {
+                  nodeId: 'brief:alert-brief-1:0:query_alerts',
+                  type: 'query_alerts',
+                  toolName: 'query_alerts',
+                  source: 'java-internal-alerts',
+                  provenance: 'OBSERVED',
+                  observedAt: 1781275860000
+                },
+                {
+                  nodeId: 'brief:alert-brief-1:1:agent_response',
+                  type: 'agent_response',
+                  toolName: 'agent_response',
+                  source: 'agent-orchestrator',
+                  provenance: 'SYNTHETIC',
+                  observedAt: 1781275861000
+                }
+              ],
+              isAdvisoryOnly: true
+            }
+          }
+        }
+      },
+      global: { stubs }
+    })
+
+    const text = wrapper.text()
+    expect(text).toContain('证据来源')
+    expect(text).toContain('brief:alert-brief-1:0:query_alerts')
+    expect(text).toContain('query_alerts · java-internal-alerts')
+    expect(text).toContain('OBSERVED')
+    expect(text).toContain('SYNTHETIC')
+    expect(text).toContain('合成证据，仅作降级参考')
+  })
+
+  it('renders alert brief evidence provenance normalization warning', () => {
+    const wrapper = shallowMount(AlertsDetailDialog, {
+      props: {
+        modelValue: true,
+        alert: {
+          id: 1,
+          alertId: 'alert-brief-1',
+          symbol: 'BTC-USDT',
+          alertType: 'ARBITRAGE_OPPORTUNITY',
+          severity: 'HIGH',
+          currentPrice: 60000,
+          triggerTime: 1781275841000,
+          message: 'unit alert',
+          metadata: {
+            brief: {
+              summary: '价差扩大 [brief:alert-brief-1:0:query_alerts]。',
+              recommendation: '建议人工复核，不执行交易。',
+              evidenceRefs: [
+                {
+                  nodeId: 'brief:alert-brief-1:0:query_alerts',
+                  type: 'query_alerts',
+                  toolName: 'query_alerts',
+                  source: 'java-internal-alerts',
+                  provenance: 'DERIVED',
+                  originalProvenance: 'UNDECLARED',
+                  provenanceWarning: 'INVALID_PROVENANCE_NORMALIZED'
+                }
+              ],
+              isAdvisoryOnly: true
+            }
+          }
+        }
+      },
+      global: { stubs }
+    })
+
+    const text = wrapper.text()
+    expect(text).toContain('DERIVED')
+    expect(text).toContain('来源标记已规范化')
+    expect(text).toContain('UNDECLARED')
+  })
+
+  it('renders ungrounded alert brief as evidence unavailable', () => {
+    const wrapper = shallowMount(AlertsDetailDialog, {
+      props: {
+        modelValue: true,
+        alert: {
+          id: 1,
+          alertId: 'alert-brief-1',
+          symbol: 'BTC-USDT',
+          alertType: 'ARBITRAGE_OPPORTUNITY',
+          severity: 'HIGH',
+          metadata: {
+            brief: {
+              summary: '项目内证据不足 [brief:alert-brief-1:0:evidence_unavailable]。',
+              recommendation: '仅供人工复核；系统保持只读分析状态。',
+              grounded: false,
+              evidenceCount: 0,
+              dataMissingReason: 'project_evidence_unavailable',
+              evidenceRefs: [
+                {
+                  nodeId: 'brief:alert-brief-1:0:evidence_unavailable',
+                  type: 'evidence_unavailable',
+                  source: 'agent-orchestrator',
+                  provenance: 'DERIVED'
+                }
+              ],
+              isAdvisoryOnly: true
+            }
+          }
+        }
+      },
+      global: { stubs }
+    })
+
+    const text = wrapper.text()
+    expect(text).toContain('项目证据不可用')
+    expect(text).toContain('工具取证失败')
+    expect(text).toContain('审计锚点')
   })
 })

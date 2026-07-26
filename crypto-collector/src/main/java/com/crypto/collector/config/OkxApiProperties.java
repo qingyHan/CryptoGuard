@@ -22,15 +22,9 @@ public class OkxApiProperties {
      */
     private String wsUrl = "wss://ws.okx.com:8443/ws/v5/public";
 
-    /**
-     * OKX API 基础 URL（生产环境）
-     */
-    private String baseUrl = "https://www.okx.com";
-
-    /**
-     * OKX API 测试 URL（沙箱环境）
-     */
-    private String testBaseUrl = "https://testnet.okx.com";
+    // 注：baseUrl / testBaseUrl / environment / getEffectiveBaseUrl() 于 2026-07-26 移除。
+    // collector 只通过 WebSocket 接入 OKX，没有任何 REST 客户端，这几项自始至终无调用点，
+    // 留着会让人误以为存在 REST 降级通道。REST 相关配置请在真正接入时再引入。
 
     /**
      * API 密钥
@@ -46,11 +40,6 @@ public class OkxApiProperties {
      * API 密钥对应的密码（Passphrase）
      */
     private String passphrase;
-
-    /**
-     * 运行环境：sandbox（沙箱）或 production（生产）
-     */
-    private String environment = "sandbox";
 
     /**
      * 连接超时时间（秒）
@@ -102,13 +91,6 @@ public class OkxApiProperties {
      * 日志级别
      */
     private String logLevel = "INFO";
-
-    /**
-     * 获取有效的 API URL（基于环境配置）
-     */
-    public String getEffectiveBaseUrl() {
-        return "sandbox".equalsIgnoreCase(environment) ? testBaseUrl : baseUrl;
-    }
 
     /**
      * 获取交易对数组

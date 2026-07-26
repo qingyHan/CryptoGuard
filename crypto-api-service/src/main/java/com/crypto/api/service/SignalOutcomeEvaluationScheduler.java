@@ -4,6 +4,7 @@ import com.crypto.api.config.ModelProperties;
 import com.crypto.api.dto.ModelSignalOutcomeRecord;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.api.service.support.FixedHorizonOutcomeCalculator;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
@@ -21,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeMap;
 
 /**
@@ -33,13 +35,13 @@ import java.util.TreeMap;
 public class SignalOutcomeEvaluationScheduler {
 
     private static final String OUTCOME_EVAL_JOB_NAME = "signal-outcome-evaluation";
-    private static final BigDecimal BPS_MULTIPLIER = new BigDecimal("10000");
     private static final DateTimeFormatter CLICKHOUSE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final FeatureModelRepository featureModelRepository;
     private final ClickHouseRepository clickHouseRepository;
     private final ModelProperties properties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
+    private final FixedHorizonOutcomeCalculator outcomeCalculator = new FixedHorizonOutcomeCalculator();
 
     public SignalOutcomeEvaluationScheduler(FeatureModelRepository featureModelRepository,
             ClickHouseRepository clickHouseRepository,
@@ -94,15 +96,15 @@ public class SignalOutcomeEvaluationScheduler {
         }
 
         int maxHorizon = horizons.getLast();
-        Map<String, NavigableCloseSeries> closeSeriesBySymbol = buildCloseSeries(candidates, maxHorizon);
-        if (closeSeriesBySymbol.isEmpty()) {
+        Map<String, NavigableKlineSeries> klineSeriesBySymbol = buildKlineSeries(candidates, maxHorizon);
+        if (klineSeriesBySymbol.isEmpty()) {
             return;
         }
 
         List<ModelSignalOutcomeRecord> outcomes = new ArrayList<>();
         for (SignalCandidate candidate : candidates) {
-            NavigableCloseSeries closeSeries = closeSeriesBySymbol.get(candidate.stdSymbol());
-            if (closeSeries == null) {
+            NavigableKlineSeries klineSeries = klineSeriesBySymbol.get(candidate.stdSymbol());
+            if (klineSeries == null) {
                 continue;
             }
             for (int horizonMinutes : horizons) {
@@ -113,15 +115,18 @@ public class SignalOutcomeEvaluationScheduler {
                         candidate.stdSymbol(), candidate.timeframe(), candidate.modelName(), candidate.ts(), horizonMinutes)) {
                     continue;
                 }
-                BigDecimal entryPrice = closeSeries.closeAt(candidate.ts());
-                BigDecimal exitPrice = closeSeries.closeAt(candidate.ts().plusMinutes(horizonMinutes));
-                if (!isUsablePrice(entryPrice) || !isUsablePrice(exitPrice)) {
+                Optional<FixedHorizonOutcomeCalculator.FixedHorizonOutcome> evaluatedOutcome = outcomeCalculator.evaluate(
+                        candidate.signal(),
+                        candidate.ts(),
+                        horizonMinutes,
+                        klineSeries.between(candidate.ts(), candidate.ts().plusMinutes(horizonMinutes)),
+                        properties.getOutcome().getNeutralThresholdBps()
+                );
+                if (evaluatedOutcome.isEmpty()) {
                     continue;
                 }
+                FixedHorizonOutcomeCalculator.FixedHorizonOutcome outcome = evaluatedOutcome.get();
 
-                BigDecimal returnBps = computeReturnBps(entryPrice, exitPrice);
-                BigDecimal alignedReturnBps = computeAlignedReturnBps(candidate.signal(), returnBps);
-                String outcome = determineOutcome(candidate.signal(), returnBps, properties.getOutcome().getNeutralThresholdBps());
                 outcomes.add(new ModelSignalOutcomeRecord(
                         candidate.stdSymbol(),
                         candidate.timeframe(),
@@ -131,11 +136,12 @@ public class SignalOutcomeEvaluationScheduler {
                         candidate.score(),
                         horizonMinutes,
                         now,
-                        entryPrice,
-                        exitPrice,
-                        returnBps,
-                        alignedReturnBps,
-                        outcome));
+                        outcome.entryPrice(),
+                        outcome.exitPrice(),
+                        outcome.returnBps(),
+                        outcome.alignedReturnBps(),
+                        outcome.maxAdverseExcursionBps(),
+                        outcome.outcome()));
             }
         }
 
@@ -146,7 +152,7 @@ public class SignalOutcomeEvaluationScheduler {
         }
     }
 
-    private Map<String, NavigableCloseSeries> buildCloseSeries(List<SignalCandidate> candidates, int maxHorizonMinutes) {
+    private Map<String, NavigableKlineSeries> buildKlineSeries(List<SignalCandidate> candidates, int maxHorizonMinutes) {
         Map<String, LocalDateTime> minTsBySymbol = new LinkedHashMap<>();
         Map<String, LocalDateTime> maxTsBySymbol = new LinkedHashMap<>();
         for (SignalCandidate candidate : candidates) {
@@ -155,7 +161,7 @@ public class SignalOutcomeEvaluationScheduler {
             maxTsBySymbol.merge(candidate.stdSymbol(), horizonEnd, (left, right) -> left.isAfter(right) ? left : right);
         }
 
-        Map<String, NavigableCloseSeries> result = new LinkedHashMap<>();
+        Map<String, NavigableKlineSeries> result = new LinkedHashMap<>();
         for (String symbol : minTsBySymbol.keySet()) {
             List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(
                     symbol,
@@ -166,7 +172,7 @@ public class SignalOutcomeEvaluationScheduler {
             if (klines == null || klines.isEmpty()) {
                 continue;
             }
-            result.put(symbol, NavigableCloseSeries.from(klines));
+            result.put(symbol, NavigableKlineSeries.from(klines));
         }
         return result;
     }
@@ -182,60 +188,6 @@ public class SignalOutcomeEvaluationScheduler {
                 .distinct()
                 .sorted(Comparator.naturalOrder())
                 .toList();
-    }
-
-    private boolean isUsablePrice(BigDecimal price) {
-        return price != null && price.compareTo(BigDecimal.ZERO) > 0;
-    }
-
-    private BigDecimal computeReturnBps(BigDecimal entryPrice, BigDecimal exitPrice) {
-        return exitPrice.subtract(entryPrice)
-                .divide(entryPrice, 8, RoundingMode.HALF_UP)
-                .multiply(BPS_MULTIPLIER)
-                .setScale(4, RoundingMode.HALF_UP);
-    }
-
-    private BigDecimal computeAlignedReturnBps(String signal, BigDecimal returnBps) {
-        if (returnBps == null) {
-            return BigDecimal.ZERO;
-        }
-        String normalizedSignal = signal == null ? "" : signal.trim().toUpperCase();
-        return switch (normalizedSignal) {
-            case "BUY" -> returnBps;
-            case "SELL" -> returnBps.negate();
-            case "HOLD" -> returnBps.abs().negate();
-            default -> BigDecimal.ZERO;
-        };
-    }
-
-    private String determineOutcome(String signal, BigDecimal returnBps, double neutralThresholdBps) {
-        if (returnBps == null) {
-            return "NEUTRAL";
-        }
-        BigDecimal threshold = BigDecimal.valueOf(Math.max(0.0, neutralThresholdBps));
-        String normalizedSignal = signal == null ? "" : signal.trim().toUpperCase();
-        return switch (normalizedSignal) {
-            case "BUY" -> {
-                if (returnBps.compareTo(threshold) >= 0) {
-                    yield "HIT";
-                }
-                if (returnBps.compareTo(threshold.negate()) <= 0) {
-                    yield "MISS";
-                }
-                yield "NEUTRAL";
-            }
-            case "SELL" -> {
-                if (returnBps.compareTo(threshold.negate()) <= 0) {
-                    yield "HIT";
-                }
-                if (returnBps.compareTo(threshold) >= 0) {
-                    yield "MISS";
-                }
-                yield "NEUTRAL";
-            }
-            case "HOLD" -> returnBps.abs().compareTo(threshold) <= 0 ? "HIT" : "MISS";
-            default -> "NEUTRAL";
-        };
     }
 
     private record SignalCandidate(String stdSymbol, String timeframe, LocalDateTime ts, String modelName, String signal, BigDecimal score) {
@@ -263,19 +215,19 @@ public class SignalOutcomeEvaluationScheduler {
         }
     }
 
-    private record NavigableCloseSeries(TreeMap<LocalDateTime, BigDecimal> closeByOpenTime) {
-        private static NavigableCloseSeries from(List<KlineData> klines) {
-            TreeMap<LocalDateTime, BigDecimal> series = new TreeMap<>();
+    private record NavigableKlineSeries(TreeMap<LocalDateTime, KlineData> byOpenTime) {
+        private static NavigableKlineSeries from(List<KlineData> klines) {
+            TreeMap<LocalDateTime, KlineData> series = new TreeMap<>();
             for (KlineData kline : klines) {
-                if (kline.getOpenTime() != null && kline.getClose() != null) {
-                    series.put(kline.getOpenTime(), kline.getClose());
+                if (kline.getOpenTime() != null) {
+                    series.put(kline.getOpenTime(), kline);
                 }
             }
-            return new NavigableCloseSeries(series);
+            return new NavigableKlineSeries(series);
         }
 
-        private BigDecimal closeAt(LocalDateTime ts) {
-            return closeByOpenTime.get(ts);
+        private List<KlineData> between(LocalDateTime start, LocalDateTime end) {
+            return new ArrayList<>(byOpenTime.subMap(start, true, end, true).values());
         }
     }
 

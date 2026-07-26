@@ -31,7 +31,7 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, limit);
         } catch (Exception e) {
-            log.warn("查询DQ指标失败: {}", e.getMessage());
+            log.warn("查询DQ指标失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -54,7 +54,7 @@ class ClickHouseDqRepository {
                     sql, toClickHouseDateTime(last24HoursCutoff), toClickHouseDateTime(recentCutoff));
             return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "total_quarantined");
         } catch (Exception e) {
-            log.warn("查询DQ隔离摘要失败: {}", e.getMessage());
+            log.warn("查询DQ隔离摘要失败: reason={}", failureReason(e));
             return Map.of();
         }
     }
@@ -74,7 +74,7 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
-            log.warn("查询DQ隔离原因摘要失败: {}", e.getMessage());
+            log.warn("查询DQ隔离原因摘要失败: reason={}", failureReason(e));
             return List.of();
         }
     }
@@ -95,7 +95,7 @@ class ClickHouseDqRepository {
                     sql, toClickHouseDateTime(recentCutoff));
             return rows.isEmpty() ? Map.of() : sanitizeDqAggregateRow(rows.getFirst(), "recent_quarantined");
         } catch (Exception e) {
-            log.warn("查询最近{}分钟DQ隔离摘要失败: {}", safeMinutes, e.getMessage());
+            log.warn("查询最近{}分钟DQ隔离摘要失败: reason={}", safeMinutes, failureReason(e));
             return Map.of();
         }
     }
@@ -116,7 +116,7 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
-            log.warn("查询最近{}分钟DQ隔离原因摘要失败: {}", safeMinutes, e.getMessage());
+            log.warn("查询最近{}分钟DQ隔离原因摘要失败: reason={}", safeMinutes, failureReason(e));
             return List.of();
         }
     }
@@ -137,7 +137,7 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, toClickHouseDateTime(recentCutoff), safeLimit);
         } catch (Exception e) {
-            log.warn("查询最近{}分钟DQ隔离来源摘要失败: {}", safeMinutes, e.getMessage());
+            log.warn("查询最近{}分钟DQ隔离来源摘要失败: reason={}", safeMinutes, failureReason(e));
             return List.of();
         }
     }
@@ -166,8 +166,8 @@ class ClickHouseDqRepository {
             return clickHouseJdbcTemplate.queryForList(
                     sql, toClickHouseDateTime(recentCutoff), exchange.trim(), safeLimit);
         } catch (Exception e) {
-            log.warn("查询最近{}分钟DQ隔离交易对摘要失败: exchange={}, err={}",
-                    safeMinutes, exchange, e.getMessage());
+            log.warn("查询最近{}分钟DQ隔离交易对摘要失败: exchange={}, reason={}",
+                    safeMinutes, exchange, failureReason(e));
             return List.of();
         }
     }
@@ -197,9 +197,13 @@ class ClickHouseDqRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
         } catch (Exception e) {
-            log.warn("查询DQ隔离事件明细失败: {}", e.getMessage());
+            log.warn("查询DQ隔离事件明细失败: reason={}", failureReason(e));
             return List.of();
         }
+    }
+
+    private String failureReason(Exception e) {
+        return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }
 
     private Map<String, Object> sanitizeDqAggregateRow(Map<String, Object> row, String countKey) {

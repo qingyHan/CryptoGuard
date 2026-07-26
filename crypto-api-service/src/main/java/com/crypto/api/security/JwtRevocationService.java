@@ -1,5 +1,7 @@
 package com.crypto.api.security;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,24 @@ import java.time.ZoneOffset;
  * 使用 Redis 维护 {@code jwt:revoked:{jti} -> 1}，TTL = 该 token 的剩余有效期，
  * 自动随 token 过期清理，零外部维护成本。
  * </p>
+ *
+ * <h2>降级方向：有意 fail-open</h2>
+ * <p>
+ * Redis 不可用时本服务放行（{@link #isRevoked} 返回 {@code false}），
+ * 方向与 {@code InternalApiAuthInterceptor} 的 fail-closed **相反**，这是刻意的权衡：
+ * 内部接口只服务 Python sidecar，拒绝的代价是一个后台能力降级；
+ * 而 JWT 校验在用户主链路上，一旦 fail-closed，Redis 抖动会让全站已登录用户瞬间登出。
+ * </p>
+ * <p>
+ * 代价是存在一个"撤销静默失效"的安全窗口，因此两条降级路径都必须可观测：
+ * </p>
+ * <ul>
+ *   <li>{@code jwt.revocation.check.failures} —— fail-open 放行次数（已撤销 token 可能被放过）</li>
+ *   <li>{@code jwt.revocation.write.failures} —— 撤销写入失败次数（用户以为登出了，其实 token 仍有效）</li>
+ * </ul>
+ * <p>
+ * 对应告警见 {@code docker/prometheus/rules/pipeline-alerts.yml}。
+ * </p>
  */
 @Slf4j
 @Service
@@ -23,9 +43,17 @@ public class JwtRevocationService {
     private static final String KEY_PREFIX = "jwt:revoked:";
 
     private final StringRedisTemplate redisTemplate;
+    private final Counter writeFailureCounter;
+    private final Counter checkFailureCounter;
 
-    public JwtRevocationService(StringRedisTemplate redisTemplate) {
+    public JwtRevocationService(StringRedisTemplate redisTemplate, MeterRegistry meterRegistry) {
         this.redisTemplate = redisTemplate;
+        this.writeFailureCounter = Counter.builder("jwt.revocation.write.failures")
+                .description("撤销写入 Redis 失败次数；撤销未生效，token 仍可用")
+                .register(meterRegistry);
+        this.checkFailureCounter = Counter.builder("jwt.revocation.check.failures")
+                .description("撤销检查失败并 fail-open 放行的次数；存在已撤销 token 被放过的窗口")
+                .register(meterRegistry);
     }
 
     /**
@@ -48,7 +76,9 @@ public class JwtRevocationService {
         try {
             redisTemplate.opsForValue().set(KEY_PREFIX + jti, "1", Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
-            log.warn("Failed to revoke jti={}: {}", jti, e.getMessage());
+            // 撤销没写进去 = 用户以为登出了但 token 仍然有效，必须可观测。
+            writeFailureCounter.increment();
+            log.warn("Failed to revoke jti (token remains valid), errorType={}", e.getClass().getSimpleName());
         }
     }
 
@@ -61,7 +91,10 @@ public class JwtRevocationService {
             Boolean has = redisTemplate.hasKey(KEY_PREFIX + jti);
             return Boolean.TRUE.equals(has);
         } catch (Exception e) {
-            log.debug("Revocation check failed (fail-open) jti={}: {}", jti, e.getMessage());
+            // 有意 fail-open（见类注释）：放行的同时把安全降级窗口暴露成指标。
+            checkFailureCounter.increment();
+            log.warn("Revocation check failed, failing open (revoked tokens may pass), errorType={}",
+                    e.getClass().getSimpleName());
             return false;
         }
     }

@@ -1,11 +1,20 @@
 package com.crypto.api.config;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
+import com.crypto.api.exception.ClickHouseQueryException;
+import com.crypto.common.exception.DataValidationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +31,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -95,6 +105,18 @@ class GlobalExceptionHandlerTest {
         assertFalse(Objects.requireNonNull(response.getBody()).getMessage().contains("internal"));
     }
 
+    @Test
+    void handleNotReadableShouldNotLogSensitiveParserMessage() {
+        HttpMessageNotReadableException ex = mock(HttpMessageNotReadableException.class);
+        when(ex.getMessage()).thenReturn(
+                "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'");
+
+        String logText = captureGlobalExceptionHandlerLogs(() -> handler.handleNotReadable(ex));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("HttpMessageNotReadableException"));
+    }
+
     // ─── HTTP 协议层 ─────────────────────────────────────────────────────────
 
     @Test
@@ -135,6 +157,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void handleAccessDeniedShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleAccessDenied(new AccessDeniedException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("AccessDeniedException"));
+    }
+
+    @Test
     @DisplayName("AuthenticationException → 401")
     void handleAuthentication_returns401() {
         InsufficientAuthenticationException ex = new InsufficientAuthenticationException("token expired");
@@ -142,6 +175,17 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<ApiResponse<Void>> response = handler.handleAuthentication(ex);
 
         assertEquals(401, response.getStatusCode().value());
+    }
+
+    @Test
+    void handleAuthenticationShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleAuthentication(new InsufficientAuthenticationException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("InsufficientAuthenticationException"));
     }
 
     // ─── 业务异常 ─────────────────────────────────────────────────────────────
@@ -177,7 +221,35 @@ class GlobalExceptionHandlerTest {
         assertEquals(403, response.getStatusCode().value());
     }
 
+    @Test
+    void handleBusinessShouldNotLogSensitiveMessageButKeepResponseMessage() {
+        String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
+        AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
+
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                responseRef.set(handler.handleBusiness(new BusinessException(
+                        BizCode.INVALID_PARAMETER, message))));
+
+        assertEquals(message, Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains(String.valueOf(BizCode.INVALID_PARAMETER.getCode())));
+        assertTrue(logText.contains("BusinessException"));
+    }
+
     // ─── 原有兼容测试 ─────────────────────────────────────────────────────────
+
+    @Test
+    void handleDataValidationShouldNotLogSensitiveMessageButKeepResponseMessage() {
+        String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
+        AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
+
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                responseRef.set(handler.handleDataValidation(new DataValidationException(message))));
+
+        assertEquals(message, Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("DataValidationException"));
+    }
 
     @Test
     @DisplayName("IllegalArgumentException → 400")
@@ -187,6 +259,19 @@ class GlobalExceptionHandlerTest {
 
         assertEquals(400, response.getStatusCode().value());
         assertEquals("参数不合法", Objects.requireNonNull(response.getBody()).getMessage());
+    }
+
+    @Test
+    void handleIllegalArgumentShouldNotLogSensitiveMessageButKeepResponseMessage() {
+        String message = "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'";
+        AtomicReference<ResponseEntity<ApiResponse<Void>>> responseRef = new AtomicReference<>();
+
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                responseRef.set(handler.handleIllegalArgument(new IllegalArgumentException(message))));
+
+        assertEquals(message, Objects.requireNonNull(responseRef.get().getBody()).getMessage());
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("IllegalArgumentException"));
     }
 
     @Test
@@ -210,6 +295,63 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void handleNullPointerShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleNullPointer(new NullPointerException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("NullPointerException"));
+    }
+
+    @Test
+    void handleExceptionShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleException(new RuntimeException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("RuntimeException"));
+    }
+
+    @Test
+    void handleDataAccessUnavailableShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleDataAccessUnavailable(new DataAccessResourceFailureException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("DataAccessResourceFailureException"));
+    }
+
+    @Test
+    void handleTimeoutShouldNotLogSensitiveExceptionMessage() {
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleTimeout(new QueryTimeoutException(
+                        "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+                )));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("QueryTimeoutException"));
+    }
+
+    @Test
+    void handleClickHouseQueryShouldNotLogSensitiveCauseMessage() {
+        RuntimeException cause = new RuntimeException(
+                "SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'"
+        );
+        String logText = captureGlobalExceptionHandlerLogs(() ->
+                handler.handleClickHouseQuery(new ClickHouseQueryException("queryKline", cause)));
+
+        assertNoSensitivePayloadLogged(logText);
+        assertTrue(logText.contains("ClickHouseQueryException"));
+        assertTrue(logText.contains("RuntimeException"));
+    }
+
+    @Test
     @DisplayName("所有 handler 均返回 ApiResponse 统一格式（含 timestamp）")
     void allHandlers_returnApiResponseWithTimestamp() {
         var r1 = handler.handleIllegalArgument(new IllegalArgumentException("x"));
@@ -220,5 +362,39 @@ class GlobalExceptionHandlerTest {
         assertNotNull(Objects.requireNonNull(r2.getBody()).getTimestamp());
         assertNotNull(Objects.requireNonNull(r3.getBody()).getTimestamp());
     }
-}
 
+    private static String captureGlobalExceptionHandlerLogs(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+
+        try {
+            action.run();
+            StringBuilder logs = new StringBuilder();
+            for (ILoggingEvent event : appender.list) {
+                logs.append(event.getFormattedMessage()).append('\n');
+                appendThrowableMessages(logs, event.getThrowableProxy());
+            }
+            return logs.toString();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static void appendThrowableMessages(StringBuilder logs, IThrowableProxy throwableProxy) {
+        if (throwableProxy == null) {
+            return;
+        }
+        logs.append(throwableProxy.getClassName()).append(':')
+                .append(throwableProxy.getMessage()).append('\n');
+        appendThrowableMessages(logs, throwableProxy.getCause());
+    }
+
+    private static void assertNoSensitivePayloadLogged(String logText) {
+        assertFalse(logText.contains("must-not-log"));
+        assertFalse(logText.contains("payload"));
+        assertFalse(logText.contains("SELECT *"));
+    }
+}

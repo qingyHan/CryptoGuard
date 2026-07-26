@@ -71,12 +71,20 @@ describe('DqQuarantineWorkbench', () => {
         },
         remediationHistory: [
           {
-            changeType: 'ACTIVATED',
-            action: 'SUPPRESS_SYMBOLS',
+            changeType: 'UPDATED',
+            triggerType: 'SCHEDULED_REFRESH',
+            previousAction: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
+            previousExchange: 'OKX',
+            previousSuppressedSymbols: ['BTC-USDT'],
+            action: 'REDUCE_LOAD_AND_SUPPRESS_SYMBOLS',
             scope: 'SYMBOL',
             exchange: 'OKX',
             suppressedSymbolCount: 1,
             pauseExchange: false,
+            manualOverrideExpired: true,
+            recoveryReason: 'manualOverrideExpired',
+            manualOverrideOperator: 'ops-amy',
+            manualOverrideTicketId: 'INC-42',
             updatedAt: 1713600000000
           }
         ],
@@ -90,11 +98,12 @@ describe('DqQuarantineWorkbench', () => {
         },
         manualOverrideHistory: [
           {
-            changeType: 'MANUAL_APPLIED',
+            changeType: 'MANUAL_EXPIRED',
             action: 'PAUSE_EXCHANGE_AND_REDUCE_LOAD',
             exchange: 'OKX',
             operator: 'ops-amy',
             ticketId: 'INC-42',
+            expireAt: 1713600000000,
             updatedAt: 1713600000000
           }
         ],
@@ -178,7 +187,14 @@ describe('DqQuarantineWorkbench', () => {
     expect(wrapper.text()).toContain('自治闭环校验')
     expect(wrapper.text()).toContain('采集执行闭环')
     expect(wrapper.text()).toContain('采集器已执行')
-    expect(wrapper.text()).toContain('ACTIVATED')
+    expect(wrapper.text()).toContain('UPDATED')
+    expect(wrapper.text()).toContain('来源：定时刷新')
+    expect(wrapper.text()).toContain(
+      '前态：PAUSE_EXCHANGE_AND_REDUCE_LOAD / OKX → REDUCE_LOAD_AND_SUPPRESS_SYMBOLS / OKX'
+    )
+    expect(wrapper.text()).toContain('恢复原因：人工接管已过期')
+    expect(wrapper.text()).toContain('ops-amy / INC-42')
+    expect(wrapper.text()).toContain('自然过期')
     expect(wrapper.text()).toContain('Top 隔离原因')
     expect(wrapper.text()).toContain('LOW_DQ_SCORE')
     expect(wrapper.text()).toContain('DQ 隔离工作台')

@@ -85,6 +85,7 @@
 import { ref, onMounted } from 'vue'
 import { getRecentBacktestRuns } from '@/api/analysis'
 import { formatDateTime } from '@/utils/datetime'
+import { devError } from '@/utils/devLog'
 
 const loading = ref(false)
 const runs = ref([])
@@ -96,7 +97,7 @@ const fetchRuns = async () => {
     const res = await getRecentBacktestRuns(20)
     runs.value = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : []
   } catch (err) {
-    console.error('获取回测历史失败:', err)
+    devError('获取回测历史失败:', err)
     runs.value = []
   } finally {
     loading.value = false

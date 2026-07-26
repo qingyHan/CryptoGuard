@@ -5,8 +5,10 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.KpiEventService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
+import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.logging.FeedbackRequest;
 import com.crypto.cognition.why.WhyEngineService;
@@ -36,12 +38,18 @@ import com.crypto.api.entity.UserDashboardEntity;
 import com.crypto.cognition.feedback.ModelRetrainService;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.report.MonthlyReviewService;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import java.util.Optional;
 import java.util.List;
 
 import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.crypto.api.testsupport.MockitoGenericSupport.anyResultSetExtractor;
 import static org.junit.jupiter.api.Assertions.*;
@@ -63,6 +71,7 @@ class CognitionControllerTest {
     private ObjectMapper objectMapper;
     private FeedbackLogger feedbackLogger;
     private JdbcTemplate clickHouseJdbcTemplate;
+    private KpiEventService kpiEventService;
     private CognitionPyClient cognitionPyClient;
     private CepRuleCompiler cepRuleCompiler;
     private FlinkDryRunService flinkDryRunService;
@@ -86,6 +95,7 @@ class CognitionControllerTest {
         alertRecordMapper = mock(AlertRecordMapper.class);
         feedbackLogger = mock(FeedbackLogger.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
+        kpiEventService = mock(KpiEventService.class);
         cognitionPyClient = mock(CognitionPyClient.class);
         cepRuleCompiler = mock(CepRuleCompiler.class);
         flinkDryRunService = mock(FlinkDryRunService.class);
@@ -109,6 +119,7 @@ class CognitionControllerTest {
                 objectMapper,
                 feedbackLogger,
                 clickHouseJdbcTemplate,
+                kpiEventService,
                 cognitionPyClient,
                 cepRuleCompiler,
                 flinkDryRunService,
@@ -229,27 +240,514 @@ class CognitionControllerTest {
     }
 
     @Test
+    void trackKpiEventShouldNotBlockUserFlowWhenEventSinkFails() {
+        CognitionController.KpiEventRequest request = new CognitionController.KpiEventRequest();
+        request.setEventType("agent_chat_response");
+        request.setAlertId("agent:session-1:message-1");
+        request.setSymbol("BTC-USDT");
+        request.setLatencyMs(120L);
+        request.setClientTs(1_787_000_000_000L);
+        request.setExtra("{\"grounded\":true,\"evidenceCount\":2}");
+        doThrow(new RuntimeException("clickhouse unavailable"))
+                .when(kpiEventService)
+                .recordRawEvent(
+                        request.getEventType(),
+                        request.getAlertId(),
+                        request.getSymbol(),
+                        request.getLatencyMs(),
+                        request.getClientTs(),
+                        request.getExtra()
+                );
+
+        ApiResponse<Void> response = controller.trackKpiEvent(request);
+
+        assertEquals(200, response.getCode());
+        verify(kpiEventService).recordRawEvent(
+                request.getEventType(),
+                request.getAlertId(),
+                request.getSymbol(),
+                request.getLatencyMs(),
+                request.getClientTs(),
+                request.getExtra()
+        );
+    }
+
+    @Test
+    void trackKpiEventShouldNotLogEventExtraWhenEventSinkFails() {
+        CognitionController.KpiEventRequest request = new CognitionController.KpiEventRequest();
+        request.setEventType("agent_chat_response");
+        request.setAlertId("agent:session-1:message-1");
+        request.setSymbol("BTC-USDT");
+        request.setLatencyMs(120L);
+        request.setClientTs(1_787_000_000_000L);
+        request.setExtra("{\"secretPayload\":\"must-not-log\"}");
+        doThrow(new RuntimeException("clickhouse failed for payload must-not-log"))
+                .when(kpiEventService)
+                .recordRawEvent(
+                        request.getEventType(),
+                        request.getAlertId(),
+                        request.getSymbol(),
+                        request.getLatencyMs(),
+                        request.getClientTs(),
+                        request.getExtra()
+                );
+        Logger logger = (Logger) LoggerFactory.getLogger(CognitionController.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ApiResponse<Void> response = controller.trackKpiEvent(request);
+
+            assertEquals(200, response.getCode());
+            StringBuilder logs = new StringBuilder();
+            for (ILoggingEvent event : appender.list) {
+                logs.append(event.getFormattedMessage()).append('\n');
+            }
+            String logText = logs.toString();
+            assertFalse(logText.contains("must-not-log"));
+            assertTrue(logText.contains("RuntimeException"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
     void shouldGetKpiReportSuccessfully() {
         // Given
+        AtomicBoolean fixedHorizonQueried = new AtomicBoolean(false);
+        AtomicBoolean decisionQualityFactQueried = new AtomicBoolean(false);
+        AtomicBoolean decisionQualitySourceBreakdownQueried = new AtomicBoolean(false);
         CognitionKpiResponse expectedKpi = CognitionKpiResponse.builder()
                 .mttdMs(15000)
                 .totalDecisions(10)
                 .acceptCount(6)
                 .rejectCount(3)
                 .holdCount(1)
+                .unsureCount(1)
+                .acceptedRecommendationRate(0.6)
+                .agentChatCount(5)
+                .agentGroundedCount(4)
+                .agentMissingEvidenceCount(1)
+                .agentGroundedRate(0.8)
+                .agentFeedbackCount(3)
+                .agentHelpfulCount(2)
+                .agentMisleadingCount(1)
+                .agentHelpfulRate(0.6667)
+                .agentAdoptedCount(2)
+                .agentIgnoredCount(1)
+                .agentAdoptionRate(0.6667)
+                .alertBriefCount(4)
+                .alertBriefProvenanceWarningCount(1)
+                .alertBriefProvenanceWarningRate(0.25)
+                .decisionQualityFactCount(8)
+                .decisionQualitySuggestionCount(6)
+                .decisionQualityFeedbackLinkedCount(3)
+                .decisionQualityOutcomeLinkedCount(2)
+                .decisionQualityEvidenceLinkedCount(4)
+                .decisionQualityFeedbackLinkedRate(0.5)
+                .decisionQualityOutcomeLinkedRate(0.3333)
+                .decisionQualityEvidenceLinkedRate(0.6667)
+                .decisionQualityModelSignalSuggestionCount(3)
+                .decisionQualityModelSignalOutcomeLinkedCount(2)
+                .decisionQualityModelSignalOutcomeLinkedRate(0.6667)
+                .decisionQualityReadinessStatus("INSUFFICIENT_SAMPLE")
+                .decisionQualityReadinessReason("suggestion_sample_below_minimum")
+                .decisionQualityMinSuggestionCount(30)
+                .decisionQualityMaxSyntheticOutcomeRate(0.2)
+                .decisionQualitySyntheticOutcomeRate(0.5)
+                .decisionQualityOutcomeEvaluatedCount(2)
+                .decisionQualityOutcomeEvaluationCoverageRate(1.0)
+                .decisionQualityOutcomeEvaluationInvalidCount(1)
+                .decisionQualityOutcomeEvaluationInvalidRate(0.5)
+                .decisionQualityAvgOutcomeEvaluationLagMs(60000.0)
+                .decisionQualityLatestOutcomeEvaluatedAtMs(1717000060000L)
+                .decisionQualityScopeSymbol("ALL")
+                .decisionQualityScopeOutcomeHorizonMinutes("ALL")
+                .decisionQualityScopeLookbackHours("ALL")
+                .decisionQualityScopeWindowAnchor("DECISION_TRIGGER_TS_MS")
+                .decisionQualitySourceBreakdown(List.of(
+                        DecisionQualitySourceKpi.builder()
+                                .decisionSource("MODEL_SIGNAL")
+                                .suggestionCount(3)
+                                .feedbackLinkedCount(0)
+                                .outcomeLinkedCount(2)
+                                .evidenceLinkedCount(0)
+                                .feedbackLinkedRate(0.0)
+                                .outcomeLinkedRate(0.6667)
+                                .evidenceLinkedRate(0.0)
+                                .previousSuggestionCount(2)
+                                .previousOutcomeLinkedCount(1)
+                                .previousOutcomeLinkedRate(0.5)
+                                .outcomeLinkedRateDelta(0.1667)
+                                .previousOutcomeHitRate(0.25)
+                                .outcomeHitRateDelta(0.25)
+                                .previousAvgOutcomeAlignedReturnBps(4.25)
+                                .avgOutcomeAlignedReturnBpsDelta(4.0)
+                                .previousAvgOutcomeMaeBps(6.25)
+                                .avgOutcomeMaeBpsDelta(-1.5)
+                                .previousOutcomeReturnSampleCount(2)
+                                .previousOutcomeMaeSampleCount(2)
+                                .outcomeHitRate(0.5)
+                                .avgOutcomeAlignedReturnBps(8.25)
+                                .avgOutcomeMaeBps(4.75)
+                                .outcomeReturnSampleCount(2)
+                                .outcomeMaeSampleCount(2)
+                                .p10OutcomeAlignedReturnBps(-2.5)
+                                .p50OutcomeAlignedReturnBps(7.75)
+                                .p95OutcomeMaeBps(19.5)
+                                .observedOutcomeCount(0)
+                                .derivedOutcomeCount(2)
+                                .syntheticOutcomeCount(0)
+                                .syntheticOutcomeRate(0.0)
+                                .readinessStatus("INSUFFICIENT_SAMPLE")
+                                .readinessReason("suggestion_sample_below_minimum")
+                                .minSuggestionCount(30)
+                                .maxSyntheticOutcomeRate(0.2)
+                                .build(),
+                        DecisionQualitySourceKpi.builder()
+                                .decisionSource("PAPER_TRADING")
+                                .suggestionCount(2)
+                                .feedbackLinkedCount(1)
+                                .outcomeLinkedCount(1)
+                                .evidenceLinkedCount(1)
+                                .feedbackLinkedRate(0.5)
+                                .outcomeLinkedRate(0.5)
+                                .evidenceLinkedRate(0.5)
+                                .previousSuggestionCount(4)
+                                .previousOutcomeLinkedCount(1)
+                                .previousOutcomeLinkedRate(0.25)
+                                .outcomeLinkedRateDelta(0.25)
+                                .previousOutcomeHitRate(0.5)
+                                .outcomeHitRateDelta(0.5)
+                                .previousAvgOutcomeAlignedReturnBps(-1.0)
+                                .avgOutcomeAlignedReturnBpsDelta(13.5)
+                                .previousAvgOutcomeMaeBps(9.0)
+                                .avgOutcomeMaeBpsDelta(-3.0)
+                                .previousOutcomeReturnSampleCount(1)
+                                .previousOutcomeMaeSampleCount(1)
+                                .outcomeHitRate(1.0)
+                                .avgOutcomeAlignedReturnBps(12.5)
+                                .avgOutcomeMaeBps(6.0)
+                                .outcomeReturnSampleCount(1)
+                                .outcomeMaeSampleCount(1)
+                                .p10OutcomeAlignedReturnBps(4.0)
+                                .p50OutcomeAlignedReturnBps(12.5)
+                                .p95OutcomeMaeBps(18.0)
+                                .observedOutcomeCount(0)
+                                .derivedOutcomeCount(0)
+                                .syntheticOutcomeCount(1)
+                                .syntheticOutcomeRate(1.0)
+                                .readinessStatus("INSUFFICIENT_SAMPLE")
+                                .readinessReason("suggestion_sample_below_minimum")
+                                .minSuggestionCount(30)
+                                .maxSyntheticOutcomeRate(0.2)
+                                .build(),
+                        DecisionQualitySourceKpi.builder()
+                                .decisionSource("AGENT_CHAT")
+                                .suggestionCount(1)
+                                .feedbackLinkedCount(1)
+                                .outcomeLinkedCount(0)
+                                .evidenceLinkedCount(1)
+                                .feedbackLinkedRate(1.0)
+                                .outcomeLinkedRate(0.0)
+                                .evidenceLinkedRate(1.0)
+                                .previousSuggestionCount(0)
+                                .previousOutcomeLinkedCount(0)
+                                .previousOutcomeLinkedRate(0.0)
+                                .outcomeLinkedRateDelta(0.0)
+                                .previousOutcomeHitRate(0.0)
+                                .outcomeHitRateDelta(0.0)
+                                .previousAvgOutcomeAlignedReturnBps(0.0)
+                                .avgOutcomeAlignedReturnBpsDelta(0.0)
+                                .previousAvgOutcomeMaeBps(0.0)
+                                .avgOutcomeMaeBpsDelta(0.0)
+                                .previousOutcomeReturnSampleCount(0)
+                                .previousOutcomeMaeSampleCount(0)
+                                .outcomeHitRate(0.0)
+                                .avgOutcomeAlignedReturnBps(0.0)
+                                .avgOutcomeMaeBps(0.0)
+                                .outcomeReturnSampleCount(0)
+                                .outcomeMaeSampleCount(0)
+                                .p10OutcomeAlignedReturnBps(0.0)
+                                .p50OutcomeAlignedReturnBps(0.0)
+                                .p95OutcomeMaeBps(0.0)
+                                .observedOutcomeCount(0)
+                                .derivedOutcomeCount(0)
+                                .syntheticOutcomeCount(0)
+                                .syntheticOutcomeRate(0.0)
+                                .readinessStatus("INSUFFICIENT_SAMPLE")
+                                .readinessReason("suggestion_sample_below_minimum")
+                                .minSuggestionCount(30)
+                                .maxSyntheticOutcomeRate(0.2)
+                                .build()
+                ))
+                .paperTradingSignalCount(3)
+                .paperTradingRealtimeCount(2)
+                .paperTradingManualCount(1)
+                .paperTradingRealtimeRate(0.6667)
+                .paperTradingOutcomeCount(2)
+                .paperTradingAvgReturnPct(1.85)
+                .paperTradingAvgMaxDrawdownPct(0.55)
+                .paperTradingAvgWinRatePct(50.0)
+                .paperTradingDirectionEvaluatedCount(2)
+                .paperTradingDirectionHitCount(1)
+                .paperTradingDirectionHitRate(0.5)
+                .paperTradingRiskEvaluatedCount(2)
+                .paperTradingRiskBreachCount(1)
+                .paperTradingRiskBreachRate(0.5)
+                .paperTradingRiskBreachThresholdPct(2.0)
+                .paperTradingFixedHorizonOutcomeCount(2)
+                .paperTradingFixedHorizonHitRate(0.5)
+                .paperTradingFixedHorizonAvgReturnBps(12.5)
+                .paperTradingFixedHorizonAvgAlignedReturnBps(8.25)
+                .paperTradingFixedHorizonAvgMaeBps(4.75)
+                .paperTradingFixedHorizonOutcomeMode("FIXED_HORIZON")
+                .paperTradingFixedHorizonRiskMetricType("MAX_ADVERSE_EXCURSION")
                 .build();
 
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
                     ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
                     ResultSet rs = mock(ResultSet.class);
-                    when(rs.next()).thenReturn(true);
-                    when(rs.getLong("mttd_ms")).thenReturn(15000L);
-                    when(rs.getLong("total_decisions")).thenReturn(10L);
-                    when(rs.getLong("accept_count")).thenReturn(6L);
-                    when(rs.getLong("reject_count")).thenReturn(3L);
-                    when(rs.getLong("hold_count")).thenReturn(1L);
-                    return extractor.extractData(rs);
+                    if (sql.contains("cog_feedback_log")) {
+                        assertTrue(sql.contains("decision_action = 'UNSURE'"));
+                        assertTrue(sql.contains("accepted_recommendation_rate"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("mttd_ms")).thenReturn(15000L);
+                        when(rs.getLong("total_decisions")).thenReturn(10L);
+                        when(rs.getLong("accept_count")).thenReturn(6L);
+                        when(rs.getLong("reject_count")).thenReturn(3L);
+                        when(rs.getLong("unsure_count")).thenReturn(1L);
+                        when(rs.getDouble("accepted_recommendation_rate")).thenReturn(0.6);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("cog_kpi_event") && sql.contains("agent_chat_response")) {
+                        assertTrue(sql.contains("agent_chat_response"));
+                        assertTrue(sql.contains("agent_chat_feedback"));
+                        assertTrue(sql.contains("agent_grounded_rate"));
+                        assertTrue(sql.contains("agent_traceable_rate"));
+                        assertTrue(sql.contains("decisionTraceId"));
+                        assertTrue(sql.contains("decisionTriggerTimestamp"));
+                        assertTrue(sql.contains("agent_helpful_rate"));
+                        assertTrue(sql.contains("agent_adoption_rate"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("agent_chat_count")).thenReturn(5L);
+                        when(rs.getLong("agent_grounded_count")).thenReturn(4L);
+                        when(rs.getLong("agent_missing_evidence_count")).thenReturn(1L);
+                        when(rs.getDouble("agent_grounded_rate")).thenReturn(0.8);
+                        when(rs.getLong("agent_traceable_count")).thenReturn(4L);
+                        when(rs.getDouble("agent_traceable_rate")).thenReturn(0.8);
+                        when(rs.getLong("agent_feedback_count")).thenReturn(3L);
+                        when(rs.getLong("agent_helpful_count")).thenReturn(2L);
+                        when(rs.getLong("agent_misleading_count")).thenReturn(1L);
+                        when(rs.getDouble("agent_helpful_rate")).thenReturn(0.6667);
+                        when(rs.getLong("agent_adopted_count")).thenReturn(2L);
+                        when(rs.getLong("agent_ignored_count")).thenReturn(1L);
+                        when(rs.getDouble("agent_adoption_rate")).thenReturn(0.6667);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("cog_kpi_event") && sql.contains("alert_brief_generated")) {
+                        assertTrue(sql.contains("alert_brief_count"));
+                        assertTrue(sql.contains("alert_brief_provenance_warning_count"));
+                        assertTrue(sql.contains("alert_brief_provenance_warning_rate"));
+                        assertTrue(sql.contains("hasProvenanceWarning"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("alert_brief_count")).thenReturn(4L);
+                        when(rs.getLong("alert_brief_provenance_warning_count")).thenReturn(1L);
+                        when(rs.getDouble("alert_brief_provenance_warning_rate")).thenReturn(0.25);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_fact") && sql.contains("GROUP BY decision_source")) {
+                        decisionQualitySourceBreakdownQueried.set(true);
+                        assertTrue(sql.contains("decision_source"));
+                        assertTrue(sql.contains("suggestion_count"));
+                        assertTrue(sql.contains("feedback_linked_rate"));
+                        assertTrue(sql.contains("outcome_linked_rate"));
+                        assertTrue(sql.contains("evidence_linked_rate"));
+                        assertTrue(sql.contains("previous_suggestion_count"));
+                        assertTrue(sql.contains("previous_outcome_linked_count"));
+                        assertTrue(sql.contains("previous_outcome_linked_rate"));
+                        assertTrue(sql.contains("outcome_linked_rate_delta"));
+                        assertTrue(sql.contains("previous_outcome_hit_rate"));
+                        assertTrue(sql.contains("outcome_hit_rate_delta"));
+                        assertTrue(sql.contains("previous_avg_outcome_aligned_return_bps"));
+                        assertTrue(sql.contains("avg_outcome_aligned_return_bps_delta"));
+                        assertTrue(sql.contains("previous_avg_outcome_mae_bps"));
+                        assertTrue(sql.contains("avg_outcome_mae_bps_delta"));
+                        assertTrue(sql.contains("previous_outcome_return_sample_count"));
+                        assertTrue(sql.contains("previous_outcome_mae_sample_count"));
+                        assertTrue(sql.contains("outcome_hit_rate"));
+                        assertTrue(sql.contains("avg_outcome_aligned_return_bps"));
+                        assertTrue(sql.contains("avg_outcome_mae_bps"));
+                        assertTrue(sql.contains("outcome_return_sample_count"));
+                        assertTrue(sql.contains("outcome_mae_sample_count"));
+                        assertTrue(sql.contains("p10_outcome_aligned_return_bps"));
+                        assertTrue(sql.contains("p50_outcome_aligned_return_bps"));
+                        assertTrue(sql.contains("p95_outcome_mae_bps"));
+                        assertTrue(sql.contains("quantileExactIf(0.1)"));
+                        assertTrue(sql.contains("quantileExactIf(0.5)"));
+                        assertTrue(sql.contains("quantileExactIf(0.95)"));
+                        assertTrue(sql.contains("outcome_aligned_return_bps"));
+                        assertTrue(sql.contains("outcome_max_adverse_excursion_bps"));
+                        assertTrue(sql.contains("observed_outcome_count"));
+                        assertTrue(sql.contains("derived_outcome_count"));
+                        assertTrue(sql.contains("synthetic_outcome_count"));
+                        assertTrue(sql.contains("synthetic_outcome_rate"));
+                        assertTrue(sql.contains("readiness_status"));
+                        assertTrue(sql.contains("readiness_reason"));
+                        assertTrue(sql.contains("min_suggestion_count"));
+                        assertTrue(sql.contains("max_synthetic_outcome_rate"));
+                        assertTrue(sql.contains("outcome_provenance = 'OBSERVED'"));
+                        assertTrue(sql.contains("outcome_provenance = 'DERIVED'"));
+                        assertTrue(sql.contains("outcome_provenance = 'SYNTHETIC'"));
+                        assertTrue(sql.contains("ORDER BY suggestion_count DESC"));
+                        when(rs.next()).thenReturn(true, true, true, false);
+                        when(rs.getString("decision_source")).thenReturn("MODEL_SIGNAL", "PAPER_TRADING", "AGENT_CHAT");
+                        when(rs.getLong("suggestion_count")).thenReturn(3L, 2L, 1L);
+                        when(rs.getLong("feedback_linked_count")).thenReturn(0L, 1L, 1L);
+                        when(rs.getLong("outcome_linked_count")).thenReturn(2L, 1L, 0L);
+                        when(rs.getLong("evidence_linked_count")).thenReturn(0L, 1L, 1L);
+                        when(rs.getDouble("feedback_linked_rate")).thenReturn(0.0, 0.5, 1.0);
+                        when(rs.getDouble("outcome_linked_rate")).thenReturn(0.6667, 0.5, 0.0);
+                        when(rs.getDouble("evidence_linked_rate")).thenReturn(0.0, 0.5, 1.0);
+                        when(rs.getLong("previous_suggestion_count")).thenReturn(2L, 4L, 0L);
+                        when(rs.getLong("previous_outcome_linked_count")).thenReturn(1L, 1L, 0L);
+                        when(rs.getDouble("previous_outcome_linked_rate")).thenReturn(0.5, 0.25, 0.0);
+                        when(rs.getDouble("outcome_linked_rate_delta")).thenReturn(0.1667, 0.25, 0.0);
+                        when(rs.getDouble("previous_outcome_hit_rate")).thenReturn(0.25, 0.5, 0.0);
+                        when(rs.getDouble("outcome_hit_rate_delta")).thenReturn(0.25, 0.5, 0.0);
+                        when(rs.getDouble("previous_avg_outcome_aligned_return_bps"))
+                                .thenReturn(4.25, -1.0, 0.0);
+                        when(rs.getDouble("avg_outcome_aligned_return_bps_delta"))
+                                .thenReturn(4.0, 13.5, 0.0);
+                        when(rs.getDouble("previous_avg_outcome_mae_bps")).thenReturn(6.25, 9.0, 0.0);
+                        when(rs.getDouble("avg_outcome_mae_bps_delta")).thenReturn(-1.5, -3.0, 0.0);
+                        when(rs.getLong("previous_outcome_return_sample_count")).thenReturn(2L, 1L, 0L);
+                        when(rs.getLong("previous_outcome_mae_sample_count")).thenReturn(2L, 1L, 0L);
+                        when(rs.getDouble("outcome_hit_rate")).thenReturn(0.5, 1.0, 0.0);
+                        when(rs.getDouble("avg_outcome_aligned_return_bps")).thenReturn(8.25, 12.5, 0.0);
+                        when(rs.getDouble("avg_outcome_mae_bps")).thenReturn(4.75, 6.0, 0.0);
+                        when(rs.getLong("outcome_return_sample_count")).thenReturn(2L, 1L, 0L);
+                        when(rs.getLong("outcome_mae_sample_count")).thenReturn(2L, 1L, 0L);
+                        when(rs.getDouble("p10_outcome_aligned_return_bps")).thenReturn(-2.5, 4.0, 0.0);
+                        when(rs.getDouble("p50_outcome_aligned_return_bps")).thenReturn(7.75, 12.5, 0.0);
+                        when(rs.getDouble("p95_outcome_mae_bps")).thenReturn(19.5, 18.0, 0.0);
+                        when(rs.getLong("observed_outcome_count")).thenReturn(0L, 0L, 0L);
+                        when(rs.getLong("derived_outcome_count")).thenReturn(2L, 0L, 0L);
+                        when(rs.getLong("synthetic_outcome_count")).thenReturn(0L, 1L, 0L);
+                        when(rs.getDouble("synthetic_outcome_rate")).thenReturn(0.0, 1.0, 0.0);
+                        when(rs.getString("readiness_status"))
+                                .thenReturn("INSUFFICIENT_SAMPLE", "INSUFFICIENT_SAMPLE", "INSUFFICIENT_SAMPLE");
+                        when(rs.getString("readiness_reason"))
+                                .thenReturn(
+                                        "suggestion_sample_below_minimum",
+                                        "suggestion_sample_below_minimum",
+                                        "suggestion_sample_below_minimum"
+                                );
+                        when(rs.getLong("min_suggestion_count")).thenReturn(30L, 30L, 30L);
+                        when(rs.getDouble("max_synthetic_outcome_rate")).thenReturn(0.2, 0.2, 0.2);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_fact")) {
+                        decisionQualityFactQueried.set(true);
+                        assertTrue(sql.contains("decision_quality_fact_count"));
+                        assertTrue(sql.contains("decision_quality_suggestion_count"));
+                        assertTrue(sql.contains("decision_quality_feedback_linked_rate"));
+                        assertTrue(sql.contains("decision_quality_outcome_linked_rate"));
+                        assertTrue(sql.contains("decision_quality_evidence_linked_rate"));
+                        assertTrue(sql.contains("decision_quality_model_signal_suggestion_count"));
+                        assertTrue(sql.contains("decision_quality_model_signal_outcome_linked_count"));
+                        assertTrue(sql.contains("decision_quality_model_signal_outcome_linked_rate"));
+                        assertTrue(sql.contains("decision_quality_synthetic_outcome_rate"));
+                        assertTrue(sql.contains("decision_quality_outcome_evaluated_count"));
+                        assertTrue(sql.contains("decision_quality_outcome_evaluation_coverage_rate"));
+                        assertTrue(sql.contains("decision_quality_outcome_evaluation_invalid_count"));
+                        assertTrue(sql.contains("decision_quality_outcome_evaluation_invalid_rate"));
+                        assertTrue(sql.contains("decision_quality_avg_outcome_evaluation_lag_ms"));
+                        assertTrue(sql.contains("decision_quality_latest_outcome_evaluated_at_ms"));
+                        assertTrue(sql.contains("outcome_evaluated_at_ms"));
+                        assertTrue(sql.contains("decision_trigger_ts_ms"));
+                        assertTrue(sql.contains("outcome_evaluated_at_ms < decision_trigger_ts_ms"));
+                        assertTrue(sql.contains("outcome_evaluated_at_ms >= decision_trigger_ts_ms"));
+                        assertTrue(sql.contains("outcome_provenance = 'SYNTHETIC'"));
+                        assertTrue(sql.contains("decision_source = 'MODEL_SIGNAL'"));
+                        assertTrue(sql.contains("has_suggestion"));
+                        assertTrue(sql.contains("has_feedback"));
+                        assertTrue(sql.contains("has_outcome"));
+                        assertTrue(sql.contains("has_evidence_interaction"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("decision_quality_fact_count")).thenReturn(8L);
+                        when(rs.getLong("decision_quality_suggestion_count")).thenReturn(6L);
+                        when(rs.getLong("decision_quality_feedback_linked_count")).thenReturn(3L);
+                        when(rs.getLong("decision_quality_outcome_linked_count")).thenReturn(2L);
+                        when(rs.getLong("decision_quality_evidence_linked_count")).thenReturn(4L);
+                        when(rs.getDouble("decision_quality_feedback_linked_rate")).thenReturn(0.5);
+                        when(rs.getDouble("decision_quality_outcome_linked_rate")).thenReturn(0.3333);
+                        when(rs.getDouble("decision_quality_evidence_linked_rate")).thenReturn(0.6667);
+                        when(rs.getLong("decision_quality_model_signal_suggestion_count")).thenReturn(3L);
+                        when(rs.getLong("decision_quality_model_signal_outcome_linked_count")).thenReturn(2L);
+                        when(rs.getDouble("decision_quality_model_signal_outcome_linked_rate")).thenReturn(0.6667);
+                        when(rs.getDouble("decision_quality_synthetic_outcome_rate")).thenReturn(0.5);
+                        when(rs.getLong("decision_quality_outcome_evaluated_count")).thenReturn(2L);
+                        when(rs.getDouble("decision_quality_outcome_evaluation_coverage_rate")).thenReturn(1.0);
+                        when(rs.getLong("decision_quality_outcome_evaluation_invalid_count")).thenReturn(1L);
+                        when(rs.getDouble("decision_quality_outcome_evaluation_invalid_rate")).thenReturn(0.5);
+                        when(rs.getDouble("decision_quality_avg_outcome_evaluation_lag_ms")).thenReturn(60000.0);
+                        when(rs.getLong("decision_quality_latest_outcome_evaluated_at_ms"))
+                                .thenReturn(1717000060000L);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("cog_kpi_event") && sql.contains("paper_trading_signal")) {
+                        assertTrue(sql.contains("paper_trading_realtime_rate"));
+                        assertTrue(sql.contains("paper_trading_traceable_rate"));
+                        assertTrue(sql.contains("decisionTraceId"));
+                        assertTrue(sql.contains("decisionTriggerTimestamp"));
+                        assertTrue(sql.contains("paper_trading_outcome_count"));
+                        assertTrue(sql.contains("resultTotalReturnPct"));
+                        assertTrue(sql.contains("paper_trading_direction_hit_rate"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'signal') = 'BUY'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'signal') = 'SELL'"));
+                        assertTrue(sql.contains("paper_trading_risk_breach_rate"));
+                        assertTrue(sql.contains("resultMaxDrawdownPct"));
+                        assertTrue(sql.contains(">= 2.0"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_signal_count")).thenReturn(3L);
+                        when(rs.getLong("paper_trading_realtime_count")).thenReturn(2L);
+                        when(rs.getLong("paper_trading_manual_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_realtime_rate")).thenReturn(0.6667);
+                        when(rs.getLong("paper_trading_traceable_count")).thenReturn(2L);
+                        when(rs.getDouble("paper_trading_traceable_rate")).thenReturn(0.6667);
+                        when(rs.getLong("paper_trading_outcome_count")).thenReturn(2L);
+                        when(rs.getDouble("paper_trading_avg_return_pct")).thenReturn(1.85);
+                        when(rs.getDouble("paper_trading_avg_max_drawdown_pct")).thenReturn(0.55);
+                        when(rs.getDouble("paper_trading_avg_win_rate_pct")).thenReturn(50.0);
+                        when(rs.getLong("paper_trading_direction_evaluated_count")).thenReturn(2L);
+                        when(rs.getLong("paper_trading_direction_hit_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_direction_hit_rate")).thenReturn(0.5);
+                        when(rs.getLong("paper_trading_risk_evaluated_count")).thenReturn(2L);
+                        when(rs.getLong("paper_trading_risk_breach_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_risk_breach_rate")).thenReturn(0.5);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
+                        fixedHorizonQueried.set(true);
+                        assertTrue(sql.contains("paper_trading_fixed_horizon_outcome_count"));
+                        assertTrue(sql.contains("paper_trading_fixed_horizon_hit_rate"));
+                        assertTrue(sql.contains("avg(return_bps)"));
+                        assertTrue(sql.contains("avg(aligned_return_bps)"));
+                        assertTrue(sql.contains("avg(max_adverse_excursion_bps)"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_fixed_horizon_outcome_count")).thenReturn(2L);
+                        when(rs.getDouble("paper_trading_fixed_horizon_hit_rate")).thenReturn(0.5);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_return_bps")).thenReturn(12.5);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_aligned_return_bps")).thenReturn(8.25);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_mae_bps")).thenReturn(4.75);
+                        return extractor.extractData(rs);
+                    }
+                    fail("Unexpected KPI SQL: " + sql);
+                    return null;
                 });
 
         // When
@@ -263,16 +761,467 @@ class CognitionControllerTest {
         assertEquals(6, response.getData().getAcceptCount());
         assertEquals(3, response.getData().getRejectCount());
         assertEquals(1, response.getData().getHoldCount());
+        assertEquals(1, response.getData().getUnsureCount());
+        assertEquals(0.6, response.getData().getAcceptedRecommendationRate(), 0.0001);
+        assertEquals(5, response.getData().getAgentChatCount());
+        assertEquals(4, response.getData().getAgentGroundedCount());
+        assertEquals(1, response.getData().getAgentMissingEvidenceCount());
+        assertEquals(0.8, response.getData().getAgentGroundedRate(), 0.0001);
+        assertEquals(4, response.getData().getAgentTraceableCount());
+        assertEquals(0.8, response.getData().getAgentTraceableRate(), 0.0001);
+        assertEquals(3, response.getData().getAgentFeedbackCount());
+        assertEquals(2, response.getData().getAgentHelpfulCount());
+        assertEquals(1, response.getData().getAgentMisleadingCount());
+        assertEquals(0.6667, response.getData().getAgentHelpfulRate(), 0.0001);
+        assertEquals(2, response.getData().getAgentAdoptedCount());
+        assertEquals(1, response.getData().getAgentIgnoredCount());
+        assertEquals(0.6667, response.getData().getAgentAdoptionRate(), 0.0001);
+        assertEquals(expectedKpi.getAlertBriefCount(), response.getData().getAlertBriefCount());
+        assertEquals(
+                expectedKpi.getAlertBriefProvenanceWarningCount(),
+                response.getData().getAlertBriefProvenanceWarningCount()
+        );
+        assertEquals(
+                expectedKpi.getAlertBriefProvenanceWarningRate(),
+                response.getData().getAlertBriefProvenanceWarningRate(),
+                0.0001
+        );
+        assertTrue(decisionQualityFactQueried.get());
+        assertEquals(expectedKpi.getDecisionQualityFactCount(), response.getData().getDecisionQualityFactCount());
+        assertEquals(
+                expectedKpi.getDecisionQualitySuggestionCount(),
+                response.getData().getDecisionQualitySuggestionCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityFeedbackLinkedCount(),
+                response.getData().getDecisionQualityFeedbackLinkedCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeLinkedCount(),
+                response.getData().getDecisionQualityOutcomeLinkedCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityEvidenceLinkedCount(),
+                response.getData().getDecisionQualityEvidenceLinkedCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityFeedbackLinkedRate(),
+                response.getData().getDecisionQualityFeedbackLinkedRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeLinkedRate(),
+                response.getData().getDecisionQualityOutcomeLinkedRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityEvidenceLinkedRate(),
+                response.getData().getDecisionQualityEvidenceLinkedRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityModelSignalSuggestionCount(),
+                response.getData().getDecisionQualityModelSignalSuggestionCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityModelSignalOutcomeLinkedCount(),
+                response.getData().getDecisionQualityModelSignalOutcomeLinkedCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityModelSignalOutcomeLinkedRate(),
+                response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityReadinessStatus(),
+                response.getData().getDecisionQualityReadinessStatus()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityReadinessReason(),
+                response.getData().getDecisionQualityReadinessReason()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityMinSuggestionCount(),
+                response.getData().getDecisionQualityMinSuggestionCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityMaxSyntheticOutcomeRate(),
+                response.getData().getDecisionQualityMaxSyntheticOutcomeRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualitySyntheticOutcomeRate(),
+                response.getData().getDecisionQualitySyntheticOutcomeRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeEvaluatedCount(),
+                response.getData().getDecisionQualityOutcomeEvaluatedCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeEvaluationCoverageRate(),
+                response.getData().getDecisionQualityOutcomeEvaluationCoverageRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeEvaluationInvalidCount(),
+                response.getData().getDecisionQualityOutcomeEvaluationInvalidCount()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityOutcomeEvaluationInvalidRate(),
+                response.getData().getDecisionQualityOutcomeEvaluationInvalidRate(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityAvgOutcomeEvaluationLagMs(),
+                response.getData().getDecisionQualityAvgOutcomeEvaluationLagMs(),
+                0.0001
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityLatestOutcomeEvaluatedAtMs(),
+                response.getData().getDecisionQualityLatestOutcomeEvaluatedAtMs()
+        );
+        assertEquals(expectedKpi.getDecisionQualityScopeSymbol(), response.getData().getDecisionQualityScopeSymbol());
+        assertEquals(
+                expectedKpi.getDecisionQualityScopeOutcomeHorizonMinutes(),
+                response.getData().getDecisionQualityScopeOutcomeHorizonMinutes()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityScopeLookbackHours(),
+                response.getData().getDecisionQualityScopeLookbackHours()
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualityScopeWindowAnchor(),
+                response.getData().getDecisionQualityScopeWindowAnchor()
+        );
+        assertTrue(decisionQualitySourceBreakdownQueried.get());
+        assertEquals(3, response.getData().getDecisionQualitySourceBreakdown().size());
+        assertEquals(
+                expectedKpi.getDecisionQualitySourceBreakdown().get(0),
+                response.getData().getDecisionQualitySourceBreakdown().get(0)
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualitySourceBreakdown().get(1),
+                response.getData().getDecisionQualitySourceBreakdown().get(1)
+        );
+        assertEquals(
+                expectedKpi.getDecisionQualitySourceBreakdown().get(2),
+                response.getData().getDecisionQualitySourceBreakdown().get(2)
+        );
+        assertEquals(3, response.getData().getPaperTradingSignalCount());
+        assertEquals(2, response.getData().getPaperTradingRealtimeCount());
+        assertEquals(1, response.getData().getPaperTradingManualCount());
+        assertEquals(0.6667, response.getData().getPaperTradingRealtimeRate(), 0.0001);
+        assertEquals(2, response.getData().getPaperTradingTraceableCount());
+        assertEquals(0.6667, response.getData().getPaperTradingTraceableRate(), 0.0001);
+        assertEquals(2, response.getData().getPaperTradingOutcomeCount());
+        assertEquals(1.85, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
+        assertEquals(0.55, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
+        assertEquals(50.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
+        assertEquals(2, response.getData().getPaperTradingDirectionEvaluatedCount());
+        assertEquals(1, response.getData().getPaperTradingDirectionHitCount());
+        assertEquals(0.5, response.getData().getPaperTradingDirectionHitRate(), 0.0001);
+        assertEquals(2, response.getData().getPaperTradingRiskEvaluatedCount());
+        assertEquals(1, response.getData().getPaperTradingRiskBreachCount());
+        assertEquals(0.5, response.getData().getPaperTradingRiskBreachRate(), 0.0001);
+        assertEquals(2.0, response.getData().getPaperTradingRiskBreachThresholdPct(), 0.0001);
+        assertEquals("CUMULATIVE_SNAPSHOT", response.getData().getPaperTradingOutcomeMode());
+        assertEquals("SNAPSHOT_MAX_DRAWDOWN", response.getData().getPaperTradingRiskMetricType());
+        assertTrue(fixedHorizonQueried.get());
+        assertEquals(2, response.getData().getPaperTradingFixedHorizonOutcomeCount());
+        assertEquals(0.5, response.getData().getPaperTradingFixedHorizonHitRate(), 0.0001);
+        assertEquals(12.5, response.getData().getPaperTradingFixedHorizonAvgReturnBps(), 0.0001);
+        assertEquals(8.25, response.getData().getPaperTradingFixedHorizonAvgAlignedReturnBps(), 0.0001);
+        assertEquals(4.75, response.getData().getPaperTradingFixedHorizonAvgMaeBps(), 0.0001);
+        assertEquals("FIXED_HORIZON", response.getData().getPaperTradingFixedHorizonOutcomeMode());
+        assertEquals("MAX_ADVERSE_EXCURSION", response.getData().getPaperTradingFixedHorizonRiskMetricType());
+        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "READY");
+        assertKpiStringField(
+                response.getData(),
+                "paperTradingFixedHorizonReadinessReason",
+                "fixed_horizon_samples_available"
+        );
+    }
+
+    @Test
+    void shouldFilterPaperTradingKpiByDecisionContextScope() {
+        AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
+        AtomicBoolean fixedHorizonScopeQueried = new AtomicBoolean(false);
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    if (sql.contains("cog_feedback_log")
+                            || sql.contains("agent_chat_response")
+                            || sql.contains("alert_brief_generated")) {
+                        when(rs.next()).thenReturn(true);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_fact")) {
+                        decisionQualityScopeQueryCount.incrementAndGet();
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertTrue(sql.contains("decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
+                        if (sql.contains("GROUP BY decision_source")) {
+                            assertTrue(sql.contains("previous_suggestion_count"));
+                            assertTrue(sql.contains("previous_outcome_linked_rate"));
+                            assertTrue(sql.contains("outcome_linked_rate_delta"));
+                            assertTrue(sql.contains("previous_outcome_hit_rate"));
+                            assertTrue(sql.contains("outcome_hit_rate_delta"));
+                            assertTrue(sql.contains("avg_outcome_aligned_return_bps_delta"));
+                            assertTrue(sql.contains("avg_outcome_mae_bps_delta"));
+                            assertTrue(sql.contains("decision_trigger_ts_ms < toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
+                            assertTrue(sql.contains("decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 144 * 3600000"));
+                            when(rs.next()).thenReturn(false);
+                        } else {
+                            when(rs.next()).thenReturn(true);
+                        }
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("paper_trading_signal")) {
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'feedMode') = 'REALTIME'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'signalSource') = 'SYSTEM'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'strategyType') = 'MANUAL'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'interval') = '1m'"));
+                        assertTrue(sql.contains("JSONExtractString(extra_json, 'accountId') = 'paper-1234567890'"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_signal_count")).thenReturn(2L);
+                        when(rs.getLong("paper_trading_realtime_count")).thenReturn(2L);
+                        when(rs.getLong("paper_trading_manual_count")).thenReturn(0L);
+                        when(rs.getDouble("paper_trading_realtime_rate")).thenReturn(1.0);
+                        when(rs.getLong("paper_trading_traceable_count")).thenReturn(2L);
+                        when(rs.getDouble("paper_trading_traceable_rate")).thenReturn(1.0);
+                        when(rs.getLong("paper_trading_outcome_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_avg_return_pct")).thenReturn(1.2);
+                        when(rs.getDouble("paper_trading_avg_max_drawdown_pct")).thenReturn(0.3);
+                        when(rs.getDouble("paper_trading_avg_win_rate_pct")).thenReturn(0.0);
+                        when(rs.getLong("paper_trading_direction_evaluated_count")).thenReturn(1L);
+                        when(rs.getLong("paper_trading_direction_hit_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_direction_hit_rate")).thenReturn(1.0);
+                        when(rs.getLong("paper_trading_risk_evaluated_count")).thenReturn(1L);
+                        when(rs.getLong("paper_trading_risk_breach_count")).thenReturn(0L);
+                        when(rs.getDouble("paper_trading_risk_breach_rate")).thenReturn(0.0);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
+                        fixedHorizonScopeQueried.set(true);
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("feed_mode = 'REALTIME'"));
+                        assertTrue(sql.contains("signal_source = 'SYSTEM'"));
+                        assertTrue(sql.contains("strategy_type = 'MANUAL'"));
+                        assertTrue(sql.contains("timeframe = '1m'"));
+                        assertTrue(sql.contains("account_id = 'paper-1234567890'"));
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("paper_trading_fixed_horizon_outcome_count")).thenReturn(1L);
+                        when(rs.getDouble("paper_trading_fixed_horizon_hit_rate")).thenReturn(1.0);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_return_bps")).thenReturn(6.0);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_aligned_return_bps")).thenReturn(6.0);
+                        when(rs.getDouble("paper_trading_fixed_horizon_avg_mae_bps")).thenReturn(2.0);
+                        return extractor.extractData(rs);
+                    }
+                    fail("Unexpected KPI SQL: " + sql);
+                    return null;
+                });
+
+        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport(
+                "btc-usdt",
+                "realtime",
+                "system",
+                "manual",
+                "1m",
+                "paper-1234567890",
+                "30",
+                "72",
+                null
+        );
+
+        assertEquals(200, response.getCode());
+        assertEquals(2, response.getData().getPaperTradingSignalCount());
+        assertEquals(1.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
+        assertEquals(2, response.getData().getPaperTradingTraceableCount());
+        assertEquals(1.0, response.getData().getPaperTradingTraceableRate(), 0.0001);
+        assertEquals(1, response.getData().getPaperTradingDirectionHitCount());
+        assertEquals(0, response.getData().getPaperTradingRiskBreachCount());
+        assertEquals("BTC-USDT", response.getData().getPaperTradingScopeSymbol());
+        assertEquals("BTC-USDT", response.getData().getDecisionQualityScopeSymbol());
+        assertEquals("30", response.getData().getDecisionQualityScopeOutcomeHorizonMinutes());
+        assertEquals("72", response.getData().getDecisionQualityScopeLookbackHours());
+        assertEquals("DECISION_TRIGGER_TS_MS", response.getData().getDecisionQualityScopeWindowAnchor());
+        assertEquals("REALTIME", response.getData().getPaperTradingScopeFeedMode());
+        assertEquals("SYSTEM", response.getData().getPaperTradingScopeSignalSource());
+        assertEquals("MANUAL", response.getData().getPaperTradingScopeStrategyType());
+        assertEquals("1m", response.getData().getPaperTradingScopeInterval());
+        assertEquals("paper-1234567890", response.getData().getPaperTradingScopeAccountId());
+        assertEquals("CUMULATIVE_SNAPSHOT", response.getData().getPaperTradingOutcomeMode());
+        assertEquals("SNAPSHOT_MAX_DRAWDOWN", response.getData().getPaperTradingRiskMetricType());
+        assertEquals(2, decisionQualityScopeQueryCount.get());
+        assertTrue(fixedHorizonScopeQueried.get());
+        assertEquals(1, response.getData().getPaperTradingFixedHorizonOutcomeCount());
+        assertEquals(1.0, response.getData().getPaperTradingFixedHorizonHitRate(), 0.0001);
+        assertEquals(6.0, response.getData().getPaperTradingFixedHorizonAvgAlignedReturnBps(), 0.0001);
+    }
+
+    @Test
+    void shouldFilterDecisionQualityKpiByOutcomeEvaluationWindowAnchor() {
+        AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                    ResultSet rs = mock(ResultSet.class);
+                    if (sql.contains("cog_feedback_log")
+                            || sql.contains("agent_chat_response")
+                            || sql.contains("alert_brief_generated")
+                            || sql.contains("paper_trading_signal")
+                            || sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
+                        when(rs.next()).thenReturn(false);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_fact")) {
+                        decisionQualityScopeQueryCount.incrementAndGet();
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertTrue(sql.contains("isNotNull(outcome_evaluated_at_ms)"));
+                        assertTrue(sql.contains(
+                                "outcome_evaluated_at_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"
+                        ));
+                        assertFalse(sql.contains(
+                                "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"
+                        ));
+                        if (sql.contains("GROUP BY decision_source")) {
+                            assertTrue(sql.contains(
+                                    "outcome_evaluated_at_ms < toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"
+                            ));
+                            assertTrue(sql.contains(
+                                    "outcome_evaluated_at_ms >= toUnixTimestamp64Milli(now64(3)) - 144 * 3600000"
+                            ));
+                        }
+                        when(rs.next()).thenReturn(false);
+                        return extractor.extractData(rs);
+                    }
+                    fail("Unexpected KPI SQL: " + sql);
+                    return null;
+                });
+
+        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport(
+                "btc-usdt",
+                null,
+                null,
+                null,
+                null,
+                null,
+                "30",
+                "72",
+                "outcome_evaluated_at_ms"
+        );
+
+        assertEquals(200, response.getCode());
+        assertEquals("BTC-USDT", response.getData().getDecisionQualityScopeSymbol());
+        assertEquals("30", response.getData().getDecisionQualityScopeOutcomeHorizonMinutes());
+        assertEquals("72", response.getData().getDecisionQualityScopeLookbackHours());
+        assertEquals("OUTCOME_EVALUATED_AT_MS", response.getData().getDecisionQualityScopeWindowAnchor());
+        assertEquals(2, decisionQualityScopeQueryCount.get());
+    }
+
+    @Test
+    void shouldKeepFeedbackKpiWhenAgentEventQueryFails() {
+        when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    assertFalse(
+                            sql.contains("cog_feedback_log") && sql.contains("cog_kpi_event"),
+                            "feedback KPI query must not be coupled to optional agent KPI event table"
+                    );
+                    if (sql.contains("cog_feedback_log")) {
+                        ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                        ResultSet rs = mock(ResultSet.class);
+                        when(rs.next()).thenReturn(true);
+                        when(rs.getLong("mttd_ms")).thenReturn(15000L);
+                        when(rs.getLong("total_decisions")).thenReturn(10L);
+                        when(rs.getLong("accept_count")).thenReturn(6L);
+                        when(rs.getLong("reject_count")).thenReturn(3L);
+                        when(rs.getLong("unsure_count")).thenReturn(1L);
+                        when(rs.getDouble("accepted_recommendation_rate")).thenReturn(0.6);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("cog_kpi_event")) {
+                        throw new RuntimeException("optional KPI event table missing");
+                    }
+                    if (sql.contains("ads_decision_quality_fact")) {
+                        throw new RuntimeException("optional decision quality fact view missing");
+                    }
+                    if (sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
+                        throw new RuntimeException("optional fixed horizon view missing");
+                    }
+                    fail("Unexpected KPI SQL: " + sql);
+                    return null;
+                });
+
+        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport();
+
+        assertEquals(200, response.getCode());
+        assertNotNull(response.getData());
+        assertEquals(15000, response.getData().getMttdMs());
+        assertEquals(10, response.getData().getTotalDecisions());
+        assertEquals(6, response.getData().getAcceptCount());
+        assertEquals(3, response.getData().getRejectCount());
+        assertEquals(1, response.getData().getUnsureCount());
+        assertEquals(0.6, response.getData().getAcceptedRecommendationRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentChatCount());
+        assertEquals(0, response.getData().getAgentGroundedCount());
+        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
+        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentFeedbackCount());
+        assertEquals(0, response.getData().getAgentHelpfulCount());
+        assertEquals(0, response.getData().getAgentMisleadingCount());
+        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentAdoptedCount());
+        assertEquals(0, response.getData().getAgentIgnoredCount());
+        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
+        assertEquals(0, response.getData().getDecisionQualityFactCount());
+        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
+        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
+        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
+        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
+        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
+        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
+        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
+        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
+        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
+        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
+        assertEquals(0, response.getData().getPaperTradingSignalCount());
+        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
+        assertEquals(0, response.getData().getPaperTradingManualCount());
+        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
+        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
+        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
+        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
+        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
+        assertEquals(0, response.getData().getPaperTradingFixedHorizonOutcomeCount());
+        assertEquals(0.0, response.getData().getPaperTradingFixedHorizonHitRate(), 0.0001);
+        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
+        assertKpiStringField(
+                response.getData(),
+                "paperTradingFixedHorizonReadinessReason",
+                "fixed_horizon_read_model_unavailable"
+        );
     }
 
     @Test
     void shouldReturnEmptyKpiOnException() {
         // Given
+        String sensitiveFailure =
+                "SELECT * FROM decision_quality WHERE token='must-not-log' AND payload='{secret}'";
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
-                .thenThrow(new RuntimeException("ClickHouse connection broken"));
+                .thenThrow(new RuntimeException(sensitiveFailure));
 
         // When
-        ApiResponse<CognitionKpiResponse> response = controller.getKpiReport();
+        @SuppressWarnings("unchecked")
+        ApiResponse<CognitionKpiResponse>[] responseHolder = new ApiResponse[1];
+        String logs = captureControllerLogs(() -> responseHolder[0] = controller.getKpiReport());
+        ApiResponse<CognitionKpiResponse> response = responseHolder[0];
 
         // Then
         assertEquals(200, response.getCode());
@@ -282,6 +1231,47 @@ class CognitionControllerTest {
         assertEquals(0, response.getData().getAcceptCount());
         assertEquals(0, response.getData().getRejectCount());
         assertEquals(0, response.getData().getHoldCount());
+        assertEquals(0, response.getData().getUnsureCount());
+        assertEquals(0.0, response.getData().getAcceptedRecommendationRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentChatCount());
+        assertEquals(0, response.getData().getAgentGroundedCount());
+        assertEquals(0, response.getData().getAgentMissingEvidenceCount());
+        assertEquals(0.0, response.getData().getAgentGroundedRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentFeedbackCount());
+        assertEquals(0, response.getData().getAgentHelpfulCount());
+        assertEquals(0, response.getData().getAgentMisleadingCount());
+        assertEquals(0.0, response.getData().getAgentHelpfulRate(), 0.0001);
+        assertEquals(0, response.getData().getAgentAdoptedCount());
+        assertEquals(0, response.getData().getAgentIgnoredCount());
+        assertEquals(0.0, response.getData().getAgentAdoptionRate(), 0.0001);
+        assertEquals(0, response.getData().getDecisionQualityFactCount());
+        assertEquals(0, response.getData().getDecisionQualitySuggestionCount());
+        assertEquals(0, response.getData().getDecisionQualityFeedbackLinkedCount());
+        assertEquals(0, response.getData().getDecisionQualityOutcomeLinkedCount());
+        assertFalse(logs.contains("must-not-log"));
+        assertFalse(logs.contains("SELECT *"));
+        assertTrue(logs.contains("RuntimeException"));
+        assertEquals(0, response.getData().getDecisionQualityEvidenceLinkedCount());
+        assertEquals(0.0, response.getData().getDecisionQualityFeedbackLinkedRate(), 0.0001);
+        assertEquals(0.0, response.getData().getDecisionQualityOutcomeLinkedRate(), 0.0001);
+        assertEquals(0.0, response.getData().getDecisionQualityEvidenceLinkedRate(), 0.0001);
+        assertEquals(0, response.getData().getDecisionQualityModelSignalSuggestionCount());
+        assertEquals(0, response.getData().getDecisionQualityModelSignalOutcomeLinkedCount());
+        assertEquals(0.0, response.getData().getDecisionQualityModelSignalOutcomeLinkedRate(), 0.0001);
+        assertEquals(0, response.getData().getPaperTradingSignalCount());
+        assertEquals(0, response.getData().getPaperTradingRealtimeCount());
+        assertEquals(0, response.getData().getPaperTradingManualCount());
+        assertEquals(0.0, response.getData().getPaperTradingRealtimeRate(), 0.0001);
+        assertEquals(0, response.getData().getPaperTradingOutcomeCount());
+        assertEquals(0.0, response.getData().getPaperTradingAvgReturnPct(), 0.0001);
+        assertEquals(0.0, response.getData().getPaperTradingAvgMaxDrawdownPct(), 0.0001);
+        assertEquals(0.0, response.getData().getPaperTradingAvgWinRatePct(), 0.0001);
+        assertKpiStringField(response.getData(), "paperTradingFixedHorizonReadinessStatus", "UNAVAILABLE");
+        assertKpiStringField(
+                response.getData(),
+                "paperTradingFixedHorizonReadinessReason",
+                "fixed_horizon_read_model_unavailable"
+        );
     }
 
     @Test
@@ -325,10 +1315,14 @@ class CognitionControllerTest {
         request.setAvgDqScore(0.85);
 
         // Simulate LLM failure to trigger fallback
-        when(llmGateway.complete(any(LlmRequest.class))).thenThrow(new RuntimeException("LLM timeout"));
+        when(llmGateway.complete(any(LlmRequest.class))).thenThrow(new RuntimeException(
+                "authorization token='must-not-log' payload='{secret}'"));
 
         // When
-        ApiResponse<CognitionController.DqDiagnoseResponse> response = controller.diagnoseDqAnomalies(request);
+        @SuppressWarnings("unchecked")
+        ApiResponse<CognitionController.DqDiagnoseResponse>[] responseHolder = new ApiResponse[1];
+        String logs = captureControllerLogs(() -> responseHolder[0] = controller.diagnoseDqAnomalies(request));
+        ApiResponse<CognitionController.DqDiagnoseResponse> response = responseHolder[0];
 
         // Then
         assertEquals(200, response.getCode());
@@ -337,6 +1331,9 @@ class CognitionControllerTest {
         assertEquals(0.90f, response.getData().getConfidence(), 0.001);
         assertEquals("throttle", response.getData().getSuggestedAction());
         assertTrue(response.getData().getReason().contains("检测到大量时钟偏置异常"));
+        assertFalse(logs.contains("must-not-log"));
+        assertFalse(logs.contains("payload='{secret}'"));
+        assertTrue(logs.contains("RuntimeException"));
     }
 
     @Test
@@ -365,7 +1362,9 @@ class CognitionControllerTest {
         assertEquals(0.98f, response.getData().getConfidence());
         assertEquals("CHECK_CODE", response.getData().getSuggestedAction());
         assertEquals(2, response.getData().getRemediationSteps().size());
-        assertJavaFallbackMetadata(response, "/api/cognition/ops/diagnose");
+        // ops/diagnose 是 JAVA_ONLY：OpsCopilotService 从不请求 Python sidecar，
+        // 因此不得贴 java-fallback 标记，否则会把"从未发生的降级"写进审计字段。
+        assertNoFallbackMetadata(response);
     }
 
     @Test
@@ -587,8 +1586,46 @@ class CognitionControllerTest {
 
     private static void assertJavaFallbackMetadata(ApiResponse<?> response, String route) {
         CognitionRouteOwnership.Policy policy = CognitionRouteOwnership.require(route);
+        assertEquals(CognitionRouteOwnership.Owner.JAVA_FALLBACK, policy.owner(),
+                route + " 必须真的是 Java-fallback 路由，否则该断言会退化成空转");
         assertEquals("java-fallback", response.getSource());
         assertEquals(policy.fallbackReason(), response.getFallbackReason());
+        assertFalse(response.getFallbackReason().isBlank(), route + " 的 fallbackReason 不得为空");
+    }
+
+    private static void assertNoFallbackMetadata(ApiResponse<?> response) {
+        assertNull(response.getSource(), "Java-only 路由不应声明跨运行时 source");
+        assertNull(response.getFallbackReason(), "Java-only 路由不应声明 fallbackReason");
+    }
+
+    private static void assertKpiStringField(CognitionKpiResponse response, String fieldName, String expected) {
+        try {
+            var field = CognitionKpiResponse.class.getDeclaredField(fieldName);
+            field.setAccessible(true);
+            assertEquals(expected, field.get(response));
+        } catch (NoSuchFieldException e) {
+            fail("Missing CognitionKpiResponse field: " + fieldName);
+        } catch (IllegalAccessException e) {
+            fail("Cannot access CognitionKpiResponse field: " + fieldName);
+        }
+    }
+
+    private static String captureControllerLogs(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(CognitionController.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+            StringBuilder logs = new StringBuilder();
+            for (ILoggingEvent event : appender.list) {
+                logs.append(event.getFormattedMessage()).append('\n');
+            }
+            return logs.toString();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
 }

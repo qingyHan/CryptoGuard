@@ -1,6 +1,7 @@
 package com.crypto.api.repository;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
@@ -130,10 +131,31 @@ class StorageStatsRepositoryTest {
         long count = repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300);
 
         assertEquals(7L, count);
+        ArgumentCaptor<LocalDateTime> cutoffCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(jdbcTemplate).queryForObject(
                 eq("SELECT count() FROM ads_dq_event_quarantine WHERE quarantined_at >= ?"),
                 eq(Long.class),
-                any(LocalDateTime.class));
+                cutoffCaptor.capture());
+        assertEquals(0, cutoffCaptor.getValue().getNano());
+    }
+
+    @Test
+    void releaseGateMetadataTablesShouldPassTheRepositoryAllowlist() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        List<String> expectedColumns = List.of("decision_trace_id", "decision_source");
+
+        when(jdbcTemplate.queryForList(
+                "SELECT name FROM system.columns WHERE database = currentDatabase() AND table = ? ORDER BY position",
+                String.class,
+                "ads_decision_quality_fact")).thenReturn(expectedColumns);
+        when(jdbcTemplate.queryForObject(
+                "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = ?",
+                String.class,
+                "dwd_onchain_transfer_norm")).thenReturn("ReplacingMergeTree");
+
+        assertIterableEquals(expectedColumns, repository.queryTableColumns("ads_decision_quality_fact"));
+        assertEquals("ReplacingMergeTree", repository.queryTableEngine("dwd_onchain_transfer_norm"));
     }
 
     @Test
@@ -146,5 +168,9 @@ class StorageStatsRepositoryTest {
         assertTrue(tables.contains("ads_dq_event_quarantine"));
         assertTrue(tables.contains("ads_arbitrage_alerts"));
         assertTrue(tables.contains("ads_model_signal_active_1m"));
+        assertTrue(tables.contains("ods_onchain_transfer_raw"));
+        assertTrue(tables.contains("dwd_onchain_transfer_norm"));
+        assertTrue(tables.contains("dws_onchain_exchange_flow_1h"));
+        assertTrue(tables.contains("ads_onchain_exchange_flow_1h"));
     }
 }

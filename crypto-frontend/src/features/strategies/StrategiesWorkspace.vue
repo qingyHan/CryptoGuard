@@ -247,6 +247,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
 import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import { devError, devLog, devWarn } from '@/utils/devLog'
 
 // 策略列表
 const strategies = ref([])
@@ -309,7 +310,7 @@ const loadStrategies = async () => {
         try {
           params = JSON.parse(params)
         } catch (e) {
-          console.warn('Failed to parse parameters:', e)
+          devWarn('Failed to parse parameters:', e)
           params = {}
         }
       }
@@ -327,10 +328,10 @@ const loadStrategies = async () => {
     // 只显示数据库中的数据，不使用默认策略
     strategies.value = data
     if (data.length === 0) {
-      console.info('暂无策略配置，请创建新策略')
+      devLog('暂无策略配置，请创建新策略')
     }
   } catch (error) {
-    console.error('加载策略列表失败:', error)
+    devError('加载策略列表失败:', error)
     // 加载失败时清空列表，不显示默认策略
     strategies.value = []
     ElMessage.warning('加载策略列表失败，请检查网络连接')
@@ -410,22 +411,22 @@ const handleSubmit = async () => {
         enabled: enabled
       }
 
-      if (import.meta.env.DEV) console.log('提交策略数据:', data)
+      devLog('提交策略数据:', data)
 
       if (dialogMode.value === 'create') {
         const result = await createStrategy(data)
-        if (import.meta.env.DEV) console.log('创建策略结果:', result)
+        devLog('创建策略结果:', result)
         ElMessage.success('策略创建成功')
       } else {
         const result = await updateStrategy(strategyForm.id, data)
-        if (import.meta.env.DEV) console.log('更新策略结果:', result)
+        devLog('更新策略结果:', result)
         ElMessage.success('策略更新成功')
       }
 
       dialogVisible.value = false
       await loadStrategies()
     } catch (error) {
-      console.error('保存策略失败:', error)
+      devError('保存策略失败:', error)
       const errorMsg = error.response?.data?.message || error.message || '保存策略失败'
       ElMessage.error(errorMsg)
     } finally {
@@ -443,14 +444,14 @@ const handleDelete = async (strategy) => {
       type: 'warning'
     })
 
-    if (import.meta.env.DEV) console.log('删除策略:', strategy.id)
+    devLog('删除策略:', strategy.id)
     const result = await deleteStrategy(strategy.id)
-    if (import.meta.env.DEV) console.log('删除策略结果:', result)
+    devLog('删除策略结果:', result)
     ElMessage.success('策略删除成功')
     await loadStrategies()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      console.error('删除策略失败:', error)
+      devError('删除策略失败:', error)
       const errorMsg = error.response?.data?.message || error.message || '删除策略失败'
       ElMessage.error(errorMsg)
     }
@@ -466,7 +467,7 @@ const toggleStrategy = async (strategy) => {
     ElMessage.success(enabled ? '策略已启用' : '策略已禁用')
     await loadStrategies()
   } catch (error) {
-    console.error('更新策略状态失败:', error)
+    devError('更新策略状态失败:', error)
     const errorMsg = error.response?.data?.message || error.message || '更新策略状态失败'
     ElMessage.error(errorMsg)
     // 回滚状态

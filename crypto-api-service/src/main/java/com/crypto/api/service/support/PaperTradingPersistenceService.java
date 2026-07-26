@@ -57,8 +57,8 @@ public class PaperTradingPersistenceService {
             }
             appendNewTrades(snapshot, persistedTradeCount);
         } catch (Exception ex) {
-            log.warn("Save paper trading snapshot failed: accountId={}, err={}",
-                    snapshot.getAccountId(), ex.getMessage());
+            log.warn("Save paper trading snapshot failed: accountId={}, reason={}",
+                    snapshot.getAccountId(), ex.getClass().getSimpleName());
             throw ex instanceof RuntimeException runtimeException
                     ? runtimeException
                     : new RuntimeException("save paper trading snapshot failed", ex);
@@ -83,7 +83,42 @@ public class PaperTradingPersistenceService {
     }
 
     public PaperTradingSnapshot loadSnapshot(String accountId) {
-        return loadEngine(accountId).snapshot();
+        PaperTradingPosition position = selectAccessiblePosition(accountId);
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        try {
+            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
+            BacktestTradingEngine.State state = objectMapper.readValue(
+                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
+            BacktestResult result = position.getResultJson() == null || position.getResultJson().isBlank()
+                    ? null
+                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
+            return PaperTradingSnapshot.builder()
+                    .accountId(position.getAccountId())
+                    .symbol(position.getSymbol())
+                    .strategyType(position.getStrategyType())
+                    .status(position.getStatus())
+                    .advisoryOnly(true)
+                    .initialCash(position.getInitialCash())
+                    .result(result)
+                    .feedMode(position.getFeedMode())
+                    .interval(position.getInterval() == null ? params.getInterval() : position.getInterval())
+                    .lastBarTimestamp(position.getLastBarTimestamp())
+                    .signal(position.getLastSignal())
+                    .signalSource(position.getSignalSource())
+                    .dataSource(position.getDataSource())
+                    .dataFreshnessMs(position.getDataFreshnessMs())
+                    .engineState(state)
+                    .params(params)
+                    .updatedAt(position.getUpdatedAt() == null
+                            ? DateTimeUtil.nowUtcInstant().toEpochMilli()
+                            : DateTimeUtil.utcDateTimeToInstant(position.getUpdatedAt()).toEpochMilli())
+                    .build();
+        } catch (Exception ex) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                    "paper trading account snapshot is invalid", ex);
+        }
     }
 
     public List<Trade> listTrades(String accountId) {
@@ -136,6 +171,13 @@ public class PaperTradingPersistenceService {
                 .status(snapshot.getStatus())
                 .initialCash(snapshot.getInitialCash())
                 .tradeCount(result == null || result.getTrades() == null ? 0 : result.getTrades().size())
+                .feedMode(snapshot.getFeedMode())
+                .interval(snapshot.getInterval())
+                .lastBarTimestamp(snapshot.getLastBarTimestamp())
+                .lastSignal(snapshot.getSignal())
+                .signalSource(snapshot.getSignalSource())
+                .dataSource(snapshot.getDataSource())
+                .dataFreshnessMs(snapshot.getDataFreshnessMs())
                 .paramsJson(objectMapper.writeValueAsString(snapshot.getParams()))
                 .engineStateJson(objectMapper.writeValueAsString(snapshot.getEngineState()))
                 .resultJson(objectMapper.writeValueAsString(result))

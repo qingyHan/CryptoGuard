@@ -1,11 +1,12 @@
 import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useAppStore, useMarketStore } from '@/stores'
 import { getMarketList, getMarketKline } from '@/api/market'
-import { getDq, getDqTrend, getSourceHealth, getSourceTrend } from '@/api/monitor'
+import { getDq, getDqTrend, getReleaseGate, getSourceHealth, getSourceTrend } from '@/api/monitor'
 import { getAlerts } from '@/api/alert'
 import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
 import { resolveDashboardRefreshPlan } from '@/utils/dashboardRefreshPolicy'
+import { devError, devWarn } from '@/utils/devLog'
 import {
   getConnectionStatus,
   subscribeToPriceUpdate,
@@ -64,6 +65,12 @@ export function useDashboardWorkspace() {
     activeSymbols: 0,
     expectedSources: 3,
     status: 'STARTING'
+  })
+  const dqIncident = reactive({
+    status: 'STARTING',
+    statusReason: 'not-evaluated-yet',
+    source: '',
+    sourceLabel: ''
   })
 
   // 当前日期时间
@@ -225,14 +232,14 @@ export function useDashboardWorkspace() {
           dataList = res.data
         }
       } catch (e) {
-        console.warn('后端市场数据获取失败:', e.message)
+        devWarn('后端市场数据获取失败:', e.message)
       }
 
       const hasValidPrice = dataList.some(
         (item) => parseFloat(item.price || item.lastPrice || 0) > 0
       )
       if (!hasValidPrice) {
-        console.warn('后端暂未返回有效市场价格')
+        devWarn('后端暂未返回有效市场价格')
       }
 
       const latency = Date.now() - startTime
@@ -258,11 +265,11 @@ export function useDashboardWorkspace() {
         })
         appStore.updateServiceStatus('api', latency < 2000 ? 'healthy' : 'warning')
       } else {
-        console.warn('市场数据为空')
+        devWarn('市场数据为空')
         appStore.updateServiceStatus('api', 'warning')
       }
     } catch (error) {
-      console.error('加载市场数据失败:', error)
+      devError('加载市场数据失败:', error)
       appStore.updateServiceStatus('api', 'error')
       coreData.dataLatency = 0
     }
@@ -350,11 +357,11 @@ export function useDashboardWorkspace() {
           }
         }
       } catch (e) {
-        console.warn('后端K线数据获取失败:', e.message)
+        devWarn('后端K线数据获取失败:', e.message)
       }
 
       if (klineList.length === 0) {
-        console.warn(`${selectedSymbol.value} 后端暂无K线数据`)
+        devWarn(`${selectedSymbol.value} 后端暂无K线数据`)
       }
 
       if (klineList.length > 0) {
@@ -376,13 +383,13 @@ export function useDashboardWorkspace() {
             return ta - tb
           })
       } else {
-        console.warn(`${selectedSymbol.value} 暂无K线数据`)
+        devWarn(`${selectedSymbol.value} 暂无K线数据`)
         if (klineData.value.length === 0) {
           klineData.value = []
         }
       }
     } catch (error) {
-      console.error('加载K线数据失败:', error)
+      devError('加载K线数据失败:', error)
       if (klineData.value.length === 0) {
         klineData.value = []
       }
@@ -445,7 +452,7 @@ export function useDashboardWorkspace() {
         appStore.setUnreadCount(0)
       }
     } catch (error) {
-      console.error('加载预警数据失败:', error)
+      devError('加载预警数据失败:', error)
       appStore.latestAlerts = []
       coreData.activeAlerts = 0
       coreData.criticalAlerts = 0
@@ -540,7 +547,7 @@ export function useDashboardWorkspace() {
             alertRes.total || (alertRes.records && alertRes.records.length) || 0
         }
       } catch (alertError) {
-        console.warn('获取预警统计失败:', alertError)
+        devWarn('获取预警统计失败:', alertError)
       }
 
       // 获取DQ指标
@@ -554,7 +561,7 @@ export function useDashboardWorkspace() {
             dq.coverage !== undefined ? Number(dq.coverage) : 1 - dqStats.missingRate
         }
       } catch (dqError) {
-        console.warn('获取DQ指标失败:', dqError)
+        devWarn('获取DQ指标失败:', dqError)
       }
 
       // 获取多源覆盖率健康指标
@@ -573,10 +580,31 @@ export function useDashboardWorkspace() {
           }
         }
       } catch (sourceError) {
-        console.warn('获取多源健康指标失败:', sourceError)
+        devWarn('获取多源健康指标失败:', sourceError)
+      }
+
+      try {
+        const releaseGate = await getReleaseGate()
+        const dqGate = releaseGate?.dqQuarantine
+        if (!dqGate?.incidentStatus) {
+          dqIncident.status = 'UNKNOWN'
+          dqIncident.statusReason = 'releaseGateDqQuarantine=missing'
+        } else {
+          dqIncident.status = dqGate.incidentStatus
+          dqIncident.statusReason =
+            dqGate.incidentReason || (dqIncident.status === 'PASS' ? 'stable' : 'not-evaluated-yet')
+        }
+        dqIncident.source = 'release-gate'
+        dqIncident.sourceLabel = '发布门禁'
+      } catch (gateError) {
+        dqIncident.status = 'UNKNOWN'
+        dqIncident.statusReason = `releaseGate=unavailable,error=${gateError?.message || 'unknown'}`
+        dqIncident.source = 'release-gate'
+        dqIncident.sourceLabel = '发布门禁'
+        devWarn('获取发布门禁DQ事件态失败:', gateError)
       }
     } catch (error) {
-      console.error('获取数据流统计失败:', error)
+      devError('获取数据流统计失败:', error)
       // 数据获取失败时，设置警告状态，但不重置数据
       appStore.updateServiceStatus('kafka', 'warning')
       appStore.updateServiceStatus('flink', 'warning')
@@ -595,7 +623,7 @@ export function useDashboardWorkspace() {
         dqTrend.value = normalized.reverse()
       }
     } catch (error) {
-      console.warn('获取DQ趋势失败:', error)
+      devWarn('获取DQ趋势失败:', error)
     }
   }
 
@@ -611,7 +639,7 @@ export function useDashboardWorkspace() {
         sourceTrend.value = normalized.reverse()
       }
     } catch (error) {
-      console.warn('获取源覆盖率趋势失败:', error)
+      devWarn('获取源覆盖率趋势失败:', error)
     }
   }
 
@@ -733,6 +761,7 @@ export function useDashboardWorkspace() {
     coreData,
     dataFlow,
     dqStats,
+    dqIncident,
     dqTrend,
     sourceHealth,
     sourceTrend,

@@ -117,6 +117,10 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 模型治理：`/model/signals` `/model/drift` `/model/outcomes` `/model/scorecard` `/model/gate` `/model/governance`，
 `POST /model/registry/{register|approve|promote|rollback}`（需 ADMIN/OPS）
 
+`/model/outcomes` 是当前决策质量 KPI 的首个观测闭环：返回命中/失误/中性、收益 bps、方向对齐收益、最大不利波动 bps、
+`sampleCount`、`observedOutcomeCount`、`outcomeCoverage`、`syntheticExposure`、`metricScope`、`provenance`。
+其中 `metricScope=OBSERVED_OUTCOME` 表示来自 ClickHouse outcome 事实表的观测结果，不是 Agent 推断解释。
+
 ### 回测 `BacktestRunController`（base `/api/backtests`）
 
 `POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /strategies`
@@ -124,11 +128,14 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 ### 模拟盘 `PaperTradingController`（base `/api/paper-trading`）
 
 `POST /accounts` 创建单账户模拟盘；`GET /accounts/{accountId}` 读取当前快照；
-`POST /accounts/{accountId}/bars` 写入实时 Bar + 信号；`GET /accounts/{accountId}/performance` 返回
-`BacktestResult` 同形绩效；`GET /accounts/{accountId}/trades` 返回成交明细。
+`POST /accounts/{accountId}/bars` 写入手动调试 Bar + 信号；`POST /accounts/{accountId}/feed/realtime`
+从只读实时 Kline 构造模拟 Bar，Kline 缺失时降级读取 fused ticker；`GET /accounts/{accountId}/performance`
+返回 `BacktestResult` 同形绩效；`GET /accounts/{accountId}/trades` 返回成交明细。
 
 约束：模拟盘永远只写本地模拟仓位/成交，不接真实下单；撮合与绩效复用回测 `BacktestTradingEngine`
-next-bar 成交口径和 `BacktestMetricsCalculator`。
+next-bar 成交口径和 `BacktestMetricsCalculator`。实时 feed 响应会返回 `feedMode`、`interval`、
+`lastBarTimestamp`、`signal`、`signalSource`、`dataSource`、`dataFreshnessMs`，用于前端展示数据新鲜度、
+实际应用信号与信号来源；前端写入 `paper_trading_signal` KPI 时必须使用响应中的 `signal`，确保实时建议可进入固定窗口回放。
 
 ### 策略 `StrategyController`（base `/api/strategies`）
 
@@ -142,6 +149,10 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 
 管线：`/pipeline`、`/scheduler`、`/release-gate`、`/sources`、`/sources/trend`、`/throughput`、
 `/kafka/stats`、`/flink/jobs`、`/clickhouse/stats`、`/redis/stats`
+
+`/release-gate` 的 `dqQuarantine` 检查同时暴露 DQ incident current-state 证据：当隔离事件未爆发但
+DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会失败，并在 `incidentStatus`、
+`incidentReason` 与 `reasons` 中标明 `primaryEvidence=unavailable` 等原因，避免 UNKNOWN 只存在于主动拉取页。
 
 ### 数据血缘 `DataLineageController`（base `/api/lineage`）
 
@@ -179,6 +190,203 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 
 > `CognitionController` 是公开门面；其中对话/会话类请求由它**转发到 Python 推理 Sidecar**（见 §7）。
 
+`/api/cognition/kpi` 返回 Why/告警追因反馈的决策质量聚合：`mttdMs`、`totalDecisions`、
+`acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及
+`acceptedRecommendationRate=acceptCount/totalDecisions`。其中 `unsureCount` 合并统计当前前端提交的
+`UNSURE` 与历史兼容的 `HOLD`，用于 P4 的 Accepted Recommendation Rate 闭环。
+`/api/cognition/kpi/event` 的请求字段 `extra` 必须是 JSON 对象字符串；缺失、空白、非法 JSON 或非对象 JSON
+会在服务端规范化为 `{}` 后写入 `cog_kpi_event.extra_json`。该规范化只保护 KPI read model 的
+`JSONExtract*` / `JSONHas` 聚合稳定性，不会阻断用户主流程，也不会触发交易、策略参数变更、通知发送或资金动作。
+告警 Why 侧的 `alert_view`、`alert_action` 与 `evidence_drilldown` KPI 事件会在 `extra` 中携带
+`decisionTraceId=alert:{alertId}` 与 `decisionTriggerTimestamp`；前者用于把自动简报、告警追因反馈、
+证据下钻和后续可能的 outcome 关联到同一次告警建议链路，后者表示告警触发时间；`traceId` 保留 Why 分析 correlation id，
+用于排查具体追因请求。该 trace 元数据只用于复盘、质量统计和 read model join，不触发下单、改参数、发消息或资金相关副作用。
+`alert_view.extra.interaction=DRAWER_OPEN` 表示用户打开追因抽屉；它可在 Why 分析返回前写入，因此 `traceId`
+可以为空，但 `decisionTraceId` 与 `decisionTriggerTimestamp` 必须可用。该打开事件不进入人工采纳率、否决率或 outcome
+反馈分母。
+抽屉被动关闭时前端写入 `alert_view_duration` KPI 事件，记录查看时长与同一组 trace 元数据；该事件表示浏览/离开信号，
+不进入人工采纳率、否决率或 outcome 反馈分母，显式提交 ACCEPT/REJECT/UNSURE 时才写入 `alert_action`。
+该接口支持可选查询参数 `symbol`、`decisionQualityOutcomeHorizonMinutes`、`decisionQualityLookbackHours`、`paperTradingFeedMode`、`paperTradingSignalSource`、
+`paperTradingStrategyType`、`paperTradingInterval` 与 `paperTradingAccountId`；其中 `symbol` 会同时过滤
+统一建议级 read model `ads_decision_quality_fact` 的总体闭合率、`decisionQualitySourceBreakdown` 来源分层与模拟盘
+`paper_trading_signal` 来源质量指标；`decisionQualityOutcomeHorizonMinutes` 只过滤建议级 read model 中 outcome 相关的
+闭合计数、命中率、收益、MAE 与 provenance 统计，不会把尚未闭合到该 horizon 的建议从建议分母中删除，也不改变告警反馈与
+Agent Chat KPI 口径；`decisionQualityLookbackHours` 按 `ads_decision_quality_fact.decision_trigger_ts_ms`
+过滤建议级 read model 的 fact 行，用于把累计质量视图限定到最近 N 小时，不改变告警反馈、Agent Chat 或模拟盘累计 KPI
+口径；响应字段 `decisionQualityScopeWindowAnchor=DECISION_TRIGGER_TS_MS` 明确该最近小时窗口以建议触发时间为锚点，
+不是 outcome 完成时间。`paperTradingFeedMode` 仅接受 `REALTIME` 或
+`MANUAL_DEBUG`，其他模拟盘范围参数会先做安全规范化，非法值按未过滤处理。分析页默认传入当前交易对
+`symbol` 与当前分析周期 `paperTradingInterval`，避免把其他交易对的建议级 fact 或其他周期的模拟盘样本混入当前质量视图。
+响应会回传 `decisionQualityScopeSymbol`、`decisionQualityScopeOutcomeHorizonMinutes`、
+`decisionQualityScopeLookbackHours` 与 `decisionQualityScopeWindowAnchor`，表示服务端规范化后实际应用到建议级
+read model 的交易对范围、outcome 固定窗口范围、最近小时窗口范围与窗口锚点；值为 `ALL` 时代表该维度未过滤。
+响应会回传 `paperTradingScopeSymbol`、`paperTradingScopeFeedMode`、`paperTradingScopeSignalSource`、
+`paperTradingScopeStrategyType`、`paperTradingScopeInterval` 与 `paperTradingScopeAccountId`，表示服务端规范化后实际应用的模拟盘 KPI
+范围；值为 `ALL` 时代表对应维度未过滤。`paperTradingScopeFeedMode` 只会回显 `ALL`、`REALTIME` 或
+`MANUAL_DEBUG`。
+同一响应还返回 Agent Chat 证据覆盖指标：`agentChatCount`、`agentGroundedCount`、
+`agentMissingEvidenceCount`、`agentGroundedRate`，这些字段来自 `agent_chat_response` KPI 事件，
+用于判断 Agent 回复是否有项目证据支撑。Agent Chat 的 `agent_chat_response` 与 `agent_chat_feedback`
+事件会在 `extra` 中携带 `decisionTraceId=agent:{sessionId}:{messageId}` 与
+`decisionTriggerTimestamp`，用于后续把回复、人工反馈和可能的 outcome 关联到同一次建议；
+同一响应还返回 `agentTraceableCount` 与 `agentTraceableRate`，表示 Agent 回复事件中具备该回放锚点的覆盖率。
+这些字段只用于复盘和质量统计，不触发下单、改参数、发消息或资金相关副作用。
+Agent 事件表读取失败时只降级 Agent 指标，不应清空已有反馈 KPI。
+当用户在 Agent 回复上标记“有用/误导”时，前端写入 `agent_chat_feedback` KPI 事件；同一响应还返回
+`agentFeedbackCount`、`agentHelpfulCount`、`agentMisleadingCount`、`agentHelpfulRate`，
+用于展示 Agent 建议的人工反馈质量。该反馈只用于决策质量复盘，不触发下单、改参数、发消息或资金相关副作用。
+当用户把 Agent 回复标记为“采纳参考/忽略”时，仍写入 `agent_chat_feedback` KPI 事件，并返回
+`agentAdoptedCount`、`agentIgnoredCount`、`agentAdoptionRate`；该采纳只表示用户把建议纳入人工判断参考，
+不会触发任何自动交易、策略参数变更、通知发送或资金动作。
+告警自动简报成功持久化后会写入 `alert_brief_generated` KPI 事件；事件 `extra` 携带
+`evidenceRefCount`、`provenanceWarningCount` 与 `hasProvenanceWarning`，用于衡量 brief evidence refs
+中有多少来源标记被 Java API 规范化为 `DERIVED`；同一事件还携带 `decisionTraceId=alert:{alertId}`
+与 `decisionTriggerTimestamp=告警触发时间`，用于把自动简报建议锚定到原始告警而不是简报生成时刻。同一响应返回 `alertBriefCount`、
+`alertBriefProvenanceWarningCount` 与 `alertBriefProvenanceWarningRate`，用于观察 sidecar/API
+provenance 契约偏离频率；该指标只用于质量透明度和回溯审查，不代表告警有效性，不触发下单、改参数、发消息或发布阻断。
+统一建议级 read model 中，alert brief 事件会作为 `ALERT_WHY` 来源的 `SUGGESTION` 进入
+`ads_decision_trace_event` / `ads_decision_quality_fact`，并保留 `isAdvisoryOnly=true` 的只建议边界；
+该映射只表示“自动简报本身是一条可回放建议”，不代表 outcome 已经闭合，也不触发自动交易、参数变更或通知发送。
+同一响应还返回模拟盘信号来源覆盖指标：`paperTradingSignalCount`、`paperTradingRealtimeCount`、
+`paperTradingManualCount`、`paperTradingRealtimeRate`，这些字段来自 `paper_trading_signal` KPI 事件，
+用于区分实时喂数信号与手动调试信号；该指标只表示来源覆盖，不表示真实交易收益或自动执行。
+`paper_trading_signal` 事件的 `extra` 会携带 `decisionTraceId` 与 `decisionTriggerTimestamp`：
+前者由模拟账户、交易对、周期、触发时间、信号来源和信号拼成，用于后续把建议、模拟结果与固定 horizon outcome
+关联到同一个可回放锚点；后者表示该次模拟盘建议的触发 K 线时间。当前这两个字段只提供建议级关联元数据，
+不代表 fixed-horizon outcome 或 MAE 已经计算完成。
+同一 `extra` 还携带 `advisoryOnly`，用于表明该事件来自只读模拟路径；统一 trace/fact read model 会暴露
+`advisory_only`，用于审计该建议级 trace 是否仍保持只读模拟边界。
+同一 `extra` 还携带 `dataSource` 与 `dataFreshnessMs`；统一 trace/fact read model 会暴露
+`data_source` 与 `data_freshness_ms`，用于审计该建议级 trace 的数据来源和数据新鲜度。
+同一 `extra` 还携带 `lastBarTimestamp`；统一 trace/fact read model 会暴露 `last_bar_ts_ms`，
+用于审计该建议级 trace 对应的触发 K 线或模拟 Bar。`lastBarTimestamp` 表示 K 线 open time，
+fixed-horizon read model 会按 `dws_kline_1m.open_time` 对齐 entry bar；它不是 K 线 close time。
+统一 trace/fact read model 还保留 fixed-horizon outcome 承载字段：事件 `extra` 若携带
+`outcomeHorizonMinutes`、`outcomeReturnBps`、`outcomeAlignedReturnBps`、
+`outcomeMaxAdverseExcursionBps`、`outcomeLabel`、`outcomeEvaluatedAt`，则会映射为
+`outcome_horizon_minutes`、`outcome_return_bps`、`outcome_aligned_return_bps`、
+`outcome_max_adverse_excursion_bps`、`outcome_label`、`outcome_evaluated_at_ms`；对应
+`outcome_mode` 为 `FIXED_HORIZON`，`risk_metric_type` 可为 `MAX_ADVERSE_EXCURSION`。
+这些事件承载字段用于保存已经计算出的建议级固定窗口收益、方向对齐收益和 MAE；单个事件是否携带这些字段，
+不代表当前模拟盘 KPI 已自动完成 fixed-horizon 计算。
+`/api/cognition/kpi` 还会从统一建议级 read model `ads_decision_quality_fact` 聚合闭环覆盖率，
+返回 `decisionQualityFactCount`、`decisionQualitySuggestionCount`、`decisionQualityFeedbackLinkedCount`、
+`decisionQualityOutcomeLinkedCount`、`decisionQualityEvidenceLinkedCount`、`decisionQualityFeedbackLinkedRate`、
+`decisionQualityOutcomeLinkedRate`、`decisionQualityEvidenceLinkedRate`、
+`decisionQualityModelSignalSuggestionCount`、`decisionQualityModelSignalOutcomeLinkedCount` 与
+`decisionQualityModelSignalOutcomeLinkedRate`、`decisionQualityScopeSymbol`、
+`decisionQualityScopeOutcomeHorizonMinutes`、`decisionQualityScopeLookbackHours`、
+`decisionQualityScopeWindowAnchor`，并返回
+`decisionQualityReadinessStatus`、`decisionQualityReadinessReason`、`decisionQualityMinSuggestionCount`、
+`decisionQualityMaxSyntheticOutcomeRate`、`decisionQualitySyntheticOutcomeRate` 与结构化来源分层
+`decisionQualitySourceBreakdown`。其中 `has_suggestion` 的 fact
+作为闭环分母，`has_feedback`、`has_outcome`、`has_evidence_interaction` 分别表示同一 `decisionTraceId`
+是否已经关联人工反馈、outcome 锚点与证据交互。这些字段只衡量建议级链路是否闭合，不代表收益质量，
+也不会触发任何自动交易、策略参数变更、通知发送或资金动作。`decision_source=MODEL_SIGNAL` 的来源分层字段
+只衡量模型信号建议是否已经关联 outcome 锚点，避免模型信号的后验覆盖被全链路总闭合率掩盖。
+`decisionQualityReadinessStatus` 是只读解释状态，可取 `READY`、`INSUFFICIENT_SAMPLE`、`NO_OUTCOME`、
+`HIGH_SYNTHETIC`；当前阈值为最小建议样本数 `decisionQualityMinSuggestionCount=30` 与最大
+SYNTHETIC outcome 比例 `decisionQualityMaxSyntheticOutcomeRate=0.20`。该状态只用于提示样本量和
+合成暴露风险，不是 ReleaseGate，不会阻断发布、不会改配置，也不会触发任何自动执行。
+请求参数 `decisionQualityWindowAnchor` 可选 `DECISION_TRIGGER_TS_MS`（默认）或
+`OUTCOME_EVALUATED_AT_MS`。前者表示 `decisionQualityLookbackHours` 按建议触发时间
+`decision_trigger_ts_ms` 过滤，适合回答“最近触发的建议质量”；后者表示同一 lookback 按
+`outcome_evaluated_at_ms` 过滤且要求完成时间非空，适合回答“最近完成 outcome 的建议质量”。
+响应字段 `decisionQualityScopeWindowAnchor` 会回显同一枚举值，用于确认本次 KPI 聚合实际采用的窗口锚点。
+该参数只切换只读聚合窗口锚点，不新增写入、不改变 outcome 计算、不触发 ReleaseGate 或任何自动执行。
+同一只读聚合还返回 outcome 完成时间透明度字段：`decisionQualityOutcomeEvaluatedCount`、
+`decisionQualityOutcomeEvaluationCoverageRate`、`decisionQualityOutcomeEvaluationInvalidCount`、
+`decisionQualityOutcomeEvaluationInvalidRate`、`decisionQualityAvgOutcomeEvaluationLagMs` 与
+`decisionQualityLatestOutcomeEvaluatedAtMs`。这些字段来自 `ads_decision_quality_fact.outcome_evaluated_at_ms`，
+用于说明已闭合 outcome 中有多少具备完成评估时间、完成时间覆盖率、从 `decision_trigger_ts_ms`
+到完成评估的平均滞后以及最近完成评估时间；若 `outcome_evaluated_at_ms < decision_trigger_ts_ms`，
+该样本会进入时序异常计数和异常率，平均滞后与最近完成时间只统计 `outcome_evaluated_at_ms >= decision_trigger_ts_ms`
+的非负时序样本，避免脏时间戳污染完成时延；它们不改变当前 `decisionQualityLookbackHours` 的触发时间窗口口径，
+也不是 outcome 完成时间筛选或 ReleaseGate。
+`decisionQualitySourceBreakdown` 是按 `GROUP BY decision_source` 生成的来源级列表，每行包含
+`decisionSource`、`suggestionCount`、`feedbackLinkedCount`、`outcomeLinkedCount`、`evidenceLinkedCount`、
+`feedbackLinkedRate`、`outcomeLinkedRate`、`evidenceLinkedRate`、`previousSuggestionCount`、
+`previousOutcomeLinkedCount`、`previousOutcomeLinkedRate`、`outcomeLinkedRateDelta`、
+`previousOutcomeHitRate`、`outcomeHitRateDelta`、`previousAvgOutcomeAlignedReturnBps`、
+`avgOutcomeAlignedReturnBpsDelta`、`previousAvgOutcomeMaeBps`、`avgOutcomeMaeBpsDelta`、
+`previousOutcomeReturnSampleCount`、`previousOutcomeMaeSampleCount`、`outcomeHitRate`、
+`avgOutcomeAlignedReturnBps`、`avgOutcomeMaeBps`、`outcomeReturnSampleCount`、
+`outcomeMaeSampleCount`、`p10OutcomeAlignedReturnBps`、`p50OutcomeAlignedReturnBps`、
+`p95OutcomeMaeBps`、`observedOutcomeCount`、`derivedOutcomeCount`、
+`syntheticOutcomeCount`、`syntheticOutcomeRate`、`readinessStatus`、`readinessReason`、
+`minSuggestionCount` 与 `maxSyntheticOutcomeRate`；其中 outcome 质量字段只在该来源已经闭合到 outcome 时
+作为来源级结果质量摘要，分别表示 outcome 命中率、平均方向对齐收益 bps 与平均 MAE bps；
+`previousSuggestionCount`、`previousOutcomeLinkedCount`、`previousOutcomeLinkedRate` 与
+`outcomeLinkedRateDelta` 仅在请求传入 `decisionQualityLookbackHours` 时表示上一等长窗口的建议数、
+outcome 闭合数、outcome 闭合率和当前窗口相对上一等长窗口的变化量；未传 lookback 时这些字段返回 0，
+用于避免静态来源聚合被误读为趋势判断；
+`previousOutcomeHitRate`、`outcomeHitRateDelta`、`previousAvgOutcomeAlignedReturnBps`、
+`avgOutcomeAlignedReturnBpsDelta`、`previousAvgOutcomeMaeBps`、`avgOutcomeMaeBpsDelta`、
+`previousOutcomeReturnSampleCount` 与 `previousOutcomeMaeSampleCount` 表示上一窗口结果质量、
+当前窗口相对上一窗口的结果质量变化量，以及上一窗口收益/MAE 非空样本数；MAE 变化量为当前平均 MAE
+减上一窗口平均 MAE，正数表示平均最大不利波动变大；
+分位数字段分别表示方向对齐收益 P10、方向对齐收益 P50 与 MAE P95，用于暴露均值可能掩盖的收益左尾和尾部风险；
+`outcomeReturnSampleCount` 与 `outcomeMaeSampleCount` 是对应收益/MAE 分布样本数，用于避免少量非空样本的分位数被误读为高置信分布；
+provenance 字段按 `outcome_provenance` 暴露 OBSERVED / DERIVED / SYNTHETIC outcome 数量与
+SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真实观测。
+来源级只读状态使用与总体建议级状态相同的解释口径：样本数低于 `minSuggestionCount` 时优先标记
+`INSUFFICIENT_SAMPLE`，样本足够但 outcome 缺失时标记 `NO_OUTCOME`，SYNTHETIC outcome 比例超过
+`maxSyntheticOutcomeRate` 时标记 `HIGH_SYNTHETIC`，否则为 `READY`；这些状态只用于指出来源级样本量、
+结果缺失或合成暴露风险，不是来源级 ReleaseGate，也不会阻断发布或触发自动执行。
+这些质量与 provenance 字段仍然来自统一建议级 read model 的只读聚合，不代表真实收益承诺，也不会触发自动交易。
+后续新增来源对比应优先扩展该列表，避免继续为每个来源堆顶层字段。
+当前统一 read model 的 `decisionSource` 只读来源桶可取 `AGENT_CHAT`、`PAPER_TRADING`、`ALERT_WHY`、
+`MODEL_SIGNAL` 或 `UNKNOWN`；其中 `UNKNOWN` 表示事件暂未能归入已知建议来源桶。该字段只用于分层解释和
+客户端类型处理，不允许作为交易、参数变更、通知发送或 ReleaseGate 阻断动作的触发条件。
+统一 trace/fact read model 还会把模型信号链路纳入同一建议级口径：`ads_model_signal_1m` 会被映射为
+`MODEL_SIGNAL` 来源的 `model_signal` 建议事件，`ads_signal_outcome_eval_1m` 会被映射为同一
+`decisionTraceId` 下的 `model_signal_outcome` outcome 事件，并把固定窗口收益、方向对齐收益与 MAE
+映射到 `outcome_return_bps`、`outcome_aligned_return_bps` 与 `outcome_max_adverse_excursion_bps`。
+这只是只读统一视图，不写回 KPI 事件，不改变模型信号生成、后验评估或任何交易执行路径。
+`/api/cognition/kpi` 还会从只读 read model `ads_paper_trading_fixed_horizon_outcome_1m` 聚合模拟盘 1m 固定窗口回放质量，
+返回 `paperTradingFixedHorizonOutcomeCount`、`paperTradingFixedHorizonHitRate`、
+`paperTradingFixedHorizonAvgReturnBps`、`paperTradingFixedHorizonAvgAlignedReturnBps`、
+`paperTradingFixedHorizonAvgMaeBps`、`paperTradingFixedHorizonOutcomeMode=FIXED_HORIZON` 与
+`paperTradingFixedHorizonRiskMetricType=MAX_ADVERSE_EXCURSION`。这些字段来自既有 K 线事实的只读回放，
+只纳入 `REALTIME_KLINE` / `REALTIME` 且 `lastBarTimestamp` 对齐 1m open time 的建议，不会纳入 `MANUAL_DEBUG` 或 `FUSED_TICKER`；
+评估完成时间使用 exit bar close 时间，不是查询时刻；不会写回原始 KPI 事件，不代表真实成交或真实资金收益，
+也不会触发任何自动交易、策略参数变更、通知发送或资金动作。
+`outcome_label` 的固定窗口命中口径为：BUY: `return_bps > 0` 为 `HIT`、`return_bps < 0` 为 `MISS`，
+`return_bps = 0` 为 `NEUTRAL`；SELL: `return_bps < 0` 为 `HIT`、`return_bps > 0` 为 `MISS`，
+`return_bps = 0` 为 `NEUTRAL`；HOLD: 仅 `return_bps = 0` 为 `HIT`，否则为 `MISS`。
+`paperTradingFixedHorizonHitRate` 以 `outcome_label='HIT'` 的样本数除以所有 fixed-horizon outcome 样本数，
+不按收益非空样本另设分母。
+当 `paperTradingFixedHorizonOutcomeCount` 样本数为 0 时，`paperTradingFixedHorizonHitRate`、
+`paperTradingFixedHorizonAvgReturnBps`、`paperTradingFixedHorizonAvgAlignedReturnBps` 与
+`paperTradingFixedHorizonAvgMaeBps` 会返回 0；这些 0 值只表示暂无完成回放样本，不代表命中率、
+收益或 MAE 的真实表现为 0。
+同一响应还返回 `paperTradingFixedHorizonReadinessStatus` 与
+`paperTradingFixedHorizonReadinessReason`，用于区分 fixed-horizon 只读回放状态：
+`READY / NO_SAMPLE / UNAVAILABLE`。`READY` 表示读模型查询成功且已有 completed fixed-horizon 样本；
+`NO_SAMPLE` 表示读模型查询成功但当前过滤范围内没有完成回放样本；`UNAVAILABLE` 表示
+`ads_paper_trading_fixed_horizon_outcome_1m` 读模型不可用或查询失败，此时上述 0 值仍只代表降级占位，
+不能解释为真实质量为 0。
+`ads_paper_trading_fixed_horizon_outcome_1m` 的 fixed-horizon outcome 会汇入 `ads_decision_quality_fact`，
+在统一来源分层中作为 `PAPER_TRADING` / `OUTCOME` 参与 `has_outcome`、收益、MAE、provenance 与完成时间统计；
+这只是只读 join 结果，不物化写回 KPI 事件，也不改变模拟盘撮合或任何执行边界。
+同一响应还返回 `paperTradingTraceableCount` 与 `paperTradingTraceableRate`，用于衡量
+`paper_trading_signal` 事件中同时具备非空 `decisionTraceId` 与正数 `decisionTriggerTimestamp`
+的可回放锚点覆盖率；该指标只说明事件是否具备后续回放/对账所需关联锚点，不表示建议收益已经按固定 horizon
+完成评估。
+当模拟盘事件携带 `resultTotalReturnPct`、`resultMaxDrawdownPct`、`resultWinRatePct` 等模拟结果字段时，
+同一响应还返回 `paperTradingOutcomeCount`、`paperTradingAvgReturnPct`、
+`paperTradingAvgMaxDrawdownPct`、`paperTradingAvgWinRatePct`，用于展示模拟盘建议结果的首版观测口径；
+当事件同时携带 BUY/SELL `signal` 与模拟收益结果时，还返回 `paperTradingDirectionEvaluatedCount`、
+`paperTradingDirectionHitCount`、`paperTradingDirectionHitRate`，其中 BUY 对应模拟收益大于 0、SELL 对应模拟收益小于 0
+才计为方向命中。当事件携带 `resultMaxDrawdownPct` 时，还返回 `paperTradingRiskEvaluatedCount`、
+`paperTradingRiskBreachCount`、`paperTradingRiskBreachRate`、`paperTradingRiskBreachThresholdPct`；
+首版风险越界口径为模拟最大回撤绝对值达到 2.0%。响应同时返回 `paperTradingOutcomeMode` 与
+`paperTradingRiskMetricType`：当前 outcome 口径为 `CUMULATIVE_SNAPSHOT`，表示事件携带的是模拟账户累计快照结果，
+不是单条建议发出后的固定 horizon outcome；当前风险口径为 `SNAPSHOT_MAX_DRAWDOWN`，表示使用累计最大回撤快照，
+不是 Max Adverse Excursion。统一 trace/fact read model 会把这些模拟结果的 `outcome_provenance`
+标记为 `SYNTHETIC`；这些字段仍然只代表 paper trading / backtest engine 的模拟结果，不是实盘收益，
+也不会触发任何自动交易、策略参数变更、通知发送或资金动作。
+
 ## 5. 实时通道（WebSocket / STOMP）
 
 - 端点：`/ws`（SockJS），CONNECT 时通过 `Authorization: Bearer <accessToken>` 鉴权。
@@ -194,6 +402,17 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 | `/topic/dq-quarantine`、`/topic/dq` | 数据质量隔离/事件 |
 | `/topic/notification` | 个人通知 |
 | `/topic/heartbeat` | 心跳 |
+
+`/topic/alert-brief` payload 会携带 `evidenceRefs`，每个证据引用的 `provenance` 只能是
+`OBSERVED`、`DERIVED` 或 `SYNTHETIC`。若 Java API 收到 sidecar 返回的未声明 provenance，会在持久化和推送前
+降级为 `DERIVED`，同时保留 `originalProvenance` 并设置 `provenanceWarning=INVALID_PROVENANCE_NORMALIZED`；
+前端应继续对 `SYNTHETIC` 视觉降权，并把带 warning 的证据按派生证据审慎展示。
+
+简报 payload 同时携带 `grounded`、`evidenceCount` 与 `dataMissingReason`。失败或空返回的工具步骤不计入
+`evidenceCount`，也不得标记为 `OBSERVED`；当所有项目工具均不可用时，`grounded=false`、
+`evidenceCount=0`，`dataMissingReason` 使用低基数状态 `project_evidence_unavailable`、
+`project_evidence_timeout`、`project_evidence_empty` 或 `missing_project_evidence`。此时 `evidenceRefs`
+可包含 `type=evidence_unavailable`、`provenance=DERIVED` 的审计锚点，用于关联简报生成记录，但该锚点不代表市场观测证据。
 
 > 前端连接前必须先确保 accessToken 就绪，否则会降级为 HTTP 轮询。
 
@@ -214,7 +433,27 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 
 - 前缀 `/api/internal`（[`InternalDataController`](src/main/java/com/crypto/api/cognition/sidecar/InternalDataController.java)），
   以 `X-Internal-Token` 鉴权，仅供 Python Sidecar 回调拉数：`/kline` `/alerts` `/arbitrage` `/onchain`
-  `/model/prediction` `/feature/snapshot` `/orderbook` `/suspect` `/cases/recall` `/replay/run` 等。
+  `/model/prediction` `/model/outcome/hit-rate` `/feature/snapshot` `/orderbook` `/suspect` `/ops/runtime`
+  `/cases/recall` `/replay/run` 等。
+  内部 grounding 工具失败响应应逐步收敛为稳定错误码和低基数异常类型，避免把 SQL、token、payload 或底层异常 message
+  传给 Python sidecar；`/kline` 失败时返回 `error=internal_data_unavailable` 与 `errorType`，并保留空 `klines`；
+  `/alerts` 失败时返回空 `alerts`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
+  `/alert/{alertId}` 失败时保留 404 `alert_not_found`，500 失败返回 `error=internal_data_unavailable` 与 `errorType`；
+  `/arbitrage` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
+  `/onchain` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
+  `/feature/snapshot` 失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
+  `/model/prediction` 失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
+  `/model/outcome/hit-rate` 失败时返回 `historicalHitRate=null`、`error=internal_data_unavailable`
+  与 `errorType`；
+  `/orderbook` 复用 Redis depth 优先的 `OrderbookSource`，返回真实快照时必须标记
+  `provenance=OBSERVED`、`synthetic=false`；缺少新鲜 depth 时只能返回明确标记的 `SYNTHETIC` 降级盘口；
+  调用失败时返回 HTTP 500、`error=internal_data_unavailable` 与 `errorType`；
+  `/suspect` 失败时返回空 `events`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
+  `/cases/recall` 失败时返回空 `cases`、`count=0`、`error=internal_data_unavailable` 与 `errorType`。
+  `/ops/runtime` 是只读运行态证据包，聚合 release gate、pipeline、scheduler、freshness 与 source health，
+  供 Python Agent 回答数据质量/运维问题时 grounding 使用，不执行任何调度、修复或参数变更；单个运行态
+  signal 读取失败时仅该 signal 返回 `status=UNAVAILABLE`、`error=internal_data_unavailable` 与 `errorType`，
+  顶层证据包和其他可用 signal 保持返回。
 - 反向：api-service 与 crypto-cognition 调 Python Sidecar 时统一走 **`/api/cognition/*`**（无版本号），
   例如 `/api/cognition/agent/chat`、`/api/cognition/why/analyze`、`/api/cognition/cep/compile`。
 
@@ -232,6 +471,6 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。
 - market：`/api/market/24h/{symbol}`、`/api/market/data`、`/api/market/kline`、`/api/market/kline/{symbol}`、`/api/market/list`、`/api/market/overview`、`/api/market/price`、`/api/market/price/{symbol}`、`/api/market/refresh/{symbol}`、`/api/market/spread`、`/api/market/statistics`、`/api/market/symbols`
 - analysis：`/api/analysis/anomaly`、`/api/analysis/anomaly/{symbol}`、`/api/analysis/attribution/{runId}`、`/api/analysis/backtest/runs/recent`、`/api/analysis/correlation`、`/api/analysis/dq/quarantine`、`/api/analysis/drift`、`/api/analysis/factors`、`/api/analysis/indicators/{symbol}`、`/api/analysis/levels/{symbol}`、`/api/analysis/model/drift`、`/api/analysis/model/gate`、`/api/analysis/model/governance`、`/api/analysis/model/outcomes`、`/api/analysis/model/registry/approve`、`/api/analysis/model/registry/promote`、`/api/analysis/model/registry/register`、`/api/analysis/model/registry/rollback`、`/api/analysis/model/scorecard`、`/api/analysis/model/signals`、`/api/analysis/onchain/exchange-flow`、`/api/analysis/overview`、`/api/analysis/quality-report`、`/api/analysis/report/{symbol}`、`/api/analysis/risk/decision`、`/api/analysis/sentiment/{symbol}`、`/api/analysis/timeframe/confluence`、`/api/analysis/trend/{symbol}`、`/api/analysis/volatility/{symbol}`
 - backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
-- paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
+- paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/feed/realtime`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
 - cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/dashboard/gallery`、`/api/cognition/dashboard/load/{id}`、`/api/cognition/dashboard/save`、`/api/cognition/dashboard/share`、`/api/cognition/dashboard/share/{shareCode}`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/model/drift-check`、`/api/cognition/model/retrain`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
 - monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`

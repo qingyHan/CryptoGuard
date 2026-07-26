@@ -15,7 +15,8 @@ const monitorApi = vi.hoisted(() => ({
   getDqTrend: vi.fn(),
   getSourceHealth: vi.fn(),
   getSourceTrend: vi.fn(),
-  getDataFlowOverview: vi.fn()
+  getDataFlowOverview: vi.fn(),
+  getReleaseGate: vi.fn()
 }))
 
 const alertApi = vi.hoisted(() => ({
@@ -73,7 +74,11 @@ const stubs = {
     `
   },
   DataPipelineBar: makeStaticComponent('DataPipelineBar'),
-  DataQualityPanel: makeStaticComponent('DataQualityPanel'),
+  DataQualityPanel: {
+    props: ['stats', 'sourceHealth', 'incident'],
+    template:
+      '<section>dq-panel {{ incident?.status || "STARTING" }} {{ incident?.statusReason || "" }} {{ incident?.sourceLabel || "" }}</section>'
+  },
   VChart: makeStaticComponent('VChart'),
   BellFilled: makeStaticComponent('BellFilled'),
   Connection: makeStaticComponent('Connection')
@@ -121,6 +126,13 @@ function mockApiHappyPath() {
       recordsWritten: 100
     }
   })
+  monitorApi.getReleaseGate.mockResolvedValue({
+    status: 'PASS',
+    dqQuarantine: {
+      incidentStatus: 'PASS',
+      incidentReason: 'stable'
+    }
+  })
   alertApi.getAlerts.mockResolvedValue({
     total: 1,
     records: [
@@ -138,11 +150,19 @@ async function mountDashboard({
   wsConnected = false,
   websocketOnline = false,
   subscribeReturn = true,
-  overviewOverride = null
+  overviewOverride = null,
+  releaseGateOverride = null,
+  releaseGateReject = null
 } = {}) {
   mockApiHappyPath()
   if (overviewOverride) {
     monitorApi.getDataFlowOverview.mockResolvedValue(overviewOverride)
+  }
+  if (releaseGateReject) {
+    monitorApi.getReleaseGate.mockRejectedValue(releaseGateReject)
+  }
+  if (releaseGateOverride) {
+    monitorApi.getReleaseGate.mockResolvedValue(releaseGateOverride)
   }
   websocketApi.getConnectionStatus.mockReturnValue(websocketOnline)
   websocketApi.subscribeToPriceUpdate.mockImplementation((symbol, callback) => {
@@ -291,5 +311,55 @@ describe('Dashboard view', () => {
 
     expect(appStore.serviceStatus.flink).toBe('healthy')
     expect(wrapper.text()).toContain('4,321')
+  })
+
+  it('should surface release gate DQ incident evidence gaps in the data quality panel', async () => {
+    const { wrapper } = await mountDashboard({
+      wsConnected: false,
+      websocketOnline: false,
+      subscribeReturn: false,
+      releaseGateOverride: {
+        status: 'FAIL',
+        dqQuarantine: {
+          incidentStatus: 'UNKNOWN',
+          incidentReason: 'primaryEvidence=unavailable,error=clickhouse unavailable'
+        }
+      }
+    })
+
+    expect(monitorApi.getReleaseGate).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('dq-panel UNKNOWN')
+    expect(wrapper.text()).toContain('primaryEvidence=unavailable,error=clickhouse unavailable')
+    expect(wrapper.text()).toContain('发布门禁')
+  })
+
+  it('should mark release gate DQ readiness as unknown when release gate cannot be read', async () => {
+    const { wrapper } = await mountDashboard({
+      wsConnected: false,
+      websocketOnline: false,
+      subscribeReturn: false,
+      releaseGateReject: new Error('release gate unavailable')
+    })
+
+    expect(monitorApi.getReleaseGate).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('dq-panel UNKNOWN')
+    expect(wrapper.text()).toContain('releaseGate=unavailable')
+    expect(wrapper.text()).toContain('发布门禁')
+  })
+
+  it('should mark release gate DQ readiness as unknown when dqQuarantine payload is missing', async () => {
+    const { wrapper } = await mountDashboard({
+      wsConnected: false,
+      websocketOnline: false,
+      subscribeReturn: false,
+      releaseGateOverride: {
+        status: 'PASS'
+      }
+    })
+
+    expect(monitorApi.getReleaseGate).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('dq-panel UNKNOWN')
+    expect(wrapper.text()).toContain('releaseGateDqQuarantine=missing')
+    expect(wrapper.text()).toContain('发布门禁')
   })
 })

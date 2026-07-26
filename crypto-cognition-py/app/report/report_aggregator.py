@@ -1,5 +1,6 @@
 import logging
 
+from app.llm.schemas import LlmPurpose
 from app.llm_client import complete_llm
 from app.schemas import WhyResponse
 
@@ -42,7 +43,8 @@ class ReportAggregator:
                 system_prompt=system_prompt,
                 user_message=prompt,
                 max_tokens=4000,
-                temperature=0.3
+                temperature=0.3,
+                purpose=LlmPurpose.REPORT_DAILY
             )
             content = response.content
 

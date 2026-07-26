@@ -27,7 +27,7 @@ from app.agent.schemas import (
     ChatStep,
 )
 from app.agent.tool_registry import ToolRegistry, get_tool_registry
-from app.agent.tools.base import Observation
+from app.agent.tools.base import Observation, sanitize_tool_error
 from app.llm import (
     FallbackStrategy,
     LlmPurpose,
@@ -45,7 +45,7 @@ Your value is project-grounded reasoning, not generic API Q&A.
 
 Mandatory behavior:
 - Before giving a market, risk, alert, arbitrage, data-quality, or operations answer, call at least one project data tool.
-- Prefer evidence from query_kline, query_alerts, query_arbitrage_events, compute_feature_snapshot, get_model_prediction, and build_evidence_graph.
+- Prefer evidence from query_kline, query_alerts, query_arbitrage_events, query_ops_runtime, query_dq_suspect_events, compute_feature_snapshot, get_model_prediction, and build_evidence_graph.
 - Use the provided tools via native function-calling. Do NOT describe tool calls in prose; emit real tool calls.
 - When you have enough evidence, call the `final_answer` tool with your answer text. Do NOT answer in free text.
 - In the final answer, explicitly distinguish observed project data from inference.
@@ -56,10 +56,46 @@ Mandatory behavior:
 class AgentOrchestrator:
     """原生 function-calling 推理调度器"""
 
-    GROUNDING_ACTIONS = (
+    MARKET_GROUNDING_ACTIONS = (
         ("query_kline", lambda symbol: {"symbol": symbol, "timeframe": "1m", "limit": 120}),
         ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
         ("query_arbitrage_events", lambda symbol: {"symbol": symbol}),
+    )
+    DQ_OPS_GROUNDING_ACTIONS = (
+        ("query_ops_runtime", lambda symbol: {}),
+        ("query_dq_suspect_events", lambda symbol: {"symbol": symbol}),
+        ("query_alerts", lambda symbol: {"symbol": symbol, "limit": 20}),
+    )
+    DQ_OPS_QUERY_KEYWORDS = (
+        "dq",
+        "data quality",
+        "quality gate",
+        "数据质量",
+        "质量门禁",
+        "运维",
+        "运行",
+        "管线",
+        "pipeline",
+        "延迟",
+        "latency",
+        "新鲜度",
+        "freshness",
+        "异常源",
+    )
+    PROJECT_EVIDENCE_ACTIONS = frozenset(
+        {
+            "query_kline",
+            "query_alerts",
+            "query_arbitrage_events",
+            "query_ops_runtime",
+            "query_dq_suspect_events",
+            "query_funding_rate",
+            "fetch_onchain_near",
+            "recall_similar_cases",
+            "build_evidence_graph",
+            "get_model_prediction",
+            "compute_feature_snapshot",
+        }
     )
 
     def __init__(self, registry: ToolRegistry | None = None) -> None:
@@ -129,22 +165,11 @@ class AgentOrchestrator:
 
             used_tokens += resp.total_tokens
 
-            # 模型未发起工具调用 → 用自然语言直接作答，视作最终答案
+            # 模型未发起工具调用：不能把自由文本金融判断直接返回。
+            # P4 要求 Agent 回答必须先有项目数据证据；这里转入 grounding fallback。
             if not resp.tool_calls:
-                answer_text = (resp.text or "").strip()
-                steps.append(
-                    ChatStep(
-                        step_index=step_idx,
-                        thought=None,
-                        action_name=None,
-                        observation=answer_text[:1000],
-                        is_final=True,
-                        latency_ms=int((time.perf_counter() - step_start) * 1000),
-                    )
-                )
-                return self._success_response(
-                    session_id, answer_text or "(empty)", steps, used_tokens, start_ts, correlation_id, symbol
-                )
+                fallback_reason = "missing_project_tool_call"
+                break
 
             # 把本轮 assistant 的 tool_calls 追加进 messages（后续 tool 消息按同一 id 回灌）
             messages.append(
@@ -165,7 +190,13 @@ class AgentOrchestrator:
             # 逐个执行本轮工具调用（一轮可并行多个）
             for tc in resp.tool_calls:
                 if tc.name == "final_answer":
+                    if not self._has_project_evidence(steps):
+                        fallback_reason = "final_answer_without_project_evidence"
+                        break
                     answer = tc.arguments.get("answer", "") if isinstance(tc.arguments, dict) else ""
+                    if not isinstance(answer, str) or not answer.strip():
+                        fallback_reason = "empty_final_answer"
+                        break
                     steps.append(
                         ChatStep(
                             step_index=step_idx,
@@ -183,7 +214,7 @@ class AgentOrchestrator:
 
                 args = tc.arguments if isinstance(tc.arguments, dict) else {}
                 observation = await self._dispatch(tc.name, args)
-                obs_payload = observation.result if observation.success else {"error": observation.error}
+                obs_payload = self._observation_payload(observation)
                 steps.append(
                     ChatStep(
                         step_index=step_idx,
@@ -204,15 +235,24 @@ class AgentOrchestrator:
                         "content": json.dumps(obs_payload, default=str)[:2000],
                     }
                 )
+            if fallback_reason in {"final_answer_without_project_evidence", "empty_final_answer"}:
+                break
 
-        if not steps or fallback_reason in {"llm_template_fallback", "all_llm_failed"}:
+        if not steps or fallback_reason in {
+            "llm_template_fallback",
+            "all_llm_failed",
+            "missing_project_tool_call",
+            "final_answer_without_project_evidence",
+        }:
             grounding_steps = await self._collect_grounding_steps(
                 symbol=symbol,
+                query=query,
                 start_index=len(steps),
             )
             steps.extend(grounding_steps)
 
         # 步数耗尽或异常退出 → 走项目证据包兜底
+        data_missing_reason = self._data_missing_reason(steps, fallback_reason or "step_budget_exhausted")
         answer = self._template_fallback(query, symbol, steps, fallback_reason or "step_budget_exhausted")
         return AgentResponse(
             session_id=session_id,
@@ -223,6 +263,9 @@ class AgentOrchestrator:
             correlation_id=correlation_id,
             is_template_fallback=True,
             fallback_reason=fallback_reason or "step_budget_exhausted",
+            grounded=self._project_evidence_count(steps) > 0,
+            evidence_count=self._project_evidence_count(steps),
+            data_missing_reason=data_missing_reason,
             truncated=truncated or len(steps) >= self._max_steps,
             view_spec=self._synthesize_view_spec(steps, symbol),
         )
@@ -252,7 +295,7 @@ class AgentOrchestrator:
         correlation_id: str,
         symbol: str,
     ) -> AgentResponse:
-        """成功完成（拿到 final_answer 或自然语言作答）时的统一响应构造。"""
+        """成功完成（拿到有项目证据支撑的 final_answer）时的统一响应构造。"""
         return AgentResponse(
             session_id=session_id,
             answer=answer,
@@ -261,12 +304,55 @@ class AgentOrchestrator:
             total_latency_ms=int((time.perf_counter() - start_ts) * 1000),
             correlation_id=correlation_id,
             is_template_fallback=False,
+            grounded=True,
+            evidence_count=self._project_evidence_count(steps),
+            data_missing_reason=None,
             view_spec=self._synthesize_view_spec(steps, symbol),
         )
 
-    async def _collect_grounding_steps(self, symbol: str, start_index: int = 0) -> list[ChatStep]:
+    @staticmethod
+    def _has_project_evidence(steps: list[ChatStep]) -> bool:
+        return any(AgentOrchestrator._is_successful_project_evidence(step) for step in steps)
+
+    @staticmethod
+    def _project_evidence_count(steps: list[ChatStep]) -> int:
+        return sum(1 for step in steps if AgentOrchestrator._is_successful_project_evidence(step))
+
+    @staticmethod
+    def _is_successful_project_evidence(step: ChatStep) -> bool:
+        return bool(
+            step.action_name
+            and step.action_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
+            and isinstance(step.observation, dict)
+            and step.observation
+            and "error" not in step.observation
+        )
+
+    @staticmethod
+    def _data_missing_reason(steps: list[ChatStep], fallback_reason: str) -> str | None:
+        if AgentOrchestrator._project_evidence_count(steps) > 0:
+            return None
+        project_steps = [
+            step
+            for step in steps
+            if step.action_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
+        ]
+        if project_steps:
+            errors = [
+                str(step.observation.get("error", ""))
+                for step in project_steps
+                if isinstance(step.observation, dict) and "error" in step.observation
+            ]
+            if errors and len(errors) == len(project_steps):
+                if all(error.startswith("tool_timeout") for error in errors):
+                    return "project_evidence_timeout"
+                return "project_evidence_unavailable"
+            return "project_evidence_empty"
+        return fallback_reason or "missing_project_evidence"
+
+    async def _collect_grounding_steps(self, symbol: str, query: str | None = None, start_index: int = 0) -> list[ChatStep]:
         steps: list[ChatStep] = []
-        for offset, (action_name, args_factory) in enumerate(self.GROUNDING_ACTIONS):
+        for offset, (action_name, args_factory) in enumerate(self._grounding_actions_for(query)):
             step_start = time.perf_counter()
             args = args_factory(symbol)
             observation = await self._dispatch(action_name, args)
@@ -276,20 +362,42 @@ class AgentOrchestrator:
                     thought=f"Collect project evidence with {action_name} before fallback answer.",
                     action_name=action_name,
                     action_input=args,
-                    observation=observation.result if observation.success else {"error": observation.error},
+                    observation=self._observation_payload(observation),
                     is_final=False,
                     latency_ms=int((time.perf_counter() - step_start) * 1000),
                 )
             )
         return steps
 
+    @classmethod
+    def _grounding_actions_for(cls, query: str | None) -> tuple[tuple[str, Any], ...]:
+        normalized = (query or "").lower()
+        if any(keyword in normalized for keyword in cls.DQ_OPS_QUERY_KEYWORDS):
+            return cls.DQ_OPS_GROUNDING_ACTIONS
+        return cls.MARKET_GROUNDING_ACTIONS
+
+    @staticmethod
+    def _observation_payload(observation: Observation) -> Any:
+        if observation.success:
+            return observation.result
+        return {"error": sanitize_tool_error(observation.error)}
+
     @staticmethod
     def _template_fallback(query: str, symbol: str, steps: list[ChatStep], reason: str) -> str:
         steps_summary = "; ".join(
-            f"{s.action_name or 'n/a'}({'ok' if s.observation else 'fail'})" for s in steps[-3:]
+            f"{s.action_name or 'n/a'}({AgentOrchestrator._step_status(s)})" for s in steps[-3:]
         )
         evidence = AgentOrchestrator._summarize_evidence(steps)
         if evidence:
+            if not AgentOrchestrator._has_usable_project_data(steps):
+                return (
+                    f"LLM 推理当前降级（原因：{reason}），但项目内证据不足，不能给出金融判断。\n\n"
+                    f"交易对：{symbol}\n"
+                    f"失败或空返回：{evidence}\n\n"
+                    f"建议：检查数据源、内部工具或缩窄时间窗口后重试。"
+                    f"原始问题：{query}\n"
+                    f"工具链：{steps_summary or '无'}"
+                )
             return (
                 f"LLM 推理当前降级（原因：{reason}），但我已基于项目内数据工具完成一轮证据拉取。\n\n"
                 f"交易对：{symbol}\n"
@@ -304,6 +412,30 @@ class AgentOrchestrator:
             f"最后 3 步：{steps_summary or '无'}。"
             f"建议：缩窄问题范围或稍后重试。原始问题：『{query}』"
         )
+
+    @staticmethod
+    def _step_status(step: ChatStep) -> str:
+        if isinstance(step.observation, dict) and "error" in step.observation:
+            return "fail"
+        return "ok" if step.observation else "empty"
+
+    @staticmethod
+    def _has_usable_project_data(steps: list[ChatStep]) -> bool:
+        for step in steps:
+            if (
+                step.action_name not in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
+                or not isinstance(step.observation, dict)
+            ):
+                continue
+            obs = step.observation
+            if "error" in obs:
+                continue
+            count = obs.get("count")
+            if isinstance(count, (int, float)) and count > 0:
+                return True
+            if count is None and any(value for value in obs.values()):
+                return True
+        return False
 
     @staticmethod
     def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> dict[str, Any] | None:
@@ -339,6 +471,9 @@ class AgentOrchestrator:
         for step in steps:
             if not isinstance(step.observation, dict):
                 continue
+            if "error" in step.observation:
+                parts.append(f"{step.action_name} 失败: {step.observation.get('error')}")
+                continue
             count = step.observation.get("count")
             if step.action_name == "query_kline":
                 parts.append(f"K线 {count if count is not None else 0} 条")
@@ -346,9 +481,31 @@ class AgentOrchestrator:
                 parts.append(f"告警 {count if count is not None else 0} 条")
             elif step.action_name == "query_arbitrage_events":
                 parts.append(f"套利事件 {count if count is not None else 0} 条")
-            elif "error" in step.observation:
-                parts.append(f"{step.action_name} 失败: {step.observation.get('error')}")
+            elif step.action_name == "query_ops_runtime":
+                release_gate = AgentOrchestrator._nested_status(step.observation.get("releaseGate"))
+                pipeline = AgentOrchestrator._nested_status(step.observation.get("pipeline"))
+                scheduler = AgentOrchestrator._nested_status(step.observation.get("scheduler"))
+                source_health = AgentOrchestrator._nested_status(step.observation.get("sourceHealth"))
+                parts.append(
+                    "运行态 "
+                    f"releaseGate={release_gate}, "
+                    f"pipeline={pipeline}, "
+                    f"scheduler={scheduler}, "
+                    f"sourceHealth={source_health}"
+                )
+            elif step.action_name == "query_dq_suspect_events":
+                parts.append(f"DQ可疑事件 {count if count is not None else 0} 条")
         return "；".join(parts)
+
+    @staticmethod
+    def _nested_status(value: Any) -> str:
+        if isinstance(value, dict):
+            status = value.get("status")
+            if status:
+                return str(status)
+            if "error" in value:
+                return "ERROR"
+        return "UNKNOWN"
 
 
 _singleton: AgentOrchestrator | None = None

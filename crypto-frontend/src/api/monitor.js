@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { devWarn } from '@/utils/devLog'
 
 const normalizeSourcesParam = (sources) =>
   Array.isArray(sources) && sources.length > 0 ? sources.join(',') : undefined
@@ -20,7 +21,7 @@ export const getDataFlowOverview = async () => {
 
     return data
   } catch (error) {
-    console.warn('Failed to get data flow overview:', error)
+    devWarn('Failed to get data flow overview:', error)
     throw error
   }
 }
@@ -86,4 +87,10 @@ export const getSourceTrend = (limit = 60) =>
     url: '/monitor/sources/trend',
     method: 'get',
     params: { limit }
+  })
+
+export const getReleaseGate = () =>
+  request({
+    url: '/monitor/release-gate',
+    method: 'get'
   })

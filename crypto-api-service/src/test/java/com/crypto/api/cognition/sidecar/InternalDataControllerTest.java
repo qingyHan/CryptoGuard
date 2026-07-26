@@ -1,15 +1,30 @@
 package com.crypto.api.cognition.sidecar;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.controller.DataFlowMonitorController;
+import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
+import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
+import com.crypto.cognition.evidence.source.OrderbookSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +56,77 @@ class InternalDataControllerTest {
 
     @Mock
     private CounterfactualReplayService counterfactualReplayService;
+
+    @Mock
+    private ReleaseGateService releaseGateService;
+
+    @Mock
+    private DataFlowMonitorController dataFlowMonitorController;
+
+    @Mock
+    private LatencyMonitorService latencyMonitorService;
+
+    @Mock
+    private SourceHealthEvidenceService sourceHealthEvidenceService;
+
+    @Mock
+    private OrderbookSource orderbookSource;
+
+    @Test
+    void getOpsRuntimeEvidenceShouldAggregateReadOnlyRuntimeSignals() {
+        InternalDataController controller = newController();
+        SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot scheduler =
+                schedulerSnapshot("RUNNING", true);
+        ReleaseGateService.ReleaseGateSnapshot releaseGate = releaseGateSnapshot(scheduler);
+        Map<String, Object> pipeline = Map.of(
+                "status", "HEALTHY",
+                "kafka", Map.of("status", "RUNNING"),
+                "flink", Map.of("status", "RUNNING"));
+        Map<String, LatencyMonitorService.LatencySnapshot> freshness = Map.of(
+                "dws_fused_ticker_1s",
+                new LatencyMonitorService.LatencySnapshot(
+                        "dws_fused_ticker_1s",
+                        "ts",
+                        Instant.parse("2026-06-19T00:00:00Z"),
+                        12L,
+                        "HEALTHY"));
+        Map<String, Object> sourceHealth = Map.of(
+                "status", "HEALTHY",
+                "globalCoverage", 1.0d,
+                "activeSymbols", 2);
+        when(releaseGateService.evaluate()).thenReturn(releaseGate);
+        when(dataFlowMonitorController.getDataFlowOverview()).thenReturn(pipeline);
+        when(dataFlowMonitorController.getSchedulerStats()).thenReturn(scheduler);
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(freshness);
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(sourceHealth);
+
+        Map<String, Object> response = controller.getOpsRuntimeEvidence();
+
+        assertEquals("java-monitor-internal", response.get("source"));
+        assertEquals("OBSERVED", response.get("provenance"));
+        assertEquals(releaseGate, response.get("releaseGate"));
+        assertEquals(pipeline, response.get("pipeline"));
+        assertEquals(scheduler, response.get("scheduler"));
+        assertEquals(freshness, response.get("freshness"));
+        assertEquals(sourceHealth, response.get("sourceHealth"));
+        assertTrue(response.containsKey("observedAt"));
+    }
+
+    @Test
+    void getOpsRuntimeEvidenceShouldNotLogOrReturnSensitiveRuntimeFailurePayload() {
+        InternalDataController controller = newController();
+        when(releaseGateService.evaluate()).thenThrow(sensitiveFailure("release_gate_runtime"));
+
+        Map<?, ?> response = captureControllerLogs(controller::getOpsRuntimeEvidence);
+
+        assertEquals("java-monitor-internal", response.get("source"));
+        assertEquals("OBSERVED", response.get("provenance"));
+        assertTrue(response.containsKey("observedAt"));
+        Map<?, ?> releaseGate = (Map<?, ?>) response.get("releaseGate");
+        assertEquals("UNAVAILABLE", releaseGate.get("status"));
+        assertEquals("internal_data_unavailable", releaseGate.get("error"));
+        assertEquals("RuntimeException", releaseGate.get("errorType"));
+    }
 
     @Test
     void getModelOutcomeHitRateShouldAggregateOutcomeAndAlignedReturnBps() {
@@ -75,12 +161,339 @@ class InternalDataControllerTest {
         verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
+    @Test
+    void getModelOutcomeHitRateShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("ads_signal_outcome_eval_1m"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30));
+
+        assertNull(response.get("historicalHitRate"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getKlineShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("kline_data"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.getKline("BTC-USDT", "1m", null, null, 200));
+
+        assertEquals(List.of(), response.get("klines"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getAlertsShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(alertRecordMapper.selectList(anyAlertQuery()))
+                .thenThrow(sensitiveFailure("alert_record"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.getAlerts("BTC-USDT", null, null, 50));
+
+        assertEquals(List.of(), response.get("alerts"));
+        assertEquals(0, response.get("count"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getArbitrageShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("ads_arbitrage_alerts"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.getArbitrage("BTC-USDT", null, null));
+
+        assertEquals(List.of(), response.get("events"));
+        assertEquals(0, response.get("count"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getArbitrageShouldQueryTheCanonicalClickHouseSchema() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+
+        controller.getArbitrage("BTC-USDT", "2026-07-12T00:00:00Z", "2026-07-12T01:00:00Z");
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(clickHouseJdbcTemplate).queryForList(sqlCaptor.capture(), any(Object[].class));
+        String sql = sqlCaptor.getValue();
+        assertTrue(sql.contains("low_exchange AS exchange_a"));
+        assertTrue(sql.contains("high_exchange AS exchange_b"));
+        assertTrue(sql.contains("detected_at AS alert_time"));
+        assertTrue(sql.contains("detected_at >= ?"));
+        assertTrue(sql.contains("detected_at <= ?"));
+        assertFalse(sql.contains("FROM ads_arbitrage_alerts WHERE symbol = ? AND alert_time"));
+    }
+
+    @Test
+    void getOnchainShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("dwd_onchain_transfer_norm"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.getOnchain("BTC-USDT", "2026-06-19T00:00:00", 300));
+
+        assertEquals(List.of(), response.get("events"));
+        assertEquals(0, response.get("count"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getFeatureSnapshotShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("ads_feature_snapshot_1m"));
+
+        ResponseEntity<?> response = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getFeatureSnapshot("BTC-USDT", "2026-06-19T00:00:00"));
+
+        assertEquals(500, response.getStatusCode().value());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("internal_data_unavailable", body.get("error"));
+        assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void getAlertByIdShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(alertService.getAlertById(42L))
+                .thenThrow(sensitiveFailure("alert_record"));
+
+        ResponseEntity<?> response = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getAlertById("42"));
+
+        assertEquals(500, response.getStatusCode().value());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("internal_data_unavailable", body.get("error"));
+        assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void getModelPredictionShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("ads_model_signal_1m"));
+
+        ResponseEntity<?> response = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getModelPrediction("BTC-USDT", "2026-06-19T00:00:00"));
+
+        assertEquals(500, response.getStatusCode().value());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("internal_data_unavailable", body.get("error"));
+        assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void getOrderbookSnapshotShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(orderbookSource.latestNear(any()))
+                .thenThrow(sensitiveFailure("dws_fused_ticker_1s"));
+
+        ResponseEntity<?> response = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getOrderbookSnapshot("BTC-USDT", "2026-06-19T00:00:00"));
+
+        assertEquals(500, response.getStatusCode().value());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("internal_data_unavailable", body.get("error"));
+        assertEquals("RuntimeException", body.get("errorType"));
+    }
+
+    @Test
+    void getOrderbookSnapshotShouldReturnProvenanceFromCanonicalDepthSource() {
+        InternalDataController controller = newController();
+        when(orderbookSource.latestNear(any())).thenReturn(Map.of(
+                "symbol", "BTC-USDT",
+                "exchange", "binance",
+                "provenance", "OBSERVED",
+                "synthetic", false,
+                "bids", List.of(List.of(64000.0, 1.2)),
+                "asks", List.of(List.of(64001.0, 0.8))));
+
+        Object response = controller.getOrderbookSnapshot("BTC-USDT", "2026-06-19T00:00:00Z");
+
+        assertTrue(response instanceof Map<?, ?>);
+        Map<?, ?> body = (Map<?, ?>) response;
+        assertEquals("OBSERVED", body.get("provenance"));
+        assertEquals(false, body.get("synthetic"));
+        assertTrue(body.containsKey("bids"));
+        assertTrue(body.containsKey("asks"));
+    }
+
+    @Test
+    void getSuspectEventsShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("ads_dq_suspect_events"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.getSuspectEvents("BTC-USDT", null, null));
+
+        assertEquals(List.of(), response.get("events"));
+        assertEquals(0, response.get("count"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void recallCasesShouldNotLogOrReturnSensitiveFailurePayload() {
+        InternalDataController controller = newController();
+        when(pgJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+                .thenThrow(sensitiveFailure("cog_case_library"));
+
+        Map<?, ?> response = captureControllerLogs(() ->
+                (Map<?, ?>) controller.recallCases(Map.of(
+                        "vector", java.util.Collections.nCopies(30, 0.1d),
+                        "k", 5)));
+
+        assertEquals(List.of(), response.get("cases"));
+        assertEquals(0, response.get("count"));
+        assertEquals("internal_data_unavailable", response.get("error"));
+        assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    private static RuntimeException sensitiveFailure(String tableName) {
+        return new RuntimeException(
+                "SELECT * FROM " + tableName + " WHERE token='must-not-log' AND payload='{secret}'"
+        );
+    }
+
+    private static LambdaQueryWrapper<AlertRecordPO> anyAlertQuery() {
+        return org.mockito.ArgumentMatchers.any();
+    }
+
+    private static <T> T captureControllerLogs(SupplierWithResult<T> action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(InternalDataController.class);
+        Level originalLevel = logger.getLevel();
+        logger.setLevel(Level.WARN);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            T result = action.get();
+            assertSanitizedFailureLog(appender);
+            return result;
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+            logger.setLevel(originalLevel);
+        }
+    }
+
+    private static void assertSanitizedFailureLog(ListAppender<ILoggingEvent> appender) {
+        StringBuilder logs = new StringBuilder();
+        for (ILoggingEvent event : appender.list) {
+            logs.append(event.getFormattedMessage()).append('\n');
+            if (event.getThrowableProxy() != null) {
+                logs.append(event.getThrowableProxy().getMessage()).append('\n');
+            }
+        }
+        String logText = logs.toString();
+        assertFalse(logText.contains("must-not-log"));
+        assertFalse(logText.contains("payload"));
+        assertFalse(logText.contains("SELECT *"));
+        assertTrue(logText.contains("RuntimeException"));
+    }
+
     private InternalDataController newController() {
         return new InternalDataController(
                 clickHouseJdbcTemplate,
                 pgJdbcTemplate,
                 alertService,
                 alertRecordMapper,
-                counterfactualReplayService);
+                counterfactualReplayService,
+                releaseGateService,
+                dataFlowMonitorController,
+                latencyMonitorService,
+                sourceHealthEvidenceService,
+                orderbookSource);
+    }
+
+    private static SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot schedulerSnapshot(
+            String status,
+            boolean ready) {
+        return new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
+                status,
+                ready,
+                "redis",
+                "REDIS",
+                "api-1",
+                true,
+                900_000L,
+                300_000L,
+                true,
+                "scheduler:guard:",
+                60_000L,
+                true,
+                0L,
+                -1L,
+                "",
+                0L,
+                300_000L,
+                0L,
+                -1L,
+                "",
+                "",
+                0L,
+                List.of("feature-snapshot-build"),
+                1L,
+                List.of(),
+                List.of());
+    }
+
+    private static ReleaseGateService.ReleaseGateSnapshot releaseGateSnapshot(
+            SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot scheduler) {
+        return new ReleaseGateService.ReleaseGateSnapshot(
+                "PASS",
+                true,
+                1_787_068_800_000L,
+                true,
+                Map.of(),
+                null,
+                null,
+                null,
+                null,
+                new ReleaseGateService.FreshnessCheck(
+                        true,
+                        "PASS",
+                        Map.of(),
+                        List.of(),
+                        List.of()),
+                null,
+                new ReleaseGateService.PipelineOutputCheck(
+                        true,
+                        "PASS",
+                        300,
+                        180L,
+                        42L,
+                        42L,
+                        Instant.parse("2026-06-19T00:00:00Z"),
+                        Instant.parse("2026-06-19T00:00:30Z"),
+                        30L,
+                        List.of()),
+                null,
+                null,
+                null,
+                null,
+                scheduler,
+                List.of());
+    }
+
+    @FunctionalInterface
+    private interface SupplierWithResult<T> {
+        T get();
     }
 }

@@ -9,6 +9,7 @@ import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,9 @@ class MonitorOpenApiContractTest {
 
     @MockitoBean
     private DqAutonomyMonitorService dqAutonomyMonitorService;
+
+    @MockitoBean
+    private SourceHealthEvidenceService sourceHealthEvidenceService;
 
     @Autowired
     MonitorOpenApiContractTest(MockMvc mockMvc) {

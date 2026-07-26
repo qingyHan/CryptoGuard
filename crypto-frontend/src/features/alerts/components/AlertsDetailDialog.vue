@@ -165,6 +165,10 @@
             >
           </div>
           <div class="brief-summary">{{ alertBrief.summary }}</div>
+          <div class="brief-grounding-warning" v-if="briefGroundingUnavailable">
+            <span>项目证据不可用</span>
+            <span>· {{ briefMissingReasonLabel }}</span>
+          </div>
           <div class="brief-metrics" v-if="briefHitRate">
             <div class="brief-metric">
               <span class="brief-label">历史命中率</span>
@@ -180,6 +184,35 @@
             </div>
           </div>
           <div class="brief-recommendation">{{ alertBrief.recommendation }}</div>
+          <div class="brief-evidence" v-if="briefEvidenceRefs.length">
+            <div class="brief-evidence-title">{{ briefEvidenceTitle }}</div>
+            <div
+              v-for="ref in briefEvidenceRefs"
+              :key="ref.nodeId"
+              class="brief-evidence-row"
+              :class="{ synthetic: ref.provenance === 'SYNTHETIC' }"
+            >
+              <div class="brief-evidence-main">
+                <span class="brief-evidence-node">{{ ref.nodeId }}</span>
+                <el-tag :type="getEvidenceTagType(ref.provenance)" size="small">
+                  {{ ref.provenance }}
+                </el-tag>
+              </div>
+              <div class="brief-evidence-meta">{{ ref.toolName }} · {{ ref.source }}</div>
+              <div class="brief-evidence-time" v-if="ref.observedAt">
+                观测时间 {{ formatTime(ref.observedAt) }}
+              </div>
+              <div class="brief-evidence-warning" v-if="ref.provenance === 'SYNTHETIC'">
+                合成证据，仅作降级参考
+              </div>
+              <div class="brief-evidence-warning normalized" v-if="ref.provenanceWarning">
+                来源标记已规范化
+                <span v-if="ref.originalProvenance"
+                  >：{{ ref.originalProvenance }} → {{ ref.provenance }}</span
+                >
+              </div>
+            </div>
+          </div>
         </div>
       </el-descriptions-item>
 
@@ -224,6 +257,45 @@ const briefHitRate = computed(() => {
   const brief = alertBrief.value
   return brief?.historicalHitRate || brief?.historical_hit_rate || null
 })
+
+const briefGroundingUnavailable = computed(() => alertBrief.value?.grounded === false)
+
+const briefMissingReasonLabel = computed(() => {
+  const reason = alertBrief.value?.dataMissingReason || alertBrief.value?.data_missing_reason
+  const labels = {
+    project_evidence_timeout: '工具取证超时',
+    project_evidence_unavailable: '工具取证失败',
+    project_evidence_empty: '未返回有效证据',
+    missing_project_evidence: '缺少项目证据'
+  }
+  return labels[reason] || '缺少项目证据'
+})
+
+const briefEvidenceTitle = computed(() =>
+  briefGroundingUnavailable.value ? '审计锚点' : '证据来源'
+)
+
+const briefEvidenceRefs = computed(() => {
+  const refs = alertBrief.value?.evidenceRefs || alertBrief.value?.evidence_refs
+  if (!Array.isArray(refs)) return []
+  return refs
+    .map((ref) => ({
+      nodeId: ref.nodeId || ref.node_id || '',
+      toolName: ref.toolName || ref.tool_name || ref.type || '-',
+      source: ref.source || '-',
+      provenance: String(ref.provenance || 'DERIVED').toUpperCase(),
+      observedAt: ref.observedAt || ref.observed_at || null,
+      originalProvenance: ref.originalProvenance || ref.original_provenance || '',
+      provenanceWarning: ref.provenanceWarning || ref.provenance_warning || ''
+    }))
+    .filter((ref) => ref.nodeId)
+})
+
+const getEvidenceTagType = (provenance) => {
+  if (provenance === 'OBSERVED') return 'success'
+  if (provenance === 'SYNTHETIC') return 'warning'
+  return 'info'
+}
 
 const formatRatioPercent = (value) => {
   const numeric = Number(value)
@@ -330,6 +402,20 @@ const {
   margin-bottom: 12px;
 }
 
+.brief-grounding-warning {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  color: #9a3412;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .brief-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -360,6 +446,59 @@ const {
 .brief-recommendation {
   color: #52627a;
   line-height: 1.6;
+}
+
+.brief-evidence {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brief-evidence-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.brief-evidence-row {
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.brief-evidence-row.synthetic {
+  border-color: #facc15;
+  background: #fefce8;
+}
+
+.brief-evidence-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.brief-evidence-node {
+  font-family: 'Menlo', 'Consolas', monospace;
+  font-size: 11px;
+  color: #1e293b;
+  word-break: break-all;
+}
+
+.brief-evidence-meta,
+.brief-evidence-time,
+.brief-evidence-warning {
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.brief-evidence-warning {
+  color: #92400e;
+  font-weight: 600;
 }
 
 .meta-json {

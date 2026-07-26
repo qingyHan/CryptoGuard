@@ -1,39 +1,698 @@
 package com.crypto.api.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.api.websocket.WebSocketPushService;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.ListOperations;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.longThat;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class DqIncidentMonitorServiceTest {
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final String SENSITIVE_FAILURE =
+            "SELECT * FROM dq_primary WHERE token='must-not-log' AND payload='{secret}'";
+
+    @Test
+    void refreshShouldReturnFalseAndAvoidSideEffectsWhenCoordinatorSkips() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(scheduledJobCoordinator.run(eq("dq-incident-monitor"), any(Runnable.class))).thenReturn(false);
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+
+        boolean executed = service.refresh();
+
+        assertFalse(executed);
+        assertEquals("STARTING", service.getCurrentSnapshot().status());
+        verify(scheduledJobCoordinator).run(eq("dq-incident-monitor"), any(Runnable.class));
+        verifyNoInteractions(clickHouseRepository, sourceHealthEvidenceService, webSocketPushService);
+    }
+
+    @Test
+    void refreshShouldReturnTrueAndExecuteOnlyThroughCoordinator() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(scheduledJobCoordinator.run(eq("dq-incident-monitor"), any(Runnable.class))).thenAnswer(invocation -> {
+            Runnable action = invocation.getArgument(1, Runnable.class);
+            action.run();
+            return true;
+        });
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 0L,
+                "affected_symbols", 0L,
+                "affected_sources", 0L));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of());
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of());
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 1.0d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 3,
+                "degradedSymbols", 0,
+                "activeSymbols", 3,
+                "status", "HEALTHY"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+
+        boolean executed = service.refresh();
+
+        assertTrue(executed);
+        assertEquals("PASS", service.getCurrentSnapshot().status());
+        verify(scheduledJobCoordinator).run(eq("dq-incident-monitor"), any(Runnable.class));
+        verify(clickHouseRepository).queryDqQuarantineSummaryByRecentMinutes(15);
+        verify(sourceHealthEvidenceService).getSourceHealth(null);
+    }
+
+    @Test
+    void refreshInternalShouldExposeStructuredRefreshResult() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertEquals("ALERT", result.rawSnapshot().status());
+        assertEquals("ALERT", result.snapshot().status());
+        assertEquals("MITIGATING", result.snapshot().lifecycleStatus());
+        assertTrue(result.snapshot().operatorActionRequired());
+        assertTrue(result.remediationPlan().active());
+        assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", result.remediationPlan().action());
+        assertFalse(result.manualOverride().active());
+        assertFalse(result.acknowledgement().active());
+        assertTrue(result.dqIncidentBroadcasted());
+        assertTrue(result.systemMessageBroadcasted());
+    }
+
+    @Test
+    void applyCurrentStateShouldExposeStructuredCommandResult() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+
+        service.refreshInternal();
+        DqIncidentMonitorService.DqCurrentStateResult result = service.applyCurrentState("MANUAL_OVERRIDE_RELEASED");
+
+        assertEquals("MANUAL_OVERRIDE_RELEASED", result.triggerType());
+        assertEquals("ALERT", result.previousSnapshot().status());
+        assertEquals("ALERT", result.snapshot().status());
+        assertEquals("MITIGATING", result.snapshot().lifecycleStatus());
+        assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", result.remediationPlan().action());
+        assertFalse(result.manualOverride().active());
+        assertFalse(result.acknowledgement().active());
+        assertTrue(result.dqIncidentBroadcasted());
+        assertTrue(result.systemMessageBroadcasted());
+    }
+
+    @Test
+    void applyCurrentStateShouldMarkBroadcastFailureWithoutThrowing() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+
+        service.refreshInternal();
+        clearInvocations(webSocketPushService);
+        doThrow(new IllegalStateException("websocket unavailable"))
+                .when(webSocketPushService)
+                .pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        DqIncidentMonitorService.DqCurrentStateResult result = service.applyCurrentState("MANUAL_OVERRIDE_RELEASED");
+
+        assertEquals("MANUAL_OVERRIDE_RELEASED", result.triggerType());
+        assertFalse(result.dqIncidentBroadcasted());
+        assertFalse(result.systemMessageBroadcasted());
+        assertEquals("ALERT", service.getCurrentSnapshot().status());
+        assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", service.getCurrentRemediationPlan().action());
+        verify(webSocketPushService, never()).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+    }
+
+    @Test
+    void applyCurrentStateShouldMarkCurrentStatePersistenceFailureWithoutBroadcasting() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringValueOperations)
+                .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+
+        DqIncidentMonitorService.DqCurrentStateResult result = service.applyCurrentState("MANUAL_OVERRIDE_RELEASED");
+
+        assertFalse(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertFalse(result.remediationAuditPersisted());
+        assertFalse(result.dqIncidentBroadcasted());
+        assertFalse(result.systemMessageBroadcasted());
+        assertEquals("STARTING", service.getCurrentSnapshot().status());
+        assertFalse(service.getCurrentRemediationPlan().active());
+        verify(webSocketPushService, never()).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(webSocketPushService, never()).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:remediation:audit"), anyString());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
+    }
+
+    @Test
+    void refreshInternalShouldSuppressScheduledLifecycleAuditWhenCurrentStatePersistenceFails() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringValueOperations)
+                .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqIncidentLifecycleAuditLimit", 50);
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertFalse(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertFalse(result.remediationAuditPersisted());
+        assertFalse(result.dqIncidentBroadcasted());
+        assertFalse(result.systemMessageBroadcasted());
+        assertEquals("STARTING", service.getCurrentSnapshot().status());
+        assertFalse(service.getCurrentRemediationPlan().active());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:remediation:audit"), anyString());
+        verify(webSocketPushService, never()).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(webSocketPushService, never()).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+    }
+
+    @Test
+    void refreshInternalShouldSuppressManualOverrideExpiryAuditWhenCurrentStatePersistenceFails() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 9L,
+                "affected_symbols", 2L,
+                "affected_sources", 1L,
+                "avg_rejected_dq_score", 0.31d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "LOW_DQ_SCORE", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "OKX", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 6L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.74d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 9,
+                "degradedSymbols", 1,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        service.refreshInternal();
+        DqIncidentMonitorService.DqManualOverrideSnapshot override = service.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        "ops-amy",
+                        "manual containment",
+                        "INC-42",
+                        "OKX",
+                        List.of("BTC-USDT"),
+                        false,
+                        true,
+                        300_000L));
+        clearInvocations(stringListOperations, webSocketPushService);
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
+                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
+                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
+                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
+                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
+                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + override.updatedAt()
+                        + ",\"expireAt\":" + (System.currentTimeMillis() - 1L) + "}");
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringValueOperations)
+                .set(eq("monitor:dq:incident:current"), anyString(), eq(10L), eq(TimeUnit.MINUTES));
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertFalse(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertFalse(result.remediationAuditPersisted());
+        assertFalse(result.dqIncidentBroadcasted());
+        assertFalse(result.systemMessageBroadcasted());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+        verify(stringListOperations, never()).leftPush(eq("monitor:dq:remediation:audit"), anyString());
+        verify(webSocketPushService, never()).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(webSocketPushService, never()).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+    }
+
+    @Test
+    void refreshInternalShouldExposeScheduledLifecycleAuditFailure() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqIncidentLifecycleAuditLimit", 50);
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertTrue(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertTrue(result.remediationAuditPersisted());
+        assertTrue(result.lifecycleAuditRequired());
+        assertFalse(result.lifecycleAuditPersisted());
+        assertFalse(result.manualOverrideExpiryAuditRequired());
+        assertFalse(result.manualOverrideExpiryAuditPersisted());
+        assertTrue(result.dqIncidentBroadcasted());
+        assertTrue(result.systemMessageBroadcasted());
+    }
+
+    @Test
+    void refreshInternalShouldExposeManualOverrideExpiryAuditFailure() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 9L,
+                "affected_symbols", 2L,
+                "affected_sources", 1L,
+                "avg_rejected_dq_score", 0.31d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "LOW_DQ_SCORE", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "OKX", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 6L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.74d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 9,
+                "degradedSymbols", 1,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        service.refreshInternal();
+        DqIncidentMonitorService.DqManualOverrideSnapshot override = service.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        "ops-amy",
+                        "manual containment",
+                        "INC-42",
+                        "OKX",
+                        List.of("BTC-USDT"),
+                        false,
+                        true,
+                        300_000L));
+        clearInvocations((Object) stringListOperations);
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
+                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
+                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
+                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
+                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
+                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + override.updatedAt()
+                        + ",\"expireAt\":" + (System.currentTimeMillis() - 1L) + "}");
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertTrue(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertTrue(result.remediationAuditPersisted());
+        assertTrue(result.lifecycleAuditRequired());
+        assertTrue(result.lifecycleAuditPersisted());
+        assertTrue(result.manualOverrideExpiryAuditRequired());
+        assertFalse(result.manualOverrideExpiryAuditPersisted());
+    }
+
+    @Test
+    void applyCurrentStateShouldMarkRemediationAuditFailureWithoutBlockingBroadcast() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
+                Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
+                Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:remediation:audit"), anyString());
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+
+        DqIncidentMonitorService.DqCurrentStateResult result = service.applyCurrentState("MANUAL_OVERRIDE_RELEASED");
+
+        assertTrue(result.currentStatePersisted());
+        assertTrue(result.remediationAuditRequired());
+        assertFalse(result.remediationAuditPersisted());
+        assertTrue(result.dqIncidentBroadcasted());
+        assertTrue(result.systemMessageBroadcasted());
+        verify(webSocketPushService).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(webSocketPushService).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+    }
+
     @Test
     void evaluateCurrentIncidentShouldStayPassWhenQuarantineIsStable() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 1L,
                 "affected_symbols", 1L,
@@ -45,7 +704,7 @@ class DqIncidentMonitorServiceTest {
                 Map.of("exchange", "OKX", "rejected_count", 1L)));
         when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 1L)));
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.95d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 10,
@@ -54,7 +713,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -75,13 +734,14 @@ class DqIncidentMonitorServiceTest {
     @Test
     void refreshShouldBroadcastWhenQuarantineBurstAndSourceDegraded() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 23L,
                 "affected_symbols", 4L,
@@ -96,7 +756,7 @@ class DqIncidentMonitorServiceTest {
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L),
                 Map.of("std_symbol", "ETH-USDT", "rejected_count", 6L),
                 Map.of("std_symbol", "SOL-USDT", "rejected_count", 5L)));
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.61d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 6,
@@ -105,7 +765,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -131,32 +791,38 @@ class DqIncidentMonitorServiceTest {
         assertTrue(remediationPlan.pauseExchange());
         assertEquals("EXCHANGE", remediationPlan.scope());
         assertEquals(List.of("BTC-USDT", "ETH-USDT", "SOL-USDT"), remediationPlan.suppressedSymbols());
-        verify(valueOperations).set(eq("monitor:dq:incident:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
-        verify(valueOperations).set(eq("control:collector:dq:remediation:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
-        verify(listOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
-        verify(listOperations).trim("monitor:dq:remediation:audit", 0, 49);
-        verify(listOperations).trim("monitor:dq:incident:lifecycle:audit", 0, 49);
-        verify(webSocketPushService).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(stringValueOperations).set(eq("monitor:dq:incident:current"), org.mockito.ArgumentMatchers.isA(String.class), eq(10L), eq(java.util.concurrent.TimeUnit.MINUTES));
+        verify(stringValueOperations).set(eq("control:collector:dq:remediation:current"), org.mockito.ArgumentMatchers.isA(String.class), eq(300000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.anyString());
+        verify(stringListOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), org.mockito.ArgumentMatchers.anyString());
+        verify(stringListOperations).trim("monitor:dq:remediation:audit", 0, 49);
+        verify(stringListOperations).trim("monitor:dq:incident:lifecycle:audit", 0, 49);
+        verify(webSocketPushService).pushDqIncident(org.mockito.ArgumentMatchers.<Map<String, Object>>argThat(payload ->
+                "DQ_INCIDENT".equals(payload.get("type"))
+                        && "SCHEDULED_REFRESH".equals(payload.get("triggerType"))
+                        && payload.get("remediation") instanceof Map<?, ?>
+                        && payload.get("manualOverride") instanceof Map<?, ?>
+                        && payload.get("acknowledgement") instanceof Map<?, ?>));
         verify(webSocketPushService).broadcastSystemMessage(org.mockito.ArgumentMatchers.<Map<String, Object>>any());
     }
     @Test
     void refreshShouldNotBroadcastRepeatedPassSnapshot() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 0L,
                 "affected_symbols", 0L,
                 "affected_sources", 0L));
         when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of());
         when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of());
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.98d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 10,
@@ -165,7 +831,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -182,13 +848,14 @@ class DqIncidentMonitorServiceTest {
     @Test
     void buildRemediationPlanShouldSuppressLowDqScoreBeforeBurstThreshold() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 2L,
                 "affected_symbols", 1L,
@@ -201,7 +868,7 @@ class DqIncidentMonitorServiceTest {
                 Map.of("exchange", "OKX", "rejected_count", 2L)));
         when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 2L)));
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.96d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 10,
@@ -210,7 +877,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "HEALTHY"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -232,16 +899,173 @@ class DqIncidentMonitorServiceTest {
         assertTrue(plan.reason().contains("lowDqScore=0.08"));
         assertEquals(true, gapReport.get("replayRecommended"));
     }
+
+    @Test
+    void buildRemediationPlanShouldSkipSymbolSummaryWhenIncidentHasNoPressure() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 1L)));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationScoreSuppressionThreshold", 0.35d);
+
+        DqIncidentMonitorService.DqRemediationPlan plan = service.buildRemediationPlan(
+                new DqIncidentMonitorService.DqIncidentSnapshot(
+                        "PASS",
+                        false,
+                        "INFO",
+                        "stable",
+                        15,
+                        5L,
+                        20L,
+                        1L,
+                        1L,
+                        1L,
+                        null,
+                        0.88d,
+                        0.72d,
+                        "HEALTHY",
+                        0.98d,
+                        0.80d,
+                        10,
+                        0,
+                        10,
+                        "MINOR",
+                        1L,
+                        "OKX",
+                        1L,
+                        List.of(Map.of("reason_code", "MINOR", "rejected_count", 1L)),
+                        List.of(Map.of("exchange", "OKX", "rejected_count", 1L)),
+                        List.of("stable"),
+                        10_000L));
+
+        assertFalse(plan.active());
+        assertEquals("stable", plan.reason());
+        assertEquals(List.of(), plan.impactedSymbols());
+        verify(clickHouseRepository, never()).queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3);
+    }
+
+    @Test
+    void refreshInternalShouldDegradeWhenSymbolSummaryQueryFails() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 23L,
+                "affected_symbols", 4L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d,
+                "min_rejected_dq_score", 0.05d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 12L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3))
+                .thenThrow(new IllegalStateException("clickhouse unavailable"));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationScoreSuppressionThreshold", 0.35d);
+
+        DqIncidentMonitorService.DqRefreshResult result = service.refreshInternal();
+
+        assertEquals("ALERT", result.snapshot().status());
+        assertTrue(result.currentStatePersisted());
+        assertTrue(result.remediationPlan().active());
+        assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", result.remediationPlan().action());
+        assertTrue(result.remediationPlan().forceLoadShedding());
+        assertFalse(result.remediationPlan().pauseExchange());
+        assertEquals(List.of(), result.remediationPlan().suppressedSymbols());
+        assertEquals(List.of(), result.remediationPlan().impactedSymbols());
+        assertTrue(result.remediationPlan().reason().contains("impactedSymbols=unavailable"));
+    }
+
+    @Test
+    void refreshInternalShouldDegradeToUnknownWhenPrimaryEvidenceQueryFails() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15))
+                .thenThrow(new IllegalStateException(SENSITIVE_FAILURE));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqIncidentBroadcastCooldownMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+
+        DqIncidentMonitorService.DqRefreshResult[] resultHolder = new DqIncidentMonitorService.DqRefreshResult[1];
+        String logs = captureLogs(() -> resultHolder[0] = service.refreshInternal());
+        DqIncidentMonitorService.DqRefreshResult result = resultHolder[0];
+
+        assertEquals("UNKNOWN", result.snapshot().status());
+        assertFalse(result.snapshot().escalated());
+        assertEquals("MEDIUM", result.snapshot().severity());
+        assertEquals("EVIDENCE_UNAVAILABLE", result.snapshot().topReasonCode());
+        assertTrue(result.snapshot().statusReason().contains("primaryEvidence=unavailable"));
+        assertTrue(result.snapshot().statusReason().contains("errorType=IllegalStateException"));
+        assertFalse(result.snapshot().statusReason().contains("must-not-log"));
+        assertFalse(logs.contains("must-not-log"));
+        assertTrue(logs.contains("IllegalStateException"));
+        assertTrue(result.currentStatePersisted());
+        assertFalse(result.remediationPlan().active());
+        assertEquals("NONE", result.remediationPlan().action());
+        assertTrue(result.remediationPlan().reason().contains("primaryEvidence=unavailable"));
+        assertFalse(result.dqIncidentBroadcasted());
+        assertFalse(result.systemMessageBroadcasted());
+        verify(clickHouseRepository).queryDqQuarantineSummaryByRecentMinutes(15);
+        verifyNoInteractions(sourceHealthEvidenceService, webSocketPushService);
+    }
+
     @Test
     void manualOverrideShouldTakePrecedenceOverAutoPlan() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 9L,
                 "affected_symbols", 2L,
@@ -253,7 +1077,7 @@ class DqIncidentMonitorServiceTest {
                 Map.of("exchange", "OKX", "rejected_count", 9L)));
         when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 6L)));
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.74d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 9,
@@ -262,7 +1086,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -283,8 +1107,8 @@ class DqIncidentMonitorServiceTest {
                         "INC-42",
                         "OKX",
                         List.of("BTC-USDT"),
-                        true,
                         false,
+                        true,
                         300_000L));
 
         assertTrue(override.active());
@@ -292,21 +1116,119 @@ class DqIncidentMonitorServiceTest {
         assertEquals("ops-amy", override.operator());
         DqIncidentMonitorService.DqRemediationPlan remediationPlan = service.getCurrentRemediationPlan();
         assertTrue(remediationPlan.active());
-        assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", remediationPlan.action());
+        assertEquals("PAUSE_EXCHANGE_AND_REDUCE_LOAD", remediationPlan.action());
         assertTrue(remediationPlan.reason().contains("manualOverride"));
-        verify(valueOperations).set(eq("control:collector:dq:remediation:manual"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), anyLong(), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(stringValueOperations).set(eq("control:collector:dq:remediation:manual"), org.mockito.ArgumentMatchers.isA(String.class), anyLong(), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.anyString());
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
+                "MANUAL_OVERRIDE_APPLIED".equals(payload.get("triggerType"))
+                        && "UPDATED".equals(payload.get("changeType"))
+                        && "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS".equals(payload.get("previousAction"))
+                        && "PAUSE_EXCHANGE_AND_REDUCE_LOAD".equals(payload.get("action"))
+                        && "OKX".equals(payload.get("previousExchange"))
+                        && List.of("BTC-USDT").equals(payload.get("previousSuppressedSymbols")))));
     }
+
+    @Test
+    void expiredManualOverrideShouldAuditAutomaticRecoveryContext() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 9L,
+                "affected_symbols", 2L,
+                "affected_sources", 1L,
+                "avg_rejected_dq_score", 0.31d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "LOW_DQ_SCORE", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "OKX", "rejected_count", 9L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "OKX", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 6L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.74d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 9,
+                "degradedSymbols", 1,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        service.refreshInternal();
+        DqIncidentMonitorService.DqManualOverrideSnapshot override = service.applyManualOverride(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        "ops-amy",
+                        "manual containment",
+                        "INC-42",
+                        "OKX",
+                        List.of("BTC-USDT"),
+                        false,
+                        true,
+                        300_000L));
+        Map<String, Object> expiredOverride = new java.util.LinkedHashMap<>(override.toMap());
+        expiredOverride.put("active", true);
+        expiredOverride.put("expireAt", System.currentTimeMillis() - 1L);
+        when(stringValueOperations.get("control:collector:dq:remediation:manual")).thenReturn(
+                "{\"active\":true,\"action\":\"PAUSE_EXCHANGE_AND_REDUCE_LOAD\",\"scope\":\"EXCHANGE\","
+                        + "\"exchange\":\"OKX\",\"suppressedSymbols\":[\"BTC-USDT\"],"
+                        + "\"forceLoadShedding\":true,\"pauseExchange\":true,"
+                        + "\"operator\":\"ops-amy\",\"note\":\"manual containment\","
+                        + "\"ticketId\":\"INC-42\",\"updatedAt\":" + expiredOverride.get("updatedAt")
+                        + ",\"expireAt\":" + expiredOverride.get("expireAt") + "}");
+
+        service.refreshInternal();
+
+        DqIncidentMonitorService.DqRemediationPlan remediationPlan = service.getCurrentRemediationPlan();
+        assertEquals("REDUCE_LOAD_AND_SUPPRESS_SYMBOLS", remediationPlan.action());
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
+                "SCHEDULED_REFRESH".equals(payload.get("triggerType"))
+                        && Boolean.TRUE.equals(payload.get("manualOverrideExpired"))
+                        && "ops-amy".equals(payload.get("manualOverrideOperator"))
+                        && "INC-42".equals(payload.get("manualOverrideTicketId"))
+                        && "UPDATED".equals(payload.get("changeType"))
+                        && "PAUSE_EXCHANGE_AND_REDUCE_LOAD".equals(payload.get("previousAction"))
+                        && "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS".equals(payload.get("action"))
+                        && "OKX".equals(payload.get("previousExchange"))
+                        && "OKX".equals(payload.get("exchange"))
+                        && List.of("BTC-USDT").equals(payload.get("previousSuppressedSymbols")))));
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
+                "MANUAL_EXPIRED".equals(payload.get("changeType"))
+                        && Boolean.FALSE.equals(payload.get("active"))
+                        && "ops-amy".equals(payload.get("operator"))
+                        && "INC-42".equals(payload.get("ticketId"))
+                        && "PAUSE_EXCHANGE_AND_REDUCE_LOAD".equals(payload.get("action"))
+                        && "OKX".equals(payload.get("exchange"))
+                        && List.of("BTC-USDT").equals(payload.get("suppressedSymbols")))));
+    }
+
     @Test
     void acknowledgeIncidentShouldPersistAcknowledgementAudit() {
         ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
-        RedisTemplate<String, Object> redisTemplate = mock();
-        ValueOperations<String, Object> valueOperations = mock();
-        ListOperations<String, Object> listOperations = mock();
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
         WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
         ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
         when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
                 "recent_quarantined", 21L,
                 "affected_symbols", 3L,
@@ -318,7 +1240,7 @@ class DqIncidentMonitorServiceTest {
                 Map.of("exchange", "Bybit", "rejected_count", 14L)));
         when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
                 Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)));
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
                 "globalCoverage", 0.61d,
                 "minHealthyCoverage", 0.666d,
                 "healthySymbols", 6,
@@ -327,7 +1249,7 @@ class DqIncidentMonitorServiceTest {
                 "status", "DEGRADED"));
 
         DqIncidentMonitorService service = new DqIncidentMonitorService(
-                clickHouseRepository, redisTemplate, webSocketPushService, scheduledJobCoordinator);
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
         ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
         ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
@@ -352,8 +1274,346 @@ class DqIncidentMonitorServiceTest {
         assertEquals("ops-bob", acknowledgement.operator());
         assertEquals("ALERT", acknowledgement.incidentStatus());
         assertFalse(service.getCurrentSnapshot().operatorActionRequired());
-        verify(valueOperations).set(eq("monitor:dq:incident:ack:current"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(),
+        verify(stringValueOperations).set(eq("monitor:dq:incident:ack:current"), org.mockito.ArgumentMatchers.isA(String.class),
                 longThat(ttl -> ttl > 0L && ttl <= 600000L), eq(java.util.concurrent.TimeUnit.MILLISECONDS));
-        verify(listOperations).leftPush(eq("monitor:dq:incident:ack:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(stringListOperations).leftPush(eq("monitor:dq:incident:ack:audit"), org.mockito.ArgumentMatchers.anyString());
+        verify(stringListOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), org.mockito.ArgumentMatchers.argThat(auditJsonMatches(payload ->
+                "INCIDENT_ACKNOWLEDGED".equals(payload.get("triggerType"))
+                        && Boolean.FALSE.equals(payload.get("operatorActionRequired"))
+                        && String.valueOf(payload.get("reason")).contains("acknowledged"))));
+    }
+
+    @Test
+    void acknowledgeIncidentWithResultShouldExposeAckAuditFailureWithoutBlockingCurrentState() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 21L,
+                "affected_symbols", 3L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 11L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqIncidentAckAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqIncidentAckTtlMs", 14_400_000L);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        service.refreshInternal();
+        clearInvocations(stringValueOperations, stringListOperations, webSocketPushService);
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:incident:ack:audit"), anyString());
+
+        DqIncidentMonitorService.DqIncidentAcknowledgementCommandResult result = service.acknowledgeIncidentWithResult(
+                new DqIncidentMonitorService.DqIncidentAckCommand(
+                        "ops-bob",
+                        "triaged and tracking source fallback",
+                        "INC-43",
+                        600_000L));
+
+        assertTrue(result.acknowledgement().active());
+        assertEquals("ops-bob", result.acknowledgement().operator());
+        assertEquals("ALERT", result.acknowledgement().incidentStatus());
+        assertTrue(result.acknowledgementPersisted());
+        assertTrue(result.acknowledgementAuditRequired());
+        assertFalse(result.acknowledgementAuditPersisted());
+        assertTrue(result.currentStateResult().currentStatePersisted());
+        assertFalse(result.currentStateResult().snapshot().operatorActionRequired());
+        assertFalse(service.getCurrentSnapshot().operatorActionRequired());
+        verify(stringValueOperations).set(eq("monitor:dq:incident:ack:current"), anyString(),
+                longThat(ttl -> ttl > 0L && ttl <= 600000L), eq(TimeUnit.MILLISECONDS));
+        verify(stringListOperations).leftPush(eq("monitor:dq:incident:ack:audit"), anyString());
+    }
+
+    @Test
+    void applyManualOverrideWithResultShouldExposeManualAuditFailureWithoutBlockingCurrentState() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 21L,
+                "affected_symbols", 3L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 11L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        DqIncidentMonitorService.DqManualOverrideCommandResult result = service.applyManualOverrideWithResult(
+                new DqIncidentMonitorService.DqManualOverrideCommand(
+                        "ops-amy",
+                        "manual containment",
+                        "INC-42",
+                        "BYBIT",
+                        List.of("BTC-USDT"),
+                        false,
+                        true,
+                        300_000L));
+
+        assertTrue(result.snapshot().active());
+        assertTrue(result.manualOverridePersisted());
+        assertTrue(result.manualOverrideAuditRequired());
+        assertFalse(result.manualOverrideAuditPersisted());
+        assertTrue(result.currentStateResult().currentStatePersisted());
+        assertTrue(result.currentStateResult().remediationPlan().active());
+        assertTrue(service.getCurrentManualOverride().active());
+        assertTrue(service.getCurrentRemediationPlan().active());
+        verify(stringValueOperations).set(eq("control:collector:dq:remediation:manual"), anyString(),
+                anyLong(), eq(TimeUnit.MILLISECONDS));
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+    }
+
+    @Test
+    void releaseManualOverrideWithResultShouldExposeManualAuditFailureWithoutBlockingCurrentState() {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 21L,
+                "affected_symbols", 3L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 11L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqManualOverrideMaxHoldMs", 21_600_000L);
+
+        service.applyManualOverride(new DqIncidentMonitorService.DqManualOverrideCommand(
+                "ops-amy",
+                "manual containment",
+                "INC-42",
+                "BYBIT",
+                List.of("BTC-USDT"),
+                false,
+                true,
+                300_000L));
+        clearInvocations(stringValueOperations, stringListOperations, webSocketPushService);
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+
+        DqIncidentMonitorService.DqManualOverrideCommandResult result = service.releaseManualOverrideWithResult(
+                new DqIncidentMonitorService.DqManualReleaseCommand(
+                        "ops-amy",
+                        "manual released",
+                        "INC-42"));
+
+        assertFalse(result.snapshot().active());
+        assertTrue(result.manualOverridePersisted());
+        assertTrue(result.manualOverrideAuditRequired());
+        assertFalse(result.manualOverrideAuditPersisted());
+        assertTrue(result.currentStateResult().currentStatePersisted());
+        assertFalse(service.getCurrentManualOverride().active());
+        verify(stringValueOperations).set(eq("control:collector:dq:remediation:manual"), anyString(),
+                anyLong(), eq(TimeUnit.MILLISECONDS));
+        verify(stringListOperations).leftPush(eq("monitor:dq:remediation:manual:audit"), anyString());
+    }
+
+    @Test
+    void applyCurrentStateShouldExposeCommandLifecycleAuditFailure() throws Exception {
+        ClickHouseRepository clickHouseRepository = mock(ClickHouseRepository.class);
+        SourceHealthEvidenceService sourceHealthEvidenceService = mock(SourceHealthEvidenceService.class);
+        StringRedisTemplate stringRedisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> stringValueOperations = valueOperations();
+        ListOperations<String, String> stringListOperations = listOperations();
+        WebSocketPushService webSocketPushService = mock(WebSocketPushService.class);
+        ScheduledJobCoordinator scheduledJobCoordinator = mock(ScheduledJobCoordinator.class);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringRedisTemplate.opsForList()).thenReturn(stringListOperations);
+        when(clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(15)).thenReturn(Map.of(
+                "recent_quarantined", 21L,
+                "affected_symbols", 3L,
+                "affected_sources", 2L,
+                "avg_rejected_dq_score", 0.28d));
+        when(clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(15, 3)).thenReturn(List.of(
+                Map.of("reason_code", "INVALID_PRICE", "rejected_count", 11L)));
+        when(clickHouseRepository.queryDqQuarantineExchangeSummary(15, 3)).thenReturn(List.of(
+                Map.of("exchange", "Bybit", "rejected_count", 14L)));
+        when(clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(15, "BYBIT", 3)).thenReturn(List.of(
+                Map.of("std_symbol", "BTC-USDT", "rejected_count", 8L)));
+        when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(Map.of(
+                "globalCoverage", 0.61d,
+                "minHealthyCoverage", 0.666d,
+                "healthySymbols", 6,
+                "degradedSymbols", 4,
+                "activeSymbols", 10,
+                "status", "DEGRADED"));
+
+        DqIncidentMonitorService service = new DqIncidentMonitorService(
+                clickHouseRepository, stringRedisTemplate, sourceHealthEvidenceService, webSocketPushService, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "dqIncidentWindowMinutes", 15);
+        ReflectionTestUtils.setField(service, "dqIncidentWarningCount", 5L);
+        ReflectionTestUtils.setField(service, "dqIncidentAlertCount", 20L);
+        ReflectionTestUtils.setField(service, "dqRemediationEnabled", true);
+        ReflectionTestUtils.setField(service, "dqRemediationHoldMs", 300_000L);
+        ReflectionTestUtils.setField(service, "dqRemediationSymbolLimit", 3);
+        ReflectionTestUtils.setField(service, "dqRemediationAuditLimit", 50);
+        ReflectionTestUtils.setField(service, "dqIncidentLifecycleAuditLimit", 50);
+
+        service.refreshInternal();
+        long now = System.currentTimeMillis();
+        publishRuntimeAcknowledgement(
+                service,
+                new DqIncidentMonitorService.DqIncidentAcknowledgement(
+                true,
+                "ops-bob",
+                "triaged and tracking source fallback",
+                "INC-43",
+                "ALERT",
+                service.getCurrentSnapshot().statusReason(),
+                now,
+                now + 600_000L));
+        clearInvocations(stringListOperations, webSocketPushService);
+        doThrow(new IllegalStateException("redis unavailable"))
+                .when(stringListOperations)
+                .leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
+
+        DqIncidentMonitorService.DqCurrentStateResult result = service.applyCurrentState("INCIDENT_ACKNOWLEDGED");
+
+        assertTrue(result.currentStatePersisted());
+        assertTrue(result.lifecycleAuditRequired());
+        assertFalse(result.lifecycleAuditPersisted());
+        assertFalse(result.snapshot().operatorActionRequired());
+        verify(stringListOperations).leftPush(eq("monitor:dq:incident:lifecycle:audit"), anyString());
+    }
+
+    private static void publishRuntimeAcknowledgement(
+            DqIncidentMonitorService service,
+            DqIncidentMonitorService.DqIncidentAcknowledgement acknowledgement) {
+        Object field = ReflectionTestUtils.getField(service, "runtimeState");
+        assertTrue(field instanceof DqIncidentRuntimeState);
+        ((DqIncidentRuntimeState) field).publishAcknowledgement(acknowledgement);
+    }
+
+    private static String captureLogs(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(DqIncidentMonitorService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+            StringBuilder logs = new StringBuilder();
+            for (ILoggingEvent event : appender.list) {
+                logs.append(event.getFormattedMessage()).append('\n');
+            }
+            return logs.toString();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static org.mockito.ArgumentMatcher<String> auditJsonMatches(Predicate<Map<String, Object>> predicate) {
+        return rawJson -> {
+            try {
+                Map<String, Object> payload = OBJECT_MAPPER.readValue(rawJson, MAP_TYPE);
+                return predicate.test(payload);
+            } catch (Exception ex) {
+                return false;
+            }
+        };
+    }
+
+    private static StringRedisTemplate stringRedisTemplate() {
+        return mock(StringRedisTemplate.class);
+    }
+
+    private static ValueOperations<String, String> valueOperations() {
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> operations = mock(ValueOperations.class);
+        return operations;
+    }
+
+    private static ListOperations<String, String> listOperations() {
+        @SuppressWarnings("unchecked")
+        ListOperations<String, String> operations = mock(ListOperations.class);
+        return operations;
     }
 }

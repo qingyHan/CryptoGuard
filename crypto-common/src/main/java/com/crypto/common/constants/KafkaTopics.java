@@ -62,9 +62,11 @@ public final class KafkaTopics {
     /**
      * 交叉证伪质疑异动主题 (3.3)
      * <p>
-     * <strong>Payload:</strong> SuspectEvent JSON<br>
+     * <strong>Payload:</strong> SuspectEvent JSON（类型定义在 crypto-flink-jobs 的
+     * {@code CrossSourceValidator.SuspectEvent}，crypto-common 不依赖下游模块，故契约中以 Map 描述）<br>
      * <strong>Producer:</strong> Flink CrossSourceValidator<br>
-     * <strong>Consumer:</strong> EvidenceGraphBuilder / API<br>
+     * <strong>Consumer:</strong> 暂无 Kafka 消费者；下游一律从 ClickHouse
+     * {@code ads_dq_suspect_events} 读取（该表由同一作业直接写入）。<br>
      * </p>
      */
     public static final String CRYPTO_TRADES_SUSPECT = "crypto-trades-suspect";
@@ -155,6 +157,16 @@ public final class KafkaTopics {
                         List.of("KafkaConsumerService"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
+                        CRYPTO_TRADES_SUSPECT,
+                        "v1.suspect-event",
+                        "SuspectEvent JSON (CrossSourceValidator.SuspectEvent, defined in crypto-flink-jobs)",
+                        Map.class,
+                        "data-quality",
+                        List.of("CrossSourceValidator"),
+                        // Kafka 侧无消费者：下游从 ClickHouse ads_dq_suspect_events 读取（同一作业直接写入）。
+                        List.of(),
+                        TopicLifecycle.PRODUCER_ONLY),
+                new TopicContract(
                         CRYPTO_KLINE,
                         "v1.kline-data",
                         "KlineData JSON",
@@ -212,9 +224,18 @@ public final class KafkaTopics {
     }
 
     public enum TopicLifecycle {
+        /** 生产者与消费者都在运行链路上，两端都必须登记。 */
         ACTIVE,
+        /**
+         * 持续产出但**刻意没有 Kafka 消费者**：下游从该作业写入的存储表读取。
+         * 与 {@link #OPTIONAL} 的区别是它并非由特性开关控制，而是始终在跑。
+         */
+        PRODUCER_ONLY,
+        /** 受特性开关控制，默认不启用。 */
         OPTIONAL,
+        /** 由外部系统生产，运行链路不做强校验。 */
         EXTERNAL_ACCEPTANCE,
+        /** 预留，尚未接入。 */
         RESERVED
     }
 
@@ -229,6 +250,16 @@ public final class KafkaTopics {
             TopicLifecycle lifecycle
     ) {
         public boolean requiresRuntimeFlow() {
+            return lifecycle == TopicLifecycle.ACTIVE;
+        }
+
+        /** 必须登记生产者：始终在跑的链路（ACTIVE 与 PRODUCER_ONLY）。 */
+        public boolean requiresProducer() {
+            return lifecycle == TopicLifecycle.ACTIVE || lifecycle == TopicLifecycle.PRODUCER_ONLY;
+        }
+
+        /** 必须登记 Kafka 消费者：仅 ACTIVE。PRODUCER_ONLY 的下游走存储表，不经 Kafka。 */
+        public boolean requiresConsumer() {
             return lifecycle == TopicLifecycle.ACTIVE;
         }
     }

@@ -49,6 +49,27 @@ public class PaperTradingPosition implements Serializable {
     @TableField("trade_count")
     private Integer tradeCount;
 
+    @TableField("feed_mode")
+    private String feedMode;
+
+    @TableField("`interval`")
+    private String interval;
+
+    @TableField("last_bar_timestamp")
+    private Long lastBarTimestamp;
+
+    @TableField("signal_source")
+    private String signalSource;
+
+    @TableField("last_signal")
+    private String lastSignal;
+
+    @TableField("data_source")
+    private String dataSource;
+
+    @TableField("data_freshness_ms")
+    private Long dataFreshnessMs;
+
     @TableField("params_json")
     private String paramsJson;
 

@@ -20,8 +20,10 @@ from app.agent.tools.get_model_prediction import GetModelPredictionTool
 from app.agent.tools.get_now import GetNowTool
 from app.agent.tools.query_alerts import QueryAlertsTool
 from app.agent.tools.query_arbitrage import QueryArbitrageEventsTool
+from app.agent.tools.query_dq_suspect_events import QueryDqSuspectEventsTool
 from app.agent.tools.query_funding_rate import QueryFundingRateTool
 from app.agent.tools.query_kline import QueryKlineTool
+from app.agent.tools.query_ops_runtime import QueryOpsRuntimeTool
 from app.agent.tools.recall_cases import RecallSimilarCasesTool
 from app.observability.metrics import record_agent_tool_invocation
 
@@ -40,6 +42,8 @@ class ToolRegistry:
             QueryKlineTool(),
             QueryAlertsTool(),
             QueryArbitrageEventsTool(),
+            QueryOpsRuntimeTool(),
+            QueryDqSuspectEventsTool(),
             QueryFundingRateTool(),
             FetchOnChainNearTool(),
             RecallSimilarCasesTool(),

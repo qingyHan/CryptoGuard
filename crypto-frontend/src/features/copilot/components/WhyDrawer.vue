@@ -45,6 +45,17 @@
               >
               <span v-if="alertBrief.isAdvisoryOnly !== false">只读建议</span>
             </div>
+            <div v-if="briefEvidenceWarnings.length" class="auto-brief-warnings">
+              <div
+                v-for="evidenceRef in briefEvidenceWarnings"
+                :key="evidenceRef.nodeId"
+                class="auto-brief-warning"
+                :title="evidenceRef.nodeId"
+              >
+                来源标记已规范化：{{ evidenceRef.originalProvenance || 'UNKNOWN' }} →
+                {{ evidenceRef.provenance }}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -269,6 +280,7 @@
 import { ref, watch, computed, nextTick } from 'vue'
 import { getWhyAnalysis, trackKpiEvent, submitFeedback } from '@/api/cognition'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
+import { devError } from '@/utils/devLog'
 import EvidenceCard from './EvidenceCard.vue'
 import { Compass, Check } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -337,17 +349,29 @@ watch(visible, (isOpen) => {
     trackKpiEvent({
       eventType: 'alert_view',
       alertId: props.alertRecord.id ?? props.alertRecord.alertId,
-      symbol: props.alertRecord.symbol
+      symbol: props.alertRecord.symbol,
+      extra: JSON.stringify(
+        buildEvidenceAuditExtra({
+          interaction: 'DRAWER_OPEN',
+          hasVerdict: false
+        })
+      )
     })
     fetchAnalysisData()
   } else if (!isOpen) {
-    // [卡 1.10] 弹窗关闭时上报"决策完成"耗时（含查看证据全过程）
+    // [P4-6] Passive close is view-duration telemetry, not decision feedback.
     if (drawerOpenTs && props.alertRecord) {
       trackKpiEvent({
-        eventType: 'alert_action',
+        eventType: 'alert_view_duration',
         alertId: props.alertRecord.id ?? props.alertRecord.alertId,
         symbol: props.alertRecord.symbol,
-        latencyMs: Date.now() - drawerOpenTs
+        latencyMs: Date.now() - drawerOpenTs,
+        extra: JSON.stringify(
+          buildEvidenceAuditExtra({
+            interaction: 'DRAWER_CLOSE',
+            hasVerdict: false
+          })
+        )
       })
     }
     drawerOpenTs = 0
@@ -363,7 +387,7 @@ watch(visible, (isOpen) => {
 })
 
 // 获取 Why 分析数据
-const fetchAnalysisData = async () => {
+async function fetchAnalysisData() {
   if (!props.alertRecord?.id) return
   loading.value = true
   errorMsg.value = ''
@@ -378,7 +402,7 @@ const fetchAnalysisData = async () => {
       errorMsg.value = '因果分析服务未返回有效载荷。'
     }
   } catch (err) {
-    console.error('获取追因报告失败:', err)
+    devError('获取追因报告失败:', err)
     errorMsg.value = err.message || '获取认知追因报告失败，请检查服务状态。'
   } finally {
     loading.value = false
@@ -415,6 +439,80 @@ const timelineNodes = computed(() => {
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   )
 })
+
+const normalizeProvenance = (value) => String(value || 'OBSERVED').toUpperCase()
+
+const getTraceId = () =>
+  analysisData.value?.correlation_id || analysisData.value?.correlationId || null
+
+const normalizeTracePart = (value, fallback) => {
+  const text = String(value || fallback || '').trim()
+  return text.replace(/[^A-Za-z0-9_.-]/g, '_') || fallback
+}
+
+const getAlertTraceAnchorId = () => props.alertRecord?.alertId || props.alertRecord?.id || 'unknown'
+
+const getDecisionTraceId = () => {
+  const alertId = normalizeTracePart(getAlertTraceAnchorId(), 'unknown')
+  return `alert:${alertId}`
+}
+
+const getDecisionTriggerTimestamp = () => {
+  const parsed = Date.parse(props.alertRecord?.triggerTime || '')
+  if (Number.isFinite(parsed)) {
+    return parsed
+  }
+  return alertOpenedTs.value || Date.now()
+}
+
+const getBriefEvidenceRefs = () =>
+  alertBrief.value?.evidenceRefs || alertBrief.value?.evidence_refs || []
+
+const briefEvidenceRefs = computed(() => {
+  const refs = getBriefEvidenceRefs()
+  if (!Array.isArray(refs)) return []
+  return refs
+    .map((ref) => {
+      const nodeId = ref?.nodeId || ref?.node_id || ''
+      return {
+        nodeId,
+        provenance: normalizeProvenance(ref?.provenance || 'DERIVED'),
+        originalProvenance: ref?.originalProvenance || ref?.original_provenance || '',
+        provenanceWarning: ref?.provenanceWarning || ref?.provenance_warning || ''
+      }
+    })
+    .filter((ref) => ref.nodeId)
+})
+
+const briefEvidenceWarnings = computed(() =>
+  briefEvidenceRefs.value.filter((ref) => ref.provenanceWarning)
+)
+
+const buildEvidenceAuditExtra = (extra = {}) => {
+  const nodes = orderedNodes.value
+  const counts = nodes.reduce(
+    (acc, node) => {
+      const provenance = normalizeProvenance(node.provenance)
+      acc[provenance] = (acc[provenance] || 0) + 1
+      return acc
+    },
+    { OBSERVED: 0, DERIVED: 0, SYNTHETIC: 0 }
+  )
+
+  return {
+    ...extra,
+    traceId: getTraceId(),
+    decisionTraceId: getDecisionTraceId(),
+    decisionTriggerTimestamp: getDecisionTriggerTimestamp(),
+    model: analysisData.value?.model || null,
+    evidenceCount: nodes.length,
+    observedEvidenceCount: counts.OBSERVED || 0,
+    derivedEvidenceCount: counts.DERIVED || 0,
+    syntheticEvidenceCount: counts.SYNTHETIC || 0,
+    nodeIds: nodes.map((node) => node.nodeId).filter(Boolean),
+    briefEvidenceNodeIds: briefEvidenceRefs.value.map((ref) => ref.nodeId)
+  }
+}
 
 // AI 摘要切片解析器
 const parsedSummaryChunks = computed(() => {
@@ -511,6 +609,19 @@ const triggerGlobalDrilldown = (node) => {
     }
   })
   window.dispatchEvent(event)
+
+  trackKpiEvent({
+    eventType: 'evidence_drilldown',
+    alertId: props.alertRecord?.id ?? props.alertRecord?.alertId,
+    symbol,
+    extra: JSON.stringify(
+      buildEvidenceAuditExtra({
+        nodeId: node.nodeId,
+        nodeType: node.nodeType,
+        provenance: normalizeProvenance(node.provenance)
+      })
+    )
+  })
 
   ElMessage({
     message: `已分发大屏坐标对齐信号 [${node.nodeId}]，主屏 K 线及盘口已同步锚定。`,
@@ -652,11 +763,16 @@ const submitVerdict = async () => {
       alertId: alertIdRaw,
       symbol: props.alertRecord.symbol,
       latencyMs: Date.now() - alertOpenedTs.value,
-      extra: JSON.stringify({ verdict: verdict.value, hasRationale: !!rationale.value })
+      extra: JSON.stringify(
+        buildEvidenceAuditExtra({
+          verdict: verdict.value,
+          hasRationale: !!rationale.value
+        })
+      )
     })
     ElMessage.success('反馈已提交，将进入下周再训练评估池')
   } catch (err) {
-    console.error('反馈提交失败', err)
+    devError('反馈提交失败', err)
     ElMessage.error(err?.message || '反馈提交失败')
   } finally {
     submitting.value = false
@@ -773,6 +889,25 @@ const copyTraceId = () => {
       border-radius: 4px;
       padding: 2px 6px;
     }
+  }
+
+  .auto-brief-warnings {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .auto-brief-warning {
+    width: fit-content;
+    max-width: 100%;
+    color: #fbbf24;
+    font-size: 12px;
+    line-height: 1.45;
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.24);
+    border-radius: 6px;
+    padding: 4px 8px;
+    overflow-wrap: anywhere;
   }
 }
 

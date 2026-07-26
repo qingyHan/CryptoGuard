@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.crypto.api.entity.PaperTradingPosition;
 import com.crypto.api.entity.PaperTradingTrade;
 import org.junit.jupiter.api.Test;
 
@@ -32,5 +33,24 @@ class MysqlInitSchemaContractTest {
         TableField tableField = signalField.getAnnotation(TableField.class);
         assertTrue(tableField != null && "`signal`".equals(tableField.value()),
                 "MyBatis Plus mapping must quote the signal column too");
+    }
+
+    @Test
+    void paperTradingPositionShouldEscapeMysqlIntervalKeywordInDdlAndEntityMapping() throws Exception {
+        String sql = Files.readString(Path.of("..", "docker", "mysql", "init", "init.sql").normalize());
+        Matcher matcher = Pattern.compile(
+                        "(?s)CREATE TABLE IF NOT EXISTS paper_trading_position \\((.*?)\\) ENGINE")
+                .matcher(sql);
+
+        assertTrue(matcher.find(), "paper_trading_position DDL must exist");
+        String ddlBody = matcher.group(1);
+        assertTrue(ddlBody.contains("`interval` VARCHAR(16)"), "MySQL keyword column must be quoted");
+        assertFalse(Pattern.compile("(?m)^\\s+interval\\s+VARCHAR").matcher(ddlBody).find(),
+                "bare interval column is ambiguous in MySQL initialization");
+
+        Field intervalField = PaperTradingPosition.class.getDeclaredField("interval");
+        TableField tableField = intervalField.getAnnotation(TableField.class);
+        assertTrue(tableField != null && "`interval`".equals(tableField.value()),
+                "MyBatis Plus mapping must quote the interval column too");
     }
 }

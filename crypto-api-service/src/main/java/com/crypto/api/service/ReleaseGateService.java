@@ -41,40 +41,73 @@ public class ReleaseGateService {
             new ParameterizedTypeReference<>() {
             };
 
-    private static final Map<String, List<String>> REQUIRED_SCHEMA = Map.of(
-            "dws_fused_ticker_1s", List.of(
-                    "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts"),
-            "dws_kline_1m", List.of(
+    private static final Map<String, List<String>> REQUIRED_SCHEMA = Map.ofEntries(
+            Map.entry("dws_fused_ticker_1s", List.of(
+                    "std_symbol", "fused_price", "source_prices", "source_weights", "confidence", "ts")),
+            Map.entry("dws_kline_1m", List.of(
                     "std_symbol", "open_time", "close_time", "open", "high",
-                    "low", "close", "volume", "quote_volume", "trades"),
-            "ads_feature_snapshot_1m", List.of(
+                    "low", "close", "volume", "quote_volume", "trades")),
+            Map.entry("ads_feature_snapshot_1m", List.of(
                     "std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
                     "feature_version", "source_window_start", "source_window_end",
-                    "lookback_bars", "feature_set_hash"),
-            "ads_model_signal_1m", List.of(
+                    "lookback_bars", "feature_set_hash")),
+            Map.entry("ads_model_signal_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
-                    "model_version", "feature_version", "feature_ts", "training_window"),
-            "ads_model_signal_active_1m", List.of(
+                    "model_version", "feature_version", "feature_ts", "training_window")),
+            Map.entry("ads_model_signal_active_1m", List.of(
                     "std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                     "gate_status", "gate_action", "recommendation_status",
-                    "model_version", "feature_version", "feature_ts", "training_window"),
-            "ads_signal_outcome_eval_1m", List.of(
+                    "model_version", "feature_version", "feature_ts", "training_window")),
+            Map.entry("ads_signal_outcome_eval_1m", List.of(
                     "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                     "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                    "return_bps", "aligned_return_bps", "outcome"),
-            "ods_onchain_transfer_raw", List.of(
+                    "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome")),
+            Map.entry("ads_decision_trace_event", List.of(
+                    "event_time", "event_type", "decision_trace_id", "decision_source",
+                    "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
+                    "feedback_action", "outcome_mode", "risk_metric_type",
+                    "outcome_provenance", "advisory_only",
+                    "account_id", "feed_mode", "data_source", "data_freshness_ms",
+                    "last_bar_ts_ms",
+                    "signal", "signal_source", "strategy_type", "timeframe",
+                    "outcome_return_pct", "outcome_max_drawdown_pct", "outcome_win_rate_pct",
+                    "outcome_trade_count", "outcome_final_capital",
+                    "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
+                    "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
+            Map.entry("ads_decision_quality_fact", List.of(
+                    "decision_trace_id", "decision_source", "symbol", "alert_id",
+                    "first_event_time", "last_event_time", "decision_trigger_ts_ms",
+                    "suggestion_event_count", "feedback_event_count", "evidence_interaction_count",
+                    "has_suggestion", "has_feedback", "has_evidence_interaction", "has_outcome",
+                    "feedback_action", "outcome_mode", "risk_metric_type",
+                    "outcome_provenance", "advisory_only",
+                    "account_id", "feed_mode", "data_source", "data_freshness_ms",
+                    "last_bar_ts_ms",
+                    "signal", "signal_source", "strategy_type", "timeframe",
+                    "outcome_return_pct", "outcome_max_drawdown_pct", "outcome_win_rate_pct",
+                    "outcome_trade_count", "outcome_final_capital",
+                    "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
+                    "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
+            Map.entry("ads_paper_trading_fixed_horizon_outcome_1m", List.of(
+                    "decision_trace_id", "symbol", "account_id", "feed_mode",
+                    "signal", "signal_source", "strategy_type", "timeframe",
+                    "horizon_minutes", "decision_trigger_ts_ms", "entry_time", "exit_time",
+                    "entry_price", "exit_price", "return_bps", "aligned_return_bps",
+                    "max_adverse_excursion_bps", "outcome_label", "outcome_mode",
+                    "risk_metric_type", "outcome_provenance", "evaluated_at")),
+            Map.entry("ods_onchain_transfer_raw", List.of(
                     "chain", "tx_hash", "log_index", "asset", "block_time", "ingest_time",
-                    "from_address", "to_address", "amount", "amount_usd", "source", "raw_json"),
-            "dwd_onchain_transfer_norm", List.of(
+                    "from_address", "to_address", "amount", "amount_usd", "source", "raw_json")),
+            Map.entry("dwd_onchain_transfer_norm", List.of(
                     "chain", "tx_hash", "log_index", "asset", "std_symbol", "block_time", "ingest_time",
                     "from_address", "to_address", "from_label", "to_label", "direction",
-                    "amount", "amount_usd", "confidence", "source"),
-            "dws_onchain_exchange_flow_1h", List.of(
+                    "amount", "amount_usd", "confidence", "source")),
+            Map.entry("dws_onchain_exchange_flow_1h", List.of(
                     "std_symbol", "chain", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
-                    "transfer_count", "whale_count", "source_count"),
-            "ads_onchain_exchange_flow_1h", List.of(
+                    "transfer_count", "whale_count", "source_count")),
+            Map.entry("ads_onchain_exchange_flow_1h", List.of(
                     "std_symbol", "window_start", "inflow_usd", "outflow_usd", "netflow_usd",
-                    "netflow_signal", "whale_count", "transfer_count", "top_chain", "confidence")
+                    "netflow_signal", "whale_count", "transfer_count", "top_chain", "confidence"))
     );
 
     private static final Map<String, List<String>> LEGACY_SCHEMA_COLUMNS = Map.of(
@@ -113,6 +146,7 @@ public class ReleaseGateService {
     private final KafkaTopicMonitorService kafkaTopicMonitorService;
     private final SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService;
     private final ModelVersionRegistry modelVersionRegistry;
+    private final DqIncidentMonitorService dqIncidentMonitorService;
     private final RestTemplate restTemplate;
 
     @Value("${release-gate.websocket-info-url:http://127.0.0.1:${server.port:8080}/ws/info}")
@@ -520,6 +554,17 @@ public class ReleaseGateService {
         if (recentQuarantinedEvents > safeMaxEvents) {
             reasons.add("recentQuarantineBurst=" + recentQuarantinedEvents + "/" + safeMaxEvents);
         }
+        DqIncidentMonitorService.DqIncidentSnapshot incidentSnapshot = dqIncidentMonitorService.getCurrentSnapshot();
+        String incidentStatus = incidentSnapshot == null ? "UNKNOWN" : stringValue(incidentSnapshot.status(), "UNKNOWN");
+        String incidentReason = incidentSnapshot == null
+                ? "missing-current-state"
+                : stringValue(incidentSnapshot.statusReason(), "");
+        if ("UNKNOWN".equalsIgnoreCase(incidentStatus)) {
+            reasons.add("incidentStatus=UNKNOWN");
+            if (!incidentReason.isBlank()) {
+                reasons.add("incidentReason=" + incidentReason);
+            }
+        }
 
         boolean ready = reasons.isEmpty();
         return new DqQuarantineCheck(
@@ -529,6 +574,8 @@ public class ReleaseGateService {
                 safeMaxEvents,
                 recentQuarantinedEvents,
                 latestQuarantinedAt == null ? null : DateTimeUtil.utcDateTimeToInstant(latestQuarantinedAt),
+                incidentStatus,
+                incidentReason,
                 reasons);
     }
 
@@ -606,13 +653,11 @@ public class ReleaseGateService {
             if (isBlank(contract.payload())) {
                 topicReasons.add("missingPayload");
             }
-            if (contract.requiresRuntimeFlow()) {
-                if (contract.producers() == null || contract.producers().isEmpty()) {
-                    topicReasons.add("missingProducer");
-                }
-                if (contract.consumers() == null || contract.consumers().isEmpty()) {
-                    topicReasons.add("missingConsumer");
-                }
+            if (contract.requiresProducer() && (contract.producers() == null || contract.producers().isEmpty())) {
+                topicReasons.add("missingProducer");
+            }
+            if (contract.requiresConsumer() && (contract.consumers() == null || contract.consumers().isEmpty())) {
+                topicReasons.add("missingConsumer");
             }
             if (contract.lifecycle() == KafkaTopics.TopicLifecycle.RESERVED) {
                 reservedTopics.add(contract.topic());
@@ -620,6 +665,10 @@ public class ReleaseGateService {
             List<String> displayReasons = new ArrayList<>(topicReasons);
             if (contract.lifecycle() == KafkaTopics.TopicLifecycle.EXTERNAL_ACCEPTANCE) {
                 displayReasons.add("runtimeFlowNotEnforced=externalAcceptance");
+            }
+            if (contract.lifecycle() == KafkaTopics.TopicLifecycle.PRODUCER_ONLY) {
+                // 让快照读者知道"没有消费者"是设计如此，而不是漏登记。
+                displayReasons.add("consumerNotEnforced=producerOnly;downstreamReadsSinkTable");
             }
             boolean ready = topicReasons.isEmpty();
             if (!ready) {
@@ -838,6 +887,8 @@ public class ReleaseGateService {
             long recentQuarantinedEvents,
             @JsonFormat(shape = JsonFormat.Shape.STRING)
             java.time.Instant latestQuarantinedAt,
+            String incidentStatus,
+            String incidentReason,
             List<String> reasons
     ) {}
 

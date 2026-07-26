@@ -1,0 +1,121 @@
+package com.crypto.api.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.Map;
+
+@Slf4j
+@Service
+public class KpiEventService {
+
+    private final JdbcTemplate clickHouseJdbcTemplate;
+    private final ObjectMapper objectMapper;
+    private final Counter invalidOrNonObjectExtraJsonCounter;
+    private final Counter serializationFailedExtraJsonCounter;
+
+    public KpiEventService(
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ObjectMapper objectMapper,
+            MeterRegistry meterRegistry
+    ) {
+        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.objectMapper = objectMapper;
+        this.invalidOrNonObjectExtraJsonCounter = Counter.builder("kpi.event.extra_json.normalized")
+                .description("KPI event extra_json payloads normalized before persistence")
+                .tag("reason", "invalid_or_non_object")
+                .register(meterRegistry);
+        this.serializationFailedExtraJsonCounter = Counter.builder("kpi.event.extra_json.normalized")
+                .description("KPI event extra_json payloads normalized before persistence")
+                .tag("reason", "serialization_failed")
+                .register(meterRegistry);
+    }
+
+    public void recordEvent(
+            String eventType,
+            String alertId,
+            String symbol,
+            Long latencyMs,
+            Long clientTs,
+            Map<String, Object> extra
+    ) {
+        try {
+            String extraJson = serializeExtraJson(extra);
+            recordRawEvent(eventType, alertId, symbol, latencyMs, clientTs, extraJson);
+        } catch (Exception e) {
+            log.info("[KPI Event][fallback-log] type={} alertId={} symbol={} reason={}",
+                    eventType, alertId, symbol, e.getClass().getSimpleName());
+        }
+    }
+
+    public void recordRawEvent(
+            String eventType,
+            String alertId,
+            String symbol,
+            Long latencyMs,
+            Long clientTs,
+            String extraJson
+    ) {
+        String normalizedEventType = eventType == null ? "" : eventType.trim();
+        if (normalizedEventType.isBlank()) {
+            return;
+        }
+        String normalizedExtraJson = normalizeExtraJson(extraJson);
+        try {
+            String sql = "INSERT INTO cog_kpi_event " +
+                    "(event_time, event_type, alert_id, symbol, latency_ms, client_ts, extra_json) " +
+                    "VALUES (now64(3), ?, ?, ?, ?, ?, ?)";
+            clickHouseJdbcTemplate.update(sql, normalizedEventType, alertId, symbol, latencyMs, clientTs, normalizedExtraJson);
+        } catch (Exception e) {
+            log.info("[KPI Event][fallback-log] type={} alertId={} symbol={} latencyMs={} clientTs={}",
+                    normalizedEventType, alertId, symbol, latencyMs, clientTs);
+            if (log.isDebugEnabled()) {
+                log.debug("KPI event write failed: {}", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private String normalizeExtraJson(String extraJson) {
+        if (extraJson == null || extraJson.isBlank()) {
+            return "{}";
+        }
+        String candidate = extraJson.trim();
+        try {
+            JsonNode node = objectMapper.readTree(candidate);
+            if (node != null && node.isObject()) {
+                return candidate;
+            }
+            invalidOrNonObjectExtraJsonCounter.increment();
+            return "{}";
+        } catch (Exception e) {
+            invalidOrNonObjectExtraJsonCounter.increment();
+            if (log.isDebugEnabled()) {
+                log.debug("KPI event extra_json is not a JSON object, fallback to empty object: {}",
+                        e.getClass().getSimpleName());
+            }
+            return "{}";
+        }
+    }
+
+    private String serializeExtraJson(Map<String, Object> extra) {
+        if (extra == null) {
+            return "{}";
+        }
+        try {
+            return normalizeExtraJson(objectMapper.writeValueAsString(extra));
+        } catch (Exception e) {
+            serializationFailedExtraJsonCounter.increment();
+            if (log.isDebugEnabled()) {
+                log.debug("KPI event extra_json serialization failed, fallback to empty object: {}",
+                        e.getClass().getSimpleName());
+            }
+            return "{}";
+        }
+    }
+}

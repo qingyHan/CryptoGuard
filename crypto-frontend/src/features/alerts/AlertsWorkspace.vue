@@ -92,6 +92,7 @@ import { ChatDotRound } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { onWebSocketEvent, offWebSocketEvent } from '@/utils/websocket'
+import { devError, devWarn } from '@/utils/devLog'
 import { PageShell } from '@/components/layout'
 import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
@@ -226,7 +227,7 @@ const loadAlerts = async () => {
       updateStats(alertList.value)
     }
   } catch (error) {
-    console.error('加载预警失败:', error)
+    devError('加载预警失败:', error)
     ElMessage.error('加载预警数据失败')
   } finally {
     loading.value = false
@@ -267,7 +268,7 @@ const loadNotificationOverview = async () => {
         deliveries: []
       }
   } catch (error) {
-    console.warn('加载通知路由概览失败:', error)
+    devWarn('加载通知路由概览失败:', error)
   }
 }
 
@@ -305,7 +306,7 @@ const markAsRead = async (id) => {
     ElMessage.success('标记成功')
     loadAlerts()
   } catch (error) {
-    console.error('标记失败:', error)
+    devError('标记失败:', error)
     ElMessage.error('标记失败')
   }
 }
@@ -316,7 +317,7 @@ const markNotificationRead = async (id) => {
     ElMessage.success('通知已读')
     loadNotificationOverview()
   } catch (error) {
-    console.error('通知已读失败:', error)
+    devError('通知已读失败:', error)
     ElMessage.error('通知已读失败')
   }
 }
@@ -328,7 +329,7 @@ const retryNotificationFailures = async () => {
     ElMessage.success(`已重试 ${result.scanned || 0} 条，成功 ${result.delivered || 0} 条`)
     loadNotificationOverview()
   } catch (error) {
-    console.error('通知重试失败:', error)
+    devError('通知重试失败:', error)
     ElMessage.error('通知重试失败')
   }
 }
@@ -339,7 +340,7 @@ const handleResolve = async (id) => {
     ElMessage.success('预警已解除')
     loadAlerts()
   } catch (error) {
-    console.error('解除失败:', error)
+    devError('解除失败:', error)
     ElMessage.error('解除预警失败')
   }
 }
@@ -353,7 +354,7 @@ const markAllRead = async () => {
     ElMessage.success(`成功标记 ${ids.length} 条预警为已读`)
     loadAlerts()
   } catch (error) {
-    console.error('批量标记失败:', error)
+    devError('批量标记失败:', error)
     ElMessage.error('批量标记失败')
   }
 }
@@ -400,7 +401,7 @@ const handleDelete = async (id) => {
     loadAlerts()
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('删除失败:', error)
+      devError('删除失败:', error)
       ElMessage.error('删除失败')
     }
   }
@@ -426,7 +427,7 @@ const batchDelete = async () => {
     loadAlerts()
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('批量删除失败:', error)
+      devError('批量删除失败:', error)
       ElMessage.error('批量删除失败')
     }
   }
@@ -445,7 +446,7 @@ const cleanExpired = async () => {
     loadAlerts()
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('清理失败:', error)
+      devError('清理失败:', error)
       ElMessage.error('清理过期预警失败')
     }
   }

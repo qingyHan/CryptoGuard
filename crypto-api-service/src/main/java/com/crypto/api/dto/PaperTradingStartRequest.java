@@ -25,6 +25,8 @@ public class PaperTradingStartRequest implements Serializable {
 
     private String strategyType;
 
+    private String interval;
+
     @DecimalMin(value = "0", inclusive = false, message = "初始资金必须大于0")
     private BigDecimal initialCash;
 

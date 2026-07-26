@@ -6,11 +6,26 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class LatencyMonitorServiceTest {
+
+    @Test
+    void featureSnapshotFreshnessShouldAccountForOneMinuteOpenTimeSemantics() {
+        assertEquals("HEALTHY", LatencyMonitorService.freshnessStatus("ads_feature_snapshot_1m", 180));
+        assertEquals("DEGRADED", LatencyMonitorService.freshnessStatus("ads_feature_snapshot_1m", 181));
+        assertEquals("STALE", LatencyMonitorService.freshnessStatus("ads_feature_snapshot_1m", 361));
+    }
+
+    @Test
+    void otherTablesShouldKeepTheExistingFreshnessSla() {
+        assertEquals("HEALTHY", LatencyMonitorService.freshnessStatus("dws_kline_1m", 120));
+        assertEquals("DEGRADED", LatencyMonitorService.freshnessStatus("dws_kline_1m", 121));
+        assertEquals("STALE", LatencyMonitorService.freshnessStatus("dws_kline_1m", 301));
+    }
 
     @Test
     void measurePipelineLatencyShouldUseCanonicalTableColumns() {

@@ -2,6 +2,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatNumber } from '@/utils/formatters'
 import { downsampleKlines } from '@/utils/lttb'
+import { devError, devWarn } from '@/utils/devLog'
 import { useMarketStore } from '@/stores'
 import {
   getComprehensiveReport,
@@ -18,6 +19,7 @@ import {
   getRiskDecision,
   getOnChainExchangeFlow
 } from '@/api/analysis'
+import { getKpiReport } from '@/api/cognition'
 import { getKlineData } from '@/api/market'
 
 export function useAnalysisWorkbench() {
@@ -36,8 +38,23 @@ export function useAnalysisWorkbench() {
   const selectedCompareSymbols = ref([...marketStore.symbols])
   const selectedModelTimeframe = ref('1m')
   const modelTimeframeOptions = ['1m', '5m', '15m', '1h']
+  const DECISION_QUALITY_LOOKBACK_HOURS = 72
+  const DECISION_QUALITY_WINDOW_ANCHOR = 'DECISION_TRIGGER_TS_MS'
   const PRICE_COMPARE_KLINE_LIMIT = 480
   const PRICE_COMPARE_MAX_POINTS = 240
+  const timeframeToMinutes = (timeframe) => {
+    const value = String(timeframe || '')
+      .trim()
+      .toLowerCase()
+    const match = value.match(/^([0-9]{1,4})([mhd])$/)
+    if (!match) return null
+    const amount = Number(match[1])
+    const unit = match[2]
+    if (unit === 'm') return amount
+    if (unit === 'h') return amount * 60
+    if (unit === 'd') return amount * 1440
+    return null
+  }
 
   const onSymbolsLoaded = (loadedSymbols) => {
     marketStore.symbols = loadedSymbols
@@ -135,8 +152,98 @@ export function useAnalysisWorkbench() {
     hitRate: 0,
     avgReturnBps: 0,
     avgAlignedReturnBps: 0,
+    avgMaxAdverseExcursionBps: 0,
     horizonMinutes: 0,
-    pathType: 'ACTIVE'
+    pathType: 'ACTIVE',
+    sampleCount: 0,
+    observedOutcomeCount: 0,
+    outcomeCoverage: 0,
+    syntheticExposure: 0,
+    metricScope: 'OBSERVED_OUTCOME',
+    provenance: ''
+  })
+  const decisionFeedbackKpi = reactive({
+    totalDecisions: 0,
+    acceptCount: 0,
+    rejectCount: 0,
+    unsureCount: 0,
+    holdCount: 0,
+    acceptedRecommendationRate: 0,
+    mttdMs: 0,
+    agentChatCount: 0,
+    agentGroundedCount: 0,
+    agentMissingEvidenceCount: 0,
+    agentGroundedRate: 0,
+    agentTraceableCount: 0,
+    agentTraceableRate: 0,
+    agentFeedbackCount: 0,
+    agentHelpfulCount: 0,
+    agentMisleadingCount: 0,
+    agentHelpfulRate: 0,
+    agentAdoptedCount: 0,
+    agentIgnoredCount: 0,
+    agentAdoptionRate: 0,
+    decisionQualityFactCount: 0,
+    decisionQualitySuggestionCount: 0,
+    decisionQualityFeedbackLinkedCount: 0,
+    decisionQualityOutcomeLinkedCount: 0,
+    decisionQualityEvidenceLinkedCount: 0,
+    decisionQualityFeedbackLinkedRate: 0,
+    decisionQualityOutcomeLinkedRate: 0,
+    decisionQualityEvidenceLinkedRate: 0,
+    decisionQualityModelSignalSuggestionCount: 0,
+    decisionQualityModelSignalOutcomeLinkedCount: 0,
+    decisionQualityModelSignalOutcomeLinkedRate: 0,
+    decisionQualityReadinessStatus: 'INSUFFICIENT_SAMPLE',
+    decisionQualityReadinessReason: 'suggestion_sample_below_minimum',
+    decisionQualityMinSuggestionCount: 30,
+    decisionQualityMaxSyntheticOutcomeRate: 0.2,
+    decisionQualitySyntheticOutcomeRate: 0,
+    decisionQualityOutcomeEvaluatedCount: 0,
+    decisionQualityOutcomeEvaluationCoverageRate: 0,
+    decisionQualityOutcomeEvaluationInvalidCount: 0,
+    decisionQualityOutcomeEvaluationInvalidRate: 0,
+    decisionQualityAvgOutcomeEvaluationLagMs: 0,
+    decisionQualityLatestOutcomeEvaluatedAtMs: 0,
+    decisionQualityScopeSymbol: 'ALL',
+    decisionQualityScopeOutcomeHorizonMinutes: 'ALL',
+    decisionQualityScopeLookbackHours: 'ALL',
+    decisionQualityScopeWindowAnchor: 'DECISION_TRIGGER_TS_MS',
+    decisionQualitySourceBreakdown: [],
+    paperTradingSignalCount: 0,
+    paperTradingRealtimeCount: 0,
+    paperTradingManualCount: 0,
+    paperTradingRealtimeRate: 0,
+    paperTradingTraceableCount: 0,
+    paperTradingTraceableRate: 0,
+    paperTradingOutcomeCount: 0,
+    paperTradingAvgReturnPct: 0,
+    paperTradingAvgMaxDrawdownPct: 0,
+    paperTradingAvgWinRatePct: 0,
+    paperTradingDirectionEvaluatedCount: 0,
+    paperTradingDirectionHitCount: 0,
+    paperTradingDirectionHitRate: 0,
+    paperTradingRiskEvaluatedCount: 0,
+    paperTradingRiskBreachCount: 0,
+    paperTradingRiskBreachRate: 0,
+    paperTradingRiskBreachThresholdPct: 0,
+    paperTradingOutcomeMode: 'CUMULATIVE_SNAPSHOT',
+    paperTradingRiskMetricType: 'SNAPSHOT_MAX_DRAWDOWN',
+    paperTradingFixedHorizonOutcomeCount: 0,
+    paperTradingFixedHorizonHitRate: 0,
+    paperTradingFixedHorizonAvgReturnBps: 0,
+    paperTradingFixedHorizonAvgAlignedReturnBps: 0,
+    paperTradingFixedHorizonAvgMaeBps: 0,
+    paperTradingFixedHorizonOutcomeMode: 'FIXED_HORIZON',
+    paperTradingFixedHorizonRiskMetricType: 'MAX_ADVERSE_EXCURSION',
+    paperTradingFixedHorizonReadinessStatus: 'NO_SAMPLE',
+    paperTradingFixedHorizonReadinessReason: 'no_completed_fixed_horizon_outcome',
+    paperTradingScopeSymbol: 'ALL',
+    paperTradingScopeFeedMode: 'ALL',
+    paperTradingScopeSignalSource: 'ALL',
+    paperTradingScopeStrategyType: 'ALL',
+    paperTradingScopeInterval: 'ALL',
+    paperTradingScopeAccountId: 'ALL'
   })
   const modelOutcomeRecommendation = reactive({
     status: 'NO_DATA',
@@ -409,8 +516,212 @@ export function useAnalysisWorkbench() {
     modelOutcomeSummary.hitRate = Number(data.hitRate || 0)
     modelOutcomeSummary.avgReturnBps = Number(data.avgReturnBps || 0)
     modelOutcomeSummary.avgAlignedReturnBps = Number(data.avgAlignedReturnBps || 0)
+    modelOutcomeSummary.avgMaxAdverseExcursionBps = Number(data.avgMaxAdverseExcursionBps || 0)
     modelOutcomeSummary.horizonMinutes = Number(data.horizonMinutes || 0)
     modelOutcomeSummary.pathType = data.pathType || 'ACTIVE'
+    modelOutcomeSummary.sampleCount = Number(data.sampleCount || 0)
+    modelOutcomeSummary.observedOutcomeCount = Number(data.observedOutcomeCount || 0)
+    modelOutcomeSummary.outcomeCoverage = Number(data.outcomeCoverage || 0)
+    modelOutcomeSummary.syntheticExposure = Number(data.syntheticExposure || 0)
+    modelOutcomeSummary.metricScope = data.metricScope || 'OBSERVED_OUTCOME'
+    modelOutcomeSummary.provenance = data.provenance || ''
+  }
+
+  const applyDecisionFeedbackKpi = (payload) => {
+    const data = payload?.data || payload || {}
+    decisionFeedbackKpi.totalDecisions = Number(data.totalDecisions || 0)
+    decisionFeedbackKpi.acceptCount = Number(data.acceptCount || 0)
+    decisionFeedbackKpi.rejectCount = Number(data.rejectCount || 0)
+    decisionFeedbackKpi.unsureCount = Number(data.unsureCount || data.holdCount || 0)
+    decisionFeedbackKpi.holdCount = Number(data.holdCount || data.unsureCount || 0)
+    decisionFeedbackKpi.acceptedRecommendationRate = Number(data.acceptedRecommendationRate || 0)
+    decisionFeedbackKpi.mttdMs = Number(data.mttdMs || 0)
+    decisionFeedbackKpi.agentChatCount = Number(data.agentChatCount || 0)
+    decisionFeedbackKpi.agentGroundedCount = Number(data.agentGroundedCount || 0)
+    decisionFeedbackKpi.agentMissingEvidenceCount = Number(data.agentMissingEvidenceCount || 0)
+    decisionFeedbackKpi.agentGroundedRate = Number(data.agentGroundedRate || 0)
+    decisionFeedbackKpi.agentTraceableCount = Number(data.agentTraceableCount || 0)
+    decisionFeedbackKpi.agentTraceableRate = Number(data.agentTraceableRate || 0)
+    decisionFeedbackKpi.agentFeedbackCount = Number(data.agentFeedbackCount || 0)
+    decisionFeedbackKpi.agentHelpfulCount = Number(data.agentHelpfulCount || 0)
+    decisionFeedbackKpi.agentMisleadingCount = Number(data.agentMisleadingCount || 0)
+    decisionFeedbackKpi.agentHelpfulRate = Number(data.agentHelpfulRate || 0)
+    decisionFeedbackKpi.agentAdoptedCount = Number(data.agentAdoptedCount || 0)
+    decisionFeedbackKpi.agentIgnoredCount = Number(data.agentIgnoredCount || 0)
+    decisionFeedbackKpi.agentAdoptionRate = Number(data.agentAdoptionRate || 0)
+    decisionFeedbackKpi.decisionQualityFactCount = Number(data.decisionQualityFactCount || 0)
+    decisionFeedbackKpi.decisionQualitySuggestionCount = Number(
+      data.decisionQualitySuggestionCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityFeedbackLinkedCount = Number(
+      data.decisionQualityFeedbackLinkedCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeLinkedCount = Number(
+      data.decisionQualityOutcomeLinkedCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityEvidenceLinkedCount = Number(
+      data.decisionQualityEvidenceLinkedCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityFeedbackLinkedRate = Number(
+      data.decisionQualityFeedbackLinkedRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeLinkedRate = Number(
+      data.decisionQualityOutcomeLinkedRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityEvidenceLinkedRate = Number(
+      data.decisionQualityEvidenceLinkedRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityModelSignalSuggestionCount = Number(
+      data.decisionQualityModelSignalSuggestionCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityModelSignalOutcomeLinkedCount = Number(
+      data.decisionQualityModelSignalOutcomeLinkedCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityModelSignalOutcomeLinkedRate = Number(
+      data.decisionQualityModelSignalOutcomeLinkedRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityReadinessStatus =
+      data.decisionQualityReadinessStatus || 'INSUFFICIENT_SAMPLE'
+    decisionFeedbackKpi.decisionQualityReadinessReason =
+      data.decisionQualityReadinessReason || 'suggestion_sample_below_minimum'
+    decisionFeedbackKpi.decisionQualityMinSuggestionCount = Number(
+      data.decisionQualityMinSuggestionCount || 30
+    )
+    decisionFeedbackKpi.decisionQualityMaxSyntheticOutcomeRate = Number(
+      data.decisionQualityMaxSyntheticOutcomeRate || 0.2
+    )
+    decisionFeedbackKpi.decisionQualitySyntheticOutcomeRate = Number(
+      data.decisionQualitySyntheticOutcomeRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeEvaluatedCount = Number(
+      data.decisionQualityOutcomeEvaluatedCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeEvaluationCoverageRate = Number(
+      data.decisionQualityOutcomeEvaluationCoverageRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeEvaluationInvalidCount = Number(
+      data.decisionQualityOutcomeEvaluationInvalidCount || 0
+    )
+    decisionFeedbackKpi.decisionQualityOutcomeEvaluationInvalidRate = Number(
+      data.decisionQualityOutcomeEvaluationInvalidRate || 0
+    )
+    decisionFeedbackKpi.decisionQualityAvgOutcomeEvaluationLagMs = Number(
+      data.decisionQualityAvgOutcomeEvaluationLagMs || 0
+    )
+    decisionFeedbackKpi.decisionQualityLatestOutcomeEvaluatedAtMs = Number(
+      data.decisionQualityLatestOutcomeEvaluatedAtMs || 0
+    )
+    decisionFeedbackKpi.decisionQualityScopeSymbol = data.decisionQualityScopeSymbol || 'ALL'
+    decisionFeedbackKpi.decisionQualityScopeOutcomeHorizonMinutes =
+      data.decisionQualityScopeOutcomeHorizonMinutes || 'ALL'
+    decisionFeedbackKpi.decisionQualityScopeLookbackHours =
+      data.decisionQualityScopeLookbackHours || 'ALL'
+    decisionFeedbackKpi.decisionQualityScopeWindowAnchor =
+      data.decisionQualityScopeWindowAnchor || 'DECISION_TRIGGER_TS_MS'
+    decisionFeedbackKpi.decisionQualitySourceBreakdown = Array.isArray(
+      data.decisionQualitySourceBreakdown
+    )
+      ? data.decisionQualitySourceBreakdown.map((row) => ({
+          decisionSource: row?.decisionSource || 'UNKNOWN',
+          suggestionCount: Number(row?.suggestionCount || 0),
+          feedbackLinkedCount: Number(row?.feedbackLinkedCount || 0),
+          outcomeLinkedCount: Number(row?.outcomeLinkedCount || 0),
+          evidenceLinkedCount: Number(row?.evidenceLinkedCount || 0),
+          feedbackLinkedRate: Number(row?.feedbackLinkedRate || 0),
+          outcomeLinkedRate: Number(row?.outcomeLinkedRate || 0),
+          evidenceLinkedRate: Number(row?.evidenceLinkedRate || 0),
+          previousSuggestionCount: Number(row?.previousSuggestionCount || 0),
+          previousOutcomeLinkedCount: Number(row?.previousOutcomeLinkedCount || 0),
+          previousOutcomeLinkedRate: Number(row?.previousOutcomeLinkedRate || 0),
+          outcomeLinkedRateDelta: Number(row?.outcomeLinkedRateDelta || 0),
+          previousOutcomeHitRate: Number(row?.previousOutcomeHitRate || 0),
+          outcomeHitRateDelta: Number(row?.outcomeHitRateDelta || 0),
+          previousAvgOutcomeAlignedReturnBps: Number(row?.previousAvgOutcomeAlignedReturnBps || 0),
+          avgOutcomeAlignedReturnBpsDelta: Number(row?.avgOutcomeAlignedReturnBpsDelta || 0),
+          previousAvgOutcomeMaeBps: Number(row?.previousAvgOutcomeMaeBps || 0),
+          avgOutcomeMaeBpsDelta: Number(row?.avgOutcomeMaeBpsDelta || 0),
+          previousOutcomeReturnSampleCount: Number(row?.previousOutcomeReturnSampleCount || 0),
+          previousOutcomeMaeSampleCount: Number(row?.previousOutcomeMaeSampleCount || 0),
+          outcomeHitRate: Number(row?.outcomeHitRate || 0),
+          avgOutcomeAlignedReturnBps: Number(row?.avgOutcomeAlignedReturnBps || 0),
+          avgOutcomeMaeBps: Number(row?.avgOutcomeMaeBps || 0),
+          outcomeReturnSampleCount: Number(row?.outcomeReturnSampleCount || 0),
+          outcomeMaeSampleCount: Number(row?.outcomeMaeSampleCount || 0),
+          p10OutcomeAlignedReturnBps: Number(row?.p10OutcomeAlignedReturnBps || 0),
+          p50OutcomeAlignedReturnBps: Number(row?.p50OutcomeAlignedReturnBps || 0),
+          p95OutcomeMaeBps: Number(row?.p95OutcomeMaeBps || 0),
+          observedOutcomeCount: Number(row?.observedOutcomeCount || 0),
+          derivedOutcomeCount: Number(row?.derivedOutcomeCount || 0),
+          syntheticOutcomeCount: Number(row?.syntheticOutcomeCount || 0),
+          syntheticOutcomeRate: Number(row?.syntheticOutcomeRate || 0),
+          readinessStatus: row?.readinessStatus || 'INSUFFICIENT_SAMPLE',
+          readinessReason: row?.readinessReason || 'suggestion_sample_below_minimum',
+          minSuggestionCount: Number(row?.minSuggestionCount || 30),
+          maxSyntheticOutcomeRate: Number(row?.maxSyntheticOutcomeRate || 0.2)
+        }))
+      : []
+    decisionFeedbackKpi.paperTradingSignalCount = Number(data.paperTradingSignalCount || 0)
+    decisionFeedbackKpi.paperTradingRealtimeCount = Number(data.paperTradingRealtimeCount || 0)
+    decisionFeedbackKpi.paperTradingManualCount = Number(data.paperTradingManualCount || 0)
+    decisionFeedbackKpi.paperTradingRealtimeRate = Number(data.paperTradingRealtimeRate || 0)
+    decisionFeedbackKpi.paperTradingTraceableCount = Number(data.paperTradingTraceableCount || 0)
+    decisionFeedbackKpi.paperTradingTraceableRate = Number(data.paperTradingTraceableRate || 0)
+    decisionFeedbackKpi.paperTradingOutcomeCount = Number(data.paperTradingOutcomeCount || 0)
+    decisionFeedbackKpi.paperTradingAvgReturnPct = Number(data.paperTradingAvgReturnPct || 0)
+    decisionFeedbackKpi.paperTradingAvgMaxDrawdownPct = Number(
+      data.paperTradingAvgMaxDrawdownPct || 0
+    )
+    decisionFeedbackKpi.paperTradingAvgWinRatePct = Number(data.paperTradingAvgWinRatePct || 0)
+    decisionFeedbackKpi.paperTradingDirectionEvaluatedCount = Number(
+      data.paperTradingDirectionEvaluatedCount || 0
+    )
+    decisionFeedbackKpi.paperTradingDirectionHitCount = Number(
+      data.paperTradingDirectionHitCount || 0
+    )
+    decisionFeedbackKpi.paperTradingDirectionHitRate = Number(
+      data.paperTradingDirectionHitRate || 0
+    )
+    decisionFeedbackKpi.paperTradingRiskEvaluatedCount = Number(
+      data.paperTradingRiskEvaluatedCount || 0
+    )
+    decisionFeedbackKpi.paperTradingRiskBreachCount = Number(data.paperTradingRiskBreachCount || 0)
+    decisionFeedbackKpi.paperTradingRiskBreachRate = Number(data.paperTradingRiskBreachRate || 0)
+    decisionFeedbackKpi.paperTradingRiskBreachThresholdPct = Number(
+      data.paperTradingRiskBreachThresholdPct || 0
+    )
+    decisionFeedbackKpi.paperTradingOutcomeMode =
+      data.paperTradingOutcomeMode || 'CUMULATIVE_SNAPSHOT'
+    decisionFeedbackKpi.paperTradingRiskMetricType =
+      data.paperTradingRiskMetricType || 'SNAPSHOT_MAX_DRAWDOWN'
+    decisionFeedbackKpi.paperTradingFixedHorizonOutcomeCount = Number(
+      data.paperTradingFixedHorizonOutcomeCount || 0
+    )
+    decisionFeedbackKpi.paperTradingFixedHorizonHitRate = Number(
+      data.paperTradingFixedHorizonHitRate || 0
+    )
+    decisionFeedbackKpi.paperTradingFixedHorizonAvgReturnBps = Number(
+      data.paperTradingFixedHorizonAvgReturnBps || 0
+    )
+    decisionFeedbackKpi.paperTradingFixedHorizonAvgAlignedReturnBps = Number(
+      data.paperTradingFixedHorizonAvgAlignedReturnBps || 0
+    )
+    decisionFeedbackKpi.paperTradingFixedHorizonAvgMaeBps = Number(
+      data.paperTradingFixedHorizonAvgMaeBps || 0
+    )
+    decisionFeedbackKpi.paperTradingFixedHorizonOutcomeMode =
+      data.paperTradingFixedHorizonOutcomeMode || 'FIXED_HORIZON'
+    decisionFeedbackKpi.paperTradingFixedHorizonRiskMetricType =
+      data.paperTradingFixedHorizonRiskMetricType || 'MAX_ADVERSE_EXCURSION'
+    decisionFeedbackKpi.paperTradingFixedHorizonReadinessStatus =
+      data.paperTradingFixedHorizonReadinessStatus || 'NO_SAMPLE'
+    decisionFeedbackKpi.paperTradingFixedHorizonReadinessReason =
+      data.paperTradingFixedHorizonReadinessReason || 'no_completed_fixed_horizon_outcome'
+    decisionFeedbackKpi.paperTradingScopeSymbol = data.paperTradingScopeSymbol || 'ALL'
+    decisionFeedbackKpi.paperTradingScopeFeedMode = data.paperTradingScopeFeedMode || 'ALL'
+    decisionFeedbackKpi.paperTradingScopeSignalSource = data.paperTradingScopeSignalSource || 'ALL'
+    decisionFeedbackKpi.paperTradingScopeStrategyType = data.paperTradingScopeStrategyType || 'ALL'
+    decisionFeedbackKpi.paperTradingScopeInterval = data.paperTradingScopeInterval || 'ALL'
+    decisionFeedbackKpi.paperTradingScopeAccountId = data.paperTradingScopeAccountId || 'ALL'
   }
 
   const applyModelOutcomeScorecard = (payload) => {
@@ -501,19 +812,19 @@ export function useAnalysisWorkbench() {
       const data = modelSignalsRes.value.data || modelSignalsRes.value
       modelSignals.value = data.items || data.signals || data || []
     } else {
-      console.warn('加载模型信号失败:', modelSignalsRes.reason)
+      devWarn('加载模型信号失败:', modelSignalsRes.reason)
     }
 
     if (confluenceRes.status === 'fulfilled' && confluenceRes.value) {
       applyTimeframeConfluence(confluenceRes.value)
     } else {
-      console.warn('加载多周期共振失败:', confluenceRes.reason)
+      devWarn('加载多周期共振失败:', confluenceRes.reason)
     }
 
     if (riskDecisionRes.status === 'fulfilled' && riskDecisionRes.value) {
       applyRiskDecision(riskDecisionRes.value)
     } else {
-      console.warn('加载实时风控决策失败:', riskDecisionRes.reason)
+      devWarn('加载实时风控决策失败:', riskDecisionRes.reason)
     }
   }
 
@@ -535,53 +846,67 @@ export function useAnalysisWorkbench() {
     if (qualityRes.status === 'fulfilled' && qualityRes.value) {
       applyQualityReport(qualityRes.value)
     } else {
-      console.warn('加载质量报告失败:', qualityRes.reason)
+      devWarn('加载质量报告失败:', qualityRes.reason)
     }
 
     if (pipelineRes.status === 'fulfilled' && pipelineRes.value) {
       applyPipelineStatus(pipelineRes.value)
     } else {
-      console.warn('加载管道状态失败:', pipelineRes.reason)
+      devWarn('加载管道状态失败:', pipelineRes.reason)
     }
 
     if (onChainRes.status === 'fulfilled' && onChainRes.value) {
       applyOnChainExchangeFlow(onChainRes.value)
     } else {
-      console.warn('加载链上流向证据失败:', onChainRes.reason)
+      devWarn('加载链上流向证据失败:', onChainRes.reason)
     }
   }
 
   const loadSlowModelData = async () => {
-    const [driftRes, outcomeRes, scorecardRes, governanceRes] = await Promise.allSettled([
-      getModelDrift(selectedSymbol.value),
-      getModelOutcomes(selectedSymbol.value),
-      getModelOutcomeScorecard(selectedSymbol.value),
-      getModelGovernance(selectedSymbol.value, 72)
-    ])
+    const [driftRes, outcomeRes, scorecardRes, governanceRes, feedbackKpiRes] =
+      await Promise.allSettled([
+        getModelDrift(selectedSymbol.value),
+        getModelOutcomes(selectedSymbol.value),
+        getModelOutcomeScorecard(selectedSymbol.value),
+        getModelGovernance(selectedSymbol.value, 72),
+        getKpiReport({
+          symbol: selectedSymbol.value,
+          decisionQualityOutcomeHorizonMinutes: timeframeToMinutes(selectedModelTimeframe.value),
+          decisionQualityLookbackHours: DECISION_QUALITY_LOOKBACK_HOURS,
+          decisionQualityWindowAnchor: DECISION_QUALITY_WINDOW_ANCHOR,
+          paperTradingInterval: selectedModelTimeframe.value
+        })
+      ])
 
     if (driftRes.status === 'fulfilled' && driftRes.value) {
       const data = driftRes.value?.data || driftRes.value
       modelDrifts.value = data.items || data.drifts || data || []
     } else {
-      console.warn('加载模型漂移失败:', driftRes.reason)
+      devWarn('加载模型漂移失败:', driftRes.reason)
     }
 
     if (outcomeRes.status === 'fulfilled' && outcomeRes.value) {
       applyModelOutcomes(outcomeRes.value)
     } else {
-      console.warn('加载模型后验评估失败:', outcomeRes.reason)
+      devWarn('加载模型后验评估失败:', outcomeRes.reason)
     }
 
     if (scorecardRes.status === 'fulfilled' && scorecardRes.value) {
       applyModelOutcomeScorecard(scorecardRes.value)
     } else {
-      console.warn('加载模型评分卡失败:', scorecardRes.reason)
+      devWarn('加载模型评分卡失败:', scorecardRes.reason)
     }
 
     if (governanceRes.status === 'fulfilled' && governanceRes.value) {
       applyModelGovernance(governanceRes.value)
     } else {
-      console.warn('加载模型治理快照失败:', governanceRes.reason)
+      devWarn('加载模型治理快照失败:', governanceRes.reason)
+    }
+
+    if (feedbackKpiRes.status === 'fulfilled' && feedbackKpiRes.value) {
+      applyDecisionFeedbackKpi(feedbackKpiRes.value)
+    } else {
+      devWarn('加载告警反馈 KPI 失败:', feedbackKpiRes.reason)
     }
   }
 
@@ -602,7 +927,7 @@ export function useAnalysisWorkbench() {
       await loadPrimaryAnalysisData()
     } catch (error) {
       primaryError = error
-      console.error('加载分析主报告失败:', error)
+      devError('加载分析主报告失败:', error)
     }
 
     const sidecarTasks = []
@@ -648,7 +973,7 @@ export function useAnalysisWorkbench() {
       }
       attributionData.value = data
     } catch (error) {
-      console.warn('加载回测归因失败:', error)
+      devWarn('加载回测归因失败:', error)
       ElMessage.error('加载回测归因失败')
       attributionData.value = null
     } finally {
@@ -768,6 +1093,7 @@ export function useAnalysisWorkbench() {
     modelOutcomeScorecards,
     modelActiveOutcomeScorecards,
     modelOutcomeSummary,
+    decisionFeedbackKpi,
     modelOutcomeRecommendation,
     modelGovernance,
     modelPhysicalRegistry,

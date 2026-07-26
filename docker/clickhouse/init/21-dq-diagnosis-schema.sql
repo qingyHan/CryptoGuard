@@ -1,22 +1,13 @@
 -- ========================================
--- ClickHouse DDL for Data Intelligence Support Pillar One (3.1)
--- Table for DQ Causal Diagnosis & Self-Healing Recommendations
+-- DQ 因果诊断与自愈建议表（ads_dq_diagnosis）
 -- ========================================
-
-CREATE DATABASE IF NOT EXISTS crypto_data;
-
-USE crypto_data;
-
-CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
-    event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
-    symbol String CODEC(ZSTD(3)),
-    source String CODEC(ZSTD(3)),
-    cause Enum8('clock_skew'=1, 'format_drift'=2, 'seq_gap'=3, 'cross_disagree'=4, 'latency_spike'=5, 'unknown'=99) CODEC(ZSTD(3)),
-    confidence Float32 CODEC(ZSTD(3)),
-    suggested_action String CODEC(ZSTD(3)),
-    evidence_refs Array(String) CODEC(ZSTD(3)),
-    auto_executed Bool CODEC(ZSTD(3)),
-    created_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(created_at)
-ORDER BY (event_time, symbol, source)
-TTL created_at + INTERVAL 90 DAY;
+--
+-- 本文件曾重复定义 ads_dq_diagnosis —— 与 20-layered-schema.sql 中的定义逐字相同。
+-- 靠 IF NOT EXISTS 暂时无害，但改动其中一份时另一份不会跟着变，
+-- 新建环境与既有环境会静默拿到不同的表结构。
+--
+-- 2026-07-26 起，ads_dq_diagnosis 的唯一事实源是：
+--     docker/clickhouse/init/20-layered-schema.sql（ADS 层）
+--
+-- 本文件仅保留为占位说明，不再声明任何表结构。
+-- tests/test_infra_config_contract.py 会校验没有表被重复定义。

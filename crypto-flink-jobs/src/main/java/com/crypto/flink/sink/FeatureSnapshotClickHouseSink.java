@@ -18,6 +18,7 @@ import java.sql.SQLException;
 public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
     private static final long serialVersionUID = 1L;
+    private static final int LOW_LATENCY_BATCH_SIZE = 1;
 
     public static final String INSERT_SQL = "INSERT INTO ads_feature_snapshot_1m "
             + "(std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, "
@@ -40,7 +41,7 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
     private static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
 
         FeatureSnapshotSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password);
+            super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);
         }
 
         @Override

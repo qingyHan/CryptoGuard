@@ -1,10 +1,16 @@
 package com.crypto.api.cognition.sidecar;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.crypto.api.controller.DataFlowMonitorController;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.LatencyMonitorService;
+import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
+import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -16,6 +22,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * Internal Data API — Python AI Sidecar 回调专用
@@ -44,6 +51,11 @@ public class InternalDataController {
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
     private final CounterfactualReplayService counterfactualReplayService;
+    private final ReleaseGateService releaseGateService;
+    private final DataFlowMonitorController dataFlowMonitorController;
+    private final LatencyMonitorService latencyMonitorService;
+    private final SourceHealthEvidenceService sourceHealthEvidenceService;
+    private final OrderbookSource orderbookSource;
 
     // [3.1.0 安全加固 C4] X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
@@ -52,12 +64,39 @@ public class InternalDataController {
             @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
-            CounterfactualReplayService counterfactualReplayService) {
+            CounterfactualReplayService counterfactualReplayService,
+            ReleaseGateService releaseGateService,
+            DataFlowMonitorController dataFlowMonitorController,
+            LatencyMonitorService latencyMonitorService,
+            SourceHealthEvidenceService sourceHealthEvidenceService,
+            OrderbookSource orderbookSource) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
         this.counterfactualReplayService = counterfactualReplayService;
+        this.releaseGateService = releaseGateService;
+        this.dataFlowMonitorController = dataFlowMonitorController;
+        this.latencyMonitorService = latencyMonitorService;
+        this.sourceHealthEvidenceService = sourceHealthEvidenceService;
+        this.orderbookSource = orderbookSource;
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // 运行态证据（只读；供 Python Agent 回答 DQ/运维问题时 grounding）
+    // ─────────────────────────────────────────────────────────────────
+    @GetMapping("/ops/runtime")
+    public Map<String, Object> getOpsRuntimeEvidence() {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("source", "java-monitor-internal");
+        response.put("provenance", "OBSERVED");
+        response.put("observedAt", System.currentTimeMillis());
+        response.put("releaseGate", readRuntimeSignal("releaseGate", releaseGateService::evaluate));
+        response.put("pipeline", readRuntimeSignal("pipeline", dataFlowMonitorController::getDataFlowOverview));
+        response.put("scheduler", readRuntimeSignal("scheduler", dataFlowMonitorController::getSchedulerStats));
+        response.put("freshness", readRuntimeSignal("freshness", latencyMonitorService::getLatencySnapshots));
+        response.put("sourceHealth", readRuntimeSignal("sourceHealth", this::readSourceHealth));
+        return response;
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -92,8 +131,12 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("klines", rows, "count", rows.size());
         } catch (Exception e) {
-            log.warn("internal/kline failed: {}", e.getMessage());
-            return Map.of("klines", List.of(), "error", e.getMessage());
+            log.warn("internal/kline failed: reason={}", failureReason(e));
+            return Map.of(
+                    "klines", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -116,8 +159,12 @@ public class InternalDataController {
             List<AlertRecordPO> rows = alertRecordMapper.selectList(q);
             return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size());
         } catch (Exception e) {
-            log.warn("internal/alerts failed: {}", e.getMessage());
-            return Map.of("alerts", List.of(), "error", e.getMessage());
+            log.warn("internal/alerts failed: reason={}", failureReason(e));
+            return Map.of(
+                    "alerts", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -136,8 +183,10 @@ public class InternalDataController {
             if (alert == null) return ResponseEntity.status(404).body(Map.of("error", "alert_not_found"));
             return alert;
         } catch (Exception e) {
-            log.warn("internal/alert/{} failed: {}", alertId, e.getMessage());
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            log.warn("internal/alert failed: reason={}", failureReason(e));
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -151,24 +200,30 @@ public class InternalDataController {
             @RequestParam(required = false) String end) {
         try {
             StringBuilder sql = new StringBuilder(
-                    "SELECT symbol, exchange_a, exchange_b, spread_pct, alert_time, severity " +
+                    "SELECT symbol, low_exchange AS exchange_a, high_exchange AS exchange_b, " +
+                    "spread_pct, detected_at AS alert_time, " +
+                    "multiIf(spread_pct >= 0.005, 'HIGH', spread_pct >= 0.003, 'MEDIUM', 'LOW') AS severity " +
                     "FROM ads_arbitrage_alerts WHERE symbol = ?");
             List<Object> params = new ArrayList<>();
             params.add(symbol);
             if (start != null && !start.isBlank()) {
-                sql.append(" AND alert_time >= ?");
+                sql.append(" AND detected_at >= ?");
                 params.add(parseTs(start));
             }
             if (end != null && !end.isBlank()) {
-                sql.append(" AND alert_time <= ?");
+                sql.append(" AND detected_at <= ?");
                 params.add(parseTs(end));
             }
-            sql.append(" ORDER BY alert_time DESC LIMIT 200");
+            sql.append(" ORDER BY detected_at DESC LIMIT 200");
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
-            log.warn("internal/arbitrage failed: {}", e.getMessage());
-            return Map.of("events", List.of(), "error", e.getMessage());
+            log.warn("internal/arbitrage failed: reason={}", failureReason(e));
+            return Map.of(
+                    "events", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -193,8 +248,12 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
-            log.warn("internal/onchain failed: {}", e.getMessage());
-            return Map.of("events", List.of(), "error", e.getMessage());
+            log.warn("internal/onchain failed: reason={}", failureReason(e));
+            return Map.of(
+                    "events", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -214,8 +273,10 @@ public class InternalDataController {
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
             return rows.get(0);
         } catch (Exception e) {
-            log.warn("internal/model/prediction failed: {}", e.getMessage());
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            log.warn("internal/model/prediction failed: reason={}", failureReason(e));
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -257,9 +318,10 @@ public class InternalDataController {
                     "avgReturn30m", avgAlignedReturnBps / 10_000.0d));
             return response;
         } catch (Exception e) {
-            log.warn("internal/model/outcome/hit-rate failed: {}", e.getMessage());
+            log.warn("internal/model/outcome/hit-rate failed: reason={}", failureReason(e));
             response.put("historicalHitRate", null);
-            response.put("error", e.getMessage());
+            response.put("error", "internal_data_unavailable");
+            response.put("errorType", failureReason(e));
             return response;
         }
     }
@@ -281,8 +343,10 @@ public class InternalDataController {
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             return rows.get(0);
         } catch (Exception e) {
-            log.warn("internal/feature/snapshot failed: {}", e.getMessage());
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            log.warn("internal/feature/snapshot failed: reason={}", failureReason(e));
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -294,17 +358,20 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam String ts) {
         try {
-            // 直接从 dws_fused_ticker_1s 取最近时点的融合盘口快照；不存在则返回 404
-            String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, fused_price, " +
-                    "source_prices, source_weights, confidence " +
-                    "FROM dws_fused_ticker_1s WHERE std_symbol = ? AND ts <= ? " +
-                    "ORDER BY ts DESC LIMIT 1";
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
-            if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));
-            return rows.get(0);
+            Map<String, Object> snapshot = orderbookSource.latestNear(MarketEvent.builder()
+                    .eventType("INTERNAL_ORDERBOOK_QUERY")
+                    .symbol(symbol)
+                    .triggerTime(parseTs(ts))
+                    .build());
+            if (snapshot == null || snapshot.isEmpty()) {
+                return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));
+            }
+            return snapshot;
         } catch (Exception e) {
-            log.warn("internal/orderbook failed: {}", e.getMessage());
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+            log.warn("internal/orderbook failed: reason={}", failureReason(e));
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -335,8 +402,12 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
-            log.warn("internal/suspect failed: {}", e.getMessage());
-            return Map.of("events", List.of(), "error", e.getMessage());
+            log.warn("internal/suspect failed: reason={}", failureReason(e));
+            return Map.of(
+                    "events", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -363,8 +434,12 @@ public class InternalDataController {
             List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(sql, pgVec, pgVec, Math.min(k, 20));
             return Map.of("cases", cases, "count", cases.size());
         } catch (Exception e) {
-            log.warn("internal/cases/recall failed: {}", e.getMessage());
-            return Map.of("cases", List.of(), "error", e.getMessage());
+            log.warn("internal/cases/recall failed: reason={}", failureReason(e));
+            return Map.of(
+                    "cases", List.of(),
+                    "count", 0,
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
         }
     }
 
@@ -431,6 +506,26 @@ public class InternalDataController {
     // ─────────────────────────────────────────────────────────────────
     // 帮助方法
     // ─────────────────────────────────────────────────────────────────
+    private Object readRuntimeSignal(String signalName, Supplier<?> supplier) {
+        try {
+            return supplier.get();
+        } catch (Exception e) {
+            log.warn("internal/ops/runtime {} failed: reason={}", signalName, failureReason(e));
+            return Map.of(
+                    "status", "UNAVAILABLE",
+                    "error", "internal_data_unavailable",
+                    "errorType", failureReason(e));
+        }
+    }
+
+    private Map<String, Object> readSourceHealth() {
+        return sourceHealthEvidenceService.getSourceHealth(null);
+    }
+
+    private static String failureReason(Exception e) {
+        return e == null ? "UnknownException" : e.getClass().getSimpleName();
+    }
+
     private static LocalDateTime parseTs(String s) {
         try {
             if (s.contains("T")) {

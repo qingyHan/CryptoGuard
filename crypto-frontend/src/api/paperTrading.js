@@ -23,6 +23,14 @@ export const feedPaperTradingBar = (accountId, bar) => {
   })
 }
 
+export const feedPaperTradingRealtimeBar = (accountId, params) => {
+  return request({
+    url: `/paper-trading/accounts/${accountId}/feed/realtime`,
+    method: 'post',
+    data: params
+  })
+}
+
 export const getPaperTradingPerformance = (accountId) => {
   return request({
     url: `/paper-trading/accounts/${accountId}/performance`,

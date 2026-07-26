@@ -140,6 +140,58 @@ class WhyEngineServiceTest {
     }
 
     @Test
+    @DisplayName("analyze — 配置了内部 token 时，代理请求必须携带 X-Internal-Token")
+    void testProxyRequestCarriesInternalToken() throws Exception {
+        // Arrange：Python sidecar 的 security 中间件对 /api/cognition/** 强制校验 X-Internal-Token，
+        // 缺失该头会被 401 拒绝，进而让本类静默降级到模板叙事——用户看到的是"降级"，而不是真实推理。
+        cognitionProperties.getPy().setInternalToken("test-internal-token");
+        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(MockitoGenericSupport.httpResponse(200,
+                        objectMapper.writeValueAsString(WhyResponse.builder()
+                                .summary("市场发生波动 [trigger-evt-12345]。")
+                                .drivers(List.of())
+                                .model("m")
+                                .correlationId("why-evt-12345")
+                                .build())));
+
+        // Act
+        whyEngineService.analyze(triggerEvent);
+
+        // Assert
+        ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(requestCaptor.capture(), MockitoGenericSupport.<String>anyBodyHandler());
+        assertEquals(
+                java.util.Optional.of("test-internal-token"),
+                requestCaptor.getValue().headers().firstValue("X-Internal-Token"),
+                "代理到 Python sidecar 的请求必须携带 X-Internal-Token，否则会被 401 静默降级");
+    }
+
+    @Test
+    @DisplayName("analyze — 未配置内部 token 时不发送空头（保持本地无鉴权部署可用）")
+    void testProxyRequestOmitsInternalTokenWhenUnset() throws Exception {
+        // Arrange
+        when(graphBuilder.buildFor(triggerEvent)).thenReturn(testGraph);
+        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
+                .thenReturn(MockitoGenericSupport.httpResponse(200,
+                        objectMapper.writeValueAsString(WhyResponse.builder()
+                                .summary("市场发生波动 [trigger-evt-12345]。")
+                                .drivers(List.of())
+                                .model("m")
+                                .correlationId("why-evt-12345")
+                                .build())));
+
+        // Act
+        whyEngineService.analyze(triggerEvent);
+
+        // Assert
+        ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient).send(requestCaptor.capture(), MockitoGenericSupport.<String>anyBodyHandler());
+        assertTrue(requestCaptor.getValue().headers().firstValue("X-Internal-Token").isEmpty(),
+                "未配置 token 时不应发送空的 X-Internal-Token 头");
+    }
+
+    @Test
     @DisplayName("analyze — 本地配置关闭 Python 认知层，触发 Double-Defense 优雅降级")
     void testPythonDisabledFallback() {
         // Arrange

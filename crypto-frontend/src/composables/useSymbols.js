@@ -4,6 +4,7 @@
  */
 import { ref, onMounted } from 'vue'
 import { getUserSymbolPreferences } from '@/api/userPreference'
+import { devWarn } from '@/utils/devLog'
 
 const DEFAULT_SYMBOLS = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT', 'XRP-USDT', 'ADA-USDT']
 
@@ -25,7 +26,7 @@ export function useSymbols(initialSymbol = 'BTC-USDT', autoLoad = true) {
         selectedSymbol.value = symbols.value[0]
       }
     } catch (error) {
-      console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+      devWarn('加载用户交易对偏好失败，使用默认交易对:', error)
     } finally {
       loading.value = false
     }

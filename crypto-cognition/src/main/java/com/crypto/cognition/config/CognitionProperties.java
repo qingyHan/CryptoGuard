@@ -29,11 +29,28 @@ public class CognitionProperties {
      */
     private String pythonEngineUrl = "http://crypto-cognition-py:8090";
 
+    /** Python sidecar 互通配置（与 CognitionPyClient 共用同一批 {@code cognition.py.*} 属性） */
+    private PyProperties py = new PyProperties();
+
     /** 大语言模型（LLM）相关配置 */
     private LlmProperties llm = new LlmProperties();
 
     /** 案例库（Case Library）向量召回相关配置 */
     private CaseLibProperties caselib = new CaseLibProperties();
+
+    @Data
+    public static class PyProperties {
+        /**
+         * 调用 Python sidecar 时携带的内部鉴权令牌（请求头 {@code X-Internal-Token}）。
+         * <p>
+         * 绑定 {@code cognition.py.internal-token}，与 {@code CognitionPyClient} 读取的是同一个属性，
+         * 容器环境由 {@code COGNITION_PY_INTERNAL_TOKEN} 注入。Python 侧 {@code app/security.py}
+         * 对 {@code /api/cognition/**} 与 {@code /ready} 强制校验该头，未配置令牌时 sidecar fail-closed。
+         * 留空表示本地无鉴权部署，此时不发送该请求头。
+         * </p>
+         */
+        private String internalToken = "";
+    }
 
     @Data
     public static class CaseLibProperties {

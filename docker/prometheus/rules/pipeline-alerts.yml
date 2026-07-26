@@ -64,3 +64,23 @@ groups:
         annotations:
           summary: "crypto-api HTTP P99 latency > 3s"
           description: "API P99 延迟持续超过 3s：排查重查询（HEAVY tier）、ClickHouse 压力或线程池饱和。"
+
+      # JWT 撤销黑名单在 Redis 不可用时有意 fail-open（见 JwtRevocationService 类注释）：
+      # 放行保住了可用性，但会打开"已撤销 token 仍可用"的安全窗口，必须能被告警发现。
+      - alert: JwtRevocationCheckFailingOpen
+        expr: increase(jwt_revocation_check_failures_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "JWT 撤销检查 fail-open（已撤销 token 可能被放行）"
+          description: "Redis 撤销黑名单不可用，鉴权已降级为放行。这是有意的可用性权衡，但期间 token 撤销不生效：请尽快恢复 Redis 并评估是否需要轮换密钥。"
+
+      - alert: JwtRevocationWriteFailing
+        expr: increase(jwt_revocation_write_failures_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "JWT 撤销写入失败（用户以为已登出，token 实际仍有效）"
+          description: "撤销记录未能写入 Redis，登出/吊销操作静默失效。请检查 Redis 可用性。"

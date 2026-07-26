@@ -49,6 +49,7 @@ class JavaApiClient:
         GET  /api/internal/cases/recall?vector=...&k=5
         GET  /api/internal/alert/{alertId}
         GET  /api/internal/suspect?symbol=BTC&start=...&end=...
+        GET  /api/internal/ops/runtime
     """
 
     def __init__(self) -> None:
@@ -226,6 +227,10 @@ class JavaApiClient:
             if e.status == 404:
                 return []
             raise
+
+    async def get_ops_runtime(self) -> dict[str, Any]:
+        data = await self._get("/api/internal/ops/runtime")
+        return data if isinstance(data, dict) else {}
 
     async def close(self) -> None:
         if self._client is not None:

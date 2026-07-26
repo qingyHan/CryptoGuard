@@ -90,6 +90,9 @@ Thumbs.db
 deploy/reports/*.json
 deploy/runtime/
 
+# Generated online Golden Set report
+crypto-cognition-py/promptfoo/golden_set/last_run_report.json
+
 # document
 document/
 面试/

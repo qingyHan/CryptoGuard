@@ -24,7 +24,15 @@ class FakeRegistry:
         return "- query_kline(symbol): Get OHLCV\n- query_alerts(symbol): Get alerts\n- query_arbitrage_events(symbol): Get arbitrage"
 
     def as_openai_tools(self) -> list[dict]:
-        return _tools_for(["query_kline", "query_alerts", "query_arbitrage_events", "final_answer"])
+        return _tools_for([
+            "query_kline",
+            "query_alerts",
+            "query_arbitrage_events",
+            "query_ops_runtime",
+            "query_dq_suspect_events",
+            "get_now",
+            "final_answer",
+        ])
 
     async def dispatch(self, tool_name: str, args: dict) -> Observation:
         self.calls.append((tool_name, args))
@@ -32,8 +40,25 @@ class FakeRegistry:
             "query_kline": {"klines": [{"close": 100}], "count": 1},
             "query_alerts": {"alerts": [], "count": 0},
             "query_arbitrage_events": {"events": [{"spread": 0.4}], "count": 1},
+            "query_ops_runtime": {
+                "source": "java-monitor-internal",
+                "provenance": "OBSERVED",
+                "releaseGate": {"status": "PASS"},
+                "pipeline": {"status": "HEALTHY"},
+                "scheduler": {"status": "RUNNING"},
+                "freshness": {"dws_fused_ticker_1s": {"status": "HEALTHY"}},
+                "sourceHealth": {"status": "HEALTHY"},
+            },
+            "query_dq_suspect_events": {"events": [{"source": "binance"}, {"source": "okx"}], "count": 2},
+            "get_now": {"now": "2026-06-19T00:00:00Z"},
         }
         return Observation(tool_name=tool_name, success=True, result=counts.get(tool_name, {"count": 0}))
+
+
+class FailingRegistry(FakeRegistry):
+    async def dispatch(self, tool_name: str, args: dict) -> Observation:
+        self.calls.append((tool_name, args))
+        return Observation(tool_name=tool_name, success=False, error=f"{tool_name}_down")
 
 
 class TemplateGateway:
@@ -67,6 +92,9 @@ async def test_agent_fallback_collects_project_grounding_evidence():
 
     assert response.is_template_fallback is True
     assert "项目内数据工具" in response.answer
+    assert response.grounded is True
+    assert response.evidence_count == 3
+    assert response.data_missing_reason is None
     assert "K线 1 条" in response.answer
     assert "套利事件 1 条" in response.answer
     assert [name for name, _ in registry.calls] == [
@@ -123,6 +151,9 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
     response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="现在行情如何")
 
     assert response.is_template_fallback is False
+    assert response.grounded is True
+    assert response.evidence_count == 1
+    assert response.data_missing_reason is None
     assert response.answer == "BTC 近一分钟走平。"
     # 工具确实被原生调用执行了
     assert [name for name, _ in registry.calls] == ["query_kline"]
@@ -137,17 +168,155 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
 
 
 @pytest.mark.asyncio
-async def test_native_no_tool_calls_is_treated_as_direct_answer():
-    """模型不发起工具调用、直接用自然语言作答时，作为最终答案返回（非降级）。"""
+async def test_empty_final_answer_uses_grounded_fallback_instead_of_reporting_success():
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [
+            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "   "})]),
+        ]
+    )
+
+    response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="现在行情如何")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "empty_final_answer"
+    assert response.grounded is True
+    assert response.evidence_count == 1
+    assert response.answer != "(empty)"
+    assert "项目内数据工具" in response.answer
+
+
+@pytest.mark.asyncio
+async def test_native_no_tool_calls_collects_grounding_instead_of_direct_answer():
+    """模型不发起工具调用时，不得直接返回自由文本金融判断。"""
     registry = FakeRegistry()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway([_llm(text="直接回答：暂无显著异动。")])
 
     response = await orchestrator.run(session_id="s2", symbol="ETH-USDT", query="有异动吗")
 
-    assert response.is_template_fallback is False
-    assert "暂无显著异动" in response.answer
-    assert registry.calls == []  # 未触发任何工具
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "missing_project_tool_call"
+    assert response.grounded is True
+    assert response.evidence_count == 3
+    assert response.data_missing_reason is None
+    assert "直接回答" not in response.answer
+    assert "项目内数据工具" in response.answer
+    assert [name for name, _ in registry.calls] == [
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_data_quality_query_fallback_collects_dq_suspect_evidence():
+    """数据质量/运维类问题的兜底证据应优先来自 DQ 项目工具。"""
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway([_llm(text="直接回答：数据质量正常。")])
+
+    response = await orchestrator.run(session_id="s2", symbol="BTC-USDT", query="数据质量现在有没有异常")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "missing_project_tool_call"
+    assert response.grounded is True
+    assert response.evidence_count == 3
+    assert response.data_missing_reason is None
+    assert "直接回答" not in response.answer
+    assert "运行态 releaseGate=PASS" in response.answer
+    assert "DQ可疑事件 2 条" in response.answer
+    assert [name for name, _ in registry.calls] == [
+        "query_ops_runtime",
+        "query_dq_suspect_events",
+        "query_alerts",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_final_answer_without_project_evidence_collects_grounding_instead():
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [_llm(tool_calls=[ToolCall(id="t1", name="final_answer", arguments={"answer": "无证据直接结论"})])]
+    )
+
+    response = await orchestrator.run(session_id="s2", symbol="ETH-USDT", query="风险如何")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "final_answer_without_project_evidence"
+    assert "无证据直接结论" not in response.answer
+    assert [name for name, _ in registry.calls] == [
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_final_answer_after_only_failed_tool_is_not_accepted():
+    registry = FailingRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [
+            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "可以做多"})]),
+        ]
+    )
+
+    response = await orchestrator.run(session_id="s2", symbol="BTC-USDT", query="风险如何")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "final_answer_without_project_evidence"
+    assert "可以做多" not in response.answer
+    assert "项目内证据不足" in response.answer
+    assert "query_kline 失败" in response.answer
+
+
+@pytest.mark.asyncio
+async def test_final_answer_after_only_non_project_data_tool_is_not_accepted():
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [
+            _llm(tool_calls=[ToolCall(id="t1", name="get_now", arguments={})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "可以直接买入"})]),
+        ]
+    )
+
+    response = await orchestrator.run(session_id="s2", symbol="BTC-USDT", query="可以买入吗")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "final_answer_without_project_evidence"
+    assert "可以直接买入" not in response.answer
+    assert [name for name, _ in registry.calls] == [
+        "get_now",
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_grounding_fallback_reports_missing_evidence_when_all_tools_fail():
+    registry = FailingRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway([_llm(text="直接回答：暂无风险")])
+
+    response = await orchestrator.run(session_id="s2", symbol="BTC-USDT", query="风险如何")
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "missing_project_tool_call"
+    assert response.grounded is False
+    assert response.evidence_count == 0
+    assert response.data_missing_reason == "project_evidence_unavailable"
+    assert "直接回答" not in response.answer
+    assert "项目内证据不足" in response.answer
+    assert "query_kline 失败" in response.answer
+    assert "query_alerts 失败" in response.answer
+    assert "query_arbitrage_events 失败" in response.answer
 
 
 @pytest.mark.asyncio
@@ -156,7 +325,10 @@ async def test_native_request_uses_messages_and_tools_not_regex_prompt():
     registry = FakeRegistry()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
-        [_llm(tool_calls=[ToolCall(id="t1", name="final_answer", arguments={"answer": "ok"})])]
+        [
+            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "ok"})]),
+        ]
     )
 
     await orchestrator.run(session_id="s3", symbol="BTC-USDT", query="hi")
@@ -215,26 +387,28 @@ async def test_step_budget_exhaustion_falls_back():
 async def test_tool_error_is_threaded_back_and_loop_continues():
     """单个工具执行失败时，错误观测回灌给模型，循环不崩、仍可继续到 final_answer。"""
 
-    class FailingRegistry(FakeRegistry):
+    class RecoveringRegistry(FakeRegistry):
         async def dispatch(self, tool_name: str, args: dict) -> Observation:
             self.calls.append((tool_name, args))
             if tool_name == "query_kline":
                 return Observation(tool_name=tool_name, success=False, error="clickhouse_down")
             return Observation(tool_name=tool_name, success=True, result={"count": 0})
 
-    registry = FailingRegistry()
+    registry = RecoveringRegistry()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
             _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "K线源暂不可用，已说明。"})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t3", name="final_answer", arguments={"answer": "K线源暂不可用，告警侧无新增。已说明。"})]),
         ]
     )
 
     response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="行情")
 
     assert response.is_template_fallback is False
-    assert response.answer == "K线源暂不可用，已说明。"
+    assert response.answer == "K线源暂不可用，告警侧无新增。已说明。"
+    assert [name for name, _ in registry.calls] == ["query_kline", "query_alerts"]
     # 失败工具的错误被记录进该步 observation
     failed_step = next(s for s in response.steps if s.action_name == "query_kline")
     assert isinstance(failed_step.observation, dict) and "error" in failed_step.observation
@@ -242,6 +416,45 @@ async def test_tool_error_is_threaded_back_and_loop_continues():
     second_req = orchestrator._gateway.requests[1]
     tool_msg = next(m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1")
     assert "clickhouse_down" in tool_msg["content"]
+
+
+@pytest.mark.asyncio
+async def test_sensitive_tool_error_is_sanitized_before_steps_and_llm_messages():
+    class SensitiveRecoveringRegistry(FakeRegistry):
+        async def dispatch(self, tool_name: str, args: dict) -> Observation:
+            self.calls.append((tool_name, args))
+            if tool_name == "query_kline":
+                return Observation(
+                    tool_name=tool_name,
+                    success=False,
+                    error="RuntimeError: SELECT * FROM kline_data WHERE token='must-not-log' AND payload='{secret}'",
+                )
+            return Observation(tool_name=tool_name, success=True, result={"alerts": [], "count": 0})
+
+    registry = SensitiveRecoveringRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [
+            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})]),
+            _llm(tool_calls=[ToolCall(id="t3", name="final_answer", arguments={"answer": "已基于可用告警证据降级说明。"})]),
+        ]
+    )
+
+    response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="行情")
+
+    failed_step = next(s for s in response.steps if s.action_name == "query_kline")
+    assert failed_step.observation == {"error": "RuntimeError: tool_execution_failed"}
+    second_req = orchestrator._gateway.requests[1]
+    tool_msg = next(m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1")
+    for text in (
+        str(failed_step.observation),
+        tool_msg["content"],
+        response.model_dump_json(),
+    ):
+        assert "must-not-log" not in text
+        assert "payload" not in text
+        assert "SELECT *" not in text
 
 
 def test_synthesize_view_spec_from_kline_evidence():

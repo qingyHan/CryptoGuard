@@ -122,8 +122,8 @@ public class OrderbookSourceImpl implements OrderbookSource {
                 log.debug("交易对 [{}] 命中真实盘口快照（{}，staleness={}ms）", symbol, exchange, staleness);
                 return map;
             } catch (Exception e) {
-                log.warn("读取交易对 [{}] 真实盘口快照失败（{}），尝试下一来源/降级：{}",
-                        symbol, exchange, e.getMessage());
+                log.warn("读取交易对 [{}] 真实盘口快照失败（{}），尝试下一来源/降级：reason={}",
+                        symbol, exchange, e.getClass().getSimpleName());
             }
         }
         return null;
@@ -199,7 +199,8 @@ public class OrderbookSourceImpl implements OrderbookSource {
             depthMap.put("provenance", "SYNTHETIC");
             return depthMap;
         } catch (Exception e) {
-            log.error("生成交易对 [{}] 合成盘口快照异常：{}", symbol, e.getMessage(), e);
+            log.error("生成交易对 [{}] 合成盘口快照异常：reason={}",
+                    symbol, e.getClass().getSimpleName());
             return Collections.emptyMap();
         }
     }

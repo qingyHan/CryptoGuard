@@ -18,7 +18,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
-
 import java.util.stream.Collectors;
 
 /**
@@ -77,7 +76,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotReadable(HttpMessageNotReadableException e) {
-        log.warn("请求体解析失败: {}", e.getMessage());
+        log.warn("请求体解析失败: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.badRequest("请求体格式错误，请检查 JSON 是否合法"));
     }
@@ -122,7 +121,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException e) {
-        log.warn("拒绝访问: {}", e.getMessage());
+        log.warn("拒绝访问: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(ApiResponse.error(403, "权限不足，拒绝访问"));
     }
@@ -132,7 +131,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiResponse<Void>> handleAuthentication(AuthenticationException e) {
-        log.warn("认证失败: {}", e.getMessage());
+        log.warn("认证失败: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(ApiResponse.error(401, "认证失败，请重新登录"));
     }
@@ -142,8 +141,8 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
-        log.warn("业务异常 [{}]: {}", e.getBizCode(), e.getMessage());
         int statusCode = e.getHttpStatus() != null ? e.getHttpStatus().value() : 500;
+        log.warn("业务异常 code={} status={} type={}", e.getBizCode(), statusCode, exceptionType(e));
         return ResponseEntity.status(statusCode)
                 .body(ApiResponse.error(e.getBizCode(), e.getMessage()));
     }
@@ -153,7 +152,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(DataValidationException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataValidation(DataValidationException e) {
-        log.warn("数据校验异常: {}", e.getMessage());
+        log.warn("数据校验异常: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.error(BizCode.INVALID_PARAMETER.getCode(), e.getMessage()));
     }
@@ -163,7 +162,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException e) {
-        log.warn("参数错误: {}", e.getMessage());
+        log.warn("参数错误: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.badRequest(e.getMessage()));
     }
@@ -173,7 +172,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(NullPointerException.class)
     public ResponseEntity<ApiResponse<Void>> handleNullPointer(NullPointerException e) {
-        log.error("空指针异常: {}", e.getMessage(), e);
+        log.error("空指针异常: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResponse.error(500, "数据异常，请稍后重试"));
     }
@@ -191,8 +190,8 @@ public class GlobalExceptionHandler {
         boolean timeout = cause instanceof java.util.concurrent.TimeoutException
                 || (cause != null && cause.getClass().getSimpleName().toLowerCase().contains("timeout"));
         boolean unavailable = cause instanceof org.springframework.dao.DataAccessResourceFailureException;
-        log.error("ClickHouse 查询失败 sqlKey={} cause={}", e.getSqlKey(),
-                cause == null ? null : cause.getClass().getSimpleName(), e);
+        log.error("ClickHouse 查询失败 sqlKey={} type={} cause={}",
+                e.getSqlKey(), exceptionType(e), exceptionType(cause));
         if (timeout) {
             return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
                     .body(ApiResponse.error(504, "查询超时，请缩小时间范围后重试"));
@@ -211,7 +210,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataAccessUnavailable(
             org.springframework.dao.DataAccessResourceFailureException e) {
-        log.error("依赖服务暂不可用: {}", e.getMessage(), e);
+        log.error("依赖服务暂不可用: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ApiResponse.error(503, "依赖服务暂不可用，请稍后重试"));
     }
@@ -224,7 +223,7 @@ public class GlobalExceptionHandler {
             org.springframework.dao.QueryTimeoutException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleTimeout(Exception e) {
-        log.error("请求超时: {}", e.getMessage(), e);
+        log.error("请求超时: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
                 .body(ApiResponse.error(504, "请求超时，请稍后重试或缩小查询范围"));
     }
@@ -234,8 +233,12 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleException(Exception e) {
-        log.error("未处理的异常: {}", e.getMessage(), e);
+        log.error("未处理的异常: type={}", exceptionType(e));
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResponse.error(500, "服务器内部错误，请稍后重试"));
+    }
+
+    private static String exceptionType(Throwable e) {
+        return e == null ? "UnknownCause" : e.getClass().getSimpleName();
     }
 }

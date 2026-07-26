@@ -34,7 +34,7 @@ def render_template_narrative(
 
     # Summary — 至少含一个引用
     summary = (
-        f"{trigger.symbol} 在 {trigger.trigger_time} 触发了 {trigger.event_type} 事件。"
+        f"{trigger.symbol} 在 {trigger.trigger_time} 触发了 {trigger.event_type} 事件 [{primary_node_id}]。"
         f"由于 LLM 推理通道当前不可用（{reason}），以下是基于证据节点 [{primary_node_id}] 的模板化总结。"
     )
 

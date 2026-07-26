@@ -30,4 +30,14 @@ public class PaperTradingBarRequest implements Serializable {
     private String signal;
 
     private String signalLabel;
+
+    private String feedMode;
+
+    private String interval;
+
+    private String signalSource;
+
+    private String dataSource;
+
+    private Long dataFreshnessMs;
 }

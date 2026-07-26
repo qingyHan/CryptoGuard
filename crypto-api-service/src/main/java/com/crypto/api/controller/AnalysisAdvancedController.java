@@ -409,6 +409,16 @@ public class AnalysisAdvancedController {
                 .mapToDouble(Double::doubleValue)
                 .average()
                 .orElse(0.0);
+        double avgMaxAdverseExcursionBps = items.stream()
+                .map(item -> toDouble(item.get("max_adverse_excursion_bps")))
+                .filter(value -> value > -999999)
+                .mapToDouble(Double::doubleValue)
+                .average()
+                .orElse(0.0);
+        int sampleCount = items.size();
+        long observedOutcomeCount = items.stream()
+                .filter(this::hasObservedOutcome)
+                .count();
 
         Map<String, Object> data = new HashMap<>();
         data.put("symbol", symbol);
@@ -427,6 +437,13 @@ public class AnalysisAdvancedController {
         data.put("hitRate", items.isEmpty() ? 0.0 : (double) hitCount / items.size() * 100);
         data.put("avgReturnBps", avgReturnBps);
         data.put("avgAlignedReturnBps", avgAlignedReturnBps);
+        data.put("avgMaxAdverseExcursionBps", avgMaxAdverseExcursionBps);
+        data.put("sampleCount", sampleCount);
+        data.put("observedOutcomeCount", observedOutcomeCount);
+        data.put("outcomeCoverage", sampleCount == 0 ? 0.0 : (double) observedOutcomeCount / sampleCount * 100);
+        data.put("syntheticExposure", 0.0d);
+        data.put("metricScope", "OBSERVED_OUTCOME");
+        data.put("provenance", "CLICKHOUSE_ADS_SIGNAL_OUTCOME_EVAL_1M");
         data.put("items", items);
         return ApiResponse.success(data);
     }
@@ -807,6 +824,10 @@ public class AnalysisAdvancedController {
 
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private boolean hasObservedOutcome(Map<String, Object> item) {
+        return item != null && !stringValue(item.get("outcome")).isBlank();
     }
 
     private String normalizeTimeframe(String timeframe) {

@@ -22,6 +22,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { getUserSymbolPreferences } from '@/api/userPreference'
+import { devWarn } from '@/utils/devLog'
 
 const props = defineProps({
   modelValue: { type: String, default: 'BTC-USDT' },
@@ -57,7 +58,7 @@ const loadUserSymbols = async () => {
     }
     emit('symbols-loaded', symbols.value)
   } catch (error) {
-    console.warn('加载用户交易对偏好失败，使用默认交易对:', error)
+    devWarn('加载用户交易对偏好失败，使用默认交易对:', error)
   }
 }
 

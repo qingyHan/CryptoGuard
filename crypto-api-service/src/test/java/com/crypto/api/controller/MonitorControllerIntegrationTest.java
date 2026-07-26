@@ -11,6 +11,7 @@ import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.ReleaseGateService;
+import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
@@ -43,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = MonitorController.class)
-@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, SourceHealthEvidenceService.class })
 @SuppressWarnings("null")
 class MonitorControllerIntegrationTest {
 
@@ -58,6 +59,9 @@ class MonitorControllerIntegrationTest {
 
     @MockitoBean
     private ValueOperations<String, Object> valueOperations;
+
+    @MockitoBean
+    private ValueOperations<String, String> stringValueOperations;
 
     @MockitoBean
     private DataFlowMonitorController dataFlowMonitorController;
@@ -89,6 +93,7 @@ class MonitorControllerIntegrationTest {
     @BeforeEach
     void passThroughJwtFilter() throws Exception {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);
             ServletResponse response = invocation.getArgument(1);
@@ -101,17 +106,18 @@ class MonitorControllerIntegrationTest {
     @Test
     @WithMockUser
     void sourcesShouldRecomputeConnectivityForSelectedSources() throws Exception {
-        Map<String, Object> sourceHealth = new LinkedHashMap<>();
-        sourceHealth.put("trackedSymbols", 4);
-        sourceHealth.put("activeSymbols", 4);
-        sourceHealth.put("expectedSources", 3);
-        sourceHealth.put("healthySymbols", 3);
-        sourceHealth.put("degradedSymbols", 1);
-        sourceHealth.put("globalCoverage", 0.75d);
-        sourceHealth.put("minHealthyCoverage", 0.666d);
-        sourceHealth.put("sourceActiveSymbols", Map.of("okx", 4, "binance", 0, "bybit", 2));
-
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(sourceHealth);
+        when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
+                {
+                  "trackedSymbols": 4,
+                  "activeSymbols": 4,
+                  "expectedSources": 3,
+                  "healthySymbols": 3,
+                  "degradedSymbols": 1,
+                  "globalCoverage": 0.75,
+                  "minHealthyCoverage": 0.666,
+                  "sourceActiveSymbols": {"okx": 4, "binance": 0, "bybit": 2}
+                }
+                """);
 
         mockMvc.perform(get("/api/monitor/sources")
                         .param("sources", "okx,binance"))
@@ -128,17 +134,18 @@ class MonitorControllerIntegrationTest {
     @Test
     @WithMockUser
     void sourcesShouldSurfaceHeartbeatStalenessDiagnostics() throws Exception {
-        Map<String, Object> sourceHealth = new LinkedHashMap<>();
-        sourceHealth.put("activeSymbols", 4);
-        sourceHealth.put("degradedSymbols", 0);
-        sourceHealth.put("globalCoverage", 1.0d);
-        sourceHealth.put("minHealthyCoverage", 0.666d);
-        sourceHealth.put("sourceActiveSymbols", Map.of("okx", 4, "binance", 0));
-
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(sourceHealth);
+        when(stringValueOperations.get("monitor:source:health:global")).thenReturn("""
+                {
+                  "activeSymbols": 4,
+                  "degradedSymbols": 0,
+                  "globalCoverage": 1.0,
+                  "minHealthyCoverage": 0.666,
+                  "sourceActiveSymbols": {"okx": 4, "binance": 0}
+                }
+                """);
         // okx 心跳新鲜 → 不 stale；binance 无心跳记录 → stale。
-        when(valueOperations.get("monitor:source:last_seen:okx")).thenReturn(System.currentTimeMillis());
-        when(valueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
+        when(stringValueOperations.get("monitor:source:last_seen:okx")).thenReturn(String.valueOf(System.currentTimeMillis()));
+        when(stringValueOperations.get("monitor:source:last_seen:binance")).thenReturn(null);
 
         mockMvc.perform(get("/api/monitor/sources")
                         .param("sources", "okx,binance"))
@@ -225,6 +232,8 @@ class MonitorControllerIntegrationTest {
                         50L,
                         0L,
                         Instant.parse("2026-04-16T20:00:00Z"),
+                        "PASS",
+                        "stable",
                         List.of()),
                 new ReleaseGateService.PipelineOutputCheck(
                         true,
@@ -336,6 +345,8 @@ class MonitorControllerIntegrationTest {
                 .andExpect(jsonPath("$.data.collectorIngress.status").value("PASS_LEADER"))
                 .andExpect(jsonPath("$.data.freshness.status").value("PASS"))
                 .andExpect(jsonPath("$.data.dqQuarantine.status").value("PASS"))
+                .andExpect(jsonPath("$.data.dqQuarantine.incidentStatus").value("PASS"))
+                .andExpect(jsonPath("$.data.dqQuarantine.incidentReason").value("stable"))
                 .andExpect(jsonPath("$.data.dqQuarantine.latestQuarantinedAt").value("2026-04-16T20:00:00Z"))
                 .andExpect(jsonPath("$.data.pipelineOutput.status").value("PASS"))
                 .andExpect(jsonPath("$.data.pipelineOutput.aggregationLagSeconds").value(60))

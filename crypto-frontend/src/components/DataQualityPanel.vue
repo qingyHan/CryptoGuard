@@ -3,16 +3,7 @@
     <div class="dq-header">
       <span class="title">数据质量（DQ）</span>
       <div class="header-tags">
-        <el-tag
-          size="small"
-          :type="
-            incident.status === 'ALERT'
-              ? 'danger'
-              : incident.status === 'WATCH'
-                ? 'warning'
-                : 'success'
-          "
-        >
+        <el-tag size="small" :type="incidentTagType">
           事件态 {{ incident.status || 'STARTING' }}
         </el-tag>
         <el-tag
@@ -75,20 +66,19 @@
       </div>
       <div class="dq-item">
         <div class="label">当前事件态</div>
-        <div
-          class="value small"
-          :class="
-            incident.status === 'ALERT' ? 'danger' : incident.status === 'WATCH' ? 'warning' : ''
-          "
-        >
+        <div data-testid="dq-incident-status" class="value small" :class="incidentValueClass">
           {{ incident.status || 'STARTING' }}
         </div>
       </div>
       <div class="dq-item">
         <div class="label">升级原因</div>
-        <div class="value small" :class="incident.status !== 'PASS' ? 'danger' : ''">
+        <div data-testid="dq-incident-reason" class="value small" :class="incidentValueClass">
           {{ incidentReasonText }}
         </div>
+      </div>
+      <div v-if="incidentSourceText" class="dq-item">
+        <div class="label">事件来源</div>
+        <div class="value small">{{ incidentSourceText }}</div>
       </div>
       <div class="dq-item">
         <div class="label">自动处置</div>
@@ -197,6 +187,31 @@ const toFiniteNumber = (value, fallback = 0) => {
 const formatPercent = (value, digits = 1) => `${(toFiniteNumber(value) * 100).toFixed(digits)}%`
 
 const formatDecimal = (value, digits = 3) => toFiniteNumber(value).toFixed(digits)
+
+const incidentStatus = computed(() => String(props.incident?.status || 'STARTING').toUpperCase())
+
+const incidentTagType = computed(() => {
+  if (incidentStatus.value === 'ALERT') return 'danger'
+  if (incidentStatus.value === 'WATCH' || incidentStatus.value === 'UNKNOWN') return 'warning'
+  if (incidentStatus.value === 'PASS') return 'success'
+  return 'info'
+})
+
+const incidentValueClass = computed(() => {
+  if (incidentStatus.value === 'ALERT') return 'danger'
+  if (incidentStatus.value === 'WATCH' || incidentStatus.value === 'UNKNOWN') return 'warning'
+  return ''
+})
+
+const incidentSourceText = computed(() => {
+  const label = String(props.incident?.sourceLabel || '').trim()
+  if (label) return label
+  const source = String(props.incident?.source || '').trim()
+  if (!source) return ''
+  if (source === 'release-gate') return '发布门禁'
+  if (source === 'dq-current-state') return 'DQ当前状态'
+  return source
+})
 
 const formatReasonText = (value, { fallback = '稳定' } = {}) => {
   if (!value) return fallback

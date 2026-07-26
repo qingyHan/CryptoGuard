@@ -20,8 +20,12 @@ public class ClickHouseQueryException extends RuntimeException {
     }
 
     public ClickHouseQueryException(String sqlKey, Throwable cause) {
-        super("ClickHouse query [" + sqlKey + "] failed: " + (cause == null ? "" : cause.getMessage()), cause);
+        super("ClickHouse query [" + sqlKey + "] failed: " + failureReason(cause), cause);
         this.sqlKey = sqlKey;
+    }
+
+    private static String failureReason(Throwable cause) {
+        return cause == null ? "UnknownCause" : cause.getClass().getSimpleName();
     }
 
     public String getSqlKey() {

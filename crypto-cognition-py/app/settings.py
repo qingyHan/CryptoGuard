@@ -54,6 +54,18 @@ class LlmSettings(BaseSettings):
     llm_timeout_seconds: int = 30
     llm_max_retries: int = 2
 
+    # 成本核算价目（美元 / 每百万 token）。留 0 表示"未计价"：
+    # 此时 cog_llm_call_log.cost_usd 保持 0 且 status 记为 unpriced，
+    # 而不是用一个拍脑袋的估算值冒充真实成本。
+    price_input_per_1m_usd: float = Field(
+        default=0.0,
+        validation_alias=AliasChoices("COGNITION_LLM_PRICE_INPUT_PER_1M_USD", "LLM_PRICE_INPUT_PER_1M_USD"),
+    )
+    price_output_per_1m_usd: float = Field(
+        default=0.0,
+        validation_alias=AliasChoices("COGNITION_LLM_PRICE_OUTPUT_PER_1M_USD", "LLM_PRICE_OUTPUT_PER_1M_USD"),
+    )
+
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
 
@@ -140,14 +152,13 @@ class SecuritySettings(BaseSettings):
 
 
 class ObservabilitySettings(BaseSettings):
-    langfuse_enabled: bool = False
-    langfuse_public_key: str = ""
-    langfuse_secret_key: str = ""
-    langfuse_host: str = "https://cloud.langfuse.com"
+    """当前 sidecar 只暴露 Prometheus 指标（``app/observability/metrics.py`` + ``GET /metrics``）。
 
-    otel_enabled: bool = False
-    otel_exporter_otlp_endpoint: str = "http://otel-collector:4318"
-    otel_service_name: str = "crypto-cognition-py"
+    这里曾经还有 langfuse_* 与 otel_* 字段，但 ``app/`` 下从未有过任何 Instrumentor 或
+    TracerProvider 初始化代码——链路追踪从未生效。2026-07-26 起按"要么真接线、要么不留配置"
+    的原则移除，避免让接手者误以为 tracing 已就绪。若future 要接 OTel，
+    请连同 ``app/`` 内的初始化代码一起加回，``tests/test_no_unwired_observability_config.py`` 会校验两者不脱节。
+    """
 
     prometheus_enabled: bool = True
 
@@ -155,7 +166,7 @@ class ObservabilitySettings(BaseSettings):
 
 
 class AgentSettings(BaseSettings):
-    agent_max_steps: int = 8
+    agent_max_steps: int = 4
     agent_token_budget_per_session: int = 30000
     # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮 ReAct
     agent_tool_timeout_seconds: float = 15.0
@@ -191,6 +202,16 @@ class FundingSettings(BaseSettings):
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
+    WEAK_PROD_VALUE_PATTERNS = (
+        "admin123456",
+        "changeme",
+        "replace_with",
+        "local-placeholder",
+        "local-dev-placeholder",
+        "local_dev",
+        "local-dev",
+    )
+
     def __init__(self) -> None:
         self.service = ServiceSettings()
         self.llm = LlmSettings()
@@ -205,10 +226,42 @@ class Settings:
         self.agent = AgentSettings()
         self.why_engine = WhyEngineSettings()
         self.funding = FundingSettings()
+        self._validate_prod_runtime()
 
     @property
     def is_prod(self) -> bool:
         return self.service.env == "prod"
+
+    def _validate_prod_runtime(self) -> None:
+        if not self.is_prod:
+            return
+
+        required_settings = {
+            "COGNITION_PY_INTERNAL_TOKEN/PY_SIDECAR_INTERNAL_TOKEN": self.security.internal_token,
+            "JAVA_API_INTERNAL_TOKEN": self.java.java_api_internal_token,
+            "COGNITION_LLM_PRIMARY_BASE_URL/LLM_PRIMARY_BASE_URL/OPENAI_BASE_URL": self.llm.primary_base_url,
+            "COGNITION_LLM_PRIMARY_MODEL/LLM_PRIMARY_MODEL/OPENAI_MODEL": self.llm.primary_model,
+            "COGNITION_LLM_PRIMARY_KEY/LLM_PRIMARY_API_KEY/OPENAI_API_KEY": self.llm.primary_api_key,
+        }
+        missing = [
+            key for key, value in required_settings.items()
+            if not value.strip()
+        ]
+        if missing:
+            raise RuntimeError(
+                "Production cognition sidecar settings missing required env: "
+                + ", ".join(missing)
+            )
+
+        weak = [
+            key for key, value in required_settings.items()
+            if any(pattern in value.strip().lower() for pattern in self.WEAK_PROD_VALUE_PATTERNS)
+        ]
+        if weak:
+            raise RuntimeError(
+                "Production cognition sidecar settings contain local placeholder values: "
+                + ", ".join(weak)
+            )
 
 
 @lru_cache(maxsize=1)

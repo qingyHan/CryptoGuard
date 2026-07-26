@@ -10,6 +10,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -19,11 +20,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -49,16 +55,21 @@ class DataCollectorServiceSwitchTest {
     private ValueOperations<String, Object> valueOperations;
 
     @Mock
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> stringValueOperations;
+
+    @Mock
     private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
+
+    @Mock
+    private CollectorLoadProfileMetrics loadProfileMetrics;
 
     private DataCollectorService service;
 
     @BeforeEach
     void setUp() {
-        OkxApiProperties okxApiProperties = new OkxApiProperties();
-        BinanceProperties binanceProperties = new BinanceProperties();
-        BybitProperties bybitProperties = new BybitProperties();
-
         lenient().when(binanceEndpointManager.normalizeBinanceSubscriptionSymbol(anyString()))
                 .thenAnswer(invocation -> normalizeBinance(invocation.getArgument(0, String.class)));
         lenient().when(binanceEndpointManager.resolveStdSymbol(anyString()))
@@ -67,34 +78,31 @@ class DataCollectorServiceSwitchTest {
         lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of());
+        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        lenient().when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
 
-        service = new DataCollectorService(
-                okxApiProperties,
-                binanceProperties,
-                bybitProperties,
-                binanceEndpointManager,
-                sourceHealthService,
-                symbolMappingClient,
-                tradeEventProcessor,
-                redisTemplate,
-                subscriptionSwitcher);
+        service = newServiceWithoutStringRedisTemplate();
+        service.setLoadProfileMetrics(loadProfileMetrics);
+        configureActiveProfile(service);
+    }
 
-        ReflectionTestUtils.setField(service, "loadSheddingEnabled", true);
-        ReflectionTestUtils.setField(service, "loadSheddingActivationMs", 1_000L);
-        ReflectionTestUtils.setField(service, "loadSheddingRecoveryMs", 120_000L);
-        ReflectionTestUtils.setField(service, "loadSheddingCoreSymbols", List.of("BTC-USDT"));
-        ReflectionTestUtils.setField(service, "externalRemediationEnabled", true);
-        ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
-        ReflectionTestUtils.setField(service, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
-        ReflectionTestUtils.setField(service, "configuredBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
-        ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
-        ReflectionTestUtils.setField(service, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
-        ReflectionTestUtils.setField(service, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
-        Collection<?> trackedSymbols = collectionField(service, "trackedSymbols");
+    private void configureActiveProfile(DataCollectorService target) {
+        ReflectionTestUtils.setField(target, "loadSheddingEnabled", true);
+        ReflectionTestUtils.setField(target, "loadSheddingActivationMs", 1_000L);
+        ReflectionTestUtils.setField(target, "loadSheddingRecoveryMs", 120_000L);
+        ReflectionTestUtils.setField(target, "loadSheddingCoreSymbols", List.of("BTC-USDT"));
+        ReflectionTestUtils.setField(target, "externalRemediationEnabled", true);
+        ReflectionTestUtils.setField(target, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(target, "configuredBinanceSymbols", List.of("btcusdt", "ethusdt"));
+        ReflectionTestUtils.setField(target, "configuredBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(target, "activeOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        ReflectionTestUtils.setField(target, "activeBinanceSymbols", List.of("btcusdt", "ethusdt"));
+        ReflectionTestUtils.setField(target, "activeBybitSymbols", List.of("BTC-USDT", "ETH-USDT"));
+        Collection<?> trackedSymbols = collectionField(target, "trackedSymbols");
         trackedSymbols.clear();
         addAll(trackedSymbols, List.of("BTC-USDT", "ETH-USDT"));
-        ((AtomicLong) ReflectionTestUtils.getField(service, "pressureModeSinceMs")).set(System.currentTimeMillis() - 5_000L);
-        ((AtomicLong) ReflectionTestUtils.getField(service, "recoveryModeSinceMs")).set(0L);
+        ((AtomicLong) ReflectionTestUtils.getField(target, "pressureModeSinceMs")).set(System.currentTimeMillis() - 5_000L);
+        ((AtomicLong) ReflectionTestUtils.getField(target, "recoveryModeSinceMs")).set(0L);
     }
 
     @Test
@@ -144,6 +152,49 @@ class DataCollectorServiceSwitchTest {
         Assertions.assertEquals(
                 Set.of("BTC-USDT", "ETH-USDT"),
                 ReflectionTestUtils.getField(service, "trackedSymbols"));
+        Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
+                ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldRecordLoadProfileFailureStageMetric() throws Exception {
+        doThrow(new URISyntaxException("wss://binance", "boom"))
+                .when(subscriptionSwitcher)
+                .rebuildBinance(List.of("btcusdt"));
+
+        service.reconcileLoadShedding();
+
+        verify(loadProfileMetrics).record(argThat(result ->
+                result != null
+                        && result.originalFailureStage()
+                        == CollectorLoadProfileApplier.FailureStage.TARGET_SWITCH
+                        && result.rollbackFailureStage() == null
+                        && result.rollbackSucceeded()));
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldNotExposeTargetProfileBeforeBaselineCommitSucceeds() {
+        AtomicReference<List<String>> activeOkxDuringFailedBaseline = new AtomicReference<>();
+        doAnswer(invocation -> {
+            List<String> okxSymbols = invocation.getArgument(0);
+            if (okxSymbols.equals(List.of("BTC-USDT"))) {
+                activeOkxDuringFailedBaseline.set(service.getActiveOkxSymbols());
+                throw new IllegalStateException("baseline failed");
+            }
+            return null;
+        }).when(sourceHealthService).refreshExpectedSourceCoverageBaseline(
+                org.mockito.ArgumentMatchers.<List<String>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any(),
+                org.mockito.ArgumentMatchers.<List<String>>any());
+
+        service.reconcileLoadShedding();
+
+        Assertions.assertEquals(
+                List.of("BTC-USDT", "ETH-USDT"),
+                activeOkxDuringFailedBaseline.get());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getActiveOkxSymbols());
+        Assertions.assertEquals(List.of("btcusdt", "ethusdt"), service.getActiveBinanceSymbols());
+        Assertions.assertEquals(List.of("BTC-USDT", "ETH-USDT"), service.getActiveBybitSymbols());
         Assertions.assertFalse(((java.util.concurrent.atomic.AtomicBoolean)
                 ReflectionTestUtils.getField(service, "loadSheddingActive")).get());
     }
@@ -225,6 +276,39 @@ class DataCollectorServiceSwitchTest {
     }
 
     @Test
+    void reconcileLoadSheddingShouldConsumeJsonRemediationFromStringRedisTemplate() throws Exception {
+        DataCollectorService jsonService = newServiceWithStringRedisTemplate();
+        configureActiveProfile(jsonService);
+        ReflectionTestUtils.setField(jsonService, "loadSheddingEnabled", false);
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn("""
+                {"active":true,"action":"SUPPRESS_SYMBOLS","exchange":"BINANCE",
+                 "suppressedSymbols":["BTC-USDT"],"forceLoadShedding":false,
+                 "reason":"dqIncident=WATCH,exchange=BINANCE","incidentStatus":"WATCH",
+                 "expireAt":4102444800000,"updatedAt":1700000000000}
+                """);
+
+        jsonService.reconcileLoadShedding();
+
+        verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT", "ETH-USDT"));
+        verify(subscriptionSwitcher).rebuildBinance(List.of("ethusdt"));
+        verify(subscriptionSwitcher).rebuildBybit(List.of("BTC-USDT", "ETH-USDT"));
+        verify(valueOperations, never()).get("control:collector:dq:remediation:current");
+    }
+
+    @Test
+    void reconcileLoadSheddingShouldNotFallbackToObjectRemediationWhenStringRedisTemplateIsPresent() {
+        DataCollectorService jsonService = newServiceWithStringRedisTemplate();
+        configureActiveProfile(jsonService);
+        ReflectionTestUtils.setField(jsonService, "loadSheddingEnabled", false);
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
+
+        jsonService.reconcileLoadShedding();
+
+        verify(valueOperations, never()).get("control:collector:dq:remediation:current");
+        verifyNoInteractions(subscriptionSwitcher);
+    }
+
+    @Test
     void resolveOkxReconnectGroupShouldStayWithinActiveSymbolsWhenLoadSheddingReducedProfile() {
         ReflectionTestUtils.setField(service, "configuredOkxSymbols", List.of("BTC-USDT", "ETH-USDT"));
         ReflectionTestUtils.setField(service, "activeOkxSymbols", List.of("BTC-USDT"));
@@ -277,5 +361,32 @@ class DataCollectorServiceSwitchTest {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private DataCollectorService newServiceWithoutStringRedisTemplate() {
+        return new DataCollectorService(
+                new OkxApiProperties(),
+                new BinanceProperties(),
+                new BybitProperties(),
+                binanceEndpointManager,
+                sourceHealthService,
+                symbolMappingClient,
+                tradeEventProcessor,
+                redisTemplate,
+                subscriptionSwitcher);
+    }
+
+    private DataCollectorService newServiceWithStringRedisTemplate() {
+        return new DataCollectorService(
+                new OkxApiProperties(),
+                new BinanceProperties(),
+                new BybitProperties(),
+                binanceEndpointManager,
+                sourceHealthService,
+                symbolMappingClient,
+                tradeEventProcessor,
+                redisTemplate,
+                stringRedisTemplate,
+                subscriptionSwitcher);
     }
 }

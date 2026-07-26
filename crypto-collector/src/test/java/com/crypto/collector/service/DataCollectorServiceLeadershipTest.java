@@ -3,6 +3,7 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
+import com.crypto.collector.client.OkxWebSocketClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.java_websocket.enums.ReadyState;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -25,10 +27,35 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DataCollectorServiceLeadershipTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void connectionStatusShouldCountOnlyDistinctOpenClients() {
+        OkxWebSocketClient openClient = mock(OkxWebSocketClient.class);
+        OkxWebSocketClient closedClient = mock(OkxWebSocketClient.class);
+        when(openClient.isOpen()).thenReturn(true);
+        when(closedClient.isOpen()).thenReturn(false);
+        when(openClient.getReadyState()).thenReturn(ReadyState.OPEN);
+        when(closedClient.getReadyState()).thenReturn(ReadyState.CLOSED);
+
+        Map<String, OkxWebSocketClient> clients =
+                (Map<String, OkxWebSocketClient>) ReflectionTestUtils.getField(service, "clientMap");
+        Assertions.assertNotNull(clients);
+        clients.put("BTC-USDT", openClient);
+        clients.put("ETH-USDT", openClient);
+        clients.put("SOL-USDT", closedClient);
+
+        Map<String, Object> status = service.getConnectionStatus();
+
+        Assertions.assertEquals(1, status.get("totalConnections"));
+        Assertions.assertEquals(1, status.get("okxConnectionGroups"));
+        Assertions.assertEquals(3, status.get("okxSymbolCount"));
+    }
 
     @Mock
     private BinanceEndpointManager binanceEndpointManager;

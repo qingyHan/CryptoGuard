@@ -239,10 +239,14 @@ ensure_env() {
   set_env_default JWT_SECRET "$(random_secret)$(random_secret)"
   set_env_default JAVA_INTERNAL_TOKEN "$(random_secret)"
   set_env_default GRAFANA_PASSWORD "local_grafana_$(random_secret)"
+  # local-only bootstrap defaults: these make the local stack login-friendly,
+  # but production must inject real secrets and must not reuse these values.
+  set_env_default COGNITION_PY_ENV "dev"
   set_env_default APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD "admin123456"
   set_env_default APP_CONFIG_BOOTSTRAP_ADMIN_RESET_PASSWORD "true"
   set_env_default DRUID_MONITOR_PASSWORD "local_dev_druid_monitor_2026!"
   set_env_default HOST_BIND_IP "127.0.0.1"
+  set_env_default POSTGRES_HOST_PORT "15432"
   set_env_default COGNITION_PY_WORKERS "1"
   set_env_default FEATURE_SNAPSHOT_PARALLELISM "1"
   set_env_default DQ_DIAGNOSTIC_PARALLELISM "1"
@@ -260,6 +264,17 @@ ensure_env() {
 
 build_jars() {
   if [[ "${SKIP_MAVEN_BUILD:-false}" == "true" ]]; then
+    local required_artifacts=(
+      "crypto-api-service/target/crypto-api-service-*.jar"
+      "crypto-collector/target/crypto-collector-*.jar"
+      "crypto-flink-jobs/target/crypto-flink-jobs-*.jar"
+    )
+    local artifact_pattern
+    for artifact_pattern in "${required_artifacts[@]}"; do
+      if ! compgen -G "$artifact_pattern" >/dev/null; then
+        die "SKIP_MAVEN_BUILD=true 但缺少运行产物：${artifact_pattern}。请移除 SKIP_MAVEN_BUILD 或先执行 mvn -DskipTests package。"
+      fi
+    done
     warn "SKIP_MAVEN_BUILD=true，跳过 Maven 构建。"
     return 0
   fi

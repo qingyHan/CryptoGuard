@@ -22,7 +22,7 @@ class ClickHouseMetadataRepository {
             List<String> result = clickHouseJdbcTemplate.queryForList(sql, String.class);
             return result != null ? result : List.of();
         } catch (Exception e) {
-            log.error("从ClickHouse查询交易对列表失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse查询交易对列表失败：err={}", failureReason(e));
             return List.of();
         }
     }
@@ -34,7 +34,7 @@ class ClickHouseMetadataRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class);
             return count != null ? count : 0L;
         } catch (Exception e) {
-            log.error("从ClickHouse统计K线数据总数失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse统计K线数据总数失败：err={}", failureReason(e));
             return 0L;
         }
     }
@@ -47,8 +47,12 @@ class ClickHouseMetadataRepository {
             Long count = clickHouseJdbcTemplate.queryForObject(sql, Long.class, dbSymbol);
             return count != null ? count : 0L;
         } catch (Exception e) {
-            log.error("从ClickHouse统计交易对K线数据数量失败：{}", e.getMessage(), e);
+            log.error("从ClickHouse统计交易对K线数据数量失败：err={}", failureReason(e));
             return 0L;
         }
+    }
+
+    private static String failureReason(Throwable cause) {
+        return cause == null ? "UnknownCause" : cause.getClass().getSimpleName();
     }
 }

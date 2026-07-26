@@ -49,6 +49,7 @@
           :symbol="currentSymbol"
           :quick-commands="quickCommands"
           @apply-command="applyQuickCommand"
+          @feedback="handleAgentFeedback"
         />
 
         <ChatComposer
@@ -73,6 +74,7 @@ import {
   listChatSessions,
   getChatSessionMessages,
   deleteChatSession,
+  trackKpiEvent,
   compileCepRule,
   dryRunCepRule,
   replaySandbox
@@ -83,6 +85,7 @@ import ChatMessageList from './ChatMessageList.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { normalizeSymbol } from '@/utils/formatters'
+import { devError } from '@/utils/devLog'
 
 const props = defineProps({
   modelValue: {
@@ -248,7 +251,42 @@ const loadSessions = async () => {
     // listChatSessions 已在 API 层解包，返回会话数组
     sessions.value = await listChatSessions()
   } catch (err) {
-    console.error('获取历史会话失败:', err)
+    devError('获取历史会话失败:', err)
+  }
+}
+
+const normalizeTracePart = (value, fallback) => {
+  const text = String(value || fallback || '').trim()
+  return text.replace(/[^A-Za-z0-9_.-]/g, '_') || fallback
+}
+
+const resolveMessageTimestamp = (message) => {
+  const parsed = Date.parse(message?.createdAt || '')
+  return Number.isFinite(parsed) ? parsed : Date.now()
+}
+
+const buildAgentDecisionTraceId = (message) => {
+  const sessionId = normalizeTracePart(
+    message?.sessionId || activeSessionId.value,
+    'session-unknown'
+  )
+  const messageId = normalizeTracePart(
+    message?.messageId,
+    `message-${resolveMessageTimestamp(message)}`
+  )
+  return `agent:${sessionId}:${messageId}`
+}
+
+const withAgentDecisionTrace = (message) => {
+  if (!message || message.sender !== 'agent') {
+    return message
+  }
+  const decisionTriggerTimestamp =
+    message.decisionTriggerTimestamp || resolveMessageTimestamp(message)
+  return {
+    ...message,
+    decisionTraceId: message.decisionTraceId || buildAgentDecisionTraceId(message),
+    decisionTriggerTimestamp
   }
 }
 
@@ -259,7 +297,7 @@ const handleSelectSession = async (sessionId) => {
   try {
     // getChatSessionMessages 已在 API 层解包+归一化，返回前端 message 数组
     const list = await getChatSessionMessages(sessionId)
-    messages.value = list
+    messages.value = list.map(withAgentDecisionTrace)
     if (list.length > 0) {
       const sess = sessions.value.find((s) => s.sessionId === sessionId)
       if (sess) {
@@ -268,7 +306,7 @@ const handleSelectSession = async (sessionId) => {
     }
     scrollToBottom()
   } catch (err) {
-    console.error('获取会话详情失败:', err)
+    devError('获取会话详情失败:', err)
     ElMessage.error('加载历史会话详情失败')
   } finally {
     loading.value = false
@@ -301,7 +339,7 @@ const handleDeleteSession = async (sessionId) => {
     loadSessions()
   } catch (err) {
     if (err !== 'cancel') {
-      console.error('删除会话失败:', err)
+      devError('删除会话失败:', err)
       ElMessage.error('删除会话失败')
     }
   }
@@ -450,6 +488,7 @@ const handleSendMessage = async () => {
 
   // 3. 多轮标准 ReAct 推理调用后端大脑（可中止）
   chatAbort.value = new AbortController()
+  const chatStartMs = Date.now()
   try {
     // sendChatMessage 已在 API 层解包+归一化，直接返回前端 agent 消息
     const reply = await sendChatMessage(
@@ -460,10 +499,12 @@ const handleSendMessage = async () => {
       },
       chatAbort.value.signal
     )
-    messages.value.push(reply)
-    if (reply.sessionId) {
-      activeSessionId.value = reply.sessionId
+    const tracedReply = withAgentDecisionTrace(reply)
+    messages.value.push(tracedReply)
+    if (tracedReply.sessionId) {
+      activeSessionId.value = tracedReply.sessionId
     }
+    recordAgentChatKpi(tracedReply, Date.now() - chatStartMs)
     // F9：仅新会话才刷新列表（拿到 title/messageCount）；既有会话避免每条消息全量重拉
     if (wasNewSession) loadSessions()
     scrollToBottom()
@@ -477,7 +518,7 @@ const handleSendMessage = async () => {
         createdAt: new Date().toISOString()
       })
     } else {
-      console.error('发送聊天失败:', err)
+      devError('发送聊天失败:', err)
       messages.value.push({
         messageId: 'err-' + Date.now(),
         sender: 'agent',
@@ -490,6 +531,53 @@ const handleSendMessage = async () => {
     loading.value = false
     chatAbort.value = null
   }
+}
+
+const recordAgentChatKpi = (reply, latencyMs) => {
+  trackKpiEvent({
+    eventType: 'agent_chat_response',
+    alertId: null,
+    symbol: currentSymbol.value,
+    latencyMs,
+    extra: {
+      source: 'agent-chat',
+      sessionId: reply.sessionId || activeSessionId.value || null,
+      messageId: reply.messageId || null,
+      grounded: reply.grounded === true,
+      evidenceCount: Number(reply.evidenceCount || 0),
+      dataMissingReason: reply.dataMissingReason || null,
+      isTemplateFallback: reply.isTemplateFallback === true,
+      fallbackReason: reply.fallbackReason || null,
+      stepCount: Array.isArray(reply.steps) ? reply.steps.length : 0,
+      decisionTraceId: reply.decisionTraceId || buildAgentDecisionTraceId(reply),
+      decisionTriggerTimestamp: reply.decisionTriggerTimestamp || resolveMessageTimestamp(reply)
+    }
+  })
+}
+
+const handleAgentFeedback = ({ message, feedback, grounded, evidenceCount, dataMissingReason }) => {
+  if (!message || message.sender !== 'agent') return
+  if (!['HELPFUL', 'MISLEADING', 'ADOPTED', 'IGNORED'].includes(feedback)) return
+
+  trackKpiEvent({
+    eventType: 'agent_chat_feedback',
+    alertId: null,
+    symbol: currentSymbol.value,
+    latencyMs: null,
+    extra: {
+      source: 'agent-chat',
+      sessionId: message.sessionId || activeSessionId.value || null,
+      messageId: message.messageId || null,
+      feedback,
+      grounded: grounded ?? message.grounded === true,
+      evidenceCount: Number(evidenceCount ?? message.evidenceCount ?? 0),
+      dataMissingReason: dataMissingReason || message.dataMissingReason || null,
+      isTemplateFallback: message.isTemplateFallback === true,
+      fallbackReason: message.fallbackReason || null,
+      decisionTraceId: message.decisionTraceId || buildAgentDecisionTraceId(message),
+      decisionTriggerTimestamp: message.decisionTriggerTimestamp || resolveMessageTimestamp(message)
+    }
+  })
 }
 
 // F8：中止进行中的推理

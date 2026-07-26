@@ -44,7 +44,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), healthyDqIncidentMonitorService(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -93,6 +93,9 @@ class ReleaseGateServiceTest {
         assertTrue(snapshot.ready());
         assertTrue(snapshot.schemaReady());
         assertTrue(snapshot.schemaTables().get("ads_feature_snapshot_1m").ready());
+        assertTrue(snapshot.schemaTables().get("ads_decision_trace_event").ready());
+        assertTrue(snapshot.schemaTables().get("ads_decision_quality_fact").ready());
+        assertTrue(snapshot.schemaTables().get("ads_paper_trading_fixed_horizon_outcome_1m").ready());
         assertTrue(snapshot.backtestPersistence().ready());
         assertTrue(snapshot.flinkCheckpoint().ready());
         assertTrue(snapshot.websocketTransport().ready());
@@ -135,6 +138,76 @@ class ReleaseGateServiceTest {
         assertEquals("PASS_STANDBY", snapshot.collectorIngress().status());
         assertEquals("STANDBY", snapshot.collectorIngress().collectorRole());
         assertFalse(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @Test
+    void evaluateShouldFailWhenDqIncidentPrimaryEvidenceIsUnavailable() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 2);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+
+        StorageStatsRepository repository = mock(StorageStatsRepository.class);
+        BacktestRunSchemaSupport schemaSupport = mock(BacktestRunSchemaSupport.class);
+        FlinkMonitorService flinkMonitorService = mock(FlinkMonitorService.class);
+        LatencyMonitorService latencyMonitorService = mock(LatencyMonitorService.class);
+        KafkaTopicMonitorService kafkaTopicMonitorService = mock(KafkaTopicMonitorService.class);
+        SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService = mock(SchedulerCoordinatorMonitorService.class);
+        DqIncidentMonitorService dqIncidentMonitorService = mock(DqIncidentMonitorService.class);
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        ReleaseGateService service = new ReleaseGateService(
+                repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), dqIncidentMonitorService, restTemplate);
+        ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
+        ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
+
+        stubCanonicalSchema(repository);
+        stubIdempotentEngines(repository);
+        when(repository.countRowsLastSeconds("ads_dq_event_quarantine", "quarantined_at", 300)).thenReturn(0L);
+        when(repository.queryMaxTime("ads_dq_event_quarantine", "quarantined_at")).thenReturn(null);
+        stubBusinessOutputReady(repository);
+        when(schemaSupport.isResultJsonColumnAvailable()).thenReturn(true);
+        long now = System.currentTimeMillis();
+        when(flinkMonitorService.getJobStats()).thenReturn(Map.of(
+                "status", "RUNNING",
+                "checkpointCount", 2L,
+                "lastCheckpointTime", now - 20_000L,
+                "requiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "runningRequiredJobs", Set.of("Kline Aggregation Job", "Trade Ingest Job", "DWD ETL Job"),
+                "requiredJobCheckpointCounts", Map.of(
+                        "Kline Aggregation Job", 2L,
+                        "Trade Ingest Job", 2L,
+                        "DWD ETL Job", 2L),
+                "requiredJobLastCheckpointTimes", Map.of(
+                        "Kline Aggregation Job", now - 20_000L,
+                        "Trade Ingest Job", now - 18_000L,
+                        "DWD ETL Job", now - 19_000L)
+        ));
+        when(latencyMonitorService.getLatencySnapshots()).thenReturn(healthyFreshnessSnapshots());
+        when(kafkaTopicMonitorService.evaluate()).thenReturn(healthyKafkaTopics());
+        when(schedulerCoordinatorMonitorService.evaluate()).thenReturn(healthySchedulerCoordinator());
+        when(restTemplate.getForEntity("http://localhost:8080/ws/info", String.class))
+                .thenReturn(new ResponseEntity<>("{\"websocket\":true}", HttpStatus.OK));
+        stubCollectorStatus(restTemplate, collectorStatus);
+        when(dqIncidentMonitorService.getCurrentSnapshot()).thenReturn(unknownDqIncidentSnapshot(now));
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = service.evaluate();
+
+        assertEquals("FAIL", snapshot.status());
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.dqQuarantine().ready());
+        assertEquals("UNKNOWN", snapshot.dqQuarantine().incidentStatus());
+        assertEquals("primaryEvidence=unavailable,error=clickhouse unavailable",
+                snapshot.dqQuarantine().incidentReason());
+        assertTrue(snapshot.dqQuarantine().reasons().contains("incidentStatus=UNKNOWN"));
+        assertTrue(snapshot.dqQuarantine().reasons()
+                .contains("incidentReason=primaryEvidence=unavailable,error=clickhouse unavailable"));
+        assertTrue(snapshot.failures().contains("dq.quarantine"));
     }
 
     @Test
@@ -206,7 +279,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), healthyDqIncidentMonitorService(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -218,6 +291,10 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
         when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
+        when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
+        when(repository.queryTableColumns("ads_decision_quality_fact")).thenReturn(decisionQualityFactColumns());
+        when(repository.queryTableColumns("ads_paper_trading_fixed_horizon_outcome_1m"))
+                .thenReturn(paperTradingFixedHorizonOutcomeColumns());
         when(repository.queryTableColumns("ods_onchain_transfer_raw")).thenReturn(odsOnchainTransferColumns());
         when(repository.queryTableColumns("dwd_onchain_transfer_norm")).thenReturn(dwdOnchainTransferColumns());
         when(repository.queryTableColumns("dws_onchain_exchange_flow_1h")).thenReturn(dwsOnchainFlowColumns());
@@ -304,7 +381,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), healthyDqIncidentMonitorService(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -362,7 +439,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), restTemplate);
+                schedulerCoordinatorMonitorService, healthyModelVersionRegistry(), healthyDqIncidentMonitorService(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -524,6 +601,10 @@ class ReleaseGateServiceTest {
         when(repository.queryTableColumns("ads_model_signal_1m")).thenReturn(modelSignalColumns());
         when(repository.queryTableColumns("ads_model_signal_active_1m")).thenReturn(activeModelSignalColumns());
         when(repository.queryTableColumns("ads_signal_outcome_eval_1m")).thenReturn(signalOutcomeColumns());
+        when(repository.queryTableColumns("ads_decision_trace_event")).thenReturn(decisionTraceEventColumns());
+        when(repository.queryTableColumns("ads_decision_quality_fact")).thenReturn(decisionQualityFactColumns());
+        when(repository.queryTableColumns("ads_paper_trading_fixed_horizon_outcome_1m"))
+                .thenReturn(paperTradingFixedHorizonOutcomeColumns());
         when(repository.queryTableColumns("ods_onchain_transfer_raw")).thenReturn(odsOnchainTransferColumns());
         when(repository.queryTableColumns("dwd_onchain_transfer_norm")).thenReturn(dwdOnchainTransferColumns());
         when(repository.queryTableColumns("dws_onchain_exchange_flow_1h")).thenReturn(dwsOnchainFlowColumns());
@@ -554,7 +635,49 @@ class ReleaseGateServiceTest {
         return List.of(
                 "std_symbol", "timeframe", "signal_ts", "model_name", "signal", "score",
                 "horizon_minutes", "evaluated_at", "entry_price", "exit_price",
-                "return_bps", "aligned_return_bps", "outcome");
+                "return_bps", "aligned_return_bps", "max_adverse_excursion_bps", "outcome");
+    }
+
+    private List<String> decisionTraceEventColumns() {
+        return List.of(
+                "event_time", "event_type", "decision_trace_id", "decision_source",
+                "event_role", "alert_id", "symbol", "decision_trigger_ts_ms",
+                "feedback_action", "outcome_mode", "risk_metric_type",
+                "outcome_provenance", "advisory_only",
+                "account_id", "feed_mode", "data_source", "data_freshness_ms",
+                "last_bar_ts_ms",
+                "signal", "signal_source", "strategy_type", "timeframe",
+                "outcome_return_pct", "outcome_max_drawdown_pct", "outcome_win_rate_pct",
+                "outcome_trade_count", "outcome_final_capital",
+                "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
+                "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms");
+    }
+
+    private List<String> decisionQualityFactColumns() {
+        return List.of(
+                "decision_trace_id", "decision_source", "symbol", "alert_id",
+                "first_event_time", "last_event_time", "decision_trigger_ts_ms",
+                "suggestion_event_count", "feedback_event_count", "evidence_interaction_count",
+                "has_suggestion", "has_feedback", "has_evidence_interaction", "has_outcome",
+                "feedback_action", "outcome_mode", "risk_metric_type",
+                "outcome_provenance", "advisory_only",
+                "account_id", "feed_mode", "data_source", "data_freshness_ms",
+                "last_bar_ts_ms",
+                "signal", "signal_source", "strategy_type", "timeframe",
+                "outcome_return_pct", "outcome_max_drawdown_pct", "outcome_win_rate_pct",
+                "outcome_trade_count", "outcome_final_capital",
+                "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
+                "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms");
+    }
+
+    private List<String> paperTradingFixedHorizonOutcomeColumns() {
+        return List.of(
+                "decision_trace_id", "symbol", "account_id", "feed_mode",
+                "signal", "signal_source", "strategy_type", "timeframe",
+                "horizon_minutes", "decision_trigger_ts_ms", "entry_time", "exit_time",
+                "entry_price", "exit_price", "return_bps", "aligned_return_bps",
+                "max_adverse_excursion_bps", "outcome_label", "outcome_mode",
+                "risk_metric_type", "outcome_provenance", "evaluated_at");
     }
 
     private List<String> odsOnchainTransferColumns() {
@@ -598,7 +721,7 @@ class ReleaseGateServiceTest {
         RestTemplate restTemplate = mock(RestTemplate.class);
         ReleaseGateService service = new ReleaseGateService(
                 repository, schemaSupport, flinkMonitorService, latencyMonitorService, kafkaTopicMonitorService,
-                schedulerCoordinatorMonitorService, modelVersionRegistry, restTemplate);
+                schedulerCoordinatorMonitorService, modelVersionRegistry, healthyDqIncidentMonitorService(), restTemplate);
         ReflectionTestUtils.setField(service, "websocketInfoUrl", "http://localhost:8080/ws/info");
         ReflectionTestUtils.setField(service, "collectorStatusUrl", "http://collector/collector/status");
 
@@ -668,6 +791,40 @@ class ReleaseGateServiceTest {
         properties.setCanaryTrainingWindow("");
         properties.setFeatureTimeframes(List.of("1m", "unsafe/window"));
         return new ModelVersionRegistry(properties);
+    }
+
+    private DqIncidentMonitorService healthyDqIncidentMonitorService() {
+        DqIncidentMonitorService service = mock(DqIncidentMonitorService.class);
+        long now = System.currentTimeMillis();
+        when(service.getCurrentSnapshot()).thenReturn(new DqIncidentMonitorService.DqIncidentSnapshot(
+                "PASS",
+                false,
+                "INFO",
+                "stable",
+                15,
+                10L,
+                50L,
+                0L,
+                0L,
+                0L,
+                null,
+                0.0d,
+                0.0d,
+                "HEALTHY",
+                1.0d,
+                0.8d,
+                3,
+                0,
+                3,
+                "",
+                0L,
+                "",
+                0L,
+                List.of(),
+                List.of(),
+                List.of(),
+                now));
+        return service;
     }
 
     private record ReleaseGateFixture(ReleaseGateService service, StorageStatsRepository repository) {}
@@ -814,5 +971,36 @@ class ReleaseGateServiceTest {
                         "no active lock")),
                 List.of("recentLocalFallback=strategy-monitor")
         );
+    }
+
+    private DqIncidentMonitorService.DqIncidentSnapshot unknownDqIncidentSnapshot(long now) {
+        return new DqIncidentMonitorService.DqIncidentSnapshot(
+                "UNKNOWN",
+                false,
+                "MEDIUM",
+                "primaryEvidence=unavailable,error=clickhouse unavailable",
+                15,
+                10L,
+                50L,
+                0L,
+                0L,
+                0L,
+                null,
+                0.0d,
+                0.0d,
+                "UNKNOWN",
+                0.0d,
+                0.8d,
+                0,
+                0,
+                0,
+                "EVIDENCE_UNAVAILABLE",
+                0L,
+                "",
+                0L,
+                List.of(),
+                List.of(),
+                List.of("primaryEvidence=unavailable,error=clickhouse unavailable"),
+                now);
     }
 }

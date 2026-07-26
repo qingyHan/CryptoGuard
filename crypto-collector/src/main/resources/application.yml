@@ -49,7 +49,7 @@ management:
 okx:
   api:
     ws-url: wss://ws.okx.com:8443/ws/v5/public
-    base-url: https://www.okx.com
+    # 注：base-url 已移除——collector 只走 WebSocket，没有 OKX REST 客户端。
     subscription-batch-size: ${OKX_WS_SUBSCRIPTION_BATCH_SIZE:20}
     # 监控4组主流交易对：BTC、ETH、BNB、SOL
     # 可通过环境变量 OKX_SYMBOLS 覆盖（格式：BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT）
@@ -163,7 +163,10 @@ collector:
     initial-delay-ms: ${COLLECTOR_FUSION_INITIAL_DELAY_MS:1000}
     clickhouse:
       enabled: ${COLLECTOR_FUSION_CLICKHOUSE_ENABLED:true}
-      url: ${CLICKHOUSE_JDBC_URL:jdbc:clickhouse://localhost:8123/crypto_analysis}
+      # 库名必须是 crypto_data（ClickHouse 分层建表脚本创建的库）。
+      # 曾误写成 MySQL 的库名 crypto_analysis，容器里靠 CLICKHOUSE_JDBC_URL 覆盖掩盖了问题，
+      # 但本地裸跑 collector 会连到一个不存在的库。
+      url: ${CLICKHOUSE_JDBC_URL:jdbc:clickhouse://localhost:8123/crypto_data}
       username: ${CLICKHOUSE_USER:default}
       password: ${CLICKHOUSE_PASSWORD:}
       error-log-interval-ms: ${COLLECTOR_FUSION_CLICKHOUSE_ERROR_LOG_INTERVAL_MS:60000}

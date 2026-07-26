@@ -21,13 +21,16 @@ const bootstrapSession = async (page) => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
     localStorage.setItem('refresh_token', 'e2e-refresh-token')
-    localStorage.setItem('user_profile', JSON.stringify({
-      userId: 9001,
-      tenantId: 1,
-      username: 'dashboard-e2e',
-      displayName: 'Dashboard E2E',
-      roles: ['ROLE_ADMIN']
-    }))
+    localStorage.setItem(
+      'user_profile',
+      JSON.stringify({
+        userId: 9001,
+        tenantId: 1,
+        username: 'dashboard-e2e',
+        displayName: 'Dashboard E2E',
+        roles: ['ROLE_ADMIN']
+      })
+    )
   })
 }
 
@@ -39,9 +42,7 @@ const ok = (route, data) =>
   })
 
 const waitForRequestCount = async (getCount, minimum = 1, timeout = 10_000) => {
-  await expect
-    .poll(() => getCount(), { timeout })
-    .toBeGreaterThanOrEqual(minimum)
+  await expect.poll(() => getCount(), { timeout }).toBeGreaterThanOrEqual(minimum)
 }
 
 const mockRealtimeSocketModules = async (page) => {
@@ -110,14 +111,24 @@ const mockRealtimeSocketModules = async (page) => {
 
 const marketListData = [
   {
-    symbol: 'BTC-USDT', price: 65000, change24h: 2.5,
-    volume24h: 120000, high24h: 66000, low24h: 64000,
-    source: 'okx', dqScore: 0.98
+    symbol: 'BTC-USDT',
+    price: 65000,
+    change24h: 2.5,
+    volume24h: 120000,
+    high24h: 66000,
+    low24h: 64000,
+    source: 'okx',
+    dqScore: 0.98
   },
   {
-    symbol: 'ETH-USDT', price: 3500, change24h: -1.2,
-    volume24h: 85000, high24h: 3600, low24h: 3450,
-    source: 'binance', dqScore: 0.95
+    symbol: 'ETH-USDT',
+    price: 3500,
+    change24h: -1.2,
+    volume24h: 85000,
+    high24h: 3600,
+    low24h: 3450,
+    source: 'binance',
+    dqScore: 0.95
   }
 ]
 
@@ -162,6 +173,15 @@ const sourceTrendData = Array.from({ length: 4 }, (_, index) => ({
   ts: `2026-04-17T00:0${index}:00Z`,
   global_coverage: 0.97 + index * 0.01
 }))
+
+const releaseGateData = {
+  status: 'PASS',
+  failures: [],
+  dqQuarantine: {
+    incidentStatus: 'PASS',
+    incidentReason: 'stable'
+  }
+}
 
 const alertsData = {
   records: [
@@ -217,6 +237,7 @@ const mockDashboardApis = async (page) => {
   await page.route('**/api/monitor/sources/trend**', (r) => ok(r, sourceTrendData))
   await page.route('**/api/monitor/sources**', (r) => ok(r, sourceHealthData))
   await page.route('**/api/monitor/overview**', (r) => ok(r, overviewData))
+  await page.route('**/api/monitor/release-gate**', (r) => ok(r, releaseGateData))
   await page.route('**/api/alerts**', (r) => ok(r, alertsData))
 }
 
@@ -250,7 +271,9 @@ test.describe('Dashboard 首页仪表盘', () => {
     await page.waitForLoadState('networkidle')
 
     // DataPipelineBar 或 pipeline 相关容器可见
-    const pipelineBar = page.locator('[class*="pipeline"], [class*="data-flow"], [class*="service-status"]')
+    const pipelineBar = page.locator(
+      '[class*="pipeline"], [class*="data-flow"], [class*="service-status"]'
+    )
     await expect(pipelineBar.first()).toBeVisible({ timeout: 8000 })
   })
 
@@ -283,7 +306,7 @@ test.describe('Dashboard 首页仪表盘', () => {
 
     const initialCount = requestUrls.length
     const refreshBtn = page.locator('button').filter({ hasText: /刷新|Refresh/i })
-    if (await refreshBtn.count() > 0) {
+    if ((await refreshBtn.count()) > 0) {
       await refreshBtn.first().click()
       await page.waitForTimeout(1000)
       expect(requestUrls.length).toBeGreaterThan(initialCount)

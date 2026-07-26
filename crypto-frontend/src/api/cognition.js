@@ -1,11 +1,12 @@
 import request from '@/utils/request'
+import { devWarn } from '@/utils/devLog'
 
 /*
  * [3.1.0] Java agent 已退役，对话推理与持久化由 Python 认知 Sidecar 独占。
  * http 拦截器已解包后端 ApiResponse → 直接得到 Python 载荷（camelCase）。
  * 以下归一化层把 Python 契约映射为前端内部 message 模型，组件无需感知后端变化：
  *   AgentResponse{sessionId,answer,steps[stepIndex,actionName,actionInput,latencyMs,...]}
- *   StoredChatMessage{messageId,role,content,steps[...]}
+ *   StoredChatMessage{messageId,role,content,steps[...],grounded,evidenceCount,dataMissingReason}
  *   →  { messageId, sessionId, sender('user'|'agent'), content, viewSpec, steps[] }
  *      step: { stepNumber, durationMs, thought, action, actionInput, observation }
  *
@@ -31,6 +32,91 @@ const normalizeStep = (s, idx) => ({
 const roleToSender = (role) =>
   role === 'assistant' ? 'agent' : role === 'user' ? 'user' : 'system'
 
+const EMPTY_KPI_EXTRA = '{}'
+
+const parseJson = (value) => {
+  try {
+    return {
+      ok: true,
+      parsed: JSON.parse(value)
+    }
+  } catch {
+    return {
+      ok: false,
+      parsed: null
+    }
+  }
+}
+
+const normalizeKpiExtra = (extra) => {
+  if (extra == null) {
+    return {
+      value: EMPTY_KPI_EXTRA,
+      reason: null
+    }
+  }
+  if (typeof extra === 'string') {
+    const candidate = extra.trim()
+    if (!candidate) {
+      return {
+        value: EMPTY_KPI_EXTRA,
+        reason: null
+      }
+    }
+    const parsed = parseJson(candidate)
+    if (!parsed.ok) {
+      return {
+        value: EMPTY_KPI_EXTRA,
+        reason: 'invalid_json_string'
+      }
+    }
+    if (
+      parsed.parsed !== null &&
+      typeof parsed.parsed === 'object' &&
+      !Array.isArray(parsed.parsed)
+    ) {
+      return {
+        value: candidate,
+        reason: null
+      }
+    }
+    return {
+      value: EMPTY_KPI_EXTRA,
+      reason: 'non_object_json'
+    }
+  }
+  try {
+    const serialized = JSON.stringify(extra)
+    if (!serialized) {
+      return {
+        value: EMPTY_KPI_EXTRA,
+        reason: 'serialization_failed'
+      }
+    }
+    const parsed = parseJson(serialized)
+    if (
+      parsed.ok &&
+      parsed.parsed !== null &&
+      typeof parsed.parsed === 'object' &&
+      !Array.isArray(parsed.parsed)
+    ) {
+      return {
+        value: serialized,
+        reason: null
+      }
+    }
+    return {
+      value: EMPTY_KPI_EXTRA,
+      reason: 'non_object_json'
+    }
+  } catch {
+    return {
+      value: EMPTY_KPI_EXTRA,
+      reason: 'serialization_failed'
+    }
+  }
+}
+
 // viewSpec：后端 orchestrator 从 ReAct 证据合成的动态视图规格({type,title,data})。
 // DynamicViewRenderer 接受对象或字符串，直接透传即可（无证据时为 null，前端优雅跳过）。
 const normalizeAgentResponse = (resp) => ({
@@ -42,7 +128,10 @@ const normalizeAgentResponse = (resp) => ({
   steps: (resp?.steps ?? []).map(normalizeStep),
   createdAt: new Date().toISOString(),
   isTemplateFallback: resp?.isTemplateFallback ?? false,
-  fallbackReason: resp?.fallbackReason ?? null
+  fallbackReason: resp?.fallbackReason ?? null,
+  grounded: resp?.grounded ?? false,
+  evidenceCount: resp?.evidenceCount ?? 0,
+  dataMissingReason: resp?.dataMissingReason ?? null
 })
 
 const normalizeStoredMessage = (m) => ({
@@ -52,7 +141,10 @@ const normalizeStoredMessage = (m) => ({
   content: m.content ?? '',
   viewSpec: m.viewSpec ?? null,
   steps: (m.steps ?? []).map(normalizeStep),
-  createdAt: m.createdAt
+  createdAt: m.createdAt,
+  grounded: m.grounded ?? undefined,
+  evidenceCount: m.evidenceCount ?? undefined,
+  dataMissingReason: m.dataMissingReason ?? null
 })
 
 /**
@@ -87,10 +179,39 @@ export const submitFeedback = (feedback) => {
  *
  * @returns {Promise<ApiResponse<Object>>}
  */
-export const getKpiReport = () => {
+export const getKpiReport = (filters = {}) => {
+  const params = {}
+  if (filters.symbol) {
+    params.symbol = filters.symbol
+  }
+  if (filters.decisionQualityOutcomeHorizonMinutes) {
+    params.decisionQualityOutcomeHorizonMinutes = filters.decisionQualityOutcomeHorizonMinutes
+  }
+  if (filters.decisionQualityLookbackHours) {
+    params.decisionQualityLookbackHours = filters.decisionQualityLookbackHours
+  }
+  if (filters.decisionQualityWindowAnchor) {
+    params.decisionQualityWindowAnchor = filters.decisionQualityWindowAnchor
+  }
+  if (filters.paperTradingFeedMode) {
+    params.paperTradingFeedMode = filters.paperTradingFeedMode
+  }
+  if (filters.paperTradingSignalSource) {
+    params.paperTradingSignalSource = filters.paperTradingSignalSource
+  }
+  if (filters.paperTradingStrategyType) {
+    params.paperTradingStrategyType = filters.paperTradingStrategyType
+  }
+  if (filters.paperTradingInterval) {
+    params.paperTradingInterval = filters.paperTradingInterval
+  }
+  if (filters.paperTradingAccountId) {
+    params.paperTradingAccountId = filters.paperTradingAccountId
+  }
   return request({
     url: '/cognition/kpi',
-    method: 'get'
+    method: 'get',
+    ...(Object.keys(params).length > 0 ? { params } : {})
   })
 }
 
@@ -99,31 +220,40 @@ export const getKpiReport = () => {
  *
  * 标准事件：
  *  - alert_view       : 用户查看了告警/WhyDrawer 打开
+ *  - alert_view_duration : 用户关闭 WhyDrawer 的浏览/离开耗时，不计入人工反馈
  *  - alert_action     : 用户对告警采取行动（采纳/否决/存疑）
  *  - evidence_drilldown : 用户从证据卡片下钻到原始数据
  *
- * @param {Object} payload {eventType, alertId, symbol?, latencyMs?, extra?}
+ * @param {Object} payload {eventType, alertId, symbol?, latencyMs?, extra? JSON object or JSON object string}
  * @returns {Promise<ApiResponse<void>>}
  */
 export const trackKpiEvent = (payload) => {
+  const eventType = payload?.eventType == null ? '' : String(payload.eventType).trim()
+  if (!eventType) {
+    return Promise.resolve()
+  }
+  const normalizedExtra = normalizeKpiExtra(payload.extra)
+  if (normalizedExtra.reason) {
+    devWarn('[cognition/kpi/event] normalized extra:', {
+      eventType,
+      reason: normalizedExtra.reason
+    })
+  }
   // KPI 埋点是辅助路径，失败时不打扰用户主流程
   return request({
     url: '/cognition/kpi/event',
     method: 'post',
     data: {
-      eventType: payload.eventType,
+      eventType,
       alertId: payload.alertId,
-      symbol: payload.symbol || null,
-      latencyMs: payload.latencyMs || null,
+      symbol: payload.symbol ?? null,
+      latencyMs: payload.latencyMs ?? null,
       clientTs: Date.now(),
-      extra: payload.extra || null
+      extra: normalizedExtra.value
     }
   }).catch((err) => {
-    // 静默失败，仅 dev 提示
-    if (import.meta.env.DEV) {
-      // eslint-disable-next-line no-console
-      console.warn('[cognition/kpi/event] track failed:', err && err.message)
-    }
+    // 静默失败，仅归集诊断，不打扰用户主流程
+    devWarn('[cognition/kpi/event] track failed:', err && err.message)
   })
 }
 

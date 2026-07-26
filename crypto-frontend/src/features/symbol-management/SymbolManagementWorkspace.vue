@@ -296,6 +296,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Edit, Delete, Upload } from '@element-plus/icons-vue'
 import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
+import { devError, devWarn } from '@/utils/devLog'
 import {
   querySymbolConfigs,
   addSymbolConfig,
@@ -380,7 +381,7 @@ const loadSymbolConfigs = async () => {
     symbolList.value = response.records || []
     pagination.total = response.total || 0
   } catch (error) {
-    console.error('Failed to load symbol configs:', error)
+    devError('Failed to load symbol configs:', error)
     ElMessage.error('加载失败')
   } finally {
     loading.value = false
@@ -447,7 +448,7 @@ const loadSymbolCandidates = async () => {
     })
     candidateSymbols.value = Array.isArray(res) ? res : []
   } catch (error) {
-    console.warn('加载候选交易对失败:', error)
+    devWarn('加载候选交易对失败:', error)
     candidateSymbols.value = []
   }
 }
@@ -457,7 +458,7 @@ const loadQuoteCurrencies = async () => {
     const res = await getSupportedQuoteCurrencies(false)
     quoteCurrencyOptions.value = Array.isArray(res) ? res : []
   } catch (error) {
-    console.warn('加载计价货币列表失败:', error)
+    devWarn('加载计价货币列表失败:', error)
     quoteCurrencyOptions.value = []
   }
 }
@@ -492,7 +493,7 @@ const loadCandidatePoolForBatch = async () => {
     })
     candidatePoolRows.value = Array.isArray(res) ? res : []
   } catch (error) {
-    console.error('加载候选池失败:', error)
+    devError('加载候选池失败:', error)
     ElMessage.error('候选池加载失败')
     candidatePoolRows.value = []
   } finally {
@@ -524,7 +525,7 @@ const handleBatchImportCandidates = async () => {
     candidateSelectedSymbols.value = []
     await Promise.all([loadSymbolConfigs(), loadCandidatePoolForBatch(), loadSymbolCandidates()])
   } catch (error) {
-    console.error('批量导入失败:', error)
+    devError('批量导入失败:', error)
     ElMessage.error(error?.response?.data?.message || '批量导入失败')
   } finally {
     batchImportLoading.value = false
@@ -538,7 +539,7 @@ const handleCandidateStatusChange = async (row, enabled) => {
     ElMessage.success(enabled ? `已启用 ${row.symbol}` : `已禁用 ${row.symbol}`)
     await Promise.all([loadCandidatePoolForBatch(), loadSymbolCandidates(), loadSymbolConfigs()])
   } catch (error) {
-    console.error('更新候选状态失败:', error)
+    devError('更新候选状态失败:', error)
     ElMessage.error(error?.response?.data?.message || '更新候选状态失败')
     row.enabled = !enabled
   }
@@ -563,7 +564,7 @@ const handleSyncCatalog = async () => {
       loadQuoteCurrencies()
     ])
   } catch (error) {
-    console.error('同步交易所目录失败:', error)
+    devError('同步交易所目录失败:', error)
     ElMessage.error(error?.message || '同步交易所目录失败')
   } finally {
     syncLoading.value = false

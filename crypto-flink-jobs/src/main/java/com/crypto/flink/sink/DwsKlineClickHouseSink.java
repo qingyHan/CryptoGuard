@@ -25,6 +25,7 @@ import java.sql.SQLException;
 public class DwsKlineClickHouseSink implements Sink<KlineData> {
 
     private static final long serialVersionUID = 1L;
+    private static final int LOW_LATENCY_BATCH_SIZE = 1;
 
     private final String clickhouseUrl;
     private final String password;
@@ -53,7 +54,7 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
         private final String tableName;
 
         DwsKlineSinkWriter(String clickhouseUrl, String password, String tableName) {
-            super(clickhouseUrl, password);
+            super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);
             this.tableName = tableName;
         }
 

@@ -27,6 +27,13 @@ public class PaperTradingSnapshot implements Serializable {
     private BigDecimal initialCash;
     private BacktestResult result;
     private long updatedAt;
+    private String feedMode;
+    private String interval;
+    private Long lastBarTimestamp;
+    private String signal;
+    private String signalSource;
+    private String dataSource;
+    private Long dataFreshnessMs;
 
     @JsonIgnore
     private BacktestTradingEngine.State engineState;

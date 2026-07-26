@@ -3,7 +3,7 @@
 **Crypto Cognition Python AI Sidecar**
 
 > AI 大脑层 — 与 Java 业务系统通过 HTTP/JSON 解耦。
-> 实现 LLM Gateway、Why-Engine、Agent ReAct、Multi-Agent、Counterfactual Replay、NL→CEP Compiler、Case Library、Narrative Report、Ops Copilot。
+> 实现 LLM Gateway、Why-Engine、Agent ReAct、Counterfactual Replay、NL→CEP Compiler、Case Library、Narrative Report、Ops Copilot。
 
 完整决策背景见 [ADR-002-python-sidecar.md](../plandoc/ADR-002-python-sidecar.md)。
 

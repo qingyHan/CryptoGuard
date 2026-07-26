@@ -145,6 +145,7 @@ import { useWebSocket } from '@/composables/useWebSocket'
 import { getUnreadCount } from '@/api/alert'
 import { logout, fetchMe, getUserProfile } from '@/api/auth'
 import { formatMonthDayTime } from '@/utils/datetime'
+import { devError } from '@/utils/devLog'
 import {
   BellFilled,
   Clock,
@@ -293,7 +294,7 @@ const fetchUnreadCount = async () => {
     appStore.setUnreadCount(count)
     appStore.systemHealth = 'healthy'
   } catch (error) {
-    console.error('Failed to fetch unread count:', error)
+    devError('Failed to fetch unread count:', error)
     appStore.setUnreadCount(0)
     appStore.systemHealth = 'warning'
   }

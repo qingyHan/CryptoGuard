@@ -20,13 +20,16 @@ const bootstrapSession = async (page) => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
     localStorage.setItem('refresh_token', 'e2e-refresh-token')
-    localStorage.setItem('user_profile', JSON.stringify({
-      userId: 4001,
-      tenantId: 1,
-      username: 'market-e2e',
-      displayName: 'Market E2E',
-      roles: ['ROLE_USER']
-    }))
+    localStorage.setItem(
+      'user_profile',
+      JSON.stringify({
+        userId: 4001,
+        tenantId: 1,
+        username: 'market-e2e',
+        displayName: 'Market E2E',
+        roles: ['ROLE_USER']
+      })
+    )
   })
 }
 
@@ -38,9 +41,7 @@ const ok = (route, data) =>
   })
 
 const waitForRequestCount = async (getCount, minimum = 1, timeout = 10_000) => {
-  await expect
-    .poll(() => getCount(), { timeout })
-    .toBeGreaterThanOrEqual(minimum)
+  await expect.poll(() => getCount(), { timeout }).toBeGreaterThanOrEqual(minimum)
 }
 
 const sockJsMockModule = `
@@ -117,7 +118,7 @@ const generateKlines = (count = 30, intervalMs = 60_000) => {
 /** Market list rows */
 const marketRows = [
   { symbol: 'BTC-USDT', lastPrice: 40_150, price: 40_150, change24h: 1.5, volume24h: 1_200_000 },
-  { symbol: 'ETH-USDT', lastPrice: 2_510,  price: 2_510,  change24h: -0.8, volume24h: 450_000 }
+  { symbol: 'ETH-USDT', lastPrice: 2_510, price: 2_510, change24h: -0.8, volume24h: 450_000 }
 ]
 
 const authProfile = { userId: 4001, username: 'market-e2e', roles: ['ROLE_USER'] }
@@ -167,8 +168,18 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
       return ok(route, {
         selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
         availableSymbols: [
-          { symbol: 'BTC-USDT', displayName: 'BTC/USDT', baseCurrency: 'BTC', quoteCurrency: 'USDT' },
-          { symbol: 'ETH-USDT', displayName: 'ETH/USDT', baseCurrency: 'ETH', quoteCurrency: 'USDT' }
+          {
+            symbol: 'BTC-USDT',
+            displayName: 'BTC/USDT',
+            baseCurrency: 'BTC',
+            quoteCurrency: 'USDT'
+          },
+          {
+            symbol: 'ETH-USDT',
+            displayName: 'ETH/USDT',
+            baseCurrency: 'ETH',
+            quoteCurrency: 'USDT'
+          }
         ],
         maxSelectable: 20
       })
@@ -188,7 +199,10 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
     // K-line data
     if (path.endsWith('/api/market/kline')) {
       const symbol = url.searchParams.get('symbol') || 'BTC-USDT'
-      return ok(route, generateKlines().map(k => ({ ...k, symbol })))
+      return ok(
+        route,
+        generateKlines().map((k) => ({ ...k, symbol }))
+      )
     }
 
     // Spread
@@ -245,11 +259,7 @@ test('clicking a symbol row triggers kline API request', async ({ page }) => {
   )
 
   // Click a non-default card action so selection changes and a fresh kline request is emitted.
-  await page
-    .locator('.market-card')
-    .filter({ hasText: 'ETH-USDT' })
-    .getByText('查看K线图')
-    .click()
+  await page.locator('.market-card').filter({ hasText: 'ETH-USDT' }).getByText('查看K线图').click()
 
   // Verify kline API was called
   const response = await klineRequest
@@ -290,19 +300,29 @@ test('market price display shows positive 24h change correctly', async ({ page }
   // At minimum the page renders without JS errors
   const errors = []
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(msg.text())
+    if (msg.type() === 'error') {
+      errors.push({ text: msg.text(), url: msg.location().url || '' })
+    }
   })
 
   await page.waitForTimeout(2_000)
 
   // No unhandled errors (allow common extension-related noise)
-  const criticalErrors = errors.filter(e =>
-    !e.includes('Extension') && !e.includes('favicon') && !e.includes('manifest')
-  )
+  const criticalErrors = errors.filter(({ text, url }) => {
+    const expectedNoise =
+      text.includes('Extension') ||
+      text.includes('favicon') ||
+      text.includes('manifest') ||
+      (/ERR_CONNECTION_CLOSED/.test(text) &&
+        (/\/ws(?:\/|$)|sockjs|stomp/i.test(url) || /^https:\/\/fonts\.gstatic\.com\//.test(url)))
+    return !expectedNoise
+  })
   expect(criticalErrors).toHaveLength(0)
 })
 
-test('market page keeps 10-second fallback polling when websocket is unavailable', async ({ page }) => {
+test('market page keeps 10-second fallback polling when websocket is unavailable', async ({
+  page
+}) => {
   await bootstrapSession(page)
   let marketListRequestCount = 0
 
@@ -383,7 +403,9 @@ test('market page resumes fallback polling after auto refresh is re-enabled', as
   expect(marketListRequestCount).toBeGreaterThan(pausedCount)
 })
 
-test('market page prefers websocket pushes over 10-second fallback polling when socket is available', async ({ page }) => {
+test('market page prefers websocket pushes over 10-second fallback polling when socket is available', async ({
+  page
+}) => {
   await bootstrapSession(page)
 
   let marketListRequestCount = 0
@@ -397,10 +419,14 @@ test('market page prefers websocket pushes over 10-second fallback polling when 
   await setupMarketMocks(page, { realtimeSocket: true })
   await page.goto('/market')
 
-  await page.waitForFunction(() => {
-    const client = window.__E2E_STOMP_CLIENT__
-    return Boolean(client?.subscriptions?.has('/topic/price/BTC-USDT'))
-  }, null, { timeout: 10_000 })
+  await page.waitForFunction(
+    () => {
+      const client = window.__E2E_STOMP_CLIENT__
+      return Boolean(client?.subscriptions?.has('/topic/price/BTC-USDT'))
+    },
+    null,
+    { timeout: 10_000 }
+  )
 
   const btcCard = page.locator('.market-card').filter({ hasText: 'BTC-USDT' }).first()
   await expect(btcCard).toContainText('40,150.00', { timeout: 10_000 })

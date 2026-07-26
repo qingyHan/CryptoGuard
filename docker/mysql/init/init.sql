@@ -368,6 +368,13 @@ CREATE TABLE IF NOT EXISTS paper_trading_position (
     status VARCHAR(32) DEFAULT 'RUNNING' COMMENT '状态',
     initial_cash DECIMAL(20, 8) NOT NULL COMMENT '初始资金',
     trade_count INT DEFAULT 0 COMMENT '已持久化成交数',
+    feed_mode VARCHAR(32) COMMENT '喂数模式: REALTIME/MANUAL_DEBUG',
+    `interval` VARCHAR(16) COMMENT '实时Bar周期',
+    last_bar_timestamp BIGINT COMMENT '最后处理Bar时间戳(ms)',
+    last_signal VARCHAR(16) COMMENT '最后实际应用信号: BUY/SELL/HOLD',
+    signal_source VARCHAR(32) COMMENT '信号来源: MANUAL/STRATEGY/MODEL/SYSTEM',
+    data_source VARCHAR(32) COMMENT '行情来源: REALTIME_KLINE/FUSED_TICKER/MANUAL',
+    data_freshness_ms BIGINT COMMENT '喂数时数据新鲜度(ms)',
     params_json TEXT COMMENT '模拟盘参数快照(JSON)',
     engine_state_json MEDIUMTEXT COMMENT 'BacktestTradingEngine恢复状态(JSON)',
     result_json MEDIUMTEXT COMMENT '当前绩效结果(JSON)',
@@ -376,6 +383,14 @@ CREATE TABLE IF NOT EXISTS paper_trading_position (
     INDEX idx_paper_tenant_user (tenant_id, user_id),
     INDEX idx_paper_symbol_status (symbol, status)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '模拟盘账户与持仓状态';
+
+CALL sp_add_column_if_missing('paper_trading_position', 'feed_mode', '`feed_mode` VARCHAR(32) COMMENT ''喂数模式: REALTIME/MANUAL_DEBUG''');
+CALL sp_add_column_if_missing('paper_trading_position', 'interval', '`interval` VARCHAR(16) COMMENT ''实时Bar周期''');
+CALL sp_add_column_if_missing('paper_trading_position', 'last_bar_timestamp', '`last_bar_timestamp` BIGINT COMMENT ''最后处理Bar时间戳(ms)''');
+CALL sp_add_column_if_missing('paper_trading_position', 'last_signal', '`last_signal` VARCHAR(16) COMMENT ''最后实际应用信号: BUY/SELL/HOLD''');
+CALL sp_add_column_if_missing('paper_trading_position', 'signal_source', '`signal_source` VARCHAR(32) COMMENT ''信号来源: MANUAL/STRATEGY/MODEL/SYSTEM''');
+CALL sp_add_column_if_missing('paper_trading_position', 'data_source', '`data_source` VARCHAR(32) COMMENT ''行情来源: REALTIME_KLINE/FUSED_TICKER/MANUAL''');
+CALL sp_add_column_if_missing('paper_trading_position', 'data_freshness_ms', '`data_freshness_ms` BIGINT COMMENT ''喂数时数据新鲜度(ms)''');
 
 CREATE TABLE IF NOT EXISTS paper_trading_trade (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',

@@ -13,11 +13,15 @@ import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * 启动时初始化默认租户/角色/管理员账号
@@ -26,11 +30,23 @@ import java.time.LocalDateTime;
 @Component
 public class AuthBootstrapInitializer implements CommandLineRunner {
 
+    private static final List<String> PRODUCTION_PROFILES = List.of("prod", "production");
+    private static final List<String> WEAK_ADMIN_PASSWORD_PATTERNS = List.of(
+            "admin123456",
+            "changeme",
+            "replace_with",
+            "local-placeholder",
+            "local-dev",
+            "local_dev",
+            "default"
+    );
+
     private final TenantMapper tenantMapper;
     private final RoleMapper roleMapper;
     private final UserMapper userMapper;
     private final UserRoleMapper userRoleMapper;
     private final PasswordEncoder passwordEncoder;
+    private final Environment environment;
 
     @Value("${app-config.bootstrap.admin.username:admin}")
     private String adminUsername;
@@ -48,17 +64,22 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
             RoleMapper roleMapper,
             UserMapper userMapper,
             UserRoleMapper userRoleMapper,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            Environment environment) {
         this.tenantMapper = tenantMapper;
         this.roleMapper = roleMapper;
         this.userMapper = userMapper;
         this.userRoleMapper = userRoleMapper;
         this.passwordEncoder = passwordEncoder;
+        this.environment = environment;
     }
 
     @Override
     @Transactional
     public void run(String... args) {
+        validateAdminBootstrapConfigForStartup(
+                environment == null ? List.of() : Arrays.asList(environment.getActiveProfiles()),
+                adminPassword);
         if (adminPassword == null || adminPassword.isBlank()) {
             log.warn("app-config.bootstrap.admin.password not set — skipping admin bootstrap. "
                     + "Set the environment variable to enable auto-provisioning.");
@@ -160,5 +181,22 @@ public class AuthBootstrapInitializer implements CommandLineRunner {
                 .build();
         userRoleMapper.insert(userRole);
         log.info("Bound role {} to user {}", roleId, userId);
+    }
+
+    static void validateAdminBootstrapConfigForStartup(List<String> activeProfiles, String adminPassword) {
+        boolean production = activeProfiles != null && activeProfiles.stream()
+                .filter(profile -> profile != null && !profile.isBlank())
+                .map(profile -> profile.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(PRODUCTION_PROFILES::contains);
+        if (!production || adminPassword == null || adminPassword.isBlank()) {
+            return;
+        }
+
+        String lowered = adminPassword.toLowerCase(Locale.ROOT);
+        boolean weak = WEAK_ADMIN_PASSWORD_PATTERNS.stream().anyMatch(lowered::contains);
+        if (weak) {
+            throw new IllegalStateException(
+                    "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD must not use local default or placeholder values in production");
+        }
     }
 }

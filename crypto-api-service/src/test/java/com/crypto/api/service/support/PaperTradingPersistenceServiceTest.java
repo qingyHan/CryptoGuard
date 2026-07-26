@@ -93,6 +93,37 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
+    @DisplayName("保存快照时持久化实时喂数元数据")
+    void saveSnapshot_shouldPersistRealtimeFeedMetadata() {
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-meta", "BTC-USDT", "MACD", params());
+        PaperTradingSnapshot snapshot = engine.onBar(PaperTradingBarRequest.builder()
+                .timestamp(1_000L)
+                .open(new BigDecimal("100"))
+                .close(new BigDecimal("101"))
+                .signal("BUY")
+                .signalLabel("MODEL BUY")
+                .feedMode("REALTIME")
+                .interval("1m")
+                .signalSource("MODEL")
+                .dataSource("REALTIME_KLINE")
+                .dataFreshnessMs(250L)
+                .build());
+        when(positionMapper.selectOne(any())).thenReturn(null);
+
+        service.saveSnapshot(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> positionCaptor = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).insert(positionCaptor.capture());
+        assertThat(positionCaptor.getValue().getFeedMode()).isEqualTo("REALTIME");
+        assertThat(positionCaptor.getValue().getInterval()).isEqualTo("1m");
+        assertThat(positionCaptor.getValue().getLastBarTimestamp()).isEqualTo(1_000L);
+        assertThat(positionCaptor.getValue().getSignalSource()).isEqualTo("MODEL");
+        assertThat(positionCaptor.getValue().getLastSignal()).isEqualTo("BUY");
+        assertThat(positionCaptor.getValue().getDataSource()).isEqualTo("REALTIME_KLINE");
+        assertThat(positionCaptor.getValue().getDataFreshnessMs()).isEqualTo(250L);
+    }
+
+    @Test
     @DisplayName("saveSnapshot 必须事务包裹，避免 position 前进但 trade 未落库")
     void saveSnapshot_shouldBeTransactional() throws Exception {
         Method method = PaperTradingPersistenceService.class
@@ -125,6 +156,52 @@ class PaperTradingPersistenceServiceTest {
         assertThat(snapshot.getAccountId()).isEqualTo("paper-load");
         assertThat(snapshot.getResult().getTrades()).hasSize(1);
         assertThat(snapshot.getResult().getTrades().get(0).getPrice()).isEqualByComparingTo("105");
+    }
+
+    @Test
+    @DisplayName("loadSnapshot 从 position 恢复最近一次实时喂数状态")
+    void loadSnapshot_shouldRestoreRealtimeFeedMetadata() throws Exception {
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-meta-load", "BTC-USDT", "MACD", params());
+        PaperTradingSnapshot snapshot = engine.onBar(PaperTradingBarRequest.builder()
+                .timestamp(1_000L)
+                .open(new BigDecimal("100"))
+                .close(new BigDecimal("101"))
+                .signal("BUY")
+                .feedMode("REALTIME")
+                .interval("1m")
+                .signalSource("MODEL")
+                .dataSource("REALTIME_KLINE")
+                .dataFreshnessMs(250L)
+                .build());
+        when(positionMapper.selectOne(any())).thenReturn(PaperTradingPosition.builder()
+                .accountId("paper-meta-load")
+                .tenantId(42L)
+                .userId(7L)
+                .symbol("BTC-USDT")
+                .strategyType("MACD")
+                .status("RUNNING")
+                .initialCash(new BigDecimal("10000"))
+                .paramsJson(objectMapper.writeValueAsString(params()))
+                .engineStateJson(objectMapper.writeValueAsString(snapshot.getEngineState()))
+                .resultJson(objectMapper.writeValueAsString(snapshot.getResult()))
+                .feedMode("REALTIME")
+                .interval("1m")
+                .lastBarTimestamp(1_000L)
+                .signalSource("MODEL")
+                .lastSignal("BUY")
+                .dataSource("REALTIME_KLINE")
+                .dataFreshnessMs(250L)
+                .build());
+
+        PaperTradingSnapshot restored = service.loadSnapshot("paper-meta-load");
+
+        assertThat(restored.getFeedMode()).isEqualTo("REALTIME");
+        assertThat(restored.getInterval()).isEqualTo("1m");
+        assertThat(restored.getLastBarTimestamp()).isEqualTo(1_000L);
+        assertThat(restored.getSignalSource()).isEqualTo("MODEL");
+        assertThat(restored.getSignal()).isEqualTo("BUY");
+        assertThat(restored.getDataSource()).isEqualTo("REALTIME_KLINE");
+        assertThat(restored.getDataFreshnessMs()).isEqualTo(250L);
     }
 
     private BacktestParams params() {

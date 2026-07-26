@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.dto.BacktestResult;
 import com.crypto.api.dto.PaperTradingBarRequest;
+import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.dto.PaperTradingStartRequest;
 import com.crypto.api.dto.Trade;
 import com.crypto.api.service.PaperTradingService;
@@ -41,6 +42,13 @@ public class PaperTradingController {
     public ApiResponse<PaperTradingSnapshot> onBar(@PathVariable String accountId,
             @Valid @RequestBody PaperTradingBarRequest request) {
         return ApiResponse.success(paperTradingService.onBar(accountId, request));
+    }
+
+    @PostMapping("/accounts/{accountId}/feed/realtime")
+    public ApiResponse<PaperTradingSnapshot> feedRealtime(@PathVariable String accountId,
+            @RequestBody(required = false) PaperTradingRealtimeFeedRequest request) {
+        return ApiResponse.success(paperTradingService.feedRealtime(accountId,
+                request == null ? new PaperTradingRealtimeFeedRequest() : request));
     }
 
     @GetMapping("/accounts/{accountId}/performance")

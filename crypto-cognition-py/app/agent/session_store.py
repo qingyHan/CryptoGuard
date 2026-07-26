@@ -101,6 +101,9 @@ class ChatSessionStore:
                     content    TEXT NOT NULL,
                     steps      JSONB,
                     view_spec  JSONB,
+                    grounded   BOOLEAN,
+                    evidence_count INTEGER,
+                    data_missing_reason TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 )
                 """
@@ -108,6 +111,15 @@ class ChatSessionStore:
             # 既有表向后兼容：CREATE TABLE IF NOT EXISTS 不会为旧表补列，显式 ADD COLUMN。
             await conn.execute(
                 f"ALTER TABLE {_MESSAGE_TABLE} ADD COLUMN IF NOT EXISTS view_spec JSONB"
+            )
+            await conn.execute(
+                f"ALTER TABLE {_MESSAGE_TABLE} ADD COLUMN IF NOT EXISTS grounded BOOLEAN"
+            )
+            await conn.execute(
+                f"ALTER TABLE {_MESSAGE_TABLE} ADD COLUMN IF NOT EXISTS evidence_count INTEGER"
+            )
+            await conn.execute(
+                f"ALTER TABLE {_MESSAGE_TABLE} ADD COLUMN IF NOT EXISTS data_missing_reason TEXT"
             )
             await conn.execute(
                 f"CREATE INDEX IF NOT EXISTS idx_{_MESSAGE_TABLE}_session "
@@ -147,6 +159,9 @@ class ChatSessionStore:
         content: str,
         steps: list | None = None,
         view_spec: dict | None = None,
+        grounded: bool | None = None,
+        evidence_count: int | None = None,
+        data_missing_reason: str | None = None,
     ) -> ChatMessage:
         pool = await self._ensure()
         message_id = str(uuid.uuid4())
@@ -155,8 +170,11 @@ class ChatSessionStore:
         async with pool.acquire() as conn:
             await conn.execute(
                 f"""
-                INSERT INTO {_MESSAGE_TABLE} (message_id, session_id, role, content, steps, view_spec)
-                VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+                INSERT INTO {_MESSAGE_TABLE} (
+                    message_id, session_id, role, content, steps, view_spec,
+                    grounded, evidence_count, data_missing_reason
+                )
+                VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)
                 """,
                 message_id,
                 session_id,
@@ -164,6 +182,9 @@ class ChatSessionStore:
                 content,
                 steps_json,
                 view_spec_json,
+                grounded,
+                evidence_count,
+                data_missing_reason,
             )
         return ChatMessage(message_id=message_id, role=ChatRole(role), content=content)
 
@@ -203,7 +224,8 @@ class ChatSessionStore:
             # 仅当会话归属该 user_id 时才返回消息，防止越权读取他人对话
             rows = await conn.fetch(
                 f"""
-                SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec, m.created_at
+                SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec,
+                       m.grounded, m.evidence_count, m.data_missing_reason, m.created_at
                 FROM {_MESSAGE_TABLE} m
                 WHERE m.session_id = $1
                   AND EXISTS (

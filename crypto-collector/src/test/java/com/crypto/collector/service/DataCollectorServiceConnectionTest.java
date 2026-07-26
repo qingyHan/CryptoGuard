@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.java_websocket.enums.ReadyState;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -380,6 +381,22 @@ class DataCollectorServiceConnectionTest {
         Assertions.assertSame(oldClient, ReflectionTestUtils.getField(service, "bybitClient"));
         verify(oldClient, never()).close();
         verify(replacementClient).close();
+    }
+
+    @Test
+    void bybitRemoteCloseDuringStartupShouldNotReconnectBeforeRuntimeIsReady() throws Exception {
+        BybitWebSocketClient client = org.mockito.Mockito.mock(BybitWebSocketClient.class);
+        when(client.isOpen()).thenReturn(true);
+        when(bybitClientFactory.create(any(URI.class), anyList(), any())).thenReturn(client);
+        ArgumentCaptor<Runnable> closeHandler = ArgumentCaptor.forClass(Runnable.class);
+
+        ReflectionTestUtils.invokeMethod(service, "connectToBybit", List.of("BTC-USDT"));
+        verify(client).setOnCloseHandler(closeHandler.capture());
+
+        closeHandler.getValue().run();
+
+        verify(bybitClientFactory).create(any(URI.class), anyList(), any());
+        verify(client).connectBlocking();
     }
 
     @Test

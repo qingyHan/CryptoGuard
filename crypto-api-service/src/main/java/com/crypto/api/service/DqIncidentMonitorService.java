@@ -8,8 +8,7 @@ import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.ListOperations;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -19,8 +18,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * DQ 隔离事件态监控服务。
@@ -33,28 +30,19 @@ import java.util.concurrent.atomic.AtomicReference;
 public class DqIncidentMonitorService {
 
     private static final String JOB_NAME = "dq-incident-monitor";
-    private static final String REDIS_KEY = "monitor:dq:incident:current";
-    private static final String REMEDIATION_REDIS_KEY = "control:collector:dq:remediation:current";
     private static final String REMEDIATION_AUDIT_REDIS_KEY = "monitor:dq:remediation:audit";
-    private static final String MANUAL_OVERRIDE_REDIS_KEY = "control:collector:dq:remediation:manual";
     private static final String MANUAL_OVERRIDE_AUDIT_REDIS_KEY = "monitor:dq:remediation:manual:audit";
-    private static final String INCIDENT_ACK_REDIS_KEY = "monitor:dq:incident:ack:current";
     private static final String INCIDENT_ACK_AUDIT_REDIS_KEY = "monitor:dq:incident:ack:audit";
     private static final String INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY = "monitor:dq:incident:lifecycle:audit";
-    private static final String GAP_REPORT_REDIS_KEY = "monitor:dq:gap-report:current";
 
     private final ClickHouseRepository clickHouseRepository;
-    private final RedisTemplate<String, Object> redisTemplate;
-    private final WebSocketPushService webSocketPushService;
+    private final SourceHealthEvidenceService sourceHealthEvidenceService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
-
-    private final AtomicReference<DqIncidentSnapshot> latestSnapshot = new AtomicReference<>(defaultSnapshot());
-    private final AtomicReference<DqRemediationPlan> latestRemediationPlan = new AtomicReference<>(defaultRemediationPlan());
-    private final AtomicReference<DqManualOverrideSnapshot> latestManualOverride = new AtomicReference<>(defaultManualOverride());
-    private final AtomicReference<DqIncidentAcknowledgement> latestAcknowledgement = new AtomicReference<>(defaultAcknowledgement());
-
-    private volatile long lastBroadcastAtMs = 0L;
-    private volatile String lastBroadcastStatus = "STARTING";
+    private final DqIncidentCurrentStateStore currentStateStore;
+    private final DqIncidentAuditHistoryStore auditHistoryStore;
+    private final DqIncidentStateSubmitter stateSubmitter;
+    private final DqIncidentSupplementalAuditSubmitter supplementalAuditSubmitter;
+    private final DqIncidentRuntimeState runtimeState;
 
     @Value("${crypto.monitor.dqIncidentWindowMinutes:15}")
     private int dqIncidentWindowMinutes = 15;
@@ -105,42 +93,49 @@ public class DqIncidentMonitorService {
     private long dqManualOverrideMaxHoldMs = 21_600_000L;
 
     public DqIncidentMonitorService(ClickHouseRepository clickHouseRepository,
-            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
+            SourceHealthEvidenceService sourceHealthEvidenceService,
             WebSocketPushService webSocketPushService,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.clickHouseRepository = clickHouseRepository;
-        this.redisTemplate = redisTemplate;
-        this.webSocketPushService = webSocketPushService;
+        this.sourceHealthEvidenceService = sourceHealthEvidenceService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
+        this.currentStateStore = new DqIncidentCurrentStateStore(stringRedisTemplate);
+        this.auditHistoryStore = new DqIncidentAuditHistoryStore(stringRedisTemplate);
+        this.stateSubmitter = new DqIncidentStateSubmitter(currentStateStore, auditHistoryStore, webSocketPushService);
+        this.supplementalAuditSubmitter = new DqIncidentSupplementalAuditSubmitter(auditHistoryStore);
+        this.runtimeState = new DqIncidentRuntimeState(
+                defaultSnapshot(),
+                defaultRemediationPlan(),
+                defaultManualOverride(),
+                defaultAcknowledgement());
     }
 
     @Scheduled(fixedRateString = "${crypto.monitor.dqIncidentIntervalMs:60000}")
-    public void refresh() {
-        scheduledJobCoordinator.run(JOB_NAME, this::refreshInternal);
+    public boolean refresh() {
+        return scheduledJobCoordinator.run(JOB_NAME, this::refreshInternal);
     }
 
     public DqIncidentSnapshot getCurrentSnapshot() {
-        DqIncidentSnapshot snapshot = latestSnapshot.get();
-        return snapshot == null ? defaultSnapshot() : snapshot;
+        return runtimeState.currentSnapshot();
     }
 
     public DqRemediationPlan getCurrentRemediationPlan() {
-        DqRemediationPlan plan = latestRemediationPlan.get();
-        return plan == null ? defaultRemediationPlan() : plan;
+        return runtimeState.currentRemediationPlan();
     }
 
     public DqManualOverrideSnapshot getCurrentManualOverride() {
-        DqManualOverrideSnapshot snapshot = latestManualOverride.get();
+        DqManualOverrideSnapshot snapshot = runtimeState.currentManualOverride();
         if (snapshot != null && (!snapshot.active() || snapshot.expireAt() <= 0L || snapshot.expireAt() > System.currentTimeMillis())) {
             return snapshot;
         }
         DqManualOverrideSnapshot loaded = loadManualOverride();
-        latestManualOverride.set(loaded);
+        runtimeState.publishManualOverride(loaded);
         return loaded;
     }
 
     public DqIncidentAcknowledgement getCurrentAcknowledgement() {
-        DqIncidentAcknowledgement acknowledgement = latestAcknowledgement.get();
+        DqIncidentAcknowledgement acknowledgement = runtimeState.currentAcknowledgement();
         if (acknowledgement != null
                 && (!acknowledgement.active()
                 || acknowledgement.expireAt() <= 0L
@@ -148,24 +143,24 @@ public class DqIncidentMonitorService {
             return acknowledgement;
         }
         DqIncidentAcknowledgement loaded = loadAcknowledgement();
-        latestAcknowledgement.set(loaded);
+        runtimeState.publishAcknowledgement(loaded);
         return loaded;
     }
 
     public List<Map<String, Object>> getRecentRemediationAudits(int limit) {
-        return readAuditHistory(REMEDIATION_AUDIT_REDIS_KEY, limit, dqRemediationAuditLimit, "remediation");
+        return auditHistoryStore.read(REMEDIATION_AUDIT_REDIS_KEY, limit, dqRemediationAuditLimit, "remediation");
     }
 
     public List<Map<String, Object>> getRecentManualOverrideAudits(int limit) {
-        return readAuditHistory(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, limit, dqManualOverrideAuditLimit, "manual override");
+        return auditHistoryStore.read(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, limit, dqManualOverrideAuditLimit, "manual override");
     }
 
     public List<Map<String, Object>> getRecentAcknowledgementAudits(int limit) {
-        return readAuditHistory(INCIDENT_ACK_AUDIT_REDIS_KEY, limit, dqIncidentAckAuditLimit, "incident acknowledgement");
+        return auditHistoryStore.read(INCIDENT_ACK_AUDIT_REDIS_KEY, limit, dqIncidentAckAuditLimit, "incident acknowledgement");
     }
 
     public List<Map<String, Object>> getRecentIncidentLifecycleAudits(int limit) {
-        return readAuditHistory(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, limit, dqIncidentLifecycleAuditLimit, "incident lifecycle");
+        return auditHistoryStore.read(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, limit, dqIncidentLifecycleAuditLimit, "incident lifecycle");
     }
 
     public Map<String, Object> getCurrentGapReport() {
@@ -173,6 +168,10 @@ public class DqIncidentMonitorService {
     }
 
     public DqManualOverrideSnapshot applyManualOverride(DqManualOverrideCommand command) {
+        return applyManualOverrideWithResult(command).snapshot();
+    }
+
+    DqManualOverrideCommandResult applyManualOverrideWithResult(DqManualOverrideCommand command) {
         long now = System.currentTimeMillis();
         long holdMs = sanitizeManualOverrideHoldMs(command == null ? 0L : command.holdMs());
         String operator = command == null ? "manual-operator" : defaultIfBlank(command.operator(), "manual-operator");
@@ -206,13 +205,22 @@ public class DqIncidentMonitorService {
                 now,
                 now + holdMs);
         persistManualOverride(override);
-        persistManualOverrideAudit("MANUAL_APPLIED", override);
-        latestManualOverride.set(override);
-        applyCurrentState("MANUAL_OVERRIDE_APPLIED");
-        return override;
+        boolean auditPersisted = persistManualOverrideAudit("MANUAL_APPLIED", override);
+        runtimeState.publishManualOverride(override);
+        DqCurrentStateResult currentStateResult = applyCurrentState("MANUAL_OVERRIDE_APPLIED");
+        return new DqManualOverrideCommandResult(
+                override,
+                true,
+                true,
+                auditPersisted,
+                currentStateResult);
     }
 
     public DqManualOverrideSnapshot releaseManualOverride(DqManualReleaseCommand command) {
+        return releaseManualOverrideWithResult(command).snapshot();
+    }
+
+    DqManualOverrideCommandResult releaseManualOverrideWithResult(DqManualReleaseCommand command) {
         long now = System.currentTimeMillis();
         String operator = command == null ? "manual-operator" : defaultIfBlank(command.operator(), "manual-operator");
         String note = command == null ? "manual-remediation-released" : defaultIfBlank(command.note(), "manual-remediation-released");
@@ -232,22 +240,30 @@ public class DqIncidentMonitorService {
                 now,
                 now + Math.max(60_000L, Math.min(dqRemediationHoldMs, 300_000L)));
         persistManualOverride(released);
-        persistManualOverrideAudit("MANUAL_RELEASED", released);
-        latestManualOverride.set(released);
-        applyCurrentState("MANUAL_OVERRIDE_RELEASED");
-        return released;
+        boolean auditPersisted = persistManualOverrideAudit("MANUAL_RELEASED", released);
+        runtimeState.publishManualOverride(released);
+        DqCurrentStateResult currentStateResult = applyCurrentState("MANUAL_OVERRIDE_RELEASED");
+        return new DqManualOverrideCommandResult(
+                released,
+                true,
+                true,
+                auditPersisted,
+                currentStateResult);
     }
 
     public DqIncidentAcknowledgement acknowledgeIncident(DqIncidentAckCommand command) {
+        return acknowledgeIncidentWithResult(command).acknowledgement();
+    }
+
+    DqIncidentAcknowledgementCommandResult acknowledgeIncidentWithResult(DqIncidentAckCommand command) {
         long now = System.currentTimeMillis();
         long holdMs = sanitizeAcknowledgementHoldMs(command == null ? 0L : command.holdMs());
         String operator = command == null ? "dq-operator" : defaultIfBlank(command.operator(), "dq-operator");
         String note = command == null ? "incident-acknowledged" : defaultIfBlank(command.note(), "incident-acknowledged");
         String ticketId = command == null ? "" : stringValue(command.ticketId());
-        DqIncidentSnapshot snapshot = latestSnapshot.get();
+        DqIncidentSnapshot snapshot = runtimeState.currentSnapshot();
         if (snapshot == null || "STARTING".equalsIgnoreCase(snapshot.status())) {
             snapshot = evaluateCurrentIncident();
-            latestSnapshot.set(snapshot);
         }
         DqIncidentAcknowledgement acknowledgement = new DqIncidentAcknowledgement(
                 true,
@@ -259,10 +275,15 @@ public class DqIncidentMonitorService {
                 now,
                 now + holdMs);
         persistAcknowledgement(acknowledgement);
-        persistAcknowledgementAudit("ACKNOWLEDGED", acknowledgement);
-        latestAcknowledgement.set(acknowledgement);
-        applyCurrentState("INCIDENT_ACKNOWLEDGED");
-        return acknowledgement;
+        boolean auditPersisted = persistAcknowledgementAudit("ACKNOWLEDGED", acknowledgement);
+        runtimeState.publishAcknowledgement(acknowledgement);
+        DqCurrentStateResult currentStateResult = applyCurrentState("INCIDENT_ACKNOWLEDGED");
+        return new DqIncidentAcknowledgementCommandResult(
+                acknowledgement,
+                true,
+                true,
+                auditPersisted,
+                currentStateResult);
     }
 
     DqIncidentSnapshot evaluateCurrentIncident() {
@@ -270,10 +291,20 @@ public class DqIncidentMonitorService {
         long safeWarningCount = Math.max(0L, dqIncidentWarningCount);
         long safeAlertCount = Math.max(safeWarningCount, dqIncidentAlertCount);
 
-        Map<String, Object> quarantineSummary = clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(safeWindowMinutes);
-        List<Map<String, Object>> topReasons = clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(safeWindowMinutes, 3);
-        List<Map<String, Object>> topExchanges = clickHouseRepository.queryDqQuarantineExchangeSummary(safeWindowMinutes, 3);
-        Map<String, Object> sourceHealth = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
+        Map<String, Object> quarantineSummary;
+        List<Map<String, Object>> topReasons;
+        List<Map<String, Object>> topExchanges;
+        Map<String, Object> sourceHealth;
+        try {
+            quarantineSummary = clickHouseRepository.queryDqQuarantineSummaryByRecentMinutes(safeWindowMinutes);
+            topReasons = clickHouseRepository.queryDqQuarantineReasonSummaryByRecentMinutes(safeWindowMinutes, 3);
+            topExchanges = clickHouseRepository.queryDqQuarantineExchangeSummary(safeWindowMinutes, 3);
+            sourceHealth = sourceHealthEvidenceService.getSourceHealth(null);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to evaluate DQ incident primary evidence: windowMinutes={}, reason={}",
+                    safeWindowMinutes, FailureDiagnostics.exceptionType(ex));
+            return primaryEvidenceUnavailableSnapshot(safeWindowMinutes, safeWarningCount, safeAlertCount, ex);
+        }
 
         long recentQuarantinedEvents = MonitoringUtils.toLong(quarantineSummary.get("recent_quarantined"));
         long affectedSymbols = MonitoringUtils.toLong(quarantineSummary.get("affected_symbols"));
@@ -360,134 +391,171 @@ public class DqIncidentMonitorService {
                 System.currentTimeMillis());
     }
 
-    void refreshInternal() {
-        DqIncidentSnapshot rawSnapshot = evaluateCurrentIncident();
-        DqRemediationPlan previousPlan = getCurrentRemediationPlan();
-        DqManualOverrideSnapshot manualOverride = loadManualOverride();
-        DqIncidentAcknowledgement acknowledgement = loadAcknowledgement();
-        DqRemediationPlan remediationPlan = resolveEffectivePlan(rawSnapshot, buildRemediationPlan(rawSnapshot), manualOverride);
-        DqIncidentSnapshot snapshot = withLifecycleState(rawSnapshot, remediationPlan, manualOverride, acknowledgement);
-        latestSnapshot.set(snapshot);
-        latestRemediationPlan.set(remediationPlan);
-        latestManualOverride.set(manualOverride);
-        latestAcknowledgement.set(acknowledgement);
-        redisTemplate.opsForValue().set(REDIS_KEY, snapshot.toMap(), 10, TimeUnit.MINUTES);
-        redisTemplate.opsForValue().set(
-                REMEDIATION_REDIS_KEY,
-                remediationPayload(snapshot, remediationPlan),
-                remediationPlan.ttlMs(),
-                TimeUnit.MILLISECONDS);
-        redisTemplate.opsForValue().set(GAP_REPORT_REDIS_KEY, buildGapReport(snapshot, remediationPlan), 10, TimeUnit.MINUTES);
-        persistRemediationAuditIfNeeded(previousPlan, remediationPlan);
-
-        if (shouldBroadcast(snapshot)) {
-            Map<String, Object> payload = buildRealtimePayload(snapshot, remediationPlan, manualOverride, acknowledgement);
-            webSocketPushService.pushDqIncident(payload);
-            if (snapshot.escalated()) {
-                webSocketPushService.broadcastSystemMessage(payload);
-            }
-            lastBroadcastAtMs = snapshot.updatedAt();
-            lastBroadcastStatus = snapshot.status();
-        }
+    DqRefreshResult refreshInternal() {
+        DqRefreshResult result = evaluateRefreshResult();
+        return applyRefreshResult(result);
     }
 
-    private void applyCurrentState(String triggerType) {
-        DqIncidentSnapshot snapshot = latestSnapshot.get();
+    private DqRefreshResult evaluateRefreshResult() {
+        DqIncidentSnapshot previousSnapshot = runtimeState.currentSnapshot();
+        DqIncidentSnapshot rawSnapshot = evaluateCurrentIncident();
+        DqRemediationPlan previousPlan = getCurrentRemediationPlan();
+        DqManualOverrideSnapshot previousManualOverride = runtimeState.currentManualOverride();
+        DqManualOverrideSnapshot manualOverride = loadManualOverride();
+        DqIncidentAcknowledgement acknowledgement = loadAcknowledgement();
+        DqRemediationPlan remediationPlan = DqIncidentRemediationPlans.resolveEffectivePlan(
+                rawSnapshot,
+                buildRemediationPlan(rawSnapshot),
+                manualOverride,
+                System.currentTimeMillis());
+        DqIncidentSnapshot snapshot = applyLifecycleState(
+                previousSnapshot,
+                rawSnapshot,
+                remediationPlan,
+                manualOverride,
+                acknowledgement);
+        boolean dqIncidentBroadcasted = shouldBroadcast(snapshot);
+        boolean systemMessageBroadcasted = dqIncidentBroadcasted && snapshot.escalated();
+        return new DqRefreshResult(
+                rawSnapshot,
+                snapshot,
+                previousSnapshot,
+                previousPlan,
+                remediationPlan,
+                previousManualOverride,
+                manualOverride,
+                acknowledgement,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                dqIncidentBroadcasted,
+                systemMessageBroadcasted);
+    }
+
+    private DqRefreshResult applyRefreshResult(DqRefreshResult result) {
+        DqStateSubmissionResult submissionResult = submitCurrentState(
+                result.snapshot(),
+                result.previousPlan(),
+                result.remediationPlan(),
+                result.manualOverride(),
+                result.acknowledgement(),
+                "SCHEDULED_REFRESH",
+                result.dqIncidentBroadcasted(),
+                result.systemMessageBroadcasted());
+        DqAuditResult manualOverrideExpiryAuditResult = new DqAuditResult(false, false);
+        DqAuditResult lifecycleAuditResult = new DqAuditResult(false, false);
+        if (submissionResult.currentStatePersisted()) {
+            runtimeState.publishCommittedState(
+                    result.snapshot(),
+                    result.remediationPlan(),
+                    result.manualOverride(),
+                    result.acknowledgement());
+            manualOverrideExpiryAuditResult = persistManualOverrideExpiryAuditIfNeeded(
+                    result.previousManualOverride(),
+                    result.manualOverride());
+            lifecycleAuditResult = persistIncidentLifecycleAuditIfNeeded(
+                    result.previousSnapshot(),
+                    result.snapshot(),
+                    "SCHEDULED_REFRESH");
+        }
+        if (submissionResult.broadcastResult().dqIncidentBroadcasted()) {
+            runtimeState.markBroadcasted(result.snapshot());
+        }
+        return result.withSubmissionResult(
+                submissionResult,
+                lifecycleAuditResult,
+                manualOverrideExpiryAuditResult);
+    }
+
+    DqCurrentStateResult applyCurrentState(String triggerType) {
+        DqIncidentSnapshot previousSnapshot = runtimeState.currentSnapshot();
+        DqIncidentSnapshot snapshot = previousSnapshot;
         if (snapshot == null || "STARTING".equalsIgnoreCase(snapshot.status())) {
             snapshot = evaluateCurrentIncident();
-            latestSnapshot.set(snapshot);
         }
         DqManualOverrideSnapshot manualOverride = getCurrentManualOverride();
         DqIncidentAcknowledgement acknowledgement = getCurrentAcknowledgement();
         DqRemediationPlan previousPlan = getCurrentRemediationPlan();
-        DqRemediationPlan effectivePlan = resolveEffectivePlan(snapshot, buildRemediationPlan(snapshot), manualOverride);
-        snapshot = withLifecycleState(snapshot, effectivePlan, manualOverride, acknowledgement);
-        latestSnapshot.set(snapshot);
-        latestRemediationPlan.set(effectivePlan);
-        redisTemplate.opsForValue().set(REDIS_KEY, snapshot.toMap(), 10, TimeUnit.MINUTES);
-        redisTemplate.opsForValue().set(
-                REMEDIATION_REDIS_KEY,
-                remediationPayload(snapshot, effectivePlan),
-                effectivePlan.ttlMs(),
-                TimeUnit.MILLISECONDS);
-        redisTemplate.opsForValue().set(GAP_REPORT_REDIS_KEY, buildGapReport(snapshot, effectivePlan), 10, TimeUnit.MINUTES);
-        persistRemediationAuditIfNeeded(previousPlan, effectivePlan);
-        Map<String, Object> payload = buildRealtimePayload(snapshot, effectivePlan, manualOverride, acknowledgement);
-        payload.put("triggerType", triggerType);
-        webSocketPushService.pushDqIncident(payload);
-        if (snapshot.escalated()) {
-            webSocketPushService.broadcastSystemMessage(payload);
+        DqRemediationPlan effectivePlan = DqIncidentRemediationPlans.resolveEffectivePlan(
+                snapshot,
+                buildRemediationPlan(snapshot),
+                manualOverride,
+                System.currentTimeMillis());
+        snapshot = applyLifecycleState(previousSnapshot, snapshot, effectivePlan, manualOverride, acknowledgement);
+        DqStateSubmissionResult submissionResult = submitCurrentState(
+                snapshot,
+                previousPlan,
+                effectivePlan,
+                manualOverride,
+                acknowledgement,
+                triggerType,
+                true,
+                snapshot.escalated());
+        DqAuditResult lifecycleAuditResult = new DqAuditResult(false, false);
+        if (submissionResult.currentStatePersisted()) {
+            runtimeState.publishCommittedState(
+                    snapshot,
+                    effectivePlan,
+                    manualOverride,
+                    acknowledgement);
+            lifecycleAuditResult = persistIncidentLifecycleAuditIfNeeded(previousSnapshot, snapshot, triggerType);
         }
+        return new DqCurrentStateResult(
+                previousSnapshot,
+                snapshot,
+                previousPlan,
+                effectivePlan,
+                manualOverride,
+                acknowledgement,
+                triggerType,
+                submissionResult.currentStatePersisted(),
+                submissionResult.remediationAuditRequired(),
+                submissionResult.remediationAuditPersisted(),
+                lifecycleAuditResult.required(),
+                lifecycleAuditResult.persisted(),
+                submissionResult.broadcastResult().dqIncidentBroadcasted(),
+                submissionResult.broadcastResult().systemMessageBroadcasted());
     }
 
     DqRemediationPlan buildRemediationPlan(DqIncidentSnapshot snapshot) {
         long now = System.currentTimeMillis();
-        long safeHoldMs = Math.max(60_000L, dqRemediationHoldMs);
         int safeSymbolLimit = Math.max(1, Math.min(dqRemediationSymbolLimit, 10));
-        if (!dqRemediationEnabled || snapshot == null) {
-            return inactiveRemediationPlan(now, safeHoldMs, "disabled");
-        }
-
-        String exchange = normalizeExchange(snapshot.topExchange());
-        List<Map<String, Object>> impactedSymbols = exchange.isBlank()
-                ? List.of()
-                : clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(
+        List<Map<String, Object>> impactedSymbols = List.of();
+        boolean impactedSymbolsAvailable = true;
+        boolean shouldQueryImpactedSymbols = DqIncidentAutoRemediationPlans.shouldQueryImpactedSymbols(
+                snapshot,
+                dqRemediationEnabled,
+                dqRemediationScoreSuppressionThreshold);
+        if (shouldQueryImpactedSymbols) {
+            try {
+                impactedSymbols = clickHouseRepository.queryDqQuarantineSymbolSummaryByRecentMinutes(
                         snapshot.windowMinutes(),
-                        exchange,
+                        normalizeExchange(snapshot.topExchange()),
                         safeSymbolLimit);
-        List<String> suppressedSymbols = impactedSymbols.stream()
-                .map(row -> stringValue(row.get("std_symbol")))
-                .filter(symbol -> !symbol.isBlank())
-                .distinct()
-                .toList();
-
-        boolean hasQuarantinePressure = snapshot.recentQuarantinedEvents() >= snapshot.warningThreshold();
-        boolean lowDqScore = snapshot.minRejectedDqScore() > 0d
-                && snapshot.minRejectedDqScore() <= Math.max(0.01d, dqRemediationScoreSuppressionThreshold);
-        boolean active = (hasQuarantinePressure || lowDqScore)
-                && !exchange.isBlank();
-        boolean forceLoadShedding = active && "ALERT".equalsIgnoreCase(snapshot.status());
-        boolean pauseExchange = forceLoadShedding && suppressedSymbols.size() >= safeSymbolLimit;
-        if (!active) {
-            return inactiveRemediationPlan(now, safeHoldMs, "stable");
+            } catch (RuntimeException ex) {
+                impactedSymbolsAvailable = false;
+                log.warn("Failed to query DQ impacted symbols for remediation: exchange={}, windowMinutes={}, reason={}",
+                        normalizeExchange(snapshot.topExchange()), snapshot.windowMinutes(),
+                        FailureDiagnostics.exceptionType(ex));
+            }
         }
-
-        String action = pauseExchange
-                ? "PAUSE_EXCHANGE_AND_REDUCE_LOAD"
-                : (forceLoadShedding
-                ? "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS"
-                : "SUPPRESS_SYMBOLS");
-        String reason = "dqIncident=" + snapshot.status()
-                + ",exchange=" + exchange
-                + ",topReason=" + (snapshot.topReasonCode().isBlank() ? "UNKNOWN" : snapshot.topReasonCode())
-                + (lowDqScore ? ",lowDqScore=" + snapshot.minRejectedDqScore() : "");
-        return new DqRemediationPlan(
-                true,
-                action,
-                pauseExchange ? "EXCHANGE" : "SYMBOL",
-                snapshot.status(),
-                exchange,
-                suppressedSymbols,
-                forceLoadShedding,
-                pauseExchange,
-                reason,
-                snapshot.statusReason(),
-                snapshot.recentQuarantinedEvents(),
-                snapshot.topReasonCode(),
-                safeHoldMs,
+        return DqIncidentAutoRemediationPlans.buildAutoPlan(
+                snapshot,
+                impactedSymbols,
+                dqRemediationEnabled,
+                dqRemediationHoldMs,
+                dqRemediationSymbolLimit,
+                dqRemediationScoreSuppressionThreshold,
                 now,
-                now + safeHoldMs,
-                impactedSymbols);
+                impactedSymbolsAvailable);
     }
 
     private boolean shouldBroadcast(DqIncidentSnapshot snapshot) {
-        if (snapshot == null) {
-            return false;
-        }
-        if (!snapshot.status().equalsIgnoreCase(lastBroadcastStatus)) {
-            return true;
-        }
-        return snapshot.escalated() && (snapshot.updatedAt() - lastBroadcastAtMs) >= Math.max(60_000L, dqIncidentBroadcastCooldownMs);
+        return runtimeState.shouldBroadcast(snapshot, dqIncidentBroadcastCooldownMs);
     }
 
     private String deriveSourceHealthStatus(Map<String, Object> payload,
@@ -528,57 +596,40 @@ public class DqIncidentMonitorService {
                 List.of());
     }
 
-    private DqRemediationPlan resolveEffectivePlan(DqIncidentSnapshot snapshot,
-            DqRemediationPlan autoPlan,
-            DqManualOverrideSnapshot manualOverride) {
-        if (manualOverride == null || !manualOverride.active()) {
-            return autoPlan;
-        }
-        long now = System.currentTimeMillis();
-        long ttlMs = Math.max(60_000L, manualOverride.expireAt() - now);
-        List<Map<String, Object>> impactedSymbols = manualOverride.suppressedSymbols().stream()
-                .map(symbol -> {
-                    Map<String, Object> payload = new LinkedHashMap<>();
-                    payload.put("std_symbol", symbol);
-                    payload.put("rejected_count", snapshot == null ? 0L : snapshot.recentQuarantinedEvents());
-                    return payload;
-                })
-                .toList();
-        return new DqRemediationPlan(
-                true,
-                manualOverride.action(),
-                manualOverride.scope(),
-                snapshot == null ? "MANUAL" : snapshot.status(),
-                manualOverride.exchange(),
-                manualOverride.suppressedSymbols(),
-                manualOverride.forceLoadShedding(),
-                manualOverride.pauseExchange(),
-                buildManualOverrideReason(manualOverride),
-                snapshot == null ? defaultIfBlank(manualOverride.note(), "manual-override") : snapshot.statusReason(),
-                snapshot == null ? 0L : snapshot.recentQuarantinedEvents(),
-                snapshot == null ? "" : snapshot.topReasonCode(),
-                ttlMs,
-                now,
-                manualOverride.expireAt(),
-                impactedSymbols);
-    }
-
-    private String buildManualOverrideReason(DqManualOverrideSnapshot manualOverride) {
-        List<String> reasons = new ArrayList<>();
-        reasons.add("manualOverride=" + manualOverride.action());
-        if (!manualOverride.exchange().isBlank()) {
-            reasons.add("exchange=" + manualOverride.exchange());
-        }
-        if (!manualOverride.operator().isBlank()) {
-            reasons.add("operator=" + manualOverride.operator());
-        }
-        if (!manualOverride.ticketId().isBlank()) {
-            reasons.add("ticket=" + manualOverride.ticketId());
-        }
-        if (!manualOverride.note().isBlank()) {
-            reasons.add(manualOverride.note());
-        }
-        return String.join(",", reasons);
+    private DqIncidentSnapshot primaryEvidenceUnavailableSnapshot(
+            int windowMinutes,
+            long warningThreshold,
+            long alertThreshold,
+            RuntimeException ex) {
+        String reason = "primaryEvidence=unavailable,errorType=" + FailureDiagnostics.exceptionType(ex);
+        return new DqIncidentSnapshot(
+                "UNKNOWN",
+                false,
+                "MEDIUM",
+                reason,
+                windowMinutes,
+                warningThreshold,
+                alertThreshold,
+                0L,
+                0L,
+                0L,
+                null,
+                0.0d,
+                0.0d,
+                "UNKNOWN",
+                0.0d,
+                0.0d,
+                0,
+                0,
+                0,
+                "EVIDENCE_UNAVAILABLE",
+                0L,
+                "",
+                0L,
+                List.of(Map.of("reason_code", "EVIDENCE_UNAVAILABLE", "rejected_count", 0L)),
+                List.of(),
+                List.of(reason),
+                System.currentTimeMillis());
     }
 
     private DqRemediationPlan defaultRemediationPlan() {
@@ -604,154 +655,64 @@ public class DqIncidentMonitorService {
         };
     }
 
-    private void persistRemediationAuditIfNeeded(DqRemediationPlan previousPlan, DqRemediationPlan currentPlan) {
-        if (!requiresAudit(previousPlan, currentPlan)) {
-            return;
-        }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("changeType", deriveAuditChangeType(previousPlan, currentPlan));
-        payload.put("active", currentPlan.active());
-        payload.put("action", currentPlan.action());
-        payload.put("scope", currentPlan.scope());
-        payload.put("exchange", currentPlan.exchange());
-        payload.put("forceLoadShedding", currentPlan.forceLoadShedding());
-        payload.put("pauseExchange", currentPlan.pauseExchange());
-        payload.put("suppressedSymbols", currentPlan.suppressedSymbols());
-        payload.put("suppressedSymbolCount", currentPlan.suppressedSymbols() == null ? 0 : currentPlan.suppressedSymbols().size());
-        payload.put("reason", currentPlan.reason());
-        payload.put("incidentReason", currentPlan.incidentReason());
-        payload.put("incidentStatus", currentPlan.incidentStatus());
-        payload.put("updatedAt", currentPlan.updatedAt());
-        payload.put("expireAt", currentPlan.expireAt());
-        try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            listOperations.leftPush(REMEDIATION_AUDIT_REDIS_KEY, payload);
-            listOperations.trim(REMEDIATION_AUDIT_REDIS_KEY, 0, Math.max(0, dqRemediationAuditLimit - 1));
-            redisTemplate.expire(REMEDIATION_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
-        } catch (Exception ex) {
-            log.warn("Persist remediation audit failed: {}", ex.getMessage());
-        }
+    private DqStateSubmissionResult submitCurrentState(DqIncidentSnapshot snapshot,
+            DqRemediationPlan previousPlan,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot manualOverride,
+            DqIncidentAcknowledgement acknowledgement,
+            String triggerType,
+            boolean broadcastIncident,
+            boolean broadcastSystemMessage) {
+        Map<String, Object> remediationPayload = remediationPayload(snapshot, remediationPlan);
+        return stateSubmitter.submit(new DqStateSubmissionRequest(
+                snapshot.toMap(),
+                remediationPayload,
+                remediationPlan.ttlMs(),
+                buildGapReport(snapshot, remediationPlan),
+                previousPlan,
+                remediationPlan,
+                manualOverride,
+                DqIncidentRealtimePayloads.realtimePayload(
+                        snapshot,
+                        remediationPayload,
+                        manualOverride,
+                        acknowledgement,
+                        triggerType),
+                triggerType,
+                broadcastIncident,
+                broadcastSystemMessage,
+                dqRemediationAuditLimit));
     }
 
-    private Map<String, Object> buildRealtimePayload(DqIncidentSnapshot snapshot,
+    private DqIncidentSnapshot applyLifecycleState(DqIncidentSnapshot previous,
+            DqIncidentSnapshot snapshot,
             DqRemediationPlan remediationPlan,
             DqManualOverrideSnapshot manualOverride,
             DqIncidentAcknowledgement acknowledgement) {
-        Map<String, Object> payload = snapshot.toMap();
-        payload.put("type", "DQ_INCIDENT");
-        payload.put("remediation", remediationPayload(snapshot, remediationPlan));
-        payload.put("manualOverride", manualOverride == null ? defaultManualOverride().toMap() : manualOverride.toMap());
-        payload.put("acknowledgement", acknowledgement == null ? defaultAcknowledgement().toMap() : acknowledgement.toMap());
-        return payload;
-    }
-
-    private DqIncidentSnapshot withLifecycleState(DqIncidentSnapshot snapshot,
-            DqRemediationPlan remediationPlan,
-            DqManualOverrideSnapshot manualOverride,
-            DqIncidentAcknowledgement acknowledgement) {
-        DqIncidentSnapshot previous = latestSnapshot.get();
-        DqIncidentLifecycle lifecycle = transitionLifecycle(previous, snapshot, remediationPlan, manualOverride, acknowledgement);
+        DqIncidentLifecycleTransitions.LifecycleState lifecycle = DqIncidentLifecycleTransitions.transition(
+                previous,
+                snapshot,
+                remediationPlan,
+                manualOverride,
+                acknowledgement,
+                System.currentTimeMillis());
         DqIncidentSnapshot enriched = snapshot.withLifecycle(
                 lifecycle.status(),
                 lifecycle.reason(),
                 lifecycle.updatedAt(),
                 lifecycle.operatorActionRequired());
-        persistIncidentLifecycleAuditIfNeeded(previous, enriched);
         return enriched;
     }
 
-    private DqIncidentLifecycle transitionLifecycle(DqIncidentSnapshot previous,
-            DqIncidentSnapshot current,
-            DqRemediationPlan remediationPlan,
-            DqManualOverrideSnapshot manualOverride,
-            DqIncidentAcknowledgement acknowledgement) {
-        long now = System.currentTimeMillis();
-        String previousStatus = previous == null ? "CLOSED" : defaultIfBlank(previous.lifecycleStatus(), "CLOSED");
-        boolean signalActive = current != null
-                && !"PASS".equalsIgnoreCase(current.status())
-                && !"STARTING".equalsIgnoreCase(current.status());
-        boolean remediationActive = remediationPlan != null && remediationPlan.active();
-        boolean manualActive = manualOverride != null && manualOverride.active();
-        boolean acknowledged = acknowledgement != null && acknowledgement.active();
-
-        String nextStatus;
-        if (signalActive && (remediationActive || manualActive)) {
-            nextStatus = "MITIGATING";
-        } else if (signalActive) {
-            nextStatus = "OPEN";
-        } else if ("OPEN".equalsIgnoreCase(previousStatus) || "MITIGATING".equalsIgnoreCase(previousStatus)) {
-            nextStatus = "RECOVERING";
-        } else if ("RECOVERING".equalsIgnoreCase(previousStatus)) {
-            nextStatus = "CLOSED";
-        } else {
-            nextStatus = "CLOSED";
-        }
-
-        long updatedAt = previous != null
-                && nextStatus.equalsIgnoreCase(previous.lifecycleStatus())
-                ? previous.lifecycleUpdatedAt()
-                : now;
-        String reason = buildLifecycleReason(nextStatus, current, remediationPlan, manualOverride, acknowledged);
-        boolean operatorActionRequired = ("OPEN".equalsIgnoreCase(nextStatus) || "MITIGATING".equalsIgnoreCase(nextStatus))
-                && !acknowledged;
-        return new DqIncidentLifecycle(nextStatus, reason, updatedAt, operatorActionRequired);
-    }
-
-    private String buildLifecycleReason(String lifecycleStatus,
-            DqIncidentSnapshot snapshot,
-            DqRemediationPlan remediationPlan,
-            DqManualOverrideSnapshot manualOverride,
-            boolean acknowledged) {
-        List<String> reasons = new ArrayList<>();
-        reasons.add("phase=" + lifecycleStatus);
-        if (snapshot != null) {
-            reasons.add("status=" + snapshot.status());
-            if (!snapshot.statusReason().isBlank()) {
-                reasons.add(snapshot.statusReason());
-            }
-        }
-        if (remediationPlan != null && remediationPlan.active()) {
-            reasons.add("remediation=" + remediationPlan.action());
-        }
-        if (manualOverride != null && manualOverride.active()) {
-            reasons.add("manualOverride=" + manualOverride.operator());
-        }
-        reasons.add(acknowledged ? "acknowledged" : "ack-pending");
-        return String.join(",", reasons);
-    }
-
-    private void persistIncidentLifecycleAuditIfNeeded(DqIncidentSnapshot previousSnapshot,
-            DqIncidentSnapshot currentSnapshot) {
-        if (currentSnapshot == null) {
-            return;
-        }
-        String previousLifecycle = previousSnapshot == null ? "" : stringValue(previousSnapshot.lifecycleStatus());
-        String currentLifecycle = stringValue(currentSnapshot.lifecycleStatus());
-        String previousStatus = previousSnapshot == null ? "" : stringValue(previousSnapshot.status());
-        String currentStatus = stringValue(currentSnapshot.status());
-        if (previousLifecycle.equalsIgnoreCase(currentLifecycle) && previousStatus.equalsIgnoreCase(currentStatus)) {
-            return;
-        }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("previousLifecycleStatus", previousLifecycle);
-        payload.put("lifecycleStatus", currentLifecycle);
-        payload.put("previousStatus", previousStatus);
-        payload.put("status", currentStatus);
-        payload.put("severity", currentSnapshot.severity());
-        payload.put("reason", currentSnapshot.lifecycleReason());
-        payload.put("operatorActionRequired", currentSnapshot.operatorActionRequired());
-        payload.put("recentQuarantinedEvents", currentSnapshot.recentQuarantinedEvents());
-        payload.put("topExchange", currentSnapshot.topExchange());
-        payload.put("topReasonCode", currentSnapshot.topReasonCode());
-        payload.put("updatedAt", currentSnapshot.lifecycleUpdatedAt());
-        try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            listOperations.leftPush(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, payload);
-            listOperations.trim(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, 0, Math.max(0, dqIncidentLifecycleAuditLimit - 1));
-            redisTemplate.expire(INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
-        } catch (Exception ex) {
-            log.warn("Persist incident lifecycle audit failed: {}", ex.getMessage());
-        }
+    private DqAuditResult persistIncidentLifecycleAuditIfNeeded(DqIncidentSnapshot previousSnapshot,
+            DqIncidentSnapshot currentSnapshot,
+            String triggerType) {
+        return supplementalAuditSubmitter.submitLifecycleAuditIfNeeded(
+                INCIDENT_LIFECYCLE_AUDIT_REDIS_KEY,
+                dqIncidentLifecycleAuditLimit,
+                previousSnapshot,
+                currentSnapshot,
+                triggerType);
     }
 
     private Map<String, Object> remediationPayload(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
@@ -760,83 +721,24 @@ public class DqIncidentMonitorService {
             payload.put("incidentLifecycleStatus", snapshot.lifecycleStatus());
             payload.put("incidentLifecycleReason", snapshot.lifecycleReason());
             payload.put("operatorActionRequired", snapshot.operatorActionRequired());
-            payload.put("autoSuppression", buildAutoSuppressionState(snapshot, remediationPlan));
+            payload.put("autoSuppression", DqIncidentGapReportPayloads.autoSuppressionState(
+                    snapshot,
+                    remediationPlan,
+                    dqRemediationEnabled,
+                    dqRemediationScoreSuppressionThreshold,
+                    dqRemediationRecoveryCooldownMs));
             payload.put("gapReport", buildGapReport(snapshot, remediationPlan));
         }
         return payload;
     }
 
-    private Map<String, Object> buildAutoSuppressionState(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        double threshold = Math.max(0.01d, dqRemediationScoreSuppressionThreshold);
-        boolean scoreTriggered = snapshot != null
-                && snapshot.minRejectedDqScore() > 0d
-                && snapshot.minRejectedDqScore() <= threshold;
-        payload.put("enabled", dqRemediationEnabled);
-        payload.put("active", remediationPlan != null && remediationPlan.active());
-        payload.put("scoreTriggered", scoreTriggered);
-        payload.put("scoreThreshold", threshold);
-        payload.put("minRejectedDqScore", snapshot == null ? 0d : snapshot.minRejectedDqScore());
-        payload.put("cooldownMs", Math.max(60_000L, dqRemediationRecoveryCooldownMs));
-        payload.put("expireAt", remediationPlan == null ? 0L : remediationPlan.expireAt());
-        return payload;
-    }
-
     private Map<String, Object> buildGapReport(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("status", snapshot == null ? "UNKNOWN" : snapshot.status());
-        payload.put("windowMinutes", snapshot == null ? 0 : snapshot.windowMinutes());
-        payload.put("recentQuarantinedEvents", snapshot == null ? 0L : snapshot.recentQuarantinedEvents());
-        payload.put("affectedSymbols", snapshot == null ? 0L : snapshot.affectedSymbols());
-        payload.put("affectedSources", snapshot == null ? 0L : snapshot.affectedSources());
-        payload.put("topExchange", snapshot == null ? "" : snapshot.topExchange());
-        payload.put("topReasonCode", snapshot == null ? "" : snapshot.topReasonCode());
-        payload.put("latestQuarantinedAt", snapshot == null ? null : snapshot.latestQuarantinedAt());
-        payload.put("impactedSymbols", remediationPlan == null ? List.of() : remediationPlan.impactedSymbols());
-        payload.put("suppressedSymbols", remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
-        payload.put("replayRecommended", snapshot != null && snapshot.recentQuarantinedEvents() > 0);
-        payload.put("recommendedReplayScope", recommendedReplayScope(snapshot, remediationPlan));
-        payload.put("generatedAt", System.currentTimeMillis());
-        return payload;
-    }
-
-    private Map<String, Object> recommendedReplayScope(DqIncidentSnapshot snapshot, DqRemediationPlan remediationPlan) {
-        Map<String, Object> scope = new LinkedHashMap<>();
-        scope.put("exchange", remediationPlan == null ? (snapshot == null ? "" : snapshot.topExchange()) : remediationPlan.exchange());
-        scope.put("symbols", remediationPlan == null ? List.of() : remediationPlan.suppressedSymbols());
-        scope.put("windowMinutes", snapshot == null ? 0 : snapshot.windowMinutes());
-        scope.put("reasonCode", snapshot == null ? "" : snapshot.topReasonCode());
-        return scope;
-    }
-
-    private record DqIncidentLifecycle(
-            String status,
-            String reason,
-            long updatedAt,
-            boolean operatorActionRequired) {
-    }
-
-    private List<Map<String, Object>> readAuditHistory(String redisKey, int limit, int configuredLimit, String label) {
-        int safeLimit = Math.max(1, Math.min(limit, Math.max(1, configuredLimit)));
-        try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            List<Object> rows = listOperations.range(redisKey, 0, safeLimit - 1);
-            if (rows == null || rows.isEmpty()) {
-                return List.of();
-            }
-            return rows.stream()
-                    .map(this::toMap)
-                    .filter(map -> !map.isEmpty())
-                    .toList();
-        } catch (Exception ex) {
-            log.warn("Read {} audit history failed: {}", label, ex.getMessage());
-            return List.of();
-        }
+        return DqIncidentGapReportPayloads.gapReport(snapshot, remediationPlan, System.currentTimeMillis());
     }
 
     private DqManualOverrideSnapshot loadManualOverride() {
         try {
-            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(MANUAL_OVERRIDE_REDIS_KEY));
+            Map<String, Object> payload = currentStateStore.readManualOverride();
             if (payload.isEmpty()) {
                 return defaultManualOverride();
             }
@@ -857,7 +759,8 @@ public class DqIncidentMonitorService {
                     MonitoringUtils.toLong(payload.get("updatedAt")),
                     expireAt);
         } catch (Exception ex) {
-            log.warn("Failed to load manual remediation override: {}", ex.getMessage());
+            log.warn("Failed to load manual remediation override: reason={}",
+                    FailureDiagnostics.exceptionType(ex));
             return DqManualOverrideSnapshot.inactive("read-error");
         }
     }
@@ -866,29 +769,29 @@ public class DqIncidentMonitorService {
         long ttlMs = snapshot.active()
                 ? Math.max(60_000L, snapshot.expireAt() - System.currentTimeMillis())
                 : Math.max(60_000L, Math.min(dqRemediationHoldMs, 300_000L));
-        redisTemplate.opsForValue().set(
-                MANUAL_OVERRIDE_REDIS_KEY,
-                snapshot.toMap(),
-                ttlMs,
-                TimeUnit.MILLISECONDS);
+        currentStateStore.persistManualOverride(snapshot.toMap(), ttlMs);
     }
 
-    private void persistManualOverrideAudit(String changeType, DqManualOverrideSnapshot snapshot) {
-        Map<String, Object> payload = new LinkedHashMap<>(snapshot.toMap());
-        payload.put("changeType", changeType);
-        try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            listOperations.leftPush(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, payload);
-            listOperations.trim(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, 0, Math.max(0, dqManualOverrideAuditLimit - 1));
-            redisTemplate.expire(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
-        } catch (Exception ex) {
-            log.warn("Persist manual override audit failed: {}", ex.getMessage());
-        }
+    private boolean persistManualOverrideAudit(String changeType, DqManualOverrideSnapshot snapshot) {
+        Map<String, Object> payload = DqIncidentAuditPayloads.manualOverrideAuditPayload(
+                changeType,
+                snapshot,
+                System.currentTimeMillis());
+        return auditHistoryStore.append(MANUAL_OVERRIDE_AUDIT_REDIS_KEY, payload, dqManualOverrideAuditLimit, "manual override");
+    }
+
+    private DqAuditResult persistManualOverrideExpiryAuditIfNeeded(DqManualOverrideSnapshot previousSnapshot,
+            DqManualOverrideSnapshot currentSnapshot) {
+        return supplementalAuditSubmitter.submitManualOverrideExpiryAuditIfNeeded(
+                MANUAL_OVERRIDE_AUDIT_REDIS_KEY,
+                dqManualOverrideAuditLimit,
+                previousSnapshot,
+                currentSnapshot);
     }
 
     private DqIncidentAcknowledgement loadAcknowledgement() {
         try {
-            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(INCIDENT_ACK_REDIS_KEY));
+            Map<String, Object> payload = currentStateStore.readAcknowledgement();
             if (payload.isEmpty()) {
                 return defaultAcknowledgement();
             }
@@ -905,7 +808,8 @@ public class DqIncidentMonitorService {
                     MonitoringUtils.toLong(payload.get("updatedAt")),
                     expireAt);
         } catch (Exception ex) {
-            log.warn("Failed to load incident acknowledgement: {}", ex.getMessage());
+            log.warn("Failed to load incident acknowledgement: reason={}",
+                    FailureDiagnostics.exceptionType(ex));
             return DqIncidentAcknowledgement.inactive("read-error");
         }
     }
@@ -914,68 +818,17 @@ public class DqIncidentMonitorService {
         long ttlMs = acknowledgement.active()
                 ? Math.max(60_000L, acknowledgement.expireAt() - System.currentTimeMillis())
                 : Math.max(60_000L, Math.min(dqIncidentAckTtlMs, 300_000L));
-        redisTemplate.opsForValue().set(
-                INCIDENT_ACK_REDIS_KEY,
-                acknowledgement.toMap(),
-                ttlMs,
-                TimeUnit.MILLISECONDS);
+        currentStateStore.persistAcknowledgement(acknowledgement.toMap(), ttlMs);
     }
 
-    private void persistAcknowledgementAudit(String changeType, DqIncidentAcknowledgement acknowledgement) {
+    private boolean persistAcknowledgementAudit(String changeType, DqIncidentAcknowledgement acknowledgement) {
         Map<String, Object> payload = new LinkedHashMap<>(acknowledgement.toMap());
         payload.put("changeType", changeType);
-        try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            listOperations.leftPush(INCIDENT_ACK_AUDIT_REDIS_KEY, payload);
-            listOperations.trim(INCIDENT_ACK_AUDIT_REDIS_KEY, 0, Math.max(0, dqIncidentAckAuditLimit - 1));
-            redisTemplate.expire(INCIDENT_ACK_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
-        } catch (Exception ex) {
-            log.warn("Persist incident acknowledgement audit failed: {}", ex.getMessage());
-        }
-    }
-
-    private boolean requiresAudit(DqRemediationPlan previousPlan, DqRemediationPlan currentPlan) {
-        if (previousPlan == null) {
-            return currentPlan != null && currentPlan.active();
-        }
-        if (currentPlan == null) {
-            return previousPlan.active();
-        }
-        return previousPlan.active() != currentPlan.active()
-                || !stringValue(previousPlan.action()).equalsIgnoreCase(stringValue(currentPlan.action()))
-                || !stringValue(previousPlan.scope()).equalsIgnoreCase(stringValue(currentPlan.scope()))
-                || !stringValue(previousPlan.exchange()).equalsIgnoreCase(stringValue(currentPlan.exchange()))
-                || previousPlan.forceLoadShedding() != currentPlan.forceLoadShedding()
-                || previousPlan.pauseExchange() != currentPlan.pauseExchange()
-                || !previousPlan.suppressedSymbols().equals(currentPlan.suppressedSymbols());
-    }
-
-    private String deriveAuditChangeType(DqRemediationPlan previousPlan, DqRemediationPlan currentPlan) {
-        boolean previousActive = previousPlan != null && previousPlan.active();
-        boolean currentActive = currentPlan != null && currentPlan.active();
-        if (!previousActive && currentActive) {
-            return "ACTIVATED";
-        }
-        if (previousActive && !currentActive) {
-            return "RECOVERED";
-        }
-        if (previousActive && currentActive) {
-            return "UPDATED";
-        }
-        return "NOOP";
-    }
-
-    private Map<String, Object> toMap(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            map.forEach((key, item) -> {
-                if (key != null) {
-                    result.put(String.valueOf(key), item);
-                }
-            });
-            return result;
-        }
-        return Map.of();
+        return auditHistoryStore.append(
+                INCIDENT_ACK_AUDIT_REDIS_KEY,
+                payload,
+                dqIncidentAckAuditLimit,
+                "incident acknowledgement");
     }
 
     private String stringValue(Object value) {
@@ -1259,6 +1112,82 @@ public class DqIncidentMonitorService {
             payload.put("operatorActionRequired", operatorActionRequired);
             return payload;
         }
+    }
+
+    record DqRefreshResult(
+            DqIncidentSnapshot rawSnapshot,
+            DqIncidentSnapshot snapshot,
+            DqIncidentSnapshot previousSnapshot,
+            DqRemediationPlan previousPlan,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot previousManualOverride,
+            DqManualOverrideSnapshot manualOverride,
+            DqIncidentAcknowledgement acknowledgement,
+            boolean currentStatePersisted,
+            boolean remediationAuditRequired,
+            boolean remediationAuditPersisted,
+            boolean lifecycleAuditRequired,
+            boolean lifecycleAuditPersisted,
+            boolean manualOverrideExpiryAuditRequired,
+            boolean manualOverrideExpiryAuditPersisted,
+            boolean dqIncidentBroadcasted,
+            boolean systemMessageBroadcasted) {
+
+        DqRefreshResult withSubmissionResult(DqStateSubmissionResult submissionResult,
+                DqAuditResult lifecycleAuditResult,
+                DqAuditResult manualOverrideExpiryAuditResult) {
+            return new DqRefreshResult(
+                    rawSnapshot,
+                    snapshot,
+                    previousSnapshot,
+                    previousPlan,
+                    remediationPlan,
+                    previousManualOverride,
+                    manualOverride,
+                    acknowledgement,
+                    submissionResult.currentStatePersisted(),
+                    submissionResult.remediationAuditRequired(),
+                    submissionResult.remediationAuditPersisted(),
+                    lifecycleAuditResult.required(),
+                    lifecycleAuditResult.persisted(),
+                    manualOverrideExpiryAuditResult.required(),
+                    manualOverrideExpiryAuditResult.persisted(),
+                    submissionResult.broadcastResult().dqIncidentBroadcasted(),
+                    submissionResult.broadcastResult().systemMessageBroadcasted());
+        }
+    }
+
+    record DqCurrentStateResult(
+            DqIncidentSnapshot previousSnapshot,
+            DqIncidentSnapshot snapshot,
+            DqRemediationPlan previousPlan,
+            DqRemediationPlan remediationPlan,
+            DqManualOverrideSnapshot manualOverride,
+            DqIncidentAcknowledgement acknowledgement,
+            String triggerType,
+            boolean currentStatePersisted,
+            boolean remediationAuditRequired,
+            boolean remediationAuditPersisted,
+            boolean lifecycleAuditRequired,
+            boolean lifecycleAuditPersisted,
+            boolean dqIncidentBroadcasted,
+            boolean systemMessageBroadcasted) {
+    }
+
+    record DqManualOverrideCommandResult(
+            DqManualOverrideSnapshot snapshot,
+            boolean manualOverridePersisted,
+            boolean manualOverrideAuditRequired,
+            boolean manualOverrideAuditPersisted,
+            DqCurrentStateResult currentStateResult) {
+    }
+
+    record DqIncidentAcknowledgementCommandResult(
+            DqIncidentAcknowledgement acknowledgement,
+            boolean acknowledgementPersisted,
+            boolean acknowledgementAuditRequired,
+            boolean acknowledgementAuditPersisted,
+            DqCurrentStateResult currentStateResult) {
     }
 
     public record DqRemediationPlan(

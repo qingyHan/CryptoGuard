@@ -7,6 +7,47 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+_TOOL_EXECUTION_FAILED = "tool_execution_failed"
+_SENSITIVE_ERROR_MARKERS = (
+    "/api/internal",
+    "java api",
+    "select ",
+    "insert ",
+    "update ",
+    "delete ",
+    "token",
+    "payload",
+    "secret",
+    "password",
+    "authorization",
+    "x-internal-token",
+)
+
+
+def _safe_error_prefix(text: str) -> str:
+    prefix = text.split(":", 1)[0].strip()
+    if not prefix or len(prefix) > 80:
+        return ""
+    if all(ch.isalnum() or ch in "._-" for ch in prefix):
+        return prefix
+    return ""
+
+
+def sanitize_tool_error(error: Any) -> str:
+    text = "" if error is None else str(error)
+    if not text.strip():
+        return _TOOL_EXECUTION_FAILED
+    lower = text.lower()
+    if len(text) > 160 or any(marker in lower for marker in _SENSITIVE_ERROR_MARKERS):
+        prefix = _safe_error_prefix(text)
+        return f"{prefix}: {_TOOL_EXECUTION_FAILED}" if prefix else _TOOL_EXECUTION_FAILED
+    return text
+
+
+def tool_exception_error(exc: Exception) -> str:
+    prefix = type(exc).__name__ or "Exception"
+    return f"{prefix}: {_TOOL_EXECUTION_FAILED}"
+
 
 class ToolSchema(BaseModel):
     """工具元数据（暴露给 LLM 让其知道何时调用）"""
@@ -63,6 +104,6 @@ class AbstractTool(ABC):
             return Observation(
                 tool_name=s.name,
                 success=False,
-                error=f"{type(e).__name__}: {e}",
+                error=tool_exception_error(e),
                 latency_ms=latency,
             )

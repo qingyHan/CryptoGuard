@@ -211,6 +211,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { CandlestickChart, LineChart, BarChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import dayjs from 'dayjs'
+import { devWarn } from '@/utils/devLog'
 
 // 注册所需图表组件
 use([
@@ -246,7 +247,7 @@ const parsedPayload = computed(() => {
       ? JSON.parse(props.node.payload)
       : props.node.payload
   } catch (e) {
-    console.warn('解析节点 payload 失败:', e)
+    devWarn('解析节点 payload 失败:', e)
     return {}
   }
 })

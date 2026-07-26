@@ -8,14 +8,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
-import java.util.Map;
-
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -25,10 +23,10 @@ import static org.mockito.Mockito.when;
 class SourceHealthMetricsSchedulerTest {
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate stringRedisTemplate;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
@@ -43,22 +41,26 @@ class SourceHealthMetricsSchedulerTest {
 
     @Test
     void persistSnapshotShouldWriteBucketedTimestamp() {
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.get("monitor:source:health:global")).thenReturn(Map.of(
-                "globalCoverage", 0.98d,
-                "healthySymbols", 12,
-                "degradedSymbols", 1,
-                "activeSymbols", 13,
-                "trackedSymbols", 15,
-                "sourceActiveSymbols", Map.of(
-                        "okx", 5,
-                        "binance", 4,
-                        "bybit", 4)));
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("monitor:source:health:global")).thenReturn("""
+                {
+                  "globalCoverage": 0.98,
+                  "healthySymbols": 12,
+                  "degradedSymbols": 1,
+                  "activeSymbols": 13,
+                  "trackedSymbols": 15,
+                  "sourceActiveSymbols": {
+                    "okx": 5,
+                    "binance": 4,
+                    "bybit": 4
+                  }
+                }
+                """);
         when(storageStatsRepository.existsRowAtTimestamp(eq("ads_source_health_1m"), eq("ts"), any(LocalDateTime.class)))
                 .thenReturn(false);
 
         SourceHealthMetricsScheduler scheduler = new SourceHealthMetricsScheduler(
-                redisTemplate,
+                stringRedisTemplate,
                 clickHouseJdbcTemplate,
                 storageStatsRepository,
                 immediateCoordinator);

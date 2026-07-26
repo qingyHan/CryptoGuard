@@ -10,6 +10,13 @@ from crypto_cognition_sdk import CognitionClient, CognitionAPIError, CognitionCo
 BASE = "http://test.local"
 
 
+@pytest.fixture(autouse=True)
+def isolate_mock_http_from_host_proxy(monkeypatch):
+    for name in ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
 def test_config_error_when_base_url_missing(monkeypatch):
     monkeypatch.delenv("COGNITION_BASE_URL", raising=False)
     with pytest.raises(CognitionConfigError):

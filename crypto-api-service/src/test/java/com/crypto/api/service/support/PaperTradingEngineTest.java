@@ -77,6 +77,29 @@ class PaperTradingEngineTest {
         assertThat(snapshot.getResult().getTrades().get(0).getPrice()).isEqualByComparingTo("109");
     }
 
+    @Test
+    @DisplayName("重复处理同一根实时 Bar 时保持幂等，不重复登记或成交")
+    void onBar_shouldIgnoreDuplicateRealtimeBarTimestamp() {
+        PaperTradingEngine engine = PaperTradingEngine.start(
+                "paper-5", "BTC-USDT", "MANUAL", noFeeNoSlippage());
+
+        engine.onBar(bar(1_000L, "100", "100", "BUY"));
+        PaperTradingSnapshot duplicate = engine.onBar(bar(1_000L, "100", "100", "BUY"));
+
+        assertThat(duplicate.getResult().getTrades()).isEmpty();
+        assertThat(duplicate.getResult().getEquityCurve())
+                .extracting(point -> point.getTimestamp())
+                .containsExactly(1_000L);
+
+        PaperTradingSnapshot next = engine.onBar(bar(2_000L, "108", "110", "HOLD"));
+
+        assertThat(next.getResult().getTrades()).hasSize(1);
+        assertThat(next.getResult().getTrades().get(0).getPrice()).isEqualByComparingTo("108");
+        assertThat(next.getResult().getEquityCurve())
+                .extracting(point -> point.getTimestamp())
+                .containsExactly(1_000L, 2_000L);
+    }
+
     private BacktestParams noFeeNoSlippage() {
         return BacktestParams.builder()
                 .symbol("BTC-USDT")

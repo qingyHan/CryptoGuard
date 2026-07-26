@@ -19,6 +19,9 @@ const agentMessage = {
   ],
   isTemplateFallback: true,
   fallbackReason: 'template_low_confidence',
+  grounded: true,
+  evidenceCount: 1,
+  dataMissingReason: null,
   viewSpec: JSON.stringify({
     type: 'ORDERBOOK_SNAPSHOT',
     title: '盘口快照',
@@ -40,7 +43,14 @@ const mountBubble = (props = {}) =>
         User: { template: '<span />' },
         ChatStepTimeline: {
           name: 'ChatStepTimeline',
-          props: ['steps', 'isTemplateFallback', 'fallbackReason'],
+          props: [
+            'steps',
+            'isTemplateFallback',
+            'fallbackReason',
+            'grounded',
+            'evidenceCount',
+            'dataMissingReason'
+          ],
           template: '<section class="timeline-stub">{{ steps.length }} steps</section>'
         },
         DynamicViewRenderer: {
@@ -66,12 +76,70 @@ describe('ChatMessageBubble', () => {
     expect(timeline.props('steps')).toEqual(agentMessage.steps)
     expect(timeline.props('isTemplateFallback')).toBe(true)
     expect(timeline.props('fallbackReason')).toBe('template_low_confidence')
+    expect(timeline.props('grounded')).toBe(true)
+    expect(timeline.props('evidenceCount')).toBe(1)
+    expect(timeline.props('dataMissingReason')).toBeNull()
 
     const dynamicView = wrapper.findComponent({ name: 'DynamicViewRenderer' })
     expect(dynamicView.props('type')).toBe('ORDERBOOK_SNAPSHOT')
     expect(dynamicView.props('title')).toBe('盘口快照')
     expect(dynamicView.props('symbol')).toBe('BTC-USDT')
     expect(dynamicView.props('data')).toEqual({ bids: [[100, 1]], asks: [[101, 2]] })
+    expect(wrapper.text()).toContain('有用')
+    expect(wrapper.text()).toContain('误导')
+    expect(wrapper.text()).toContain('采纳参考')
+    expect(wrapper.text()).toContain('忽略')
+  })
+
+  it('emits explicit feedback for agent messages', async () => {
+    const wrapper = mountBubble()
+
+    const buttons = wrapper.findAll('button.feedback-action')
+    expect(buttons).toHaveLength(4)
+
+    await buttons[0].trigger('click')
+    await buttons[1].trigger('click')
+    await buttons[2].trigger('click')
+    await buttons[3].trigger('click')
+
+    expect(wrapper.emitted('feedback')).toEqual([
+      [
+        {
+          message: agentMessage,
+          feedback: 'HELPFUL',
+          grounded: true,
+          evidenceCount: 1,
+          dataMissingReason: null
+        }
+      ],
+      [
+        {
+          message: agentMessage,
+          feedback: 'MISLEADING',
+          grounded: true,
+          evidenceCount: 1,
+          dataMissingReason: null
+        }
+      ],
+      [
+        {
+          message: agentMessage,
+          feedback: 'ADOPTED',
+          grounded: true,
+          evidenceCount: 1,
+          dataMissingReason: null
+        }
+      ],
+      [
+        {
+          message: agentMessage,
+          feedback: 'IGNORED',
+          grounded: true,
+          evidenceCount: 1,
+          dataMissingReason: null
+        }
+      ]
+    ])
   })
 
   it('renders a user message without agent-only views', () => {
@@ -90,6 +158,7 @@ describe('ChatMessageBubble', () => {
     expect(wrapper.find('.message-content').text()).toContain('看一下 BTC')
     expect(wrapper.findComponent({ name: 'ChatStepTimeline' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'DynamicViewRenderer' }).exists()).toBe(false)
+    expect(wrapper.find('.feedback-actions').exists()).toBe(false)
     expect(wrapper.find('.message-time').text()).toBe('01:03:04')
   })
 })
