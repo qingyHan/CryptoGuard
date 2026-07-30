@@ -34,6 +34,7 @@ import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 
 import com.crypto.cognition.ops.OpsCopilotService;
 import com.crypto.api.service.UserDashboardService;
@@ -127,7 +128,9 @@ class CognitionControllerTest {
                 cepRuleDryRunService,
                 counterfactualReplayService,
                 replayShareService,
-                new DqDiagnosisService(cognitionSidecarGateway),
+                new DqDiagnosisService(
+                        cognitionSidecarGateway,
+                        mock(CognitionSidecarOutcomeRecorder.class)),
                 opsCopilotService,
                 userDashboardService,
                 flinkScalingAdvisor,

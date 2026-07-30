@@ -2,6 +2,7 @@ package com.crypto.cognition.cep;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,13 +25,15 @@ class CepRuleCompilerTest {
 
     private ObjectMapper objectMapper;
     private CognitionSidecarGateway sidecarGateway;
+    private CognitionSidecarOutcomeRecorder outcomeRecorder;
     private CepRuleCompiler compiler;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
         sidecarGateway = mock(CognitionSidecarGateway.class);
-        compiler = new CepRuleCompiler(objectMapper, sidecarGateway);
+        outcomeRecorder = mock(CognitionSidecarOutcomeRecorder.class);
+        compiler = new CepRuleCompiler(objectMapper, sidecarGateway, outcomeRecorder);
     }
 
     @Test

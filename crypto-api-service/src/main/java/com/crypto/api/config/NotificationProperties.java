@@ -1,11 +1,15 @@
 package com.crypto.api.config;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * External alert notification channel configuration.
+ * 告警外送渠道配置。
+ *
+ * <p>Webhook 与邮件通过外部提供方 HTTP 端点发送；Telegram 使用 Bot API 的
+ * token 与 chat id，不复用通用 Bearer 鉴权语义。</p>
  */
 @Data
 @Component
@@ -14,7 +18,7 @@ public class NotificationProperties {
 
     private ExternalChannel webhook = new ExternalChannel();
     private ExternalChannel email = new ExternalChannel();
-    private ExternalChannel telegram = new ExternalChannel();
+    private TelegramChannel telegram = new TelegramChannel();
     private boolean retryEnabled = false;
     private long retryIntervalMs = 300000;
     private int retryBatchLimit = 50;
@@ -38,5 +42,13 @@ public class NotificationProperties {
         private String url = "";
         private String secret = "";
         private long timeoutMs = 3000;
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = true)
+    public static class TelegramChannel extends ExternalChannel {
+        private String apiBaseUrl = "https://api.telegram.org";
+        private String botToken = "";
+        private String chatId = "";
     }
 }

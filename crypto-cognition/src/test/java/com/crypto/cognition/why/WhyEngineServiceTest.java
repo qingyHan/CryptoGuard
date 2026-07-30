@@ -7,6 +7,7 @@ import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.model.NodeType;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.why.model.WhyResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,9 @@ class WhyEngineServiceTest {
     @Mock
     private CognitionSidecarGateway sidecarGateway;
 
+    @Mock
+    private CognitionSidecarOutcomeRecorder outcomeRecorder;
+
     private WhyEngineService service;
     private MarketEvent trigger;
     private EvidenceGraph graph;
@@ -47,7 +51,8 @@ class WhyEngineServiceTest {
                 graphBuilder,
                 new EvidenceRanker(),
                 new TemplateNarrative(),
-                sidecarGateway);
+                sidecarGateway,
+                outcomeRecorder);
         trigger = MarketEvent.builder()
                 .eventId("evt-1")
                 .eventType("PRICE_DROP")
@@ -87,6 +92,10 @@ class WhyEngineServiceTest {
         verify(sidecarGateway).post(
                 eq("/api/cognition/why/analyze"), request.capture(), eq(WhyResponse.class));
         assertTrue(request.getValue().toString().contains("why-evt-1"));
+        verify(outcomeRecorder).record(
+                CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                CognitionSidecarOutcomeRecorder.Reason.NONE);
     }
 
     @Test
@@ -97,6 +106,10 @@ class WhyEngineServiceTest {
 
         assertEquals("local_template_fallback", result.getModel());
         verify(sidecarGateway, never()).post(any(), any(), any());
+        verify(outcomeRecorder).record(
+                CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                CognitionSidecarOutcomeRecorder.Reason.DISABLED);
     }
 
     @Test

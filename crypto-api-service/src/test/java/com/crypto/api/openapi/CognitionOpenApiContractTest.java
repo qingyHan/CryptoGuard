@@ -19,6 +19,7 @@ import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.logging.FeedbackLogger;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.ops.OpsCopilotService;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.report.MonthlyReviewService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
@@ -117,6 +118,9 @@ class CognitionOpenApiContractTest {
 
     @MockitoBean
     private MonthlyReviewService monthlyReviewService;
+
+    @MockitoBean
+    private CognitionSidecarOutcomeRecorder cognitionSidecarOutcomeRecorder;
 
     @Autowired
     CognitionOpenApiContractTest(MockMvc mockMvc) {

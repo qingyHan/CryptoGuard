@@ -6,6 +6,7 @@ import com.crypto.cognition.evidence.model.EvidenceGraph;
 import com.crypto.cognition.evidence.model.EvidenceNode;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.why.model.WhyResponse;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -36,6 +37,7 @@ public class WhyEngineService {
     private final EvidenceRanker ranker;
     private final TemplateNarrative templateNarrative;
     private final CognitionSidecarGateway sidecarGateway;
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
 
     /**
      * 装配证据构建、排序、Sidecar 出站端口与确定性降级策略。
@@ -45,11 +47,13 @@ public class WhyEngineService {
             EvidenceGraphBuilder graphBuilder,
             EvidenceRanker ranker,
             TemplateNarrative templateNarrative,
-            CognitionSidecarGateway sidecarGateway) {
+            CognitionSidecarGateway sidecarGateway,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.graphBuilder = graphBuilder;
         this.ranker = ranker;
         this.templateNarrative = templateNarrative;
         this.sidecarGateway = sidecarGateway;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     /**
@@ -66,6 +70,7 @@ public class WhyEngineService {
 
         EvidenceGraph graph = null;
         List<EvidenceNode> rankedNodes = java.util.Collections.emptyList();
+        boolean sidecarAttempted = false;
         try {
             // 阶段 1：并发构建证据图谱。
             graph = graphBuilder.buildFor(trigger);
@@ -77,6 +82,7 @@ public class WhyEngineService {
 
             // 阶段 3–4：调用 Python Sidecar 并校验返回结果。
             if (!sidecarGateway.isEnabled()) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.DISABLED);
                 log.info("Python 认知引擎已关闭，直接触发本地模板优雅降级，关联ID: {}", correlationId);
                 return templateNarrative.fallback(graph, correlationId, "Python engine disabled by configuration");
             }
@@ -87,10 +93,15 @@ public class WhyEngineService {
                     .correlationId(correlationId)
                     .build();
 
+            sidecarAttempted = true;
             WhyResponse whyResponse = sidecarGateway.post(
                     "/api/cognition/why/analyze",
                     requestDto,
                     WhyResponse.class);
+            if (whyResponse == null || whyResponse.getSummary() == null || whyResponse.getSummary().isBlank()) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                return templateNarrative.fallback(graph, correlationId, "Python sidecar returned invalid response");
+            }
             
             // 填充或修正元数据审计信息
             if (whyResponse.getNodes() == null || whyResponse.getNodes().isEmpty()) {
@@ -102,16 +113,30 @@ public class WhyEngineService {
             
             long latencyMs = System.currentTimeMillis() - startTime;
             whyResponse.setLatencyMs(latencyMs);
+            outcomeRecorder.record(
+                    CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
+                    CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                    CognitionSidecarOutcomeRecorder.Reason.NONE);
 
             log.info("Why-Engine 代理因果叙事构建顺利成功！总耗时 {}ms", latencyMs);
             return whyResponse;
 
         } catch (Exception e) {
+            recordFallback(sidecarAttempted
+                    ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
+                    : CognitionSidecarOutcomeRecorder.Reason.PRECONDITION_FAILED);
             log.warn("Why-Engine Python 主路径失败，触发确定性模板降级: correlationId={}, type={}",
                     correlationId, e.getClass().getSimpleName());
             return templateNarrative.fallback(
                     graph, correlationId, "Python sidecar failure: " + e.getClass().getSimpleName());
         }
+    }
+
+    private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
+        outcomeRecorder.record(
+                CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                reason);
     }
 
     /**

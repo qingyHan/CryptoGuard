@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -22,9 +23,13 @@ public class DqDiagnosisService {
 
     private static final String SIDECAR_PATH = "/api/cognition/dq/diagnose";
     private final CognitionSidecarGateway sidecarGateway;
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
 
-    public DqDiagnosisService(CognitionSidecarGateway sidecarGateway) {
+    public DqDiagnosisService(
+            CognitionSidecarGateway sidecarGateway,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.sidecarGateway = sidecarGateway;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     public DqDiagnoseResponse diagnose(DqDiagnoseRequest request) {
@@ -34,15 +39,35 @@ public class DqDiagnosisService {
                     request,
                     DqDiagnoseResponse.class);
             if (isValid(response)) {
+                record(
+                        CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                        CognitionSidecarOutcomeRecorder.Reason.NONE);
                 log.info("Python Sidecar 数据质量诊断成功: cause={}, confidence={}",
                         response.getCause(), response.getConfidence());
                 return response;
             }
+            record(
+                    CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                    CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
             log.warn("Sidecar 诊断响应不满足受控枚举或置信度约束，使用规则引擎降级");
         } catch (Exception e) {
+            record(
+                    CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                    sidecarGateway.isEnabled()
+                            ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
+                            : CognitionSidecarOutcomeRecorder.Reason.DISABLED);
             log.warn("Sidecar 数据质量诊断失败，使用规则引擎降级: reason={}", exceptionType(e));
         }
         return deterministicFallback(request);
+    }
+
+    private void record(
+            CognitionSidecarOutcomeRecorder.ExecutionPath executionPath,
+            CognitionSidecarOutcomeRecorder.Reason reason) {
+        outcomeRecorder.record(
+                CognitionSidecarOutcomeRecorder.Capability.DQ_DIAGNOSE,
+                executionPath,
+                reason);
     }
 
     private static boolean isValid(DqDiagnoseResponse response) {

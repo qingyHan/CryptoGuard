@@ -244,8 +244,9 @@ crypto:
       timeoutMs: ${ALERT_EMAIL_TIMEOUT_MS:3000}
     telegram:
       enabled: ${ALERT_TELEGRAM_ENABLED:false}
-      url: ${ALERT_TELEGRAM_PROVIDER_URL:}
-      secret: ${ALERT_TELEGRAM_PROVIDER_SECRET:}
+      apiBaseUrl: ${ALERT_TELEGRAM_API_BASE_URL:https://api.telegram.org}
+      botToken: ${ALERT_TELEGRAM_BOT_TOKEN:}
+      chatId: ${ALERT_TELEGRAM_CHAT_ID:}
       timeoutMs: ${ALERT_TELEGRAM_TIMEOUT_MS:3000}
   scheduler:
     coordinator:

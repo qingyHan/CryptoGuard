@@ -36,3 +36,38 @@ def test_environment_template_ownership_and_compose_mapping_are_documented():
     assert "COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL" in compose_text
     assert "COGNITION_LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL" in compose_text
     assert "COGNITION_LLM_PRIMARY_KEY: ${LLM_PRIMARY_API_KEY" in compose_text
+
+
+def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
+    platform_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8")
+    secret_text = (ROOT / "deploy/k8s/base/secret.yaml").read_text(encoding="utf-8")
+    prod_secret_text = (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    non_secret_keys = {
+        "ALERT_NOTIFICATION_RETRY_ENABLED",
+        "ALERT_WEBHOOK_ENABLED",
+        "ALERT_EMAIL_ENABLED",
+        "ALERT_TELEGRAM_ENABLED",
+        "ALERT_TELEGRAM_API_BASE_URL",
+    }
+    secret_keys = {
+        "ALERT_WEBHOOK_URL",
+        "ALERT_WEBHOOK_SECRET",
+        "ALERT_EMAIL_PROVIDER_URL",
+        "ALERT_EMAIL_PROVIDER_SECRET",
+        "ALERT_TELEGRAM_BOT_TOKEN",
+        "ALERT_TELEGRAM_CHAT_ID",
+    }
+
+    for key in non_secret_keys | secret_keys:
+        assert f"{key}=" in platform_text, f"根环境模板缺少 {key}"
+        assert f"{key}: ${{{key}" in compose_text, f"Compose 未映射 {key}"
+    for key in non_secret_keys:
+        assert f"{key}:" in configmap_text, f"Kubernetes ConfigMap 缺少 {key}"
+    for key in secret_keys:
+        assert f"{key}:" in secret_text, f"Kubernetes Secret 模板缺少 {key}"
+        assert f"{key}: ${{{key}}}" in prod_secret_text, f"生产 Secret patch 缺少 {key}"

@@ -115,3 +115,18 @@ JaCoCo 下限是当前真实覆盖率的 ratchet，不是质量目标终点。Fl
 3. 从 `docs/plans/roadmap.md` 选择一个具有验收口径的能力，不直接从历史报告复制任务；
 4. 先画完整变更面，再修改；运行态无法验证时明确标记，不伪造完成；
 5. 提交前更新公共契约、ADR/架构或运行手册中真正受影响的部分。
+
+## 8. 告警外送配置
+
+告警外送由 Java API 持有，根目录 `.env.example` 是 Compose 的唯一输入模板。所有渠道默认关闭；
+启用前必须同时配置渠道凭据，不能把真实 token、chat id 或带签名的 webhook URL 写入仓库。
+
+| 渠道 | 必需配置 | 请求契约 |
+|---|---|---|
+| Webhook | `ALERT_WEBHOOK_ENABLED=true`、`ALERT_WEBHOOK_URL` | 通用告警 JSON；可选 Bearer secret |
+| 邮件提供方 | `ALERT_EMAIL_ENABLED=true`、`ALERT_EMAIL_PROVIDER_URL` | 通用告警 JSON；由外部提供方完成邮件发送 |
+| Telegram | `ALERT_TELEGRAM_ENABLED=true`、`ALERT_TELEGRAM_BOT_TOKEN`、`ALERT_TELEGRAM_CHAT_ID` | 原生 Bot API `sendMessage`；token 仅进入 URL，不作为 Bearer header |
+
+`ALERT_NOTIFICATION_RETRY_ENABLED` 控制失败投递重试。Compose 已显式映射全部变量；Kubernetes 的
+开关和超时位于 ConfigMap，端点及凭据位于 Secret。生产环境应由 Vault、Sealed Secrets 或 CI/CD
+注入 Secret。离线测试只能证明请求形状、失败分类和配置闭环；真实可达时间仍需受控 smoke test 验证。

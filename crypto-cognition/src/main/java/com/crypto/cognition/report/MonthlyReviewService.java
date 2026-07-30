@@ -1,6 +1,7 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
@@ -38,6 +39,7 @@ public class MonthlyReviewService {
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final CognitionSidecarGateway sidecarGateway;
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
     private final ObjectMapper objectMapper;
 
     @Autowired
@@ -45,11 +47,13 @@ public class MonthlyReviewService {
             JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             CognitionSidecarGateway sidecarGateway,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.sidecarGateway = sidecarGateway;
         this.objectMapper = objectMapper;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     /**
@@ -147,6 +151,7 @@ public class MonthlyReviewService {
             FeedbackMetric feedbackMetric,
             String historyJson) {
         if (!sidecarGateway.isEnabled()) {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.DISABLED);
             log.info("认知模块关闭，自动降级为本地生成");
             return generateLocalFallbackReport(userId, year, month, feedbackMetric);
         }
@@ -166,14 +171,32 @@ public class MonthlyReviewService {
                     "/api/cognition/review/monthly",
                     requestDto,
                     MonthlyReviewResponseDto.class);
+            if (responseDto == null
+                    || responseDto.getReportMarkdown() == null
+                    || responseDto.getReportMarkdown().isBlank()) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                return generateLocalFallbackReport(userId, year, month, feedbackMetric);
+            }
+            outcomeRecorder.record(
+                    CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
+                    CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                    CognitionSidecarOutcomeRecorder.Reason.NONE);
             log.info("Python Sidecar 月度认知复盘报告生成成功");
             return responseDto.getReportMarkdown();
         } catch (Exception e) {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
             log.warn("Python Sidecar 月度复盘失败，自动触发本地降级: type={}",
                     e.getClass().getSimpleName());
         }
 
         return generateLocalFallbackReport(userId, year, month, feedbackMetric);
+    }
+
+    private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
+        outcomeRecorder.record(
+                CognitionSidecarOutcomeRecorder.Capability.MONTHLY_REVIEW,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                reason);
     }
 
     /**

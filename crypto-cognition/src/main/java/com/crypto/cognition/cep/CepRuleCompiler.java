@@ -1,6 +1,7 @@
 package com.crypto.cognition.cep;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -32,14 +33,19 @@ public class CepRuleCompiler {
 
     private final ObjectMapper objectMapper;
     private final CognitionSidecarGateway sidecarGateway;
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
 
     /**
      * 装配 JSON 护栏和 Python Sidecar 出站端口。
      */
     @Autowired
-    public CepRuleCompiler(ObjectMapper objectMapper, CognitionSidecarGateway sidecarGateway) {
+    public CepRuleCompiler(
+            ObjectMapper objectMapper,
+            CognitionSidecarGateway sidecarGateway,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.objectMapper = objectMapper;
         this.sidecarGateway = sidecarGateway;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     /**
@@ -54,6 +60,7 @@ public class CepRuleCompiler {
         log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
 
         String rawJson = null;
+        boolean sidecarResult = false;
         if (sidecarGateway.isEnabled()) {
             try {
                 CepCompileRequestDto requestDto = CepCompileRequestDto.builder()
@@ -65,12 +72,19 @@ public class CepRuleCompiler {
                         "/api/cognition/cep/compile",
                         requestDto,
                         CepCompileResponseDto.class);
-                rawJson = responseDto.getCompiledRuleJson();
-                log.info("Python Sidecar CEP 编译成功");
+                rawJson = responseDto == null ? null : responseDto.getCompiledRuleJson();
+                if (rawJson == null || rawJson.isBlank()) {
+                    recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                } else {
+                    sidecarResult = true;
+                }
             } catch (Exception e) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED);
                 log.warn("Python Sidecar CEP 编译失败，将降级到本地正则解析: type={}",
                         e.getClass().getSimpleName());
             }
+        } else {
+            recordFallback(CognitionSidecarOutcomeRecorder.Reason.DISABLED);
         }
 
         if (rawJson == null) {
@@ -78,31 +92,65 @@ public class CepRuleCompiler {
             rawJson = compileWithLocalRegex(naturalLanguage, defaultSymbol);
         }
 
-        // 第二步：解析 JSON 并执行强制滑动窗口护栏。
         try {
-            JsonNode root = objectMapper.readTree(rawJson);
-            int windowSizeMinutes = 10;
-            if (root.has("windowSizeMinutes")) {
-                windowSizeMinutes = root.get("windowSizeMinutes").asInt();
-            } else if (root.has("window_size_minutes")) {
-                windowSizeMinutes = root.get("window_size_minutes").asInt();
+            enforceRuleGuard(rawJson);
+            if (sidecarResult) {
+                outcomeRecorder.record(
+                        CognitionSidecarOutcomeRecorder.Capability.CEP_COMPILE,
+                        CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                        CognitionSidecarOutcomeRecorder.Reason.NONE);
+                log.info("Python Sidecar CEP 编译成功");
             }
-
-            log.info("Flink CEP Rule 编译解析成功: ruleName={}, windowSizeMinutes={} 分钟",
-                    root.has("ruleName") ? root.get("ruleName").asText() : "未知", windowSizeMinutes);
-
-            if (windowSizeMinutes > 1440) {
-                log.error("Flink CEP 规则编译被拦截: 滑动窗口为 {} 分钟, 超过硬限制 1440 分钟(24小时)!", windowSizeMinutes);
-                throw new IllegalArgumentException("规则滑动窗口最大不得超过 24 小时，防止 Flink 集群状态爆炸");
-            }
-
             return rawJson;
         } catch (IllegalArgumentException e) {
+            if (sidecarResult) {
+                outcomeRecorder.record(
+                        CognitionSidecarOutcomeRecorder.Capability.CEP_COMPILE,
+                        CognitionSidecarOutcomeRecorder.ExecutionPath.FAILED,
+                        CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+            }
             throw e;
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            if (sidecarResult) {
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                String fallbackJson = compileWithLocalRegex(naturalLanguage, defaultSymbol);
+                try {
+                    enforceRuleGuard(fallbackJson);
+                    return fallbackJson;
+                } catch (com.fasterxml.jackson.core.JsonProcessingException fallbackError) {
+                    throw new IllegalStateException("本地 CEP 规则生成了无效 JSON", fallbackError);
+                }
+            }
             log.error("解析编译出的 CEP JSON IR 发生异常. rawContent='{}'", rawJson, e);
             throw new RuntimeException("大模型编译 JSON IR 格式错乱，原因为: " + e.getMessage());
         }
+    }
+
+    private void enforceRuleGuard(String rawJson) throws com.fasterxml.jackson.core.JsonProcessingException {
+        JsonNode root = objectMapper.readTree(rawJson);
+        if (root == null || !root.isObject()) {
+            throw new com.fasterxml.jackson.core.JsonParseException(null, "CEP JSON IR 必须是对象");
+        }
+        int windowSizeMinutes = 10;
+        if (root.has("windowSizeMinutes")) {
+            windowSizeMinutes = root.get("windowSizeMinutes").asInt();
+        } else if (root.has("window_size_minutes")) {
+            windowSizeMinutes = root.get("window_size_minutes").asInt();
+        }
+
+        log.info("Flink CEP Rule 编译解析成功: ruleName={}, windowSizeMinutes={} 分钟",
+                root.has("ruleName") ? root.get("ruleName").asText() : "未知", windowSizeMinutes);
+        if (windowSizeMinutes > 1440) {
+            log.error("Flink CEP 规则编译被拦截: 滑动窗口为 {} 分钟, 超过硬限制 1440 分钟(24小时)!", windowSizeMinutes);
+            throw new IllegalArgumentException("规则滑动窗口最大不得超过 24 小时，防止 Flink 集群状态爆炸");
+        }
+    }
+
+    private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
+        outcomeRecorder.record(
+                CognitionSidecarOutcomeRecorder.Capability.CEP_COMPILE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                reason);
     }
 
     /**

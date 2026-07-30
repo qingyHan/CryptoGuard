@@ -1,6 +1,7 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ class MonthlyReviewServiceTest {
     private JdbcTemplate clickHouseJdbcTemplate;
     private CognitionSidecarGateway sidecarGateway;
     private ObjectMapper objectMapper;
+    private CognitionSidecarOutcomeRecorder outcomeRecorder;
     private MonthlyReviewService monthlyReviewService;
 
     @BeforeEach
@@ -35,12 +37,14 @@ class MonthlyReviewServiceTest {
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
         sidecarGateway = mock(CognitionSidecarGateway.class);
         objectMapper = new ObjectMapper();
+        outcomeRecorder = mock(CognitionSidecarOutcomeRecorder.class);
 
         monthlyReviewService = new MonthlyReviewService(
                 mysqlJdbcTemplate,
                 clickHouseJdbcTemplate,
                 sidecarGateway,
-                objectMapper
+                objectMapper,
+                outcomeRecorder
         );
     }
 

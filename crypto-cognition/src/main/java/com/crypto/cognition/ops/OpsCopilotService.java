@@ -1,6 +1,7 @@
 package com.crypto.cognition.ops;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.OpsRuntimeEvidenceProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
@@ -39,16 +40,19 @@ public class OpsCopilotService {
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
     private final OpsRuntimeEvidenceProvider runtimeEvidenceProvider;
+    private final CognitionSidecarOutcomeRecorder outcomeRecorder;
 
     @Autowired
     public OpsCopilotService(
             CognitionSidecarGateway sidecarGateway,
             @Autowired(required = false) @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            OpsRuntimeEvidenceProvider runtimeEvidenceProvider) {
+            OpsRuntimeEvidenceProvider runtimeEvidenceProvider,
+            CognitionSidecarOutcomeRecorder outcomeRecorder) {
         this.sidecarGateway = sidecarGateway;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.objectMapper = new ObjectMapper();
         this.runtimeEvidenceProvider = runtimeEvidenceProvider;
+        this.outcomeRecorder = outcomeRecorder;
     }
 
     /**
@@ -102,9 +106,19 @@ public class OpsCopilotService {
                     "runtimeEvidence", runtimeEvidence);
             result = sidecarGateway.post(SIDECAR_PATH, request, DiagnosisResult.class);
             if (!isValid(result)) {
-                throw new IllegalArgumentException("Sidecar Ops 诊断响应不满足结构约束");
+                recordFallback(CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
+                result = deterministicFallback(
+                        serviceName, errorMessage, cpuUsage, jvmHeapUsage, runtimeEvidenceJson);
+            } else {
+                outcomeRecorder.record(
+                        CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
+                        CognitionSidecarOutcomeRecorder.ExecutionPath.SIDECAR,
+                        CognitionSidecarOutcomeRecorder.Reason.NONE);
             }
         } catch (Exception e) {
+            recordFallback(sidecarGateway.isEnabled()
+                    ? CognitionSidecarOutcomeRecorder.Reason.CALL_FAILED
+                    : CognitionSidecarOutcomeRecorder.Reason.DISABLED);
             log.warn("Python Sidecar Ops 诊断失败，使用确定性规则: type={}",
                     e.getClass().getSimpleName());
             result = deterministicFallback(
@@ -127,6 +141,13 @@ public class OpsCopilotService {
         }
 
         return result;
+    }
+
+    private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
+        outcomeRecorder.record(
+                CognitionSidecarOutcomeRecorder.Capability.OPS_DIAGNOSE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                reason);
     }
 
     private static boolean isValid(DiagnosisResult result) {

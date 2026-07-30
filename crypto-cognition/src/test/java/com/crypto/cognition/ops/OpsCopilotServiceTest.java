@@ -1,6 +1,7 @@
 package com.crypto.cognition.ops;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.OpsRuntimeEvidenceProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,9 @@ public class OpsCopilotServiceTest {
     @Mock
     private OpsRuntimeEvidenceProvider runtimeEvidenceProvider;
 
+    @Mock
+    private CognitionSidecarOutcomeRecorder outcomeRecorder;
+
     private OpsCopilotService opsCopilotService;
 
     @BeforeEach
@@ -47,7 +51,7 @@ public class OpsCopilotServiceTest {
                 1_785_340_000_000L,
                 60_000L));
         opsCopilotService = new OpsCopilotService(
-                sidecarGateway, clickHouseJdbcTemplate, runtimeEvidenceProvider);
+                sidecarGateway, clickHouseJdbcTemplate, runtimeEvidenceProvider, outcomeRecorder);
     }
 
     @Test

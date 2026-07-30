@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,6 +16,7 @@ class DqDiagnosisServiceTest {
     @Test
     void invalidLlmVocabularyMustFallBackToControlledDiagnosis() {
         CognitionSidecarGateway gateway = mock(CognitionSidecarGateway.class);
+        CognitionSidecarOutcomeRecorder outcomeRecorder = mock(CognitionSidecarOutcomeRecorder.class);
         DqDiagnoseResponse invalidResponse = new DqDiagnoseResponse();
         invalidResponse.setCause("restart_everything");
         invalidResponse.setConfidence(4.2f);
@@ -24,10 +26,14 @@ class DqDiagnosisServiceTest {
 
         DqDiagnoseRequest request = new DqDiagnoseRequest();
         request.setClockSkewCount(1);
-        DqDiagnoseResponse response = new DqDiagnosisService(gateway).diagnose(request);
+        DqDiagnoseResponse response = new DqDiagnosisService(gateway, outcomeRecorder).diagnose(request);
 
         assertEquals("clock_skew", response.getCause());
         assertEquals(0.90f, response.getConfidence());
         assertEquals("throttle", response.getSuggestedAction());
+        org.mockito.Mockito.verify(outcomeRecorder).record(
+                CognitionSidecarOutcomeRecorder.Capability.DQ_DIAGNOSE,
+                CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
+                CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
     }
 }

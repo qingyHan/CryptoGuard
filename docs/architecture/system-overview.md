@@ -247,8 +247,10 @@ LLM 返回越出受控 cause/action/置信度范围时不得直接成为 API 事
 
 > 不存在集中式业务路由器：是否降级仍由各应用服务决定，但所有 Java → Python 网络调用只允许经过
 > `CognitionSidecarGateway` 的唯一适配器。适配器统一持有基础地址、出站令牌、超时与
-> `cognition.sidecar.http.requests{method,route,outcome}` 低基数指标。HTTP 响应不再把“具备降级能力”
-> 错标为“本次已降级”；运行观测按路由的失败计数判断真实触发。
+> `cognition.sidecar.http.requests{method,route,outcome}` 传输指标。应用服务通过独立观测端口记录
+> `cognition.sidecar.semantic.outcomes{capability,execution,reason}`，明确区分 Sidecar 成功、禁用、
+> 调用失败、响应越界和确定性降级。两个指标均只接受受控低基数标签，不写用户、会话或异常消息。
+> HTTP 响应不再把“具备降级能力”错标为“本次已降级”。
 
 **Python Agent**：单循环原生 function-calling ReAct（非多智能体；`/agent/federate` 四智能体已于 2026-06-08 退役）。护栏 = 最多 4 步 + 30k token/会话 + 单工具 15s + 历史窗口 4 条。项目事实工具经 `/api/internal/**` 读取 Java 数据；`recall_similar_cases` 也通过 Java 案例库端口召回，只有 `query_funding_rate` 直接读取 Binance 公共接口。
 

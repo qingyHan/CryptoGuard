@@ -10,66 +10,83 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * Sends alert notifications to configured external channel endpoints.
+ * 向已配置的外部渠道发送告警。
+ *
+ * <p>Webhook 与邮件使用通用 JSON 提供方契约；Telegram 使用原生 Bot API 契约。
+ * 每个渠道拥有独立的连接与读取超时，避免一个渠道的配置改变其他渠道行为。</p>
  */
 @Slf4j
 @Component
 public class AlertNotificationChannelClient {
 
     private final NotificationProperties properties;
-    private final RestTemplate restTemplate;
+    private final Map<String, RestTemplate> channelClients;
 
     public AlertNotificationChannelClient(NotificationProperties properties, RestTemplateBuilder restTemplateBuilder) {
         this.properties = properties;
-        long timeoutMs = Math.max(
-                safeTimeout(properties.getWebhook().getTimeoutMs()),
-                Math.max(
-                        safeTimeout(properties.getEmail().getTimeoutMs()),
-                        safeTimeout(properties.getTelegram().getTimeoutMs())));
-        this.restTemplate = restTemplateBuilder
-                .connectTimeout(Duration.ofMillis(timeoutMs))
-                .readTimeout(Duration.ofMillis(timeoutMs))
-                .build();
+        this.channelClients = Map.of(
+                AlertNotificationRoutingService.CHANNEL_WEBHOOK,
+                buildClient(restTemplateBuilder, properties.getWebhook()),
+                AlertNotificationRoutingService.CHANNEL_EMAIL,
+                buildClient(restTemplateBuilder, properties.getEmail()),
+                AlertNotificationRoutingService.CHANNEL_TELEGRAM,
+                buildClient(restTemplateBuilder, properties.getTelegram()));
     }
 
     public DeliveryAttempt send(String channel, AlertRecord alertRecord, String username) {
         NotificationProperties.ExternalChannel config = properties.channel(channel);
-        if (config == null || !config.isEnabled() || isBlank(config.getUrl())) {
+        if (!isConfigured(channel)) {
             return DeliveryAttempt.skipped("CHANNEL_PENDING_CONFIGURATION");
         }
 
+        String normalizedChannel = channel.toUpperCase(Locale.ROOT);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.add("X-Crypto-Notification-Channel", channel);
-        if (!isBlank(config.getSecret())) {
+        headers.add("X-Crypto-Notification-Channel", normalizedChannel);
+        if (!AlertNotificationRoutingService.CHANNEL_TELEGRAM.equals(normalizedChannel)
+                && !isBlank(config.getSecret())) {
             headers.setBearerAuth(config.getSecret());
         }
 
-        Map<String, Object> payload = buildPayload(channel, alertRecord, username);
+        Map<String, Object> payload = buildPayload(normalizedChannel, alertRecord, username);
         try {
-            ResponseEntity<String> response = restTemplate.postForEntity(
-                    config.getUrl(), new HttpEntity<>(payload, headers), String.class);
+            ResponseEntity<String> response = channelClients.get(normalizedChannel).postForEntity(
+                    endpoint(normalizedChannel, config), new HttpEntity<>(payload, headers), String.class);
             if (response.getStatusCode().is2xxSuccessful()) {
                 return DeliveryAttempt.delivered("EXTERNAL_DELIVERED");
             }
             return DeliveryAttempt.failed("EXTERNAL_DELIVERY_FAILED_" + response.getStatusCode().value());
+        } catch (HttpStatusCodeException ex) {
+            return DeliveryAttempt.failed("EXTERNAL_DELIVERY_FAILED_" + ex.getStatusCode().value());
         } catch (Exception ex) {
-            log.warn("external alert notification failed: channel={}, alertId={}, reason={}",
-                    channel, alertRecord == null ? null : alertRecord.getAlertId(), ex.getMessage());
+            log.warn("告警外送失败: channel={}, alertId={}, failureType={}",
+                    normalizedChannel,
+                    alertRecord == null ? null : alertRecord.getAlertId(),
+                    ex.getClass().getSimpleName());
             return DeliveryAttempt.failed("EXTERNAL_DELIVERY_FAILED");
         }
     }
 
     public boolean isConfigured(String channel) {
         NotificationProperties.ExternalChannel config = properties.channel(channel);
-        return config != null && config.isEnabled() && !isBlank(config.getUrl());
+        if (config == null || !config.isEnabled()) {
+            return false;
+        }
+        if (config instanceof NotificationProperties.TelegramChannel telegram) {
+            return !isBlank(telegram.getApiBaseUrl())
+                    && !isBlank(telegram.getBotToken())
+                    && !isBlank(telegram.getChatId());
+        }
+        return !isBlank(config.getUrl());
     }
 
     public String configuredStatus(String channel) {
@@ -77,6 +94,14 @@ public class AlertNotificationChannelClient {
     }
 
     private Map<String, Object> buildPayload(String channel, AlertRecord alertRecord, String username) {
+        if (AlertNotificationRoutingService.CHANNEL_TELEGRAM.equals(channel)) {
+            Map<String, Object> telegramPayload = new LinkedHashMap<>();
+            telegramPayload.put("chat_id", properties.getTelegram().getChatId());
+            telegramPayload.put("text", telegramText(alertRecord, username));
+            telegramPayload.put("disable_web_page_preview", true);
+            return telegramPayload;
+        }
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("channel", channel);
         payload.put("tenantId", alertRecord == null ? null : alertRecord.getTenantId());
@@ -92,11 +117,28 @@ public class AlertNotificationChannelClient {
         payload.put("message", alertRecord == null ? "" : alertRecord.getMessage());
         payload.put("triggerTime", alertRecord == null ? null : alertRecord.getTriggerTime());
         payload.put("sentAt", DateTimeUtil.nowUtc());
-        if (AlertNotificationRoutingService.CHANNEL_TELEGRAM.equalsIgnoreCase(channel)) {
-            payload.put("parseMode", "HTML");
-            payload.put("text", telegramText(alertRecord, username));
-        }
         return payload;
+    }
+
+    private String endpoint(String channel, NotificationProperties.ExternalChannel config) {
+        if (!AlertNotificationRoutingService.CHANNEL_TELEGRAM.equals(channel)) {
+            return config.getUrl();
+        }
+        NotificationProperties.TelegramChannel telegram = properties.getTelegram();
+        String baseUrl = telegram.getApiBaseUrl().endsWith("/")
+                ? telegram.getApiBaseUrl().substring(0, telegram.getApiBaseUrl().length() - 1)
+                : telegram.getApiBaseUrl();
+        return baseUrl + "/bot" + telegram.getBotToken() + "/sendMessage";
+    }
+
+    private RestTemplate buildClient(
+            RestTemplateBuilder restTemplateBuilder,
+            NotificationProperties.ExternalChannel config) {
+        Duration timeout = Duration.ofMillis(safeTimeout(config.getTimeoutMs()));
+        return restTemplateBuilder
+                .connectTimeout(timeout)
+                .readTimeout(timeout)
+                .build();
     }
 
     private String telegramText(AlertRecord alertRecord, String username) {
@@ -109,7 +151,7 @@ public class AlertNotificationChannelClient {
                 + "\n" + message;
     }
 
-    private long safeTimeout(long value) {
+    private static long safeTimeout(long value) {
         return Math.max(500, Math.min(value <= 0 ? 3000 : value, 30000));
     }
 
