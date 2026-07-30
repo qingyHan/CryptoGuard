@@ -434,6 +434,7 @@ public class ReleaseGateService {
                         0L,
                         0L,
                         0L,
+                        CollectorLoadProfileCheck.unknown(),
                         List.of("httpStatus=" + response.getStatusCode().value()));
             }
 
@@ -459,6 +460,7 @@ public class ReleaseGateService {
             long throttledEvents = MonitoringUtils.toLong(body.get("throttledEvents"));
             long coalescedEvents = MonitoringUtils.toLong(body.get("coalescedEvents"));
             long droppedEvents = MonitoringUtils.toLong(body.get("droppedEvents"));
+            CollectorLoadProfileCheck loadProfile = evaluateCollectorLoadProfile(body.get("loadProfileApply"));
 
             List<String> reasons = new ArrayList<>();
             if (collectorRequireLeader && !isLeader) {
@@ -480,6 +482,7 @@ public class ReleaseGateService {
                         throttledEvents,
                         coalescedEvents,
                         droppedEvents,
+                        loadProfile,
                         reasons);
             }
             if (totalConnections <= 0) {
@@ -492,6 +495,9 @@ public class ReleaseGateService {
                 if (droppedEvents <= 0L) {
                     reasons.add("pressure_without_guard");
                 }
+            }
+            if (!loadProfile.runtimeConsistent()) {
+                reasons.add("load_profile_runtime_inconsistent:" + loadProfile.rollbackFailureStage());
             }
 
             boolean ready = reasons.isEmpty();
@@ -510,6 +516,7 @@ public class ReleaseGateService {
                     throttledEvents,
                     coalescedEvents,
                     droppedEvents,
+                    loadProfile,
                     reasons);
         } catch (Exception ex) {
             return new CollectorIngressCheck(
@@ -527,8 +534,24 @@ public class ReleaseGateService {
                     0L,
                     0L,
                     0L,
+                    CollectorLoadProfileCheck.unknown(),
                     List.of(ex.getMessage()));
         }
+    }
+
+    private CollectorLoadProfileCheck evaluateCollectorLoadProfile(Object value) {
+        if (!(value instanceof Map<?, ?> raw)) {
+            return CollectorLoadProfileCheck.unknown();
+        }
+        String outcome = stringValue(raw.get("outcome"), "unknown");
+        boolean runtimeConsistent = !raw.containsKey("runtimeConsistent")
+                || toBoolean(raw.get("runtimeConsistent"));
+        return new CollectorLoadProfileCheck(
+                outcome,
+                runtimeConsistent,
+                stringValue(raw.get("originalFailureStage"), ""),
+                stringValue(raw.get("rollbackFailureStage"), ""),
+                MonitoringUtils.toLong(raw.get("observedAt")));
     }
 
     private FreshnessCheck evaluateFreshness() {
@@ -936,8 +959,21 @@ public class ReleaseGateService {
             long throttledEvents,
             long coalescedEvents,
             long droppedEvents,
+            CollectorLoadProfileCheck loadProfile,
             List<String> reasons
     ) {}
+
+    public record CollectorLoadProfileCheck(
+            String outcome,
+            boolean runtimeConsistent,
+            String originalFailureStage,
+            String rollbackFailureStage,
+            long observedAt
+    ) {
+        private static CollectorLoadProfileCheck unknown() {
+            return new CollectorLoadProfileCheck("unknown", true, "", "", 0L);
+        }
+    }
 
     public record FreshnessCheck(
             boolean ready,

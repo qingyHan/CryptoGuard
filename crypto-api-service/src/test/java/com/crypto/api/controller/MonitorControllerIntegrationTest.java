@@ -268,6 +268,8 @@ class MonitorControllerIntegrationTest {
                         0L,
                         0L,
                         0L,
+                        new ReleaseGateService.CollectorLoadProfileCheck(
+                                "applied", true, "", "", 1_776_419_940_000L),
                         List.of()),
                 new ReleaseGateService.FreshnessCheck(
                         true,

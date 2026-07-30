@@ -4,7 +4,10 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class CollectorLoadProfileMetrics {
@@ -12,6 +15,8 @@ public class CollectorLoadProfileMetrics {
     private static final String APPLY_COUNTER = "collector.load_profile.apply";
     private static final String FAILURE_COUNTER = "collector.load_profile.failure";
     private final MeterRegistry meterRegistry;
+    private final AtomicReference<RuntimeSnapshot> runtimeSnapshot =
+            new AtomicReference<>(RuntimeSnapshot.initial());
 
     public CollectorLoadProfileMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
@@ -22,12 +27,21 @@ public class CollectorLoadProfileMetrics {
     }
 
     void record(CollectorLoadProfileApplier.ApplyResult result) {
-        if (meterRegistry == null || result == null) {
+        if (result == null) {
             return;
         }
-        recordApplyOutcome(outcome(result));
+        String outcome = outcome(result);
+        runtimeSnapshot.set(RuntimeSnapshot.from(result, outcome, System.currentTimeMillis()));
+        if (meterRegistry == null) {
+            return;
+        }
+        recordApplyOutcome(outcome);
         recordFailureStage(result.originalFailureStage(), "original");
         recordFailureStage(result.rollbackFailureStage(), "rollback");
+    }
+
+    RuntimeSnapshot snapshot() {
+        return runtimeSnapshot.get();
     }
 
     private void recordApplyOutcome(String outcome) {
@@ -66,5 +80,43 @@ public class CollectorLoadProfileMetrics {
             return "rollback_failed";
         }
         return "failed";
+    }
+
+    record RuntimeSnapshot(
+            String outcome,
+            boolean runtimeConsistent,
+            String originalFailureStage,
+            String rollbackFailureStage,
+            long observedAt) {
+
+        private static RuntimeSnapshot initial() {
+            return new RuntimeSnapshot("never_applied", true, "", "", 0L);
+        }
+
+        private static RuntimeSnapshot from(
+                CollectorLoadProfileApplier.ApplyResult result,
+                String outcome,
+                long observedAt) {
+            return new RuntimeSnapshot(
+                    outcome,
+                    result.applied() || (result.rollbackAttempted() && result.rollbackSucceeded()),
+                    stageName(result.originalFailureStage()),
+                    stageName(result.rollbackFailureStage()),
+                    observedAt);
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("outcome", outcome);
+            value.put("runtimeConsistent", runtimeConsistent);
+            value.put("originalFailureStage", originalFailureStage);
+            value.put("rollbackFailureStage", rollbackFailureStage);
+            value.put("observedAt", observedAt);
+            return Map.copyOf(value);
+        }
+
+        private static String stageName(CollectorLoadProfileApplier.FailureStage stage) {
+            return stage == null ? "" : stage.name().toLowerCase(Locale.ROOT);
+        }
     }
 }

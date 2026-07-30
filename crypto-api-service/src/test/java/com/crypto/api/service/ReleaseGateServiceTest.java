@@ -490,6 +490,37 @@ class ReleaseGateServiceTest {
     }
 
     @Test
+    void evaluateShouldFailWhenCollectorLoadProfileRollbackLeavesRuntimeInconsistent() {
+        Map<String, Object> collectorStatus = new LinkedHashMap<>();
+        collectorStatus.put("totalConnections", 2);
+        collectorStatus.put("loadSheddingEnabled", true);
+        collectorStatus.put("loadSheddingActive", false);
+        collectorStatus.put("ingressPressureMode", false);
+        collectorStatus.put("ingressPressureRatio", 0.0d);
+        collectorStatus.put("throttledEvents", 0L);
+        collectorStatus.put("coalescedEvents", 0L);
+        collectorStatus.put("droppedEvents", 0L);
+        collectorStatus.put("loadProfileApply", Map.of(
+                "outcome", "rollback_failed",
+                "runtimeConsistent", false,
+                "originalFailureStage", "target_commit",
+                "rollbackFailureStage", "rollback_switch",
+                "observedAt", System.currentTimeMillis()));
+
+        ReleaseGateFixture fixture = healthyReleaseGate(collectorStatus);
+
+        ReleaseGateService.ReleaseGateSnapshot snapshot = fixture.service().evaluate();
+
+        assertFalse(snapshot.ready());
+        assertFalse(snapshot.collectorIngress().ready());
+        assertEquals("rollback_failed", snapshot.collectorIngress().loadProfile().outcome());
+        assertFalse(snapshot.collectorIngress().loadProfile().runtimeConsistent());
+        assertTrue(snapshot.collectorIngress().reasons()
+                .contains("load_profile_runtime_inconsistent:rollback_switch"));
+        assertTrue(snapshot.failures().contains("collector.ingress"));
+    }
+
+    @Test
     void evaluateShouldFailWhenFlinkRunsButBusinessOutputOrAggregationReconciliationBreaks() {
         Map<String, Object> collectorStatus = new LinkedHashMap<>();
         collectorStatus.put("totalConnections", 2);

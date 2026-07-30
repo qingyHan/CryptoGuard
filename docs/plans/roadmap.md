@@ -217,8 +217,10 @@
 - master 领先 origin 66 提交长期未推送——单点风险，应尽快 push；
 - 旧 chat 消息 grounded 三字段回填（报告遗留：需一次性迁移脚本+校验报告，非紧急）;
 - Agent 反馈"人工备注"（报告遗留：需先定义脱敏/存储/检索边界，按需）;
-- collector rollback-switch 失败后的运行态恢复 characterization（报告遗留）;
-- collector load profile 指标已暴露但未接 ReleaseGate/告警/前端运行总览（报告遗留：接入前先定义阈值窗口降噪）。
+- **已完成（2026-07-30）**：collector 负载档位已覆盖目标切换/提交及回滚切换/提交四类失败 characterization；
+  修复 `CollectorLoadProfileMetrics` 未进入生产构造链的失联问题，并把最近结果接入
+  `/collector/status` 与 ReleaseGate。成功应用或成功回滚恢复一致态，回滚失败保持硬阻断，不采用会让
+  不一致自动过期的时间窗口。前端运行总览随独立前端分支实施；外部告警在真实告警降噪策略确定后再接。
 
 ---
 

@@ -109,6 +109,13 @@ Python 或部署级启停权威。
 
 **降级链**：`BinanceEndpointManager` 主备端点 + 端点惩罚 5min + symbol 惩罚 15min + 连续 3 次陈旧后抑制 30min；`CollectorLoadSheddingPolicy` 压力持续 30s 后只保 BTC/ETH，恢复需 120s；Redis 故障静默吞异常不阻断 Kafka 主链路。
 
+负载档位切换采用“重建订阅 → 提交源覆盖基线与本地状态”的两阶段语义，任一步失败都会尝试恢复上一
+档位。`CollectorLoadProfileMetrics` 同时保存最近结果并输出 Micrometer 计数器；`/collector/status` 的
+`loadProfileApply` 明确给出 outcome、失败阶段、观测时间和 `runtimeConsistent`。成功应用或成功回滚才
+能把运行态标记为一致；回滚失败不会随时间自动恢复为健康，ReleaseGate 以
+`collector.ingress` 阻断发布，直至后续成功切换或人工恢复。这一硬故障不用时间窗口降噪，避免掩盖实际
+订阅与内存状态可能分叉的问题。
+
 ### 4.2 融合定价（在 collector 内，非 Flink）
 
 `FusionPriceEngine` 每秒计算一次加权中位数：

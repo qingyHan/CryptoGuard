@@ -155,7 +155,8 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
-            StringRedisTemplate stringRedisTemplate) {
+            StringRedisTemplate stringRedisTemplate,
+            CollectorLoadProfileMetrics loadProfileMetrics) {
         this(
                 okxApiProperties,
                 binanceProperties,
@@ -169,6 +170,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 null,
                 null,
                 null);
+        this.loadProfileMetrics = loadProfileMetrics;
     }
 
     DataCollectorService(
@@ -322,7 +324,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     @Autowired(required = false)
-    public void setLoadProfileMetrics(CollectorLoadProfileMetrics loadProfileMetrics) {
+    void setLoadProfileMetrics(CollectorLoadProfileMetrics loadProfileMetrics) {
         if (loadProfileMetrics != null) {
             this.loadProfileMetrics = loadProfileMetrics;
         }
@@ -587,6 +589,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         status.put("ingressQueueCapacity", tradeEventProcessor.getIngressQueueCapacity());
         status.put("ingressPressureRatio", tradeEventProcessor.getIngressPressureRatio());
         status.put("ingressPressureMode", tradeEventProcessor.isIngressPressureMode());
+        status.put("loadProfileApply", loadProfileMetrics.snapshot().toMap());
         status.put("droppedEvents", tradeEventProcessor.getDroppedEventCount());
         status.put("throttledEvents", tradeEventProcessor.getThrottledEventCount());
         status.put("coalescedEvents", tradeEventProcessor.getCoalescedEventCount());

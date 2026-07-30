@@ -71,6 +71,7 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 | 回测 | IMPLEMENTED_OFFLINE | 策略、费用/滑点、撮合、持久化/临时结果、确定性测试存在；历史真实数据质量排除 |
 | 模拟盘 | IMPLEMENTED_OFFLINE | 与回测共享撮合内核，支持手工/自动喂价和决策轨迹；连续真实行情验收排除 |
 | DQ 隔离、incident、自治处置 | IMPLEMENTED_OFFLINE | quarantine、诊断、审计、人工覆盖、处置指令/状态均存在；多节点故障注入排除 |
+| collector 负载档位恢复 | IMPLEMENTED_OFFLINE | 目标切换/提交与回滚切换/提交失败均有 characterization；指标已强制注入生产构造链，最近结果进入状态接口，回滚失败以运行态不一致阻断 ReleaseGate；真实连接故障注入排除 |
 | 模型信号、后验评估、注册表、闸门 | CONDITIONAL | 评分/评估/生命周期代码真实，但内置 baseline/ONNX 明确为 synthetic/bootstrap；没有自动重训/影子晋升 |
 | cognition chat/Why/CEP/诊断/report | CONDITIONAL | Python 主路径、Java 确定性降级和跨运行时双向独立 token/路由契约真实；Java 已无 LLM 客户端与密钥；真实 LLM 质量和 pgvector 数据排除 |
 | 认知案例回标、日报/周报 | CONDITIONAL | 算法/邮件编排真实，已通过 cognition 出站端口复用 Redis 分布式调度；外部数据/SMTP 排除 |

@@ -54,6 +54,14 @@ class DataCollectorServiceLeadershipTest {
         Assertions.assertEquals(1, status.get("totalConnections"));
         Assertions.assertEquals(1, status.get("okxConnectionGroups"));
         Assertions.assertEquals(3, status.get("okxSymbolCount"));
+        Assertions.assertEquals(
+                Map.of(
+                        "outcome", "never_applied",
+                        "runtimeConsistent", true,
+                        "originalFailureStage", "",
+                        "rollbackFailureStage", "",
+                        "observedAt", 0L),
+                status.get("loadProfileApply"));
     }
 
     @Mock
@@ -101,7 +109,7 @@ class DataCollectorServiceLeadershipTest {
                 symbolMappingClient,
                 tradeEventProcessor,
                 stringRedisTemplate,
-                null);
+                CollectorLoadProfileMetrics.noop());
         ReflectionTestUtils.setField(service, "leadershipEnabled", true);
     }
 

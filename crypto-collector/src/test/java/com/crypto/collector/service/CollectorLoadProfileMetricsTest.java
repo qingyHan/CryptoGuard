@@ -41,5 +41,56 @@ class CollectorLoadProfileMetricsTest {
                         "rollback_switch",
                         "phase",
                         "rollback").count());
+
+        CollectorLoadProfileMetrics.RuntimeSnapshot snapshot = metrics.snapshot();
+        Assertions.assertEquals("rollback_failed", snapshot.outcome());
+        Assertions.assertFalse(snapshot.runtimeConsistent());
+        Assertions.assertEquals("target_commit", snapshot.originalFailureStage());
+        Assertions.assertEquals("rollback_switch", snapshot.rollbackFailureStage());
+        Assertions.assertTrue(snapshot.observedAt() > 0L);
+    }
+
+    @Test
+    void successfulRollbackShouldRestoreConsistentRuntimeStatus() {
+        CollectorLoadProfileMetrics metrics = CollectorLoadProfileMetrics.noop();
+
+        metrics.record(new CollectorLoadProfileApplier.ApplyResult(
+                true,
+                false,
+                true,
+                true,
+                new IllegalStateException("target switch failed"),
+                null,
+                CollectorLoadProfileApplier.FailureStage.TARGET_SWITCH,
+                null));
+
+        CollectorLoadProfileMetrics.RuntimeSnapshot snapshot = metrics.snapshot();
+        Assertions.assertEquals("rolled_back", snapshot.outcome());
+        Assertions.assertTrue(snapshot.runtimeConsistent());
+        Assertions.assertEquals("target_switch", snapshot.originalFailureStage());
+        Assertions.assertEquals("", snapshot.rollbackFailureStage());
+    }
+
+    @Test
+    void laterSuccessfulApplyShouldClearPreviousInconsistentRuntimeStatus() {
+        CollectorLoadProfileMetrics metrics = CollectorLoadProfileMetrics.noop();
+        metrics.record(new CollectorLoadProfileApplier.ApplyResult(
+                true,
+                false,
+                true,
+                false,
+                new IllegalStateException("target commit failed"),
+                new IllegalStateException("rollback switch failed"),
+                CollectorLoadProfileApplier.FailureStage.TARGET_COMMIT,
+                CollectorLoadProfileApplier.FailureStage.ROLLBACK_SWITCH));
+
+        metrics.record(new CollectorLoadProfileApplier.ApplyResult(
+                true, true, false, false, null, null, null, null));
+
+        CollectorLoadProfileMetrics.RuntimeSnapshot snapshot = metrics.snapshot();
+        Assertions.assertEquals("applied", snapshot.outcome());
+        Assertions.assertTrue(snapshot.runtimeConsistent());
+        Assertions.assertEquals("", snapshot.originalFailureStage());
+        Assertions.assertEquals("", snapshot.rollbackFailureStage());
     }
 }
