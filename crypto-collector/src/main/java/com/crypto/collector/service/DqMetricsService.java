@@ -8,7 +8,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -38,7 +38,7 @@ public class DqMetricsService {
     @Value("${collector.source-health.redis-error-log-interval-ms:30000}")
     private long redisErrorLogIntervalMs;
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final SourceHealthService sourceHealthService;
     private final FusionPriceEngine fusionPriceEngine;
 
@@ -56,7 +56,7 @@ public class DqMetricsService {
     private final double[] gaugeOutlierRate = {0.0};
     private final double[] gaugeMissingRate = {0.0};
 
-    public DqMetricsService(RedisTemplate<String, Object> redisTemplate,
+    public DqMetricsService(StringRedisTemplate redisTemplate,
                             SourceHealthService sourceHealthService,
                             FusionPriceEngine fusionPriceEngine,
                             MeterRegistry meterRegistry) {
@@ -135,8 +135,8 @@ public class DqMetricsService {
             long sourceToAlert = sourceToFused + 900L;
             long smoothedFused = smoothMetric("monitor:latency:source_to_fused:p95", sourceToFused);
             long smoothedAlert = smoothMetric("monitor:latency:source_to_alert:p95", sourceToAlert);
-            redisTemplate.opsForValue().set("monitor:latency:source_to_fused:p95", smoothedFused);
-            redisTemplate.opsForValue().set("monitor:latency:source_to_alert:p95", smoothedAlert);
+            redisTemplate.opsForValue().set("monitor:latency:source_to_fused:p95", String.valueOf(smoothedFused));
+            redisTemplate.opsForValue().set("monitor:latency:source_to_alert:p95", String.valueOf(smoothedAlert));
         } catch (Exception e) {
             log.debug("Failed to update latency metrics: {}", e.getMessage());
         }
@@ -180,7 +180,7 @@ public class DqMetricsService {
 
     boolean isOutlier(String symbol, TradeEvent event) {
         try {
-            Object fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
+            String fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fused = fusionPriceEngine.toBigDecimal(fusedObj);
             if (fused == null || fused.compareTo(BigDecimal.ZERO) <= 0) {
                 return false;
@@ -198,13 +198,11 @@ public class DqMetricsService {
     }
 
     long smoothMetric(String key, long newValue) {
-        Object raw = redisTemplate.opsForValue().get(key);
+        String raw = redisTemplate.opsForValue().get(key);
         long prev = 0L;
-        if (raw instanceof Number number) {
-            prev = number.longValue();
-        } else if (raw != null) {
+        if (raw != null) {
             try {
-                prev = Long.parseLong(String.valueOf(raw));
+                prev = Long.parseLong(raw);
             } catch (Exception ignore) {
                 log.debug("Failed to parse metric value from Redis key={}: {}", key, ignore.getMessage());
             }

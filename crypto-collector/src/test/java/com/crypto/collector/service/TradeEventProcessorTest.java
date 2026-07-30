@@ -1,12 +1,14 @@
 package com.crypto.collector.service;
 
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -38,7 +41,7 @@ class TradeEventProcessorTest {
     @Mock
     private KafkaTemplate<String, String> kafkaTemplate;
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
     @Mock
     private SymbolMappingClient symbolMappingClient;
     @Mock
@@ -171,6 +174,32 @@ class TradeEventProcessorTest {
         assertEquals(1L, ((Number) hotKeys.get(0).get("throttled")).longValue());
     }
 
+    @Test
+    void sourceMarketStateShouldUsePortableJsonAndNumericStrings() {
+        processor = newProcessor();
+        TradeEvent tradeEvent = event(1L);
+        tradeEvent.setDqScore(new BigDecimal("0.95"));
+
+        ReflectionTestUtils.invokeMethod(
+                processor, "updateSourceMarketState", "BTC-USDT", "okx", tradeEvent);
+
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOperations =
+                (ValueOperations<String, String>) redisTemplate.opsForValue();
+        ArgumentCaptor<String> stateCaptor = ArgumentCaptor.forClass(String.class);
+        verify(valueOperations).set(
+                eq("market:source:okx:BTC-USDT"), stateCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
+        Map<String, Object> state = JsonUtil.fromJsonToMap(stateCaptor.getValue());
+        assertEquals("BTC-USDT", state.get("symbol"));
+        assertEquals("okx", state.get("source"));
+        assertEquals(0, new BigDecimal("100").compareTo(new BigDecimal(String.valueOf(state.get("price")))));
+        assertEquals(0, new BigDecimal("0.95").compareTo(new BigDecimal(String.valueOf(state.get("dqScore")))));
+        verify(valueOperations).set(
+                eq("market:price:okx:BTC-USDT"), eq("100"), eq(2L), eq(TimeUnit.MINUTES));
+        verify(valueOperations).set(
+                eq("market:dq:okx:BTC-USDT"), eq("0.95"), eq(2L), eq(TimeUnit.MINUTES));
+    }
+
     private TradeEventProcessor newProcessor() {
         TradeEventProcessor tradeEventProcessor = new TradeEventProcessor(
                 kafkaTemplate,
@@ -180,7 +209,7 @@ class TradeEventProcessorTest {
                 lakehouseParquetArchiveService,
                 tradeEventEnricher);
 
-        ValueOperations<String, Object> valueOperations = mock();
+        ValueOperations<String, String> valueOperations = mock();
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 
         ReflectionTestUtils.setField(tradeEventProcessor, "ingressDropLogIntervalMs", 1L);

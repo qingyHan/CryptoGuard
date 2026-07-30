@@ -125,7 +125,9 @@ confidence = avgDq × coverage
 
 输出 → Redis `market:price:fused:{symbol}` + ClickHouse `dws_fused_ticker_1s` + pub/sub `crypto:price`。
 collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen key 全部由
-`crypto-common.RedisKeys` 构建；这一层只治理 key 契约，既有对象值序列化仍按 B8 分 key 族迁移。
+`crypto-common.RedisKeys` 构建。market/fusion/DQ 值族使用显式字符串契约：对象是无 Jackson 类型元数据的 JSON，
+价格、分数、计数和时间戳是普通数字字符串；collector 与 API 使用 `StringRedisTemplate`，Flink/Jedis 生产者
+可直接互操作。model/strategy 与 Kafka monitor stats 等其余对象值仍按 B8 分 key 族迁移。
 
 ### 4.3 Kafka 主题
 

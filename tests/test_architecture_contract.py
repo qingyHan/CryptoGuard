@@ -420,6 +420,35 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
     assert not violations, "跨模块 Redis key 不得在生产代码中硬编码:\n" + "\n".join(violations)
 
 
+def test_cross_module_redis_market_values_use_explicit_string_contract():
+    trade_processor = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/TradeEventProcessor.java"
+    )
+    fusion_engine = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/FusionPriceEngine.java"
+    )
+    collector_dq = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/DqMetricsService.java"
+    )
+    api_market = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/impl/MarketDataServiceImpl.java"
+    )
+    api_dq = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/DqMetricsScheduler.java"
+    )
+
+    for producer in [trade_processor, fusion_engine, collector_dq]:
+        assert "StringRedisTemplate" in producer
+        assert "RedisTemplate<String, Object>" not in producer
+
+    assert "JsonUtil.toJson(payload)" in trade_processor
+    assert "JsonUtil.fromJsonToMap(raw)" in fusion_engine
+    assert "JsonUtil.toJson(fusedPayload)" in fusion_engine
+    assert "StringRedisTemplate stringRedisTemplate" in api_market
+    assert "stringRedisTemplate.opsForValue().get(" in api_market
+    assert "StringRedisTemplate" in api_dq
+
+
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     ddl = read("docker/clickhouse/init/20-layered-schema.sql")
 

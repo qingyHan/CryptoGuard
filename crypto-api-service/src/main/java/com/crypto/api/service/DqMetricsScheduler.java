@@ -7,7 +7,7 @@ import com.crypto.api.service.support.ScheduledJobCoordinator;
 import com.crypto.common.constants.RedisKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -25,7 +25,7 @@ public class DqMetricsScheduler {
 
     private static final String JOB_NAME = "dq-metrics-persist";
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final StorageStatsRepository storageStatsRepository;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
@@ -33,7 +33,7 @@ public class DqMetricsScheduler {
     @Value("${crypto.monitor.dqPersistIntervalMs:60000}")
     private long dqPersistIntervalMs = 60_000L;
 
-    public DqMetricsScheduler(RedisTemplate<String, Object> redisTemplate,
+    public DqMetricsScheduler(StringRedisTemplate redisTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             StorageStatsRepository storageStatsRepository,
             ScheduledJobCoordinator scheduledJobCoordinator) {

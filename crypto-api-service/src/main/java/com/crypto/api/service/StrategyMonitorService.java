@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
  * 策略监控服务 - 用户自定义策略的实时监控引擎
@@ -82,6 +83,7 @@ public class StrategyMonitorService {
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
     private final MarketDataService marketDataService;
     private final SymbolConfigService symbolConfigService;
     
@@ -106,12 +108,14 @@ public class StrategyMonitorService {
             AlertService alertService,
             ScheduledJobCoordinator scheduledJobCoordinator,
             RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
             MarketDataService marketDataService,
             SymbolConfigService symbolConfigService) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.redisTemplate = redisTemplate;
+        this.stringRedisTemplate = stringRedisTemplate;
         this.marketDataService = marketDataService;
         this.symbolConfigService = symbolConfigService;
         
@@ -506,7 +510,8 @@ public class StrategyMonitorService {
 
     private BigDecimal readFusedPriceFromRedis(String symbol) {
         try {
-            Object cachedPrice = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
+            String cachedPrice = stringRedisTemplate.opsForValue().get(
+                    RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal price = toBigDecimal(cachedPrice);
             return price != null && price.compareTo(BigDecimal.ZERO) > 0 ? price : null;
         } catch (Exception e) {

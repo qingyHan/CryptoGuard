@@ -12,7 +12,7 @@ import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,7 +31,7 @@ import java.util.Map;
 @RequestMapping("/api/monitor")
 public class MonitorController {
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final DataFlowMonitorService dataFlowMonitorService;
     private final ClickHouseRepository clickHouseRepository;
     private final LatencyMonitorService latencyMonitorService;
@@ -40,7 +40,7 @@ public class MonitorController {
     private final DqAutonomyMonitorService dqAutonomyMonitorService;
     private final SourceHealthEvidenceService sourceHealthEvidenceService;
 
-    public MonitorController(RedisTemplate<String, Object> redisTemplate,
+    public MonitorController(StringRedisTemplate redisTemplate,
             DataFlowMonitorService dataFlowMonitorService,
             ClickHouseRepository clickHouseRepository,
             LatencyMonitorService latencyMonitorService,

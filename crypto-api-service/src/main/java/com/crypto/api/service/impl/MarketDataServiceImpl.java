@@ -18,6 +18,7 @@ import com.crypto.common.utils.SymbolUtils;
 import io.micrometer.common.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -60,6 +61,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     private final ClickHouseRepository clickHouseRepository;
     private final SymbolConfigMapper symbolConfigMapper;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
     private final OkxApiFallbackService okxApiFallbackService;
     private final KlineAggregationService klineAggregationService;
     private final ObjectMapper objectMapper;
@@ -71,12 +73,14 @@ public class MarketDataServiceImpl implements MarketDataService {
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
             SymbolConfigMapper symbolConfigMapper,
             RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
             OkxApiFallbackService okxApiFallbackService,
             KlineAggregationService klineAggregationService,
             ObjectMapper objectMapper) {
         this.clickHouseRepository = clickHouseRepository;
         this.symbolConfigMapper = symbolConfigMapper;
         this.redisTemplate = redisTemplate;
+        this.stringRedisTemplate = stringRedisTemplate;
         this.okxApiFallbackService = okxApiFallbackService;
         this.klineAggregationService = klineAggregationService;
         this.objectMapper = objectMapper;
@@ -175,7 +179,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             String source,
             BigDecimal preferredBasePrice) {
         if ("fused".equals(source)) {
-            Map<String, Object> map = toMap(redisTemplate.opsForValue().get(
+            Map<String, Object> map = toMap(stringRedisTemplate.opsForValue().get(
                     RedisKeys.buildMarketFusedStateKey(symbol)));
             if (!map.isEmpty()) {
                 BigDecimal price = toBigDecimal(map.get("fusedPrice"));
@@ -188,7 +192,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
                 }
             }
-            Object fusedPriceObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
+            String fusedPriceObj = stringRedisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fusedPrice = toBigDecimal(fusedPriceObj);
             if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
                 return MarketDataDTO.PriceData.builder()
@@ -201,7 +205,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             return null;
         }
 
-        Map<String, Object> map = toMap(redisTemplate.opsForValue()
+        Map<String, Object> map = toMap(stringRedisTemplate.opsForValue()
                 .get(RedisKeys.buildMarketSourceStateKey(source, symbol)));
         if (!map.isEmpty()) {
             BigDecimal price = toBigDecimal(map.get("price"));
@@ -214,7 +218,8 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
             }
         }
-        Object sourcePriceObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketSourcePriceKey(source, symbol));
+        String sourcePriceObj = stringRedisTemplate.opsForValue().get(
+                RedisKeys.buildMarketSourcePriceKey(source, symbol));
         BigDecimal sourcePrice = toBigDecimal(sourcePriceObj);
         if (sourcePrice != null && sourcePrice.compareTo(BigDecimal.ZERO) > 0) {
             return MarketDataDTO.PriceData.builder()
@@ -604,7 +609,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     public Map<String, Object> getFusedTicker(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        Map<String, Object> map = toMap(redisTemplate.opsForValue().get(
+        Map<String, Object> map = toMap(stringRedisTemplate.opsForValue().get(
                 RedisKeys.buildMarketFusedStateKey(normalizedSymbol)));
         if (!map.isEmpty()) {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -809,7 +814,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             String symbol,
             BigDecimal preferredBasePrice,
             boolean allowClickHouseFallback) {
-        Map<String, Object> fused = toMap(redisTemplate.opsForValue().get(
+        Map<String, Object> fused = toMap(stringRedisTemplate.opsForValue().get(
                 RedisKeys.buildMarketFusedStateKey(symbol)));
         if (!fused.isEmpty()) {
             BigDecimal fusedPrice = toBigDecimal(fused.get("fusedPrice"));
@@ -823,7 +828,7 @@ public class MarketDataServiceImpl implements MarketDataService {
             }
         }
 
-        BigDecimal fusedPrice = toBigDecimal(redisTemplate.opsForValue().get(
+        BigDecimal fusedPrice = toBigDecimal(stringRedisTemplate.opsForValue().get(
                 RedisKeys.buildMarketFusedPriceKey(symbol)));
         if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
             return MarketDataDTO.PriceData.builder()

@@ -4,7 +4,7 @@ import com.crypto.common.entity.TradeEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,8 +17,8 @@ import static org.mockito.Mockito.when;
 
 class DqMetricsServiceTest {
 
-    private RedisTemplate<String, Object> redisTemplate;
-    private ValueOperations<String, Object> valueOperations;
+    private StringRedisTemplate redisTemplate;
+    private ValueOperations<String, String> valueOperations;
     private SourceHealthService sourceHealthService;
     private SimpleMeterRegistry meterRegistry;
     private DqMetricsService service;
@@ -26,7 +26,7 @@ class DqMetricsServiceTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        redisTemplate = mock(RedisTemplate.class);
+        redisTemplate = mock(StringRedisTemplate.class);
         valueOperations = mock(ValueOperations.class);
         sourceHealthService = mock(SourceHealthService.class);
         meterRegistry = new SimpleMeterRegistry();
@@ -52,7 +52,7 @@ class DqMetricsServiceTest {
     void updateShouldPublishRatesFromOneConsistentRedisSnapshot() {
         when(valueOperations.increment("monitor:dq:total", 1L)).thenReturn(10L);
         when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
-        when(valueOperations.get("monitor:dq:outliers")).thenReturn(2L);
+        when(valueOperations.get("monitor:dq:outliers")).thenReturn("2");
         when(sourceHealthService.getSymbolHealth("BTC-USDT")).thenReturn(null);
         when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(3);
 

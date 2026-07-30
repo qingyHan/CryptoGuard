@@ -1,12 +1,13 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
@@ -29,9 +30,9 @@ import static org.mockito.Mockito.*;
 class FusionPriceEngineTest {
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
     @Mock
     private SourceHealthService sourceHealthService;
     @Mock
@@ -56,8 +57,8 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("101"),
                 "dqScore", new BigDecimal("0.9"));
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
 
         // Stub trust scores as null to test default static weight fallback
@@ -80,19 +81,19 @@ class FusionPriceEngineTest {
                         && snapshot.sourcePrices().size() == 2
                         && snapshot.sourceWeights().size() == 2));
         verify(valueOperations, times(2))
-                .set(eq("market:price:fused:BTC-USDT"), eq(new BigDecimal("100")), eq(2L), eq(TimeUnit.MINUTES));
+                .set(eq("market:price:fused:BTC-USDT"), eq("100"), eq(2L), eq(TimeUnit.MINUTES));
         // avg_score 以纯字符串写入（与其它 DQ 指标同口径，避免类型化序列化致 api 侧解析失败）
         verify(valueOperations, times(2))
                 .set(eq("monitor:dq:avg_score"), eq("0.95000000"));
         verify(redisTemplate, times(1)).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), any());
 
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
         verify(redisTemplate).convertAndSend(eq(FusionPriceEngine.PRICE_CHANNEL), payloadCaptor.capture());
-        Map<String, Object> payload = payloadCaptor.getValue();
+        Map<String, Object> payload = JsonUtil.fromJsonToMap(payloadCaptor.getValue());
         assertEquals("BTC-USDT", payload.get("symbol"));
         assertEquals("fused", payload.get("source"));
-        assertEquals(new BigDecimal("100"), payload.get("price"));
-        assertEquals(new BigDecimal("100"), payload.get("lastPrice"));
+        assertEquals(0, new BigDecimal("100").compareTo(engine.toBigDecimal(payload.get("price"))));
+        assertEquals(0, new BigDecimal("100").compareTo(engine.toBigDecimal(payload.get("lastPrice"))));
         assertNotNull(payload.get("timestamp"));
         assertTrue(payload.containsKey("confidence"));
     }
@@ -106,8 +107,8 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("101"),
                 "dqScore", new BigDecimal("0.8"));
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
         when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn(null);
         when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn(null);
@@ -116,9 +117,9 @@ class FusionPriceEngineTest {
 
         engine.updateFusedMarketState("BTC-USDT");
 
-        ArgumentCaptor<Map<String, Object>> payloadCaptor = mapCaptor();
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
         verify(valueOperations).set(eq("market:fused:BTC-USDT"), payloadCaptor.capture(), eq(2L), eq(TimeUnit.MINUTES));
-        Map<String, Object> fusedPayload = payloadCaptor.getValue();
+        Map<String, Object> fusedPayload = JsonUtil.fromJsonToMap(payloadCaptor.getValue());
         Map<String, BigDecimal> sourceDq = sourceDqFrom(fusedPayload);
         assertNotNull(sourceDq, "fused payload 应包含逐源 dqScore");
         assertEquals(2, sourceDq.size());
@@ -137,8 +138,8 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("110"),
                 "dqScore", BigDecimal.ONE);
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
         when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn("1.0");
         when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn("1.0");
@@ -179,9 +180,9 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("102"),
                 "dqScore", new BigDecimal("1.0"));
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
-        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(bybitQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(JsonUtil.toJson(bybitQuote));
 
         // Binance has high trust (1.0), OKX has lower trust (0.8), Bybit has very low trust (0.3)
         when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn("0.8");
@@ -206,16 +207,12 @@ class FusionPriceEngineTest {
                         && new BigDecimal("101").compareTo(snapshot.fusedPrice()) == 0));
     }
 
-    private static ArgumentCaptor<Map<String, Object>> mapCaptor() {
-        return ArgumentCaptor.captor();
-    }
-
     private static Map<String, BigDecimal> sourceDqFrom(Map<String, Object> fusedPayload) {
         Map<String, BigDecimal> result = new java.util.LinkedHashMap<>();
         if (fusedPayload.get("sourceDq") instanceof Map<?, ?> sourceDq) {
             sourceDq.forEach((key, value) -> {
-                if (key != null && value instanceof BigDecimal decimal) {
-                    result.put(String.valueOf(key), decimal);
+                if (key != null && value != null) {
+                    result.put(String.valueOf(key), new BigDecimal(String.valueOf(value)));
                 }
             });
         }
@@ -231,8 +228,8 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("101"),
                 "dqScore", new BigDecimal("1.0"));
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
 
         // OKX trust is high (1.0), Binance trust is extremely low (0.15 <= 0.2 threshold), should be blocked (weight = 0)
@@ -262,8 +259,8 @@ class FusionPriceEngineTest {
                 "price", new BigDecimal("101"),
                 "dqScore", new BigDecimal("0.9"));
 
-        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
-        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(JsonUtil.toJson(okxQuote));
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(JsonUtil.toJson(binanceQuote));
         when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
 
         // Simulate Redis throwing connection exception

@@ -2,10 +2,11 @@ package com.crypto.collector.service;
 
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
+import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -71,13 +72,13 @@ public class FusionPriceEngine {
     @Value("${collector.fusion.deviation.max-signal-age-ms:120000}")
     private long deviationMaxSignalAgeMs = 120_000L;
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final SourceHealthService sourceHealthService;
     private final FusedTickerClickHouseWriter fusedTickerClickHouseWriter;
     private final Map<String, BigDecimal> lastPublishedPrices = new ConcurrentHashMap<>();
 
     @Autowired
-    public FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
+    public FusionPriceEngine(StringRedisTemplate redisTemplate,
                              SourceHealthService sourceHealthService,
                              FusedTickerClickHouseWriter fusedTickerClickHouseWriter) {
         this.redisTemplate = redisTemplate;
@@ -86,7 +87,7 @@ public class FusionPriceEngine {
     }
 
     /** 仅用于单元测试：缺省 NoopFusedTickerClickHouseWriter，不进 Spring 容器。 */
-    FusionPriceEngine(RedisTemplate<String, Object> redisTemplate,
+    FusionPriceEngine(StringRedisTemplate redisTemplate,
                       SourceHealthService sourceHealthService) {
         this(redisTemplate, sourceHealthService, new NoopFusedTickerClickHouseWriter());
     }
@@ -101,7 +102,7 @@ public class FusionPriceEngine {
         List<SourceHealthService.SourceQuote> quotes = new ArrayList<>();
         for (String source : SOURCE_BASE_WEIGHTS.keySet()) {
             String sourceStateKey = RedisKeys.buildMarketSourceStateKey(source, symbol);
-            Object raw = redisTemplate.opsForValue().get(sourceStateKey);
+            String raw = redisTemplate.opsForValue().get(sourceStateKey);
             SourceHealthService.SourceQuote quote = toSourceQuote(source, raw, symbol);
             if (quote != null) {
                 quotes.add(quote);
@@ -146,9 +147,9 @@ public class FusionPriceEngine {
         fusedPayload.put("timestamp",     timestamp.toString());
 
         redisTemplate.opsForValue().set(
-                RedisKeys.buildMarketFusedPriceKey(symbol), fusedPrice, 2, TimeUnit.MINUTES);
+                RedisKeys.buildMarketFusedPriceKey(symbol), fusedPrice.toPlainString(), 2, TimeUnit.MINUTES);
         redisTemplate.opsForValue().set(
-                RedisKeys.buildMarketFusedStateKey(symbol), fusedPayload, 2, TimeUnit.MINUTES);
+                RedisKeys.buildMarketFusedStateKey(symbol), JsonUtil.toJson(fusedPayload), 2, TimeUnit.MINUTES);
         // 以纯字符串写入（与 missing_rate/outlier_rate 等同口径）：避免 GenericJackson 类型化序列化
         // (["java.math.BigDecimal",..]) 在 api 侧按非 Number 反序列化导致 toDouble 解析失败 → DQ 评分恒 0。
         redisTemplate.opsForValue().set(RedisKeys.DQ_AVG_SCORE, avgDq.toPlainString());
@@ -166,7 +167,7 @@ public class FusionPriceEngine {
      * @param symbol 交易对符号
      * @return 转换后的 SourceQuote 对象，如果转换失败则返回 {@code null}
      */
-    private SourceHealthService.SourceQuote toSourceQuote(String source, Object raw, String symbol) {
+    private SourceHealthService.SourceQuote toSourceQuote(String source, String raw, String symbol) {
         if (raw == null) {
             return null;
         }
@@ -174,7 +175,8 @@ public class FusionPriceEngine {
             BigDecimal price = null;
             BigDecimal dqScore = null;
 
-            if (raw instanceof Map<?, ?> map) {
+            Map<String, Object> map = JsonUtil.fromJsonToMap(raw);
+            if (!map.isEmpty()) {
                 price = toBigDecimal(map.get("price"));
                 dqScore = toBigDecimal(map.get("dqScore"));
             }
@@ -222,7 +224,7 @@ public class FusionPriceEngine {
     private BigDecimal readRollingTrust(String source, String symbol) {
         String key = RedisKeys.buildTrustScoreKey(source, symbol);
         try {
-            Object val = redisTemplate.opsForValue().get(key);
+            String val = redisTemplate.opsForValue().get(key);
             if (val == null) {
                 return TRUST_DEFAULT;
             }
@@ -241,7 +243,7 @@ public class FusionPriceEngine {
     private BigDecimal readDeviationTrust(String source, String symbol) {
         String key = RedisKeys.buildTrustDeviationKey(source, symbol);
         try {
-            Object raw = redisTemplate.opsForValue().get(key);
+            String raw = redisTemplate.opsForValue().get(key);
             return deviationTrustFactor(
                     raw,
                     System.currentTimeMillis(),
@@ -375,6 +377,6 @@ public class FusionPriceEngine {
         priceUpdate.put("confidence", confidence);
         priceUpdate.put("timestamp", timestamp == null ? Instant.now().toString() : timestamp);
 
-        redisTemplate.convertAndSend(PRICE_CHANNEL, priceUpdate);
+        redisTemplate.convertAndSend(PRICE_CHANNEL, JsonUtil.toJson(priceUpdate));
     }
 }

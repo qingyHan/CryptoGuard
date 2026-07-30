@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
@@ -73,9 +74,12 @@ class StrategyMonitorServiceTest {
     @Test
     void fetchCurrentPricesShouldPreferRedisFusedPrice() {
         RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
-        ValueOperations<String, Object> valueOperations = redisTemplate.opsForValue();
-        when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn("63000.50");
-        StrategyMonitorService service = newService(redisTemplate);
+        StringRedisTemplate stringRedisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> stringValueOperations = mock();
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        when(stringValueOperations.get("market:price:fused:BTC-USDT")).thenReturn("63000.50");
+        StrategyMonitorService service = newService(
+                redisTemplate, stringRedisTemplate, mock(StrategyService.class), mock(AlertService.class));
 
         Map<String, BigDecimal> prices = service.fetchCurrentPrices();
 
@@ -236,11 +240,23 @@ class StrategyMonitorServiceTest {
             RedisTemplate<String, Object> redisTemplate,
             StrategyService strategyService,
             AlertService alertService) {
+        StringRedisTemplate stringRedisTemplate = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> stringValueOperations = mock();
+        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
+        return newService(redisTemplate, stringRedisTemplate, strategyService, alertService);
+    }
+
+    private StrategyMonitorService newService(
+            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate stringRedisTemplate,
+            StrategyService strategyService,
+            AlertService alertService) {
         return new StrategyMonitorService(
                 strategyService,
                 alertService,
                 scheduledJobCoordinator,
                 redisTemplate,
+                stringRedisTemplate,
                 marketDataService,
                 symbolConfigService);
     }

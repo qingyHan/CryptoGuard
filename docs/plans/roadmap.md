@@ -180,10 +180,13 @@
 
 - **key 治理（IMPLEMENTED_OFFLINE）**：collector/API 共享的 market source/fusion、DQ 汇总、source-health 与
   last-seen key 已收口到 `crypto-common.RedisKeys`，生产源码硬编码回潮由架构测试阻断。构建器统一校验空值并
-  规范化 source 大小写，生产者和消费者同时迁移，不改变 key 文本、TTL 或值格式。
-- **序列化迁移（剩余）**：market/fusion、model/strategy 及 collector Kafka monitor stats 仍有
-  `RedisTemplate<String,Object>`。这不是常量替换：需要逐 key 族定义 JSON 字符串 schema、双方同步切换，并让
-  存量对象值按 TTL 自然过期；禁止双读兼容长期化，也禁止一次性全局替换。
+  规范化 source 大小写，生产者和消费者同时迁移，不改变 key 文本或 TTL。
+- **market/fusion/DQ 值契约（IMPLEMENTED_OFFLINE）**：跨 collector/API/Flink 的行情对象固定为无类型元数据的
+  JSON 字符串，价格、DQ 和时间戳固定为普通十进制/整数字符串；生产者和消费者均使用 `StringRedisTemplate`
+  或 Jedis 原始字符串。此项同时修复偏离热信号由 Flink/Jedis 写入 `timestamp|sigma`、融合引擎却按 Jackson
+  对象读取而始终降级的问题。旧对象值由 2～5 分钟 TTL 自然过期，不引入长期双读。
+- **序列化迁移（剩余）**：model/strategy 及 collector Kafka monitor stats 仍有
+  `RedisTemplate<String,Object>`。后续继续逐 key 族定义 schema、同步迁移生产者与消费者；禁止一次性全局替换。
 
 ### B9. WebSocket 投递语义（按需）
 

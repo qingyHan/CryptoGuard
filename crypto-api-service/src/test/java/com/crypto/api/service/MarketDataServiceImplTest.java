@@ -8,6 +8,7 @@ import com.crypto.api.service.impl.MarketDataServiceImpl;
 import com.crypto.api.service.support.KlineAggregationService;
 import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.entity.KlineData;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.math.BigDecimal;
@@ -53,6 +55,12 @@ class MarketDataServiceImplTest {
     private ValueOperations<String, Object> valueOperations;
 
     @Mock
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> stringValueOperations;
+
+    @Mock
     private OkxApiFallbackService okxApiFallbackService;
 
     @Mock
@@ -63,10 +71,12 @@ class MarketDataServiceImplTest {
     @BeforeEach
     void setUp() {
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         marketDataService = new MarketDataServiceImpl(
                 clickHouseRepository,
                 symbolConfigMapper,
                 redisTemplate,
+                stringRedisTemplate,
                 okxApiFallbackService,
                 klineAggregationService,
                 new ObjectMapper());
@@ -84,10 +94,10 @@ class MarketDataServiceImplTest {
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3000")));
 
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("62000.12")));
-        when(valueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("3100.45")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("62000.12"))));
+        when(stringValueOperations.get("market:fused:ETH-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3100.45"))));
 
         List<MarketDataDTO> first = marketDataService.getMarketDataList();
         List<MarketDataDTO> second = marketDataService.getMarketDataList();
@@ -136,10 +146,10 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3100")));
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
-        when(valueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("3000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
+        when(stringValueOperations.get("market:fused:ETH-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3000"))));
 
         MarketDataDTO.MarketStatistics statistics = marketDataService.getMarketStatistics();
 
@@ -164,10 +174,10 @@ class MarketDataServiceImplTest {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT", "ETH-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000"),
                 "ETH-USDT", new BigDecimal("3000")));
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("62000")));
-        when(valueOperations.get("market:fused:ETH-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("3100")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("62000"))));
+        when(stringValueOperations.get("market:fused:ETH-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("3100"))));
 
         List<MarketDataDTO.SymbolInfo> symbols = marketDataService.getEnabledSymbols();
 
@@ -205,8 +215,8 @@ class MarketDataServiceImplTest {
                 "BTC-USDT", stats("65000", "60000", "120", "7440000")));
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO marketData = marketDataService.get24hMarketData("BTC-USDT");
 
@@ -235,8 +245,8 @@ class MarketDataServiceImplTest {
     void getRealtimePriceShouldReuseShortLivedSnapshotCache() {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO.PriceData first = marketDataService.getRealtimePrice("BTC-USDT");
         MarketDataDTO.PriceData second = marketDataService.getRealtimePrice("BTC-USDT");
@@ -252,8 +262,8 @@ class MarketDataServiceImplTest {
     void getRealtimePriceShouldUseLegacyRedisCacheWithoutOldFiveMinuteLookup() {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
-        when(valueOperations.get("market:fused:BTC-USDT")).thenReturn(null);
-        when(valueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
+        when(stringValueOperations.get("market:fused:BTC-USDT")).thenReturn(null);
+        when(stringValueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
         when(valueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(MarketDataDTO.PriceData.builder()
                 .symbol("BTC-USDT")
                 .price(new BigDecimal("62000"))
@@ -272,16 +282,16 @@ class MarketDataServiceImplTest {
     void getRealtimePriceShouldNormalizeRawSymbolForCanonicalCacheKeys() {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
-        when(valueOperations.get("market:fused:BTC-USDT"))
-                .thenReturn(Map.of("fusedPrice", new BigDecimal("63000")));
+        when(stringValueOperations.get("market:fused:BTC-USDT"))
+                .thenReturn(JsonUtil.toJson(Map.of("fusedPrice", new BigDecimal("63000"))));
 
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice("btcusdt");
 
         assertEquals("BTC-USDT", priceData.getSymbol());
         assertEquals(0, new BigDecimal("63000").compareTo(priceData.getPrice()));
         verify(clickHouseRepository, times(1)).getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5);
-        verify(valueOperations, times(1)).get("market:fused:BTC-USDT");
-        verify(valueOperations, never()).get("market:fused:btcusdt");
+        verify(stringValueOperations, times(1)).get("market:fused:BTC-USDT");
+        verify(stringValueOperations, never()).get("market:fused:btcusdt");
     }
 
     @Test
