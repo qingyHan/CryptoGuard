@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: crypto-cognition-py-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: crypto-cognition-py

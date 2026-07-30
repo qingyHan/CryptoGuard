@@ -9,6 +9,8 @@ replicas:
     count: 2
   - name: crypto-frontend
     count: 3
+  - name: crypto-cognition-py
+    count: 2
 images:
   - name: crypto-api
     newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-api
@@ -18,6 +20,9 @@ images:
     newTag: ${CRYPTO_IMAGE_TAG}
   - name: crypto-frontend
     newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-frontend
+    newTag: ${CRYPTO_IMAGE_TAG}
+  - name: crypto-cognition-py
+    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py
     newTag: ${CRYPTO_IMAGE_TAG}
 patches:
   - path: configmap-patch.yaml

@@ -27,6 +27,9 @@ spec:
         - podSelector:
             matchLabels:
               app: crypto-frontend
+        - podSelector:
+            matchLabels:
+              app: crypto-cognition-py
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
@@ -71,7 +74,83 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+    # Python cognition sidecar
+    - to:
+        - podSelector:
+            matchLabels:
+              app: crypto-cognition-py
+      ports:
+        - protocol: TCP
+          port: 8090
     # DNS resolution
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Python cognition sidecar：仅允许 API 调用；出站限定为声明的数据存储、
+# Java 事实回调、DNS，以及 LLM/公共降级数据源使用的外部 HTTPS。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cognition-py
+  namespace: crypto
+spec:
+  podSelector:
+    matchLabels:
+      app: crypto-cognition-py
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: crypto-api
+      ports:
+        - protocol: TCP
+          port: 8090
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: crypto-api
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: clickhouse
+      ports:
+        - protocol: TCP
+          port: 8123
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
     - to: []
       ports:
         - protocol: UDP

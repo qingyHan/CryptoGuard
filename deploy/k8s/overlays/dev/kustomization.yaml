@@ -9,6 +9,8 @@ replicas:
     count: 1
   - name: crypto-frontend
     count: 1
+  - name: crypto-cognition-py
+    count: 1
 images:
   - name: crypto-api
     newName: registry.example.com/crypto-api
@@ -18,4 +20,7 @@ images:
     newTag: dev
   - name: crypto-frontend
     newName: registry.example.com/crypto-frontend
+    newTag: dev
+  - name: crypto-cognition-py
+    newName: registry.example.com/crypto-cognition-py
     newTag: dev

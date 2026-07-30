@@ -10,6 +10,9 @@ resources:
   - api-service.yaml
   - api-pdb.yaml
   - api-hpa.yaml
+  - cognition-py-deployment.yaml
+  - cognition-py-service.yaml
+  - cognition-py-pdb.yaml
   - collector-deployment.yaml
   - collector-hpa.yaml
   - collector-pdb.yaml

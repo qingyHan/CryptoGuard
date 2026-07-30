@@ -166,8 +166,14 @@
 
 ### B7. 多副本真实验证（分布式声明的兑现）
 
-- **现状**：api-service 的分布式锁、collector 的 leader 租约+fencing **就是为多副本设计的**，但 k8s HPA 全部 min=max=1，从未在真实多副本下验证。**k8s manifests 未部署 Python sidecar**（需补 deployment/service/NetworkPolicy + 转发验证）；`POSTGRES_HOST_AUTH_METHOD=trust` 仅存在于本地 compose，**新增生产 profile 时必须把 trust 禁用纳入机器契约**。
-- **做法**：本地 kind/minikube 起 2 副本 api-service + 2 副本 collector → 验证：定时任务不重复执行（锁生效）、非 leader collector 不写 Kafka（fencing 生效）、leader kill 后 30s 内接管；补 sidecar 的 k8s 清单；生产 profile 契约测试扩展。
+- **静态部署缺口（IMPLEMENTED_OFFLINE）**：Python sidecar 已补 Deployment/ClusterIP Service/PDB，使用非 root、
+  只读根文件系统、资源限额、鉴权 `/ready` 与公开 `/health` 探针；API→sidecar、sidecar→Java/Redis/Postgres/
+  ClickHouse/外部 HTTPS 的最小 NetworkPolicy 已闭环，dev/stage/prod 镜像与副本覆盖已登记。Java 的
+  `COGNITION_PY_BASE_URL` 现在在 K8s 中有真实 Service 承接。
+- **真实多副本剩余**：api-service 的分布式锁、collector leader 租约+fencing 仍未在 kind/minikube 验证；
+  stage 的既有 HPA/replica 口径也需在部署演练前统一。`POSTGRES_HOST_AUTH_METHOD=trust` 仅存在本地 compose，
+  新增生产数据库资源时必须机器校验禁用 trust。
+- **做法**：本地 kind/minikube 起 2 副本 api-service + 2 副本 collector → 验证：定时任务不重复执行（锁生效）、非 leader collector 不写 Kafka（fencing 生效）、leader kill 后 30s 内接管；同时验证 sidecar 转发与 readiness。
 - **验收**：双副本运行 24h，Kafka 无重复消息，调度审计无双跑记录。
 
 ### B8. Redis 模板迁移收尾 + key 治理

@@ -46,7 +46,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 | `crypto-flink-jobs` | 实时 ETL / DQ 门禁 / K 线 / 特征 / 信任分 / 交叉证伪 |
 | `crypto-api-service` | REST/WebSocket 门面、业务服务、ONNX 推理、认知网关（27 个 Controller） |
 | `crypto-cognition` | Java 确定性认知能力、出站端口与迁移期降级实现 |
-| `crypto-cognition-py` | Agent/LLM/Why/CEP/诊断/报告 AI 主路径（:8090） |
+| `crypto-cognition-py` | Agent/LLM/Why/CEP/诊断/报告 AI 主路径（:8090）；K8s 独立 Deployment/ClusterIP Service |
 | `crypto-cognition-sdk` | Java 公共认知 API 的类型化异步客户端 |
 | `crypto-frontend` | 13 路由 Vue3 工作台 |
 

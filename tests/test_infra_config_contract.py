@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 LAYERED_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "20-layered-schema.sql"
+K8S_BASE = ROOT / "deploy" / "k8s" / "base"
 COLLECTOR_YML = ROOT / "crypto-collector" / "src" / "main" / "resources" / "application.yml"
 API_YML = ROOT / "crypto-api-service" / "src" / "main" / "resources" / "application.yml"
 KAFKA_TOPICS = (
@@ -158,3 +159,45 @@ def test_decision_quality_statistical_assumptions_are_explicitly_configured():
     assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:" in compose_text
     assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:" in compose_text
     assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:" in compose_text
+
+
+def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_networking():
+    kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
+    deployment = (K8S_BASE / "cognition-py-deployment.yaml").read_text(encoding="utf-8")
+    service = (K8S_BASE / "cognition-py-service.yaml").read_text(encoding="utf-8")
+    policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
+    configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
+    secret = (K8S_BASE / "secret.yaml").read_text(encoding="utf-8")
+    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(encoding="utf-8")
+
+    for resource in [
+        "cognition-py-deployment.yaml",
+        "cognition-py-service.yaml",
+        "cognition-py-pdb.yaml",
+    ]:
+        assert f"- {resource}" in kustomization
+    assert "image: crypto-cognition-py:1.0.0" in deployment
+    assert "runAsUser: 10001" in deployment
+    assert "readOnlyRootFilesystem: true" in deployment
+    assert "allowPrivilegeEscalation: false" in deployment
+    assert "path: /health" in deployment
+    assert "http://127.0.0.1:8090/ready" in deployment
+    assert 'X-Internal-Token: ${COGNITION_PY_INTERNAL_TOKEN}' in deployment
+    assert "name: crypto-config" in deployment
+    assert "name: crypto-secrets" in deployment
+    assert "name: crypto-cognition-py" in service
+    assert "port: 8090" in service
+    assert "app: crypto-cognition-py" in service
+    assert "name: allow-cognition-py" in policy
+    assert policy.count("app: crypto-cognition-py") >= 3
+    assert "app: crypto-api" in policy
+    assert "app: redis" in policy
+    assert "app: postgres" in policy
+    assert "app: clickhouse" in policy
+    assert "COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090" in configmap
+    assert "JAVA_API_BASE_URL: http://crypto-api:8080" in configmap
+    assert "POSTGRES_PASSWORD:" in secret
+    assert "name: PG_PASSWORD" in deployment
+    assert "key: POSTGRES_PASSWORD" in deployment
+    assert "name: crypto-cognition-py\n    count: 2" in prod_overlay
+    assert "name: crypto-cognition-py\n    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py" in prod_overlay
