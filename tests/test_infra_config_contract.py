@@ -17,6 +17,10 @@ KAFKA_TOPICS = (
     ROOT / "crypto-common" / "src" / "main" / "java" / "com" / "crypto" / "common"
     / "constants" / "KafkaTopics.java"
 )
+DEPTH_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "25-depth-liquidity-schema.sql"
+COMPOSE = ROOT / "docker-compose.yml"
+FLINK_SUBMITTER = ROOT / "docker" / "flink" / "submit-jobs.sh"
+PLATFORM_ENV = ROOT / ".env.example"
 
 
 def _clickhouse_database_from_ddl() -> str:
@@ -87,3 +91,26 @@ def test_every_kafka_topic_constant_is_registered_in_contracts():
 
     missing = sorted(constants - registered)
     assert not missing, "以下 topic 常量未登记进 contracts()：" + ", ".join(missing)
+
+
+def test_depth_liquidity_feature_uses_one_root_switch_across_runtime_layers():
+    """盘口 producer、consumer 与发布门禁必须由同一个根开关派生。"""
+    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
+
+    assert "COLLECTOR_DEPTH_ENABLED=false" in env_text
+    assert "FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: ${COLLECTOR_DEPTH_ENABLED:-false}" in compose_text
+    assert "RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED: ${COLLECTOR_DEPTH_ENABLED:-false}" in compose_text
+    assert "com.crypto.flink.job.DepthLiquidityJob" in submitter_text
+    assert 'FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}" == "true"' in submitter_text
+
+
+def test_depth_liquidity_storage_and_topic_contract_are_replay_safe_and_wired():
+    schema_text = DEPTH_SCHEMA.read_text(encoding="utf-8")
+    topic_text = KAFKA_TOPICS.read_text(encoding="utf-8")
+
+    assert "CREATE TABLE IF NOT EXISTS dws_depth_liquidity_1m" in schema_text
+    assert "ReplacingMergeTree(processed_at)" in schema_text
+    assert "ORDER BY (exchange, std_symbol, window_start)" in schema_text
+    assert 'List.of("DepthLiquidityJob")' in topic_text

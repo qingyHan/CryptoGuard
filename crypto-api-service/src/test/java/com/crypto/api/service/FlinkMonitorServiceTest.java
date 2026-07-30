@@ -110,6 +110,26 @@ class FlinkMonitorServiceTest {
     }
 
     @Test
+    @DisplayName("getJobStats: 开启盘口纵深链路时应把对应作业纳入必需集合")
+    void getJobStats_includeDepthLiquidityJobWhenConfigured_returnsRunning() {
+        ReflectionTestUtils.setField(flinkMonitorService, "includeDepthLiquidityJob", true);
+        Map<String, Object> body = Map.of("jobs", List.of(
+                job("Kline Aggregation Job", "RUNNING", "job-001"),
+                job("Trade Ingest Job", "RUNNING", "job-002"),
+                job("DWD ETL Job", "RUNNING", "job-003"),
+                job("Feature Snapshot Job", "RUNNING", "job-004"),
+                job("Depth Liquidity Job", "RUNNING", "job-005")
+        ));
+        mockFlinkResponse(body);
+
+        Map<String, Object> stats = flinkMonitorService.getJobStats();
+
+        assertThat(stats.get("status")).isEqualTo("RUNNING");
+        assertThat(((Set<?>) stats.get("requiredJobs")).contains("Depth Liquidity Job")).isTrue();
+        assertThat(((Set<?>) stats.get("runningRequiredJobs")).contains("Depth Liquidity Job")).isTrue();
+    }
+
+    @Test
     @DisplayName("getJobStats: checkpoint 统计按必需作业最差值聚合")
     void getJobStats_checkpointStatsShouldReflectWorstRequiredJob() {
         ResponseEntity<Map<String, Object>> overviewResp = new ResponseEntity<>(Map.of("jobs", List.of(

@@ -23,6 +23,17 @@ CROSS_SOURCE_MIN_SOURCES="${CROSS_SOURCE_MIN_SOURCES:-2}"
 DQ_DIAGNOSE_API_URL="${DQ_DIAGNOSE_API_URL:-http://crypto-api:8080/api/cognition/diagnose}"
 ARBITRAGE_SOURCE_TOPIC="${ARBITRAGE_SOURCE_TOPIC:-${DWD_TRADE_TOPIC}}"
 FLINK_INCLUDE_ARBITRAGE_JOB="$(printf '%s' "${FLINK_INCLUDE_ARBITRAGE_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
+DEPTH_SOURCE_TOPIC="${DEPTH_SOURCE_TOPIC:-crypto-depth}"
+DEPTH_LIQUIDITY_PARALLELISM="${DEPTH_LIQUIDITY_PARALLELISM:-2}"
+DEPTH_BAND_RATIO="${DEPTH_BAND_RATIO:-0.01}"
+DEPTH_ALERT_IMBALANCE_WARNING="${DEPTH_ALERT_IMBALANCE_WARNING:-0.65}"
+DEPTH_ALERT_IMBALANCE_CRITICAL="${DEPTH_ALERT_IMBALANCE_CRITICAL:-0.85}"
+DEPTH_ALERT_SPREAD_WARNING="${DEPTH_ALERT_SPREAD_WARNING:-0.003}"
+DEPTH_ALERT_SPREAD_CRITICAL="${DEPTH_ALERT_SPREAD_CRITICAL:-0.01}"
+DEPTH_ALERT_DROP_WARNING="${DEPTH_ALERT_DROP_WARNING:-0.50}"
+DEPTH_ALERT_DROP_CRITICAL="${DEPTH_ALERT_DROP_CRITICAL:-0.75}"
+DEPTH_ALERT_MIN_SAMPLES="${DEPTH_ALERT_MIN_SAMPLES:-10}"
+FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB="$(printf '%s' "${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
 CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in environment}"
 REDIS_HOST="${REDIS_HOST:-redis}"
@@ -39,6 +50,14 @@ FLINK_CHECKPOINT_MAX_CONCURRENT="${FLINK_CHECKPOINT_MAX_CONCURRENT:-1}"
 FLINK_EXPECTED_CORE_JOBS="${FLINK_EXPECTED_CORE_JOBS:-7}"
 FLINK_SUBMITTER_WATCH_MODE="$(printf '%s' "${FLINK_SUBMITTER_WATCH_MODE:-false}" | tr '[:upper:]' '[:lower:]')"
 FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS="${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS:-60}"
+
+FLINK_EXPECTED_RUNNING_JOBS="${FLINK_EXPECTED_CORE_JOBS}"
+if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
+  FLINK_EXPECTED_RUNNING_JOBS=$((FLINK_EXPECTED_RUNNING_JOBS + 1))
+fi
+if [[ "${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}" == "true" ]]; then
+  FLINK_EXPECTED_RUNNING_JOBS=$((FLINK_EXPECTED_RUNNING_JOBS + 1))
+fi
 
 ACTIVE_STATES_REGEX='RUNNING|RESTARTING|CREATED|INITIALIZING|DEPLOYING|RECONCILING|CANCELLING|FAILING'
 
@@ -164,7 +183,7 @@ submit_all_jobs_once() {
 
   wait_for_jobmanager
   wait_for_taskmanager
-  log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, feature-kline=${FEATURE_KLINE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}"
+  log "Topic routing: raw=${RAW_TRADE_TOPIC}, dwd=${DWD_TRADE_TOPIC}, dq-quarantine=${DQ_QUARANTINE_TOPIC}, kline-source=${KLINE_SOURCE_TOPIC}, feature-kline=${FEATURE_KLINE_TOPIC}, arbitrage-source=${ARBITRAGE_SOURCE_TOPIC}, depth-source=${DEPTH_SOURCE_TOPIC}, include-arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB}, include-depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}"
   log "Checkpoint routing: backend=${FLINK_STATE_BACKEND}, checkpoints=${FLINK_CHECKPOINTS_DIR}, savepoints=${FLINK_SAVEPOINTS_DIR}"
 
   # ===================================================================
@@ -321,7 +340,39 @@ submit_all_jobs_once() {
   # 可选作业（按需取消注释启用）
   # ===================================================================
 
-  # 8. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
+  # 8. 盘口流动性一分钟聚合。与采集端共用根级 depth 开关，避免两套启停状态。
+  if [[ "${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}" == "true" ]]; then
+    submit_job_if_needed "Depth Liquidity Job" \
+      --class com.crypto.flink.job.DepthLiquidityJob \
+      "${FLINK_JAR_PATH}" \
+      --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+      --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+      --depth.source.topic "${DEPTH_SOURCE_TOPIC}" \
+      --depth.band.ratio "${DEPTH_BAND_RATIO}" \
+      --alert.imbalance.warning "${DEPTH_ALERT_IMBALANCE_WARNING}" \
+      --alert.imbalance.critical "${DEPTH_ALERT_IMBALANCE_CRITICAL}" \
+      --alert.spread.warning "${DEPTH_ALERT_SPREAD_WARNING}" \
+      --alert.spread.critical "${DEPTH_ALERT_SPREAD_CRITICAL}" \
+      --alert.depth-drop.warning "${DEPTH_ALERT_DROP_WARNING}" \
+      --alert.depth-drop.critical "${DEPTH_ALERT_DROP_CRITICAL}" \
+      --alert.min.samples "${DEPTH_ALERT_MIN_SAMPLES}" \
+      --clickhouse.url "${CLICKHOUSE_URL}" \
+      --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
+      --redis.host "${REDIS_HOST}" \
+      --redis.port "${REDIS_PORT}" \
+      --parallelism "${DEPTH_LIQUIDITY_PARALLELISM}" \
+      --state.backend "${FLINK_STATE_BACKEND}" \
+      --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+      --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+      --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+      --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+      --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+  else
+    log "Skip optional job: Depth Liquidity Job disabled by FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}"
+  fi
+
+  # 9. 跨交易所套利检测（实时对比 OKX/Binance/Bybit 价差）
   #    通过单一开关控制是否进入 steady-state，避免提交脚本/门禁/监控口径分裂。
   if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
     submit_job_if_needed "Cross-Exchange Arbitrage Job" \
@@ -359,14 +410,14 @@ submit_all_jobs_once() {
   #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
   # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
 
-  log "Submit workflow completed. (7 core jobs + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
+  log "Submit workflow completed. (${FLINK_EXPECTED_CORE_JOBS} core jobs + depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB} + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
 }
 
 main() {
   if [[ "${FLINK_SUBMITTER_WATCH_MODE}" == "true" ]]; then
-    log "Watch mode enabled: interval=${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s, expectedCoreJobs=${FLINK_EXPECTED_CORE_JOBS}"
+    log "Watch mode enabled: interval=${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s, expectedRunningJobs=${FLINK_EXPECTED_RUNNING_JOBS}"
     while true; do
       if ! submit_all_jobs_once; then
         log "Submit workflow failed; will retry after ${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}s."
@@ -375,10 +426,10 @@ main() {
       local running
       running="$(running_job_count)"
       running="${running:-0}"
-      if [[ "${running}" -lt "${FLINK_EXPECTED_CORE_JOBS}" ]]; then
-        log "Running jobs below expected after submit: ${running}/${FLINK_EXPECTED_CORE_JOBS}; retry scheduled."
+      if [[ "${running}" -lt "${FLINK_EXPECTED_RUNNING_JOBS}" ]]; then
+        log "Running jobs below expected after submit: ${running}/${FLINK_EXPECTED_RUNNING_JOBS}; retry scheduled."
       else
-        log "Running jobs healthy: ${running}/${FLINK_EXPECTED_CORE_JOBS}."
+        log "Running jobs healthy: ${running}/${FLINK_EXPECTED_RUNNING_JOBS}."
       fi
       sleep "${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS}"
     done

@@ -71,3 +71,12 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     for key in secret_keys:
         assert f"{key}:" in secret_text, f"Kubernetes Secret 模板缺少 {key}"
         assert f"{key}: ${{{key}}}" in prod_secret_text, f"生产 Secret patch 缺少 {key}"
+
+
+def test_depth_liquidity_switch_is_explicitly_fail_closed_in_kubernetes_baseline():
+    configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8")
+
+    assert 'COLLECTOR_DEPTH_ENABLED: "false"' in configmap_text
+    assert 'FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: "false"' in configmap_text
+    assert 'RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED: "false"' in configmap_text
+    assert "Kubernetes 基线未部署 Flink runtime" in configmap_text

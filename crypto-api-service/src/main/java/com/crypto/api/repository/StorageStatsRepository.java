@@ -32,6 +32,7 @@ public class StorageStatsRepository {
             "ods_trade_raw",
             "dwd_trade_norm",
             "dws_fused_ticker_1s",
+            "dws_depth_liquidity_1m",
             "dws_kline_1m",
             "dws_kline_5m",
             "dws_kline_15m",
@@ -56,6 +57,7 @@ public class StorageStatsRepository {
             "ods_trade_raw",
             "dwd_trade_norm",
             "dws_fused_ticker_1s",
+            "dws_depth_liquidity_1m",
             "dws_kline_1m",
             "dws_kline_5m",
             "dws_kline_15m",
@@ -145,7 +147,7 @@ public class StorageStatsRepository {
      * 统计指定表最近N秒写入行数
      */
     public long countRowsLastSeconds(String table, String timeColumn, int seconds) {
-        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || seconds <= 0) {
+        if (!isAllowedTable(table) || !isAllowedTimeColumn(table, timeColumn) || seconds <= 0) {
             return 0L;
         }
         LocalDateTime cutoff = DateTimeUtil.nowUtc().minusSeconds(seconds).withNano(0);
@@ -164,7 +166,7 @@ public class StorageStatsRepository {
      * 查询指定表最大时间戳
      */
     public LocalDateTime queryMaxTime(String table, String timeColumn) {
-        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn)) {
+        if (!isAllowedTable(table) || !isAllowedTimeColumn(table, timeColumn)) {
             return null;
         }
         String sql = "SELECT max(" + timeColumn + ") FROM " + table;
@@ -180,7 +182,7 @@ public class StorageStatsRepository {
      * 查询指定表是否已存在精确时间桶记录。
      */
     public boolean existsRowAtTimestamp(String table, String timeColumn, LocalDateTime timestamp) {
-        if (!isAllowedTable(table) || !isAllowedTimeColumn(timeColumn) || timestamp == null) {
+        if (!isAllowedTable(table) || !isAllowedTimeColumn(table, timeColumn) || timestamp == null) {
             return false;
         }
         String sql = "SELECT count() FROM " + table + " WHERE " + timeColumn + " = ?";
@@ -233,7 +235,10 @@ public class StorageStatsRepository {
         return table != null && ALLOWED_TABLES.contains(table);
     }
 
-    private boolean isAllowedTimeColumn(String column) {
+    private boolean isAllowedTimeColumn(String table, String column) {
+        if ("dws_depth_liquidity_1m".equals(table)) {
+            return "window_end".equals(column);
+        }
         return column != null && ALLOWED_TIME_COLUMNS.contains(column);
     }
 

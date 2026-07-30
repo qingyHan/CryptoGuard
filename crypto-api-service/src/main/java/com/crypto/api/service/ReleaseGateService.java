@@ -138,6 +138,14 @@ public class ReleaseGateService {
             "dws_onchain_exchange_flow_1h",
             "ads_onchain_exchange_flow_1h"
     );
+    private static final List<String> DEPTH_LIQUIDITY_SCHEMA = List.of(
+            "exchange", "std_symbol", "window_start", "window_end",
+            "avg_relative_spread", "max_relative_spread", "avg_imbalance", "max_abs_imbalance",
+            "avg_bid_depth_base_qty", "avg_ask_depth_base_qty", "min_total_depth_base_qty",
+            "avg_total_depth_base_qty", "last_total_depth_base_qty", "depth_drop_ratio",
+            "sample_count", "latest_event_time", "latest_update_id", "max_event_lag_ms",
+            "latest_mid_price", "processed_at");
+    private static final String DEPTH_LIQUIDITY_TABLE = "dws_depth_liquidity_1m";
 
     private final StorageStatsRepository storageStatsRepository;
     private final BacktestRunSchemaSupport backtestRunSchemaSupport;
@@ -170,12 +178,15 @@ public class ReleaseGateService {
     @Value("${release-gate.pipeline-output-max-aggregation-lag-seconds:180}")
     private long pipelineOutputMaxAggregationLagSeconds = 180L;
 
+    @Value("${release-gate.depth-liquidity-required:false}")
+    private boolean depthLiquidityRequired = false;
+
     public ReleaseGateSnapshot evaluate() {
         Map<String, SchemaTableCheck> schemaTables = new LinkedHashMap<>();
         List<String> failures = new ArrayList<>();
         boolean schemaReady = true;
 
-        for (Map.Entry<String, List<String>> entry : REQUIRED_SCHEMA.entrySet()) {
+        for (Map.Entry<String, List<String>> entry : requiredSchema().entrySet()) {
             String table = entry.getKey();
             List<String> expectedColumns = entry.getValue();
             List<String> actualColumns = storageStatsRepository.queryTableColumns(table);
@@ -512,7 +523,7 @@ public class ReleaseGateService {
         List<String> staleTables = new ArrayList<>();
         List<String> reasons = new ArrayList<>();
 
-        for (String table : REQUIRED_FRESHNESS_TABLES) {
+        for (String table : requiredFreshnessTables()) {
             LatencyMonitorService.LatencySnapshot snapshot = snapshots.get(table);
             if (snapshot == null) {
                 staleTables.add(table);
@@ -702,7 +713,7 @@ public class ReleaseGateService {
         List<String> nonIdempotentTables = new ArrayList<>();
         List<String> reasons = new ArrayList<>();
 
-        for (String table : REQUIRED_IDEMPOTENT_TABLES) {
+        for (String table : requiredIdempotentTables()) {
             String engine = stringValue(storageStatsRepository.queryTableEngine(table), "");
             boolean ready = engine.toLowerCase().contains("replacingmergetree");
             if (!ready) {
@@ -719,6 +730,33 @@ public class ReleaseGateService {
                 tables,
                 nonIdempotentTables,
                 reasons);
+    }
+
+    private Map<String, List<String>> requiredSchema() {
+        if (!depthLiquidityRequired) {
+            return REQUIRED_SCHEMA;
+        }
+        Map<String, List<String>> schema = new LinkedHashMap<>(REQUIRED_SCHEMA);
+        schema.put(DEPTH_LIQUIDITY_TABLE, DEPTH_LIQUIDITY_SCHEMA);
+        return Map.copyOf(schema);
+    }
+
+    private List<String> requiredFreshnessTables() {
+        if (!depthLiquidityRequired) {
+            return REQUIRED_FRESHNESS_TABLES;
+        }
+        List<String> tables = new ArrayList<>(REQUIRED_FRESHNESS_TABLES);
+        tables.add(DEPTH_LIQUIDITY_TABLE);
+        return List.copyOf(tables);
+    }
+
+    private List<String> requiredIdempotentTables() {
+        if (!depthLiquidityRequired) {
+            return REQUIRED_IDEMPOTENT_TABLES;
+        }
+        List<String> tables = new ArrayList<>(REQUIRED_IDEMPOTENT_TABLES);
+        tables.add(DEPTH_LIQUIDITY_TABLE);
+        return List.copyOf(tables);
     }
 
     private Set<String> toStringSet(Object value) {

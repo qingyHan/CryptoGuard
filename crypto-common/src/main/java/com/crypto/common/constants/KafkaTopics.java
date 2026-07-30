@@ -116,7 +116,7 @@ public final class KafkaTopics {
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.DepthEvent} JSON（top-N 部分簿）<br>
      * <strong>Producer:</strong> DepthCollectorService（部分深度推流）<br>
-     * <strong>Consumer:</strong> 流动性指标/ClickHouse 持久化作业（后续）。
+     * <strong>Consumer:</strong> Flink DepthLiquidityJob（特性开关启用时）。
      * 最新快照另直写 Redis 供 API OrderbookSource 即时读取。
      * </p>
      */
@@ -180,7 +180,7 @@ public final class KafkaTopics {
                         "AlertRecord JSON",
                         AlertRecord.class,
                         "alerting",
-                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
+                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob", "DepthLiquidityJob"),
                         List.of("KafkaConsumerService"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
@@ -208,10 +208,7 @@ public final class KafkaTopics {
                         DepthEvent.class,
                         "market",
                         List.of("DepthCollectorService"),
-                        // No Kafka consumer exists yet. The collector also writes the latest
-                        // snapshot to Redis for the order-book API; the planned liquidity job
-                        // must be added to this contract only when it is implemented.
-                        List.of(),
+                        List.of("DepthLiquidityJob"),
                         TopicLifecycle.OPTIONAL)
         );
     }

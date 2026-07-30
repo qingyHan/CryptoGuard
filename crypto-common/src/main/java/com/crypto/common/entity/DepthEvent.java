@@ -20,7 +20,7 @@ import java.util.List;
  * <h3>数据流向</h3>
  * <pre>
  * 交易所 WS → DepthEvent → (a) Redis 最新快照 market:depth:&lt;exchange&gt;:&lt;symbol&gt;
- *                        → (b) Kafka crypto-depth（供 Flink 流动性指标/ClickHouse 持久化，后续）
+ *                        → (b) Kafka crypto-depth（由 DepthLiquidityJob 聚合并持久化）
  * </pre>
  *
  * <p>bids 按价格<b>降序</b>（bids[0] = 买一，最高买价）；asks 按价格<b>升序</b>

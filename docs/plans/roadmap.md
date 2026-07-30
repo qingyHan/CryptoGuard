@@ -38,13 +38,17 @@
 
 ### A1. 深度流消费作业：盘口流动性分析 ⭐ 最高优先
 
-- **现状**：`crypto-depth` topic 至今**零 Kafka 消费者**；审查已从 `KafkaTopics` 契约中删除不存在的
-  `DepthLiquidityJob` 声明，避免把路线图伪装成现状。depth 采集本身默认关闭
-  （`COLLECTOR_DEPTH_ENABLED=false`），最新快照仅写 Redis 供 order-book API 读取。
+- **当前状态（IMPLEMENTED_OFFLINE）**：`DepthLiquidityJob` 已真实消费 `crypto-depth`，按交易所和标准交易对
+  做一分钟事件时间聚合，产出相对价差、盘口失衡、带宽内双侧深度、深度环比下降和采集延迟；指标写入
+  `dws_depth_liquidity_1m`，越限告警复用 `crypto-alerts`。算法、反序列化、阈值、条件门禁和重放幂等已有
+  离线测试。采集与作业仍默认关闭（`COLLECTOR_DEPTH_ENABLED=false`），未把代码完成伪装成真实行情验收。
 - **价值**：盘口失衡（imbalance）、深度骤减是比价格异动更**领先**的信号；也补全套利分析的可成交量维度。
-- **现有基础**：`crypto-common` 的 `OrderBookAnalytics` 纯函数（walkTheBook VWAP/滑点/imbalance/depthWithin）**已实现且有 10 个测试**——只差一个 Flink 作业把它接到流上。
-- **做法**：新建 `DepthLiquidityJob`（消费 `crypto-depth` → 滑窗计算流动性指标 → ClickHouse 新表 `dws_depth_liquidity_1m` + 越限告警走 `crypto-alerts`）；开启 depth 采集开关；`KafkaTopics` 契约同步。
-- **验收**：真实 Binance 深度流驱动下，流动性指标落库且新鲜度进 ReleaseGate；imbalance 越限能产生带证据的告警。
+- **已落实设计**：复用 `OrderBookAnalytics`，不重建增量簿；ClickHouse sink 明确为 at-least-once，表以
+  `ReplacingMergeTree(processed_at)` 和 `(exchange,std_symbol,window_start)` 自然键承接重放；同一分钟最多
+  输出一条聚合告警，避免高频快照直接制造告警风暴。根级 depth 开关同时控制 collector、Flink 提交、
+  作业监控和 ReleaseGate，不存在第二套启停配置。
+- **剩余验收**：仅在后续小范围真实 Binance 深度流下验证流动性指标落库新鲜度、checkpoint 恢复和告警
+  证据；该项属于真实数据/运行验收，不阻断当前开发阶段。
 
 ### A2. 资金费率 / 基差历史管道
 

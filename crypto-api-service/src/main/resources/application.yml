@@ -266,6 +266,7 @@ crypto:
 
 release-gate:
   collector-require-leader: ${RELEASE_GATE_COLLECTOR_REQUIRE_LEADER:false}
+  depth-liquidity-required: ${RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED:false}
 
 # Actuator监控端点配置
 management:

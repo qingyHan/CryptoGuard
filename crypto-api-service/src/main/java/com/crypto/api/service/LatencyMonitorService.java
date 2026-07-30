@@ -72,6 +72,7 @@ public class LatencyMonitorService {
         measureTableFreshness("kline_data", "close_time");
         measureTableFreshness("dws_kline_1m", "close_time");
         measureTableFreshness("dws_fused_ticker_1s", "ts");
+        measureTableFreshness("dws_depth_liquidity_1m", "window_end");
         measureTableFreshness("ads_feature_snapshot_1m", "ts");
         measureTableFreshness("ads_model_signal_active_1m", "ts");
     }
@@ -121,11 +122,12 @@ public class LatencyMonitorService {
     }
 
     static String freshnessStatus(String table, long lagSeconds) {
-        boolean featureSnapshot = "ads_feature_snapshot_1m".equals(table);
-        long healthyLag = featureSnapshot
+        boolean minuteDerivedTable = "ads_feature_snapshot_1m".equals(table)
+                || "dws_depth_liquidity_1m".equals(table);
+        long healthyLag = minuteDerivedTable
                 ? FEATURE_SNAPSHOT_HEALTHY_LAG_SECONDS
                 : DEFAULT_HEALTHY_LAG_SECONDS;
-        long staleLag = featureSnapshot
+        long staleLag = minuteDerivedTable
                 ? FEATURE_SNAPSHOT_STALE_LAG_SECONDS
                 : DEFAULT_STALE_LAG_SECONDS;
         return lagSeconds <= healthyLag ? "HEALTHY" : lagSeconds <= staleLag ? "DEGRADED" : "STALE";

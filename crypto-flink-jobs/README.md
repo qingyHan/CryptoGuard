@@ -1,35 +1,39 @@
-# Crypto Flink Jobs
+# Crypto Flink 作业
 
-## Job Responsibilities
+## 作业职责
 
-| Job | Category | Primary Inputs | Primary Outputs | Notes |
+| 作业 | 类别 | 主要输入 | 主要输出 | 说明 |
 | --- | --- | --- | --- | --- |
-| `TradeIngestJob` | Streaming ingestion | `crypto-trades` | `ods_trade_raw`, `trade_details` | Main raw trade landing path. |
-| `DwdEtlJob` | Streaming ETL | `crypto-trades` | `dwd_trade_norm`, `crypto-trades-dwd`, DQ quarantine outputs | Main ODS to DWD normalization and quarantine path. |
-| `KlineAggregationJob` | Streaming aggregation | `crypto-trades-dwd` | `dws_kline_*`, `crypto-kline`, `crypto-alerts` | Main realtime DWD to DWS Kline and alert path. |
-| `FeatureSnapshotJob` | Streaming feature build | `crypto-kline` | `ads_feature_snapshot_1m` | Main realtime ADS feature snapshot writer. |
-| `DqDiagnosticJob` | Streaming data quality | DQ metrics/events | `ads_dq_diagnosis` | DQ diagnosis and remediation evidence. |
-| `TrustScoreRollingJob` | Streaming data quality | source-health/DQ evidence | Redis trust score | Rolling source trust projection. |
-| `CrossSourceValidator` | Streaming data quality | normalized multi-source trades | `crypto-trades-suspect`, `ads_dq_suspect_events` | Cross-source disagreement evidence. |
-| `CrossExchangeArbitrageJob` | Streaming analytics | `crypto-trades-dwd` | `crypto-arbitrage`, `ads_arbitrage_alerts` | Optional realtime arbitrage analytics. |
-| `HistoryBackfillJob` | Batch backfill | Historical market rows | `dws_kline_1m`, `ads_feature_snapshot_1m` | Historical replay/backfill path for DWS and ADS feature snapshots. |
-| `DwdToKlineAggJob` | Batch repair | `dwd_trade_norm` | `dws_kline_1m` | Historical repair/compensation job; not part of the main realtime path. |
+| `TradeIngestJob` | 流式采集 | `crypto-trades` | `ods_trade_raw`、`trade_details` | 原始成交主落盘路径 |
+| `DwdEtlJob` | 流式 ETL | `crypto-trades` | `dwd_trade_norm`、`crypto-trades-dwd`、DQ 隔离输出 | ODS 到 DWD 的规范化与质量隔离主路径 |
+| `KlineAggregationJob` | 流式聚合 | `crypto-trades-dwd` | `dws_kline_*`、`crypto-kline`、`crypto-alerts` | 实时 K 线和常规告警主路径 |
+| `FeatureSnapshotJob` | 流式特征 | `crypto-kline` | `ads_feature_snapshot_1m` | ADS 实时特征快照唯一主写入方 |
+| `DqDiagnosticJob` | 流式质量 | DQ 事件 | `ads_dq_diagnosis` | 质量归因与处置证据 |
+| `TrustScoreRollingJob` | 流式质量 | 标准成交与 DQ 分 | Redis 信任分 | 来源信任分滚动投影 |
+| `CrossSourceValidator` | 流式质量 | 多来源标准成交 | `crypto-trades-suspect`、`ads_dq_suspect_events` | 跨来源分歧证据 |
+| `DepthLiquidityJob` | 流式分析（可选） | `crypto-depth` | `dws_depth_liquidity_1m`、`crypto-alerts` | top-N 盘口一分钟流动性指标；与采集共用统一开关 |
+| `CrossExchangeArbitrageJob` | 流式分析（可选） | `crypto-trades-dwd` | `crypto-arbitrage`、`ads_arbitrage_alerts` | 跨交易所套利分析 |
+| `HistoryBackfillJob` | 批量回填 | 历史行情行 | `dws_kline_1m`、`ads_feature_snapshot_1m` | DWS/ADS 历史回放与修复 |
+| `DwdToKlineAggJob` | 批量修复 | `dwd_trade_norm` | `dws_kline_1m` | 手工补偿工具，不属于实时常驻路径 |
 
-Price breakout, volatility and volume alerts have one implementation owner:
-`KlineAggregationJob`'s `EnhancedAlertEngine`. The former standalone
-`PriceCepAlertJob`, `PriceAnomalyDetectionJob` and `VolumeAnalysisJob` were not deployed and were
-removed on 2026-07-29 rather than retained as misleading alternatives.
+价格突破、波动率和量能告警的唯一实现责任方是 `KlineAggregationJob` 内的
+`EnhancedAlertEngine`。未部署且重复的 `PriceCepAlertJob`、`PriceAnomalyDetectionJob`、
+`VolumeAnalysisJob` 已于 2026-07-29 删除。
 
-## Feature Snapshot Ownership
+## 特征快照责任边界
 
-`ads_feature_snapshot_1m` has one realtime owner plus two repair paths:
+`ads_feature_snapshot_1m` 只有一个实时主写入方和两个修复路径：
 
-- `FeatureSnapshotJob`, the primary Flink streaming path. It consumes `crypto-kline`, keeps a bounded per-symbol/timeframe feature window in Flink state, and writes the full ADS feature contract to ClickHouse.
-- `FeatureSnapshotScheduler` in `crypto-api-service`, a compensating writer that first checks the
-  canonical `(symbol,timeframe,ts,featureVersion)` identity and only fills missing snapshots from
-  ClickHouse DWS Kline rows.
-- `HistoryBackfillJob`, a Flink batch backfill path for historical feature snapshot repair.
+- `FeatureSnapshotJob` 是实时主路径，消费 `crypto-kline`，维护有界的标的/周期特征窗口并写入完整 ADS 契约。
+- `crypto-api-service` 的 `FeatureSnapshotScheduler` 是补偿写入方，先按
+  `(symbol,timeframe,ts,featureVersion)` 唯一身份检查，只补齐缺失快照。
+- `HistoryBackfillJob` 只负责历史特征快照回填。
 
-The Flink path owns normal realtime publication. The Spring scheduler and history job must preserve
-the same feature calculator, version and hash contract; they are repair mechanisms, not independent
-feature definitions.
+三个路径必须复用相同的特征计算器、版本和哈希契约；调度器与历史作业是修复机制，不得演变为独立特征定义。
+
+## 盘口流动性边界
+
+`DepthLiquidityJob` 只分析 collector 发出的 top-N 完整快照，不重建交易所增量订单簿。事件时间窗口为一分钟，
+允许三秒乱序并在水位线关闭后只输出一次；迟于水位线的快照直接丢弃，避免同一窗口的重复更新污染环比状态。
+ClickHouse JDBC sink 是 at-least-once，`dws_depth_liquidity_1m` 使用
+`ReplacingMergeTree(processed_at)` 和 `(exchange,std_symbol,window_start)` 自然键收敛 checkpoint 重放。

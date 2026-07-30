@@ -37,6 +37,22 @@ class StorageStatsRepositoryTest {
     }
 
     @Test
+    void queryMaxTimeShouldAllowDepthLiquidityWindowEndOnlyForItsTable() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        LocalDateTime expected = LocalDateTime.of(2026, 7, 30, 8, 15);
+        when(jdbcTemplate.queryForObject(
+                "SELECT max(window_end) FROM dws_depth_liquidity_1m",
+                LocalDateTime.class)).thenReturn(expected);
+
+        assertEquals(expected, repository.queryMaxTime("dws_depth_liquidity_1m", "window_end"));
+        assertNull(repository.queryMaxTime("dws_kline_1m", "window_end"));
+
+        verify(jdbcTemplate).queryForObject(
+                "SELECT max(window_end) FROM dws_depth_liquidity_1m", LocalDateTime.class);
+    }
+
+    @Test
     void queryMaxTimeShouldRejectLegacyTimeColumns() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);

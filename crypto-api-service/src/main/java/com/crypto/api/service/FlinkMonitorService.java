@@ -37,6 +37,7 @@ public class FlinkMonitorService {
     private static final String DEFAULT_REQUIRED_JOBS =
             "Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job";
     private static final String ARBITRAGE_JOB_NAME = "Cross-Exchange Arbitrage Job";
+    private static final String DEPTH_LIQUIDITY_JOB_NAME = "Depth Liquidity Job";
 
     private final RestTemplate flinkRestTemplate;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -46,6 +47,9 @@ public class FlinkMonitorService {
 
     @Value("${crypto.monitor.flink.include-arbitrage-job:false}")
     private boolean includeArbitrageJob = false;
+
+    @Value("${crypto.monitor.flink.include-depth-liquidity-job:false}")
+    private boolean includeDepthLiquidityJob = false;
 
     public FlinkMonitorService(
             @Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate,
@@ -355,6 +359,9 @@ public class FlinkMonitorService {
         }
         if (includeArbitrageJob) {
             requiredJobNames.add(ARBITRAGE_JOB_NAME);
+        }
+        if (includeDepthLiquidityJob) {
+            requiredJobNames.add(DEPTH_LIQUIDITY_JOB_NAME);
         }
         return Set.copyOf(requiredJobNames);
     }

@@ -30,3 +30,4 @@ crypto:
     flink:
       required-jobs: ${FLINK_REQUIRED_JOBS:Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job,Dq Diagnostic & Self-Healing Job,Trust Score Rolling Job,Cross Source Validator — Multi-Exchange Price Verification}
       include-arbitrage-job: ${FLINK_INCLUDE_ARBITRAGE_JOB:false}
+      include-depth-liquidity-job: ${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB:false}

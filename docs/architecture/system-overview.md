@@ -125,10 +125,10 @@ confidence = avgDq × coverage
 | `crypto-trades-dq-quarantine` | 6p / 3d | DwdEtlJob | DqDiagnosticJob、API |
 | `crypto-trades-suspect` | 6p / 3d | CrossSourceValidator | 无 Kafka 消费者（下游读 ClickHouse） |
 | `crypto-kline` | 6p / 3d | KlineAggregationJob | FeatureSnapshotJob |
-| `crypto-alerts` | 3p / 7d | KlineAggregationJob | API |
+| `crypto-alerts` | 3p / 7d | KlineAggregationJob、DepthLiquidityJob（可选） | API |
 | `crypto-arbitrage` | 3p / 7d | ArbitrageJob（默认不提交） | API |
 | `crypto-onchain-transfers` | 6p / 14d | 外部 | 外部 ETL |
-| `crypto-depth` | 6p / 1d | DepthCollector（默认关） | 无 |
+| `crypto-depth` | 6p / 1d | DepthCollector（默认关） | DepthLiquidityJob（同一开关控制） |
 
 ### 4.4 Flink 流处理
 
@@ -143,6 +143,7 @@ confidence = avgDq × coverage
 | 5 | DqDiagnosticJob | 隔离事件 5s 窗聚合 → 异步 LLM 归因 → `ads_dq_diagnosis` |
 | 6 | TrustScoreRollingJob | `crypto-trades-dwd` → Redis `cognition:trust:{source}:{symbol}` |
 | 7 | CrossSourceValidator | 5s 窗多源中位价证伪 → `crypto-trades-suspect` + `ads_dq_suspect_events` |
+| 可选 | DepthLiquidityJob | `FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB`；`crypto-depth` → `dws_depth_liquidity_1m` + `crypto-alerts`，默认 **false** |
 | 可选 | CrossExchangeArbitrageJob | `FLINK_INCLUDE_ARBITRAGE_JOB`，默认 **false** |
 
 常驻提交 7 个核心作业；价格突破、波动率与量能告警统一由 `KlineAggregationJob` 内置
@@ -283,7 +284,8 @@ LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时
 ## 6. 已知边界
 
 - 信任分只有 dqScore 单一维度（见 §4.5）。
-- `crypto-trades-suspect`、`crypto-depth` 目前没有 Kafka 消费者；suspect 的下游一律从 ClickHouse 读。
+- `crypto-trades-suspect` 刻意没有 Kafka 消费者，下游一律从 ClickHouse 读；`crypto-depth` 已有
+  `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
 - `java_client.get_orderbook_snapshot` 目前无调用点——Agent 尚未消费真实盘口（`/api/internal/orderbook` 已是 canonical 实现），因此该端口需要在下一轮工具价值审查中接通或删除。
 - promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 L3 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
 - k8s HPA base 层 min=max=1（单节点模拟基线）；全量 e2e 未进 CI，CI 只跑 core 子集。
