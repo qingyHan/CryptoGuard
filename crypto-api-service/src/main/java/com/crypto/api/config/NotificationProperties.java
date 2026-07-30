@@ -22,6 +22,7 @@ public class NotificationProperties {
     private boolean retryEnabled = false;
     private long retryIntervalMs = 300000;
     private int retryBatchLimit = 50;
+    private Digest digest = new Digest();
 
     public ExternalChannel channel(String name) {
         if ("EMAIL".equalsIgnoreCase(name)) {
@@ -50,5 +51,14 @@ public class NotificationProperties {
         private String apiBaseUrl = "https://api.telegram.org";
         private String botToken = "";
         private String chatId = "";
+    }
+
+    @Data
+    public static class Digest {
+        private boolean enabled = false;
+        private String cron = "0 5 0 * * *";
+        private int candidateLimit = 5000;
+        private int retryLimit = 50;
+        private int topSymbolLimit = 5;
     }
 }

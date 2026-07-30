@@ -257,9 +257,11 @@ horizon 和 lookback 范围；响应回显规范化后的实际过滤值，避�
 
 **安全**：JWT（access 内存 / refresh localStorage）+ Redis 撤销黑名单；三档限流（auth 20 / heavy 60 / general 600 每分钟）；`ClientIpResolver` 仅在 TCP 对端落在可信代理 CIDR 时采信 XFF；`InternalApiAuthInterceptor` 常量时间比较且 **fail-closed**；18 个全局异常处理器；WebSocket 的 CONNECT 帧强制 JWT + SUBSCRIBE 目的地 ACL。
 
-当前 18 个生产文件包含 23 处 `@Scheduled`：19 处有 Redis 调度租约/执行窗口或 collector leader
+当前 20 个生产文件包含 23 处 `@Scheduled`：19 处有 Redis 调度租约/执行窗口或 collector leader
 fencing；其余 4 处只做实例本地缓存清理、指标采样或本地映射刷新，不产生跨实例唯一副作用。
-外部通知重试、认知案例回标及日报/周报发送均已纳入同一运行时协调策略。Kafka 消费带
+外部通知重试、告警邮件摘要、认知案例回标及日报/周报发送均已纳入同一运行时协调策略。告警摘要以
+`alert_notification_deliveries` 的 `notification_type/payload_json/idempotency_key/window_*` 扩展现有送达
+审计，不另建第二套通知表；先持久化再外送，失败可按原载荷恢复。Kafka 消费带
 `DeadLetterPublishingRecoverer` + 3 次退避。
 
 > **两处降级方向相反，且都是刻意的**：`InternalApiAuthInterceptor` fail-closed（内部接口只服务 sidecar，拒绝代价小）；`JwtRevocationService` fail-open（在用户主链路上，fail-closed 会让 Redis 抖动造成全站登出）。fail-open 的安全窗口由 `jwt.revocation.check.failures` / `jwt.revocation.write.failures` 指标与对应告警覆盖。

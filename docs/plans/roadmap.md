@@ -3,7 +3,7 @@
 > 制定于 2026-07-26，2026-07-30 依据全仓源码级审查更新。
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
 > 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
-> 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 Telegram Bot 直连与部署配置、
+> 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 外送渠道与非严重告警邮件摘要、
 > B1 语义级结果指标、B2 多维信任、B3 horizon/统计框架、B8 跨模块 Redis key 治理、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
 > 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
@@ -66,13 +66,15 @@
 
 ### A3. 告警通知外送渠道（Telegram / 邮件）
 
-- **当前状态**：通知路由、重试、审计及 CRITICAL 外送策略已存在；Telegram 已改为原生 Bot API
+- **当前状态（IMPLEMENTED_OFFLINE）**：通知路由、重试、审计及 CRITICAL 外送策略已存在；Telegram 已改为原生 Bot API
   `sendMessage` 契约，并对 token/chat id 做 fail-closed 配置判断。Webhook、邮件提供方和 Telegram 的
-  Compose/Kubernetes 配置已闭环且有本地 HTTP 契约测试。真实 Telegram 到达时延仍待小范围凭据 smoke test；
-  “非 CRITICAL 汇总后邮件发送”尚未形成独立日报投递能力。
+  Compose/Kubernetes 配置已闭环且有本地 HTTP 契约测试。非 CRITICAL 告警现按上一 UTC 自然日、租户和
+  用户聚合为邮件摘要；仅消费已送达站内通知且匹配显式 EMAIL 规则的记录，按 alertId 去重，公开严重度
+  分布、Top 交易对、样例和截断状态。摘要先以稳定幂等键和完整载荷入库，再外送并携带
+  `Idempotency-Key`；失败或进程中断可按原载荷重试。
 - **价值**：这是"30 天连续运行"能否产生真实使用的关键——没有推送，积累期里用户不会每天回来看。
-- **剩余做法**：以受控 smoke test 验证 CRITICAL 即时推送；再定义日报聚合的时间窗口、去重键、收件目标和
-  部分失败语义，不能把单条 AlertBrief 生成误称为日报发送。
+- **剩余验收**：以受控 smoke test 验证 CRITICAL 即时推送与邮件提供方的幂等处理；真实凭据到达时延不
+  阻断当前开发阶段，单条 AlertBrief 不再被误称为日报发送。
 - **验收**：CRITICAL 告警 60 秒内到达 Telegram；投递失败进重试并可在通知总览页观测。
 
 ### A4. 模拟盘后端自动喂数

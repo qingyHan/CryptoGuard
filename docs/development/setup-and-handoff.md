@@ -124,9 +124,16 @@ JaCoCo 下限是当前真实覆盖率的 ratchet，不是质量目标终点。Fl
 | 渠道 | 必需配置 | 请求契约 |
 |---|---|---|
 | Webhook | `ALERT_WEBHOOK_ENABLED=true`、`ALERT_WEBHOOK_URL` | 通用告警 JSON；可选 Bearer secret |
-| 邮件提供方 | `ALERT_EMAIL_ENABLED=true`、`ALERT_EMAIL_PROVIDER_URL` | 通用告警 JSON；由外部提供方完成邮件发送 |
+| 邮件提供方 | `ALERT_EMAIL_ENABLED=true`、`ALERT_EMAIL_PROVIDER_URL` | 单条告警或 `ALERT_DIGEST` JSON；由外部提供方完成邮件发送 |
 | Telegram | `ALERT_TELEGRAM_ENABLED=true`、`ALERT_TELEGRAM_BOT_TOKEN`、`ALERT_TELEGRAM_CHAT_ID` | 原生 Bot API `sendMessage`；token 仅进入 URL，不作为 Bearer header |
 
-`ALERT_NOTIFICATION_RETRY_ENABLED` 控制失败投递重试。Compose 已显式映射全部变量；Kubernetes 的
+`ALERT_NOTIFICATION_RETRY_ENABLED` 控制单条失败投递重试。`ALERT_NOTIFICATION_DIGEST_ENABLED` 控制
+上一 UTC 自然日的非 CRITICAL 邮件摘要，默认每天 00:05 UTC 触发；只有显式启用的 EMAIL 通知规则会进入
+摘要。摘要按租户、用户和自然日生成幂等键，先保存完整 JSON 再外送，HTTP 同时携带
+`Idempotency-Key`；提供方应按该键去重。候选上限、重试批量和 Top 交易对数量分别由
+`ALERT_NOTIFICATION_DIGEST_CANDIDATE_LIMIT`、`ALERT_NOTIFICATION_DIGEST_RETRY_LIMIT` 和
+`ALERT_NOTIFICATION_DIGEST_TOP_SYMBOL_LIMIT` 控制，载荷会公开是否因上限截断。
+
+Compose 已显式映射全部变量；Kubernetes 的
 开关和超时位于 ConfigMap，端点及凭据位于 Secret。生产环境应由 Vault、Sealed Secrets 或 CI/CD
 注入 Secret。离线测试只能证明请求形状、失败分类和配置闭环；真实可达时间仍需受控 smoke test 验证。

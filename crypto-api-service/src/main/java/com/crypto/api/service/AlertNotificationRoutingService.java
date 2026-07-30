@@ -14,6 +14,7 @@ import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -227,7 +228,8 @@ public class AlertNotificationRoutingService {
     public Map<String, Object> retryFailedDeliveries(Long tenantId, Long userId, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 100));
         QueryWrapper<AlertNotificationDelivery> wrapper = new QueryWrapper<>();
-        wrapper.eq("delivery_status", STATUS_FAILED)
+        wrapper.eq("notification_type", AlertNotificationDelivery.TYPE_ALERT)
+                .eq("delivery_status", STATUS_FAILED)
                 .in("channel", EXTERNAL_CHANNELS)
                 .orderByAsc("created_at", "id")
                 .last("LIMIT " + safeLimit);
@@ -242,8 +244,7 @@ public class AlertNotificationRoutingService {
         int failed = 0;
         int skipped = 0;
         for (AlertNotificationDelivery candidate : candidates) {
-            AlertNotificationChannelClient.DeliveryAttempt attempt = attemptExternalDelivery(
-                    candidate.getChannel(), toAlertRecord(candidate), candidate.getUsername());
+            AlertNotificationChannelClient.DeliveryAttempt attempt = retryExternalDelivery(candidate);
             if (STATUS_DELIVERED.equals(attempt.status())) {
                 delivered++;
             } else if (STATUS_FAILED.equals(attempt.status())) {
@@ -437,9 +438,17 @@ public class AlertNotificationRoutingService {
     }
 
     private ChannelRouteCounts persistExternalChannel(AlertRecord alertRecord, UserRouteTarget target, String channel) {
-        AlertNotificationChannelClient.DeliveryAttempt attempt =
-                attemptExternalDelivery(channel, alertRecord, target.username());
-        persistDelivery(alertRecord, target.userId(), target.username(), channel, attempt.status(), attempt.reason());
+        Map<String, Object> payload = externalChannelClient.preparePayload(channel, alertRecord, target.username());
+        AlertNotificationChannelClient.DeliveryAttempt attempt = attemptExternalDelivery(
+                channel, alertRecord, target.username(), payload);
+        persistDelivery(
+                alertRecord,
+                target.userId(),
+                target.username(),
+                channel,
+                attempt.status(),
+                attempt.reason(),
+                payload);
         return ChannelRouteCounts.from(attempt.status());
     }
 
@@ -447,10 +456,36 @@ public class AlertNotificationRoutingService {
             String channel,
             AlertRecord alertRecord,
             String username) {
+        return attemptExternalDelivery(
+                channel,
+                alertRecord,
+                username,
+                externalChannelClient.preparePayload(channel, alertRecord, username));
+    }
+
+    private AlertNotificationChannelClient.DeliveryAttempt attemptExternalDelivery(
+            String channel,
+            AlertRecord alertRecord,
+            String username,
+            Map<String, Object> payload) {
         if (isQuietHoursActive(nowUtc())) {
             return AlertNotificationChannelClient.DeliveryAttempt.skipped("QUIET_HOURS");
         }
-        return externalChannelClient.send(channel, alertRecord, username);
+        return externalChannelClient.sendPayload(channel, payload, alertRecord == null ? null : alertRecord.getAlertId());
+    }
+
+    private AlertNotificationChannelClient.DeliveryAttempt retryExternalDelivery(
+            AlertNotificationDelivery delivery) {
+        if (isQuietHoursActive(nowUtc())) {
+            return AlertNotificationChannelClient.DeliveryAttempt.skipped("QUIET_HOURS");
+        }
+        Map<String, Object> persistedPayload = JsonUtil.fromJsonToMap(delivery.getPayloadJson());
+        if (!persistedPayload.isEmpty()) {
+            return externalChannelClient.sendPayload(
+                    delivery.getChannel(), persistedPayload, delivery.getAlertId());
+        }
+        return externalChannelClient.send(
+                delivery.getChannel(), toAlertRecord(delivery), delivery.getUsername());
     }
 
     private List<String> resolveExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {
@@ -668,6 +703,17 @@ public class AlertNotificationRoutingService {
             String channel,
             String status,
             String reason) {
+        persistDelivery(alertRecord, userId, username, channel, status, reason, null);
+    }
+
+    private void persistDelivery(
+            AlertRecord alertRecord,
+            Long userId,
+            String username,
+            String channel,
+            String status,
+            String reason,
+            Map<String, Object> payload) {
         LocalDateTime now = nowUtc();
         AlertNotificationDelivery delivery = AlertNotificationDelivery.builder()
                 .tenantId(alertRecord.getTenantId() == null ? 1L : alertRecord.getTenantId())
@@ -680,6 +726,8 @@ public class AlertNotificationRoutingService {
                 .channel(channel)
                 .deliveryStatus(status)
                 .routingReason(reason)
+                .notificationType(AlertNotificationDelivery.TYPE_ALERT)
+                .payloadJson(payload == null || payload.isEmpty() ? null : JsonUtil.toJson(payload))
                 .deliveredAt(STATUS_DELIVERED.equals(status) ? now : null)
                 .createdAt(now)
                 .updatedAt(now)

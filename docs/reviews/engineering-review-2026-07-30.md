@@ -67,6 +67,7 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 | 跨所套利 | CONDITIONAL | Flink 作业、API、告警事件和工作台真实；作业默认可选，成交可行性需真实深度/费用数据 |
 | 告警生命周期/去重/简报 | IMPLEMENTED_OFFLINE | 状态、审计、升级、WebSocket、通知路由有测试；外部邮件/webhook 送达率排除 |
 | 外部通知重试 | IMPLEMENTED_OFFLINE | 失败扫描与重试真实；已接 Redis 调度租约和 5 分钟 execution guard，避免多副本重复外送 |
+| 非严重告警邮件摘要 | IMPLEMENTED_OFFLINE | 上一 UTC 自然日按用户聚合；显式 EMAIL 规则、alertId 去重、候选截断声明、先持久化后外送、稳定幂等键和原载荷重试均有离线测试；真实提供方幂等与到达率排除 |
 | 用户策略监控 | IMPLEMENTED_OFFLINE | CRUD、价格/量能规则、字符串 TTL 冷却和告警真实；它是分析预警，不执行订单 |
 | 回测 | IMPLEMENTED_OFFLINE | 策略、费用/滑点、撮合、持久化/临时结果、确定性测试存在；历史真实数据质量排除 |
 | 模拟盘 | IMPLEMENTED_OFFLINE | 与回测共享撮合内核，支持手工/自动喂价和决策轨迹；连续真实行情验收排除 |

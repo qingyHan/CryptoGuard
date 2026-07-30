@@ -43,6 +43,14 @@ public class AlertNotificationChannelClient {
     }
 
     public DeliveryAttempt send(String channel, AlertRecord alertRecord, String username) {
+        String normalizedChannel = channel.toUpperCase(Locale.ROOT);
+        return sendPayload(
+                normalizedChannel,
+                preparePayload(normalizedChannel, alertRecord, username),
+                alertRecord == null ? null : alertRecord.getAlertId());
+    }
+
+    DeliveryAttempt sendPayload(String channel, Map<String, Object> payload, String notificationId) {
         NotificationProperties.ExternalChannel config = properties.channel(channel);
         if (!isConfigured(channel)) {
             return DeliveryAttempt.skipped("CHANNEL_PENDING_CONFIGURATION");
@@ -52,12 +60,14 @@ public class AlertNotificationChannelClient {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.add("X-Crypto-Notification-Channel", normalizedChannel);
+        if (!isBlank(notificationId)) {
+            headers.add("Idempotency-Key", notificationId);
+        }
         if (!AlertNotificationRoutingService.CHANNEL_TELEGRAM.equals(normalizedChannel)
                 && !isBlank(config.getSecret())) {
             headers.setBearerAuth(config.getSecret());
         }
 
-        Map<String, Object> payload = buildPayload(normalizedChannel, alertRecord, username);
         try {
             ResponseEntity<String> response = channelClients.get(normalizedChannel).postForEntity(
                     endpoint(normalizedChannel, config), new HttpEntity<>(payload, headers), String.class);
@@ -68,9 +78,9 @@ public class AlertNotificationChannelClient {
         } catch (HttpStatusCodeException ex) {
             return DeliveryAttempt.failed("EXTERNAL_DELIVERY_FAILED_" + ex.getStatusCode().value());
         } catch (Exception ex) {
-            log.warn("告警外送失败: channel={}, alertId={}, failureType={}",
+            log.warn("通知外送失败: channel={}, notificationId={}, failureType={}",
                     normalizedChannel,
-                    alertRecord == null ? null : alertRecord.getAlertId(),
+                    notificationId,
                     ex.getClass().getSimpleName());
             return DeliveryAttempt.failed("EXTERNAL_DELIVERY_FAILED");
         }
@@ -93,7 +103,7 @@ public class AlertNotificationChannelClient {
         return isConfigured(channel) ? "READY" : "PENDING_CONFIGURATION";
     }
 
-    private Map<String, Object> buildPayload(String channel, AlertRecord alertRecord, String username) {
+    Map<String, Object> preparePayload(String channel, AlertRecord alertRecord, String username) {
         if (AlertNotificationRoutingService.CHANNEL_TELEGRAM.equals(channel)) {
             Map<String, Object> telegramPayload = new LinkedHashMap<>();
             telegramPayload.put("chat_id", properties.getTelegram().getChatId());

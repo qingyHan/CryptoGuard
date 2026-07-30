@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -13,7 +14,7 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * Alert notification delivery audit record.
+ * 告警通知与聚合摘要的送达审计记录。
  */
 @Data
 @Builder
@@ -23,6 +24,8 @@ import java.time.LocalDateTime;
 public class AlertNotificationDelivery implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    public static final String TYPE_ALERT = "ALERT";
+    public static final String TYPE_ALERT_DIGEST = "ALERT_DIGEST";
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
@@ -56,6 +59,22 @@ public class AlertNotificationDelivery implements Serializable {
 
     @TableField("routing_reason")
     private String routingReason;
+
+    @TableField("notification_type")
+    private String notificationType;
+
+    @TableField("payload_json")
+    @JsonIgnore
+    private String payloadJson;
+
+    @TableField("idempotency_key")
+    private String idempotencyKey;
+
+    @TableField("window_start")
+    private LocalDateTime windowStart;
+
+    @TableField("window_end")
+    private LocalDateTime windowEnd;
 
     @TableField("delivered_at")
     private LocalDateTime deliveredAt;

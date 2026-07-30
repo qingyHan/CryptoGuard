@@ -272,14 +272,27 @@ CREATE TABLE IF NOT EXISTS alert_notification_deliveries (
     channel VARCHAR(32) NOT NULL COMMENT '通知渠道',
     delivery_status VARCHAR(16) NOT NULL COMMENT '送达状态',
     routing_reason VARCHAR(64) COMMENT '路由原因',
+    notification_type VARCHAR(32) DEFAULT 'ALERT' COMMENT '通知类型',
+    payload_json JSON COMMENT '可重试的外送载荷',
+    idempotency_key VARCHAR(128) COMMENT '通知幂等键',
+    window_start DATETIME(3) COMMENT '聚合窗口开始时间',
+    window_end DATETIME(3) COMMENT '聚合窗口结束时间',
     delivered_at DATETIME(3) COMMENT '送达时间',
     read_at DATETIME(3) COMMENT '阅读时间',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     INDEX idx_alert_notification_user (tenant_id, user_id, created_at),
     INDEX idx_alert_notification_alert (alert_record_id),
-    INDEX idx_alert_notification_status (delivery_status, created_at)
+    INDEX idx_alert_notification_status (delivery_status, created_at),
+    UNIQUE KEY uk_alert_notification_idempotency (tenant_id, user_id, channel, idempotency_key)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '预警通知送达记录';
+
+CALL sp_add_column_if_missing('alert_notification_deliveries', 'notification_type', '`notification_type` VARCHAR(32) DEFAULT ''ALERT'' COMMENT ''通知类型''');
+CALL sp_add_column_if_missing('alert_notification_deliveries', 'payload_json', '`payload_json` JSON COMMENT ''可重试的外送载荷''');
+CALL sp_add_column_if_missing('alert_notification_deliveries', 'idempotency_key', '`idempotency_key` VARCHAR(128) COMMENT ''通知幂等键''');
+CALL sp_add_column_if_missing('alert_notification_deliveries', 'window_start', '`window_start` DATETIME(3) COMMENT ''聚合窗口开始时间''');
+CALL sp_add_column_if_missing('alert_notification_deliveries', 'window_end', '`window_end` DATETIME(3) COMMENT ''聚合窗口结束时间''');
+CALL sp_add_index_if_missing('alert_notification_deliveries', 'uk_alert_notification_idempotency', 'UNIQUE INDEX `uk_alert_notification_idempotency` (`tenant_id`, `user_id`, `channel`, `idempotency_key`)');
 
 CREATE TABLE IF NOT EXISTS alert_notification_rules (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',

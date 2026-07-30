@@ -1,0 +1,198 @@
+package com.crypto.api.service;
+
+import com.crypto.api.config.NotificationProperties;
+import com.crypto.api.entity.AlertNotificationDelivery;
+import com.crypto.api.entity.AlertNotificationRule;
+import com.crypto.api.repository.AlertNotificationDeliveryMapper;
+import com.crypto.api.repository.AlertNotificationRuleMapper;
+import com.crypto.api.service.support.ScheduledJobCoordinator;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class AlertNotificationDigestServiceTest {
+
+    @Mock
+    private AlertNotificationDeliveryMapper deliveryMapper;
+
+    @Mock
+    private AlertNotificationRuleMapper ruleMapper;
+
+    @Mock
+    private AlertNotificationChannelClient channelClient;
+
+    @Mock
+    private ScheduledJobCoordinator scheduledJobCoordinator;
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void digestShouldDeduplicateAlertsAndPersistRetryablePayloadBeforeDelivery() {
+        NotificationProperties properties = enabledProperties();
+        AlertNotificationDelivery first = delivery(1L, "alert-1", "BTC-USDT", "HIGH", 1);
+        AlertNotificationDelivery duplicate = delivery(2L, "alert-1", "BTC-USDT", "HIGH", 2);
+        AlertNotificationDelivery second = delivery(3L, "alert-2", "ETH-USDT", "MEDIUM", 3);
+        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
+        when(deliveryMapper.selectList(any()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(first, duplicate, second))
+                .thenReturn(List.of());
+        when(ruleMapper.selectList(any())).thenReturn(List.of(emailRule("*", "LOW")));
+        when(channelClient.sendPayload(
+                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), anyString()))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
+
+        AlertNotificationDigestService service = service(properties);
+        AlertNotificationDigestService.DigestRunResult result =
+                service.deliverPreviousDayDigest();
+
+        assertEquals(1, result.groups());
+        assertEquals(1, result.delivered());
+        assertEquals(0, result.failed());
+        ArgumentCaptor<AlertNotificationDelivery> digestCaptor =
+                ArgumentCaptor.forClass(AlertNotificationDelivery.class);
+        verify(deliveryMapper).insert(digestCaptor.capture());
+        AlertNotificationDelivery digest = digestCaptor.getValue();
+        assertEquals("ALERT_DIGEST", digest.getNotificationType());
+        assertEquals("alert-digest:2026-07-29", digest.getIdempotencyKey());
+        assertEquals(LocalDateTime.of(2026, 7, 29, 0, 0), digest.getWindowStart());
+        assertEquals(LocalDateTime.of(2026, 7, 30, 0, 0), digest.getWindowEnd());
+        assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, digest.getDeliveryStatus());
+        assertTrue(digest.getPayloadJson().contains("\"alertCount\":2"));
+
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(channelClient).sendPayload(
+                eq(AlertNotificationRoutingService.CHANNEL_EMAIL),
+                payloadCaptor.capture(),
+                eq("alert-digest:2026-07-29"));
+        Map<String, Object> payload = payloadCaptor.getValue();
+        assertEquals(2, payload.get("alertCount"));
+        Map<?, ?> severityCounts = (Map<?, ?>) payload.get("severityCounts");
+        assertEquals(1L, ((Number) severityCounts.get("HIGH")).longValue());
+        assertEquals(1L, ((Number) severityCounts.get("MEDIUM")).longValue());
+        assertFalse((Boolean) payload.get("sampleTruncated"));
+        verify(deliveryMapper).updateById(digest);
+    }
+
+    @Test
+    void digestShouldRequireExplicitEmailRule() {
+        NotificationProperties properties = enabledProperties();
+        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
+        when(deliveryMapper.selectList(any()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(delivery(1L, "alert-1", "BTC-USDT", "HIGH", 1)));
+        when(ruleMapper.selectList(any())).thenReturn(List.of());
+
+        AlertNotificationDigestService.DigestRunResult result =
+                service(properties).deliverPreviousDayDigest();
+
+        assertEquals(0, result.groups());
+        verify(deliveryMapper, never()).insert(any());
+        verify(channelClient, never()).sendPayload(anyString(), any(), anyString());
+    }
+
+    @Test
+    void digestShouldRetryPersistedPayloadBeforeBuildingNewWindow() {
+        NotificationProperties properties = enabledProperties();
+        AlertNotificationDelivery failedDigest = AlertNotificationDelivery.builder()
+                .id(99L)
+                .tenantId(1L)
+                .userId(42L)
+                .channel(AlertNotificationRoutingService.CHANNEL_EMAIL)
+                .deliveryStatus(AlertNotificationRoutingService.STATUS_FAILED)
+                .notificationType("ALERT_DIGEST")
+                .idempotencyKey("alert-digest:2026-07-28")
+                .payloadJson("{\"type\":\"ALERT_DIGEST\",\"alertCount\":3}")
+                .build();
+        when(channelClient.isConfigured(AlertNotificationRoutingService.CHANNEL_EMAIL)).thenReturn(true);
+        when(deliveryMapper.selectList(any()))
+                .thenReturn(List.of(failedDigest))
+                .thenReturn(List.of());
+        when(ruleMapper.selectList(any())).thenReturn(List.of());
+        when(channelClient.sendPayload(
+                eq(AlertNotificationRoutingService.CHANNEL_EMAIL), any(), eq("alert-digest:2026-07-28")))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.delivered("EXTERNAL_DELIVERED"));
+
+        service(properties).deliverPreviousDayDigest();
+
+        assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, failedDigest.getDeliveryStatus());
+        verify(deliveryMapper).updateById(failedDigest);
+    }
+
+    @Test
+    void scheduledEntryShouldRemainDisabledByDefault() {
+        NotificationProperties properties = new NotificationProperties();
+
+        AlertNotificationDigestService digestService = org.mockito.Mockito.mock(AlertNotificationDigestService.class);
+        AlertNotificationDigestScheduler scheduler = new AlertNotificationDigestScheduler(
+                properties, digestService, scheduledJobCoordinator);
+
+        scheduler.deliverPreviousDayDigest();
+
+        verify(scheduledJobCoordinator, never()).run(anyString(), any());
+    }
+
+    private AlertNotificationDigestService service(NotificationProperties properties) {
+        return new AlertNotificationDigestService(
+                properties,
+                deliveryMapper,
+                ruleMapper,
+                channelClient,
+                () -> LocalDateTime.of(2026, 7, 30, 0, 5));
+    }
+
+    private NotificationProperties enabledProperties() {
+        NotificationProperties properties = new NotificationProperties();
+        properties.getDigest().setEnabled(true);
+        return properties;
+    }
+
+    private AlertNotificationDelivery delivery(
+            Long id,
+            String alertId,
+            String symbol,
+            String severity,
+            int minute) {
+        return AlertNotificationDelivery.builder()
+                .id(id)
+                .tenantId(1L)
+                .userId(42L)
+                .username("alice")
+                .alertId(alertId)
+                .symbol(symbol)
+                .severity(severity)
+                .channel(AlertNotificationRoutingService.CHANNEL_IN_APP_WEBSOCKET)
+                .deliveryStatus(AlertNotificationRoutingService.STATUS_DELIVERED)
+                .notificationType("ALERT")
+                .createdAt(LocalDateTime.of(2026, 7, 29, 10, minute))
+                .build();
+    }
+
+    private AlertNotificationRule emailRule(String symbolPattern, String severityMin) {
+        return AlertNotificationRule.builder()
+                .id(1L)
+                .tenantId(1L)
+                .userId(42L)
+                .symbolPattern(symbolPattern)
+                .severityMin(severityMin)
+                .channel(AlertNotificationRoutingService.CHANNEL_EMAIL)
+                .enabled(true)
+                .build();
+    }
+}

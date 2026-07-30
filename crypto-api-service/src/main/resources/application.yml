@@ -237,6 +237,12 @@ cognition:
     retryEnabled: ${ALERT_NOTIFICATION_RETRY_ENABLED:false}
     retryIntervalMs: ${ALERT_NOTIFICATION_RETRY_INTERVAL_MS:300000}
     retryBatchLimit: ${ALERT_NOTIFICATION_RETRY_BATCH_LIMIT:50}
+    digest:
+      enabled: ${ALERT_NOTIFICATION_DIGEST_ENABLED:false}
+      cron: '${ALERT_NOTIFICATION_DIGEST_CRON:0 5 0 * * *}'
+      candidateLimit: ${ALERT_NOTIFICATION_DIGEST_CANDIDATE_LIMIT:5000}
+      retryLimit: ${ALERT_NOTIFICATION_DIGEST_RETRY_LIMIT:50}
+      topSymbolLimit: ${ALERT_NOTIFICATION_DIGEST_TOP_SYMBOL_LIMIT:5}
     webhook:
       enabled: ${ALERT_WEBHOOK_ENABLED:false}
       url: ${ALERT_WEBHOOK_URL:}
@@ -262,11 +268,11 @@ cognition:
     execution-guard-enabled: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_ENABLED:true}
     execution-guard-key-prefix: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_KEY_PREFIX:scheduler:guard:}
     execution-guard-default-window-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_DEFAULT_WINDOW_MS:60000}
-    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,funding-rate-history-collect=3600000}
+    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,funding-rate-history-collect=3600000,alert-notification-digest=86400000}
     interrupt-on-ownership-lost: ${SCHEDULED_JOB_COORDINATOR_INTERRUPT_ON_OWNERSHIP_LOST:true}
     fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:true}
     instance-id: ${SCHEDULED_JOB_COORDINATOR_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-api-service}}}
-    observed-jobs: ${SCHEDULED_JOB_COORDINATOR_OBSERVED_JOBS:feature-snapshot-build,rule-based-signal-inference,rule-based-drift-monitor,signal-outcome-evaluation,dq-metrics-persist,source-health-metrics-persist,dq-incident-monitor,storage-governance-auto-lifecycle,storage-governance-snapshot,strategy-monitor}
+    observed-jobs: ${SCHEDULED_JOB_COORDINATOR_OBSERVED_JOBS:feature-snapshot-build,rule-based-signal-inference,rule-based-drift-monitor,signal-outcome-evaluation,dq-metrics-persist,source-health-metrics-persist,dq-incident-monitor,storage-governance-auto-lifecycle,storage-governance-snapshot,strategy-monitor,alert-notification-digest}
     fallback-alert-window-ms: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_ALERT_WINDOW_MS:300000}
 
   funding-history:

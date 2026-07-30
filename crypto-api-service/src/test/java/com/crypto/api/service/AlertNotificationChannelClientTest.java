@@ -29,10 +29,11 @@ class AlertNotificationChannelClientTest {
     void telegramShouldUseNativeBotApiContractWithoutBearerHeader() throws Exception {
         AtomicReference<String> requestPath = new AtomicReference<>();
         AtomicReference<String> authorization = new AtomicReference<>();
+        AtomicReference<String> idempotencyKey = new AtomicReference<>();
         AtomicReference<Map<String, Object>> requestBody = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> captureRequest(
-                exchange, requestPath, authorization, requestBody));
+                exchange, requestPath, authorization, idempotencyKey, requestBody));
         server.start();
 
         try {
@@ -59,11 +60,52 @@ class AlertNotificationChannelClientTest {
             assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, attempt.status());
             assertEquals("/bottest-bot-token/sendMessage", requestPath.get());
             assertEquals(null, authorization.get());
+            assertEquals("alert-001", idempotencyKey.get());
             assertEquals("-100123456", requestBody.get().get("chat_id"));
             assertTrue(String.valueOf(requestBody.get().get("text")).contains("BTC-USDT"));
             assertEquals(true, requestBody.get().get("disable_web_page_preview"));
             assertFalse(requestBody.get().containsKey("channel"));
             assertFalse(requestBody.get().containsKey("parseMode"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void emailDigestShouldForwardStableIdempotencyKeyAndOriginalPayload() throws Exception {
+        AtomicReference<String> requestPath = new AtomicReference<>();
+        AtomicReference<String> authorization = new AtomicReference<>();
+        AtomicReference<String> idempotencyKey = new AtomicReference<>();
+        AtomicReference<Map<String, Object>> requestBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> captureRequest(
+                exchange, requestPath, authorization, idempotencyKey, requestBody));
+        server.start();
+
+        try {
+            NotificationProperties properties = new NotificationProperties();
+            properties.getEmail().setEnabled(true);
+            properties.getEmail().setUrl(
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/digest");
+            properties.getEmail().setSecret("email-provider-secret");
+            AlertNotificationChannelClient client = new AlertNotificationChannelClient(
+                    properties, new RestTemplateBuilder());
+            Map<String, Object> payload = Map.of(
+                    "type", "ALERT_DIGEST",
+                    "alertCount", 3,
+                    "idempotencyKey", "alert-digest:2026-07-29");
+
+            AlertNotificationChannelClient.DeliveryAttempt attempt = client.sendPayload(
+                    AlertNotificationRoutingService.CHANNEL_EMAIL,
+                    payload,
+                    "alert-digest:2026-07-29");
+
+            assertEquals(AlertNotificationRoutingService.STATUS_DELIVERED, attempt.status());
+            assertEquals("/digest", requestPath.get());
+            assertEquals("Bearer email-provider-secret", authorization.get());
+            assertEquals("alert-digest:2026-07-29", idempotencyKey.get());
+            assertEquals("ALERT_DIGEST", requestBody.get().get("type"));
+            assertEquals(3, requestBody.get().get("alertCount"));
         } finally {
             server.stop(0);
         }
@@ -118,9 +160,11 @@ class AlertNotificationChannelClientTest {
             HttpExchange exchange,
             AtomicReference<String> requestPath,
             AtomicReference<String> authorization,
+            AtomicReference<String> idempotencyKey,
             AtomicReference<Map<String, Object>> requestBody) throws IOException {
         requestPath.set(exchange.getRequestURI().getPath());
         authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+        idempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
         requestBody.set(OBJECT_MAPPER.readValue(
                 exchange.getRequestBody(), new TypeReference<Map<String, Object>>() { }));
         byte[] response = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);

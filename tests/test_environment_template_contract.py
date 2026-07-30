@@ -49,6 +49,10 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
 
     non_secret_keys = {
         "ALERT_NOTIFICATION_RETRY_ENABLED",
+        "ALERT_NOTIFICATION_DIGEST_ENABLED",
+        "ALERT_NOTIFICATION_DIGEST_CANDIDATE_LIMIT",
+        "ALERT_NOTIFICATION_DIGEST_RETRY_LIMIT",
+        "ALERT_NOTIFICATION_DIGEST_TOP_SYMBOL_LIMIT",
         "ALERT_WEBHOOK_ENABLED",
         "ALERT_EMAIL_ENABLED",
         "ALERT_TELEGRAM_ENABLED",
@@ -71,6 +75,10 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     for key in secret_keys:
         assert f"{key}:" in secret_text, f"Kubernetes Secret 模板缺少 {key}"
         assert f"{key}: ${{{key}}}" in prod_secret_text, f"生产 Secret patch 缺少 {key}"
+
+    assert "ALERT_NOTIFICATION_DIGEST_CRON=" in platform_text
+    assert 'ALERT_NOTIFICATION_DIGEST_CRON: "${ALERT_NOTIFICATION_DIGEST_CRON' in compose_text
+    assert "ALERT_NOTIFICATION_DIGEST_CRON:" in configmap_text
 
 
 def test_depth_liquidity_switch_is_explicitly_fail_closed_in_kubernetes_baseline():
