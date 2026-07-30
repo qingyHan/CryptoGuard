@@ -93,9 +93,9 @@ public class RedisSink implements Sink<KlineData> {
 
         public RedisSinkWriter(String redisHost, int redisPort, int subtaskIndex) {
             this.subtaskIndex = subtaskIndex;
-            this.perInstanceLastUpdateKey = "monitor:flink:subtask:" + subtaskIndex + ":last_update";
-            this.perInstanceRpsKey = "monitor:flink:subtask:" + subtaskIndex + ":records_per_second";
-            this.perInstanceStatusKey = "monitor:flink:subtask:" + subtaskIndex + ":status";
+            this.perInstanceLastUpdateKey = RedisKeys.buildFlinkSubtaskMetricKey(subtaskIndex, "last_update");
+            this.perInstanceRpsKey = RedisKeys.buildFlinkSubtaskMetricKey(subtaskIndex, "records_per_second");
+            this.perInstanceStatusKey = RedisKeys.buildFlinkSubtaskMetricKey(subtaskIndex, "status");
 
             JedisPoolConfig poolConfig = new JedisPoolConfig();
             poolConfig.setMaxTotal(POOL_MAX_TOTAL);
@@ -222,12 +222,12 @@ public class RedisSink implements Sink<KlineData> {
                 // 由消费方（API/Grafana）做 SUM/AVG 聚合。
                 String rpsStr = String.format("%.2f", recordsPerSecond);
                 pipeline.set(perInstanceLastUpdateKey, String.valueOf(currentTime));
-                pipeline.incrBy("monitor:flink:records_processed", count);
+                pipeline.incrBy(RedisKeys.FLINK_RECORDS_PROCESSED, count);
                 pipeline.set(perInstanceRpsKey, rpsStr);
                 pipeline.set(perInstanceStatusKey, "RUNNING");
-                pipeline.set("monitor:throughput:subtask:" + subtaskIndex + ":latest", rpsStr);
-                pipeline.set("monitor:throughput:subtask:" + subtaskIndex + ":last_update", String.valueOf(currentTime));
-                pipeline.setex("monitor:throughput:subtask:" + subtaskIndex + ":" + (currentTime / 1000),
+                pipeline.set(RedisKeys.buildThroughputSubtaskLatestKey(subtaskIndex), rpsStr);
+                pipeline.set(RedisKeys.buildThroughputSubtaskLastUpdateKey(subtaskIndex), String.valueOf(currentTime));
+                pipeline.setex(RedisKeys.buildThroughputSubtaskHistoryKey(subtaskIndex, currentTime / 1000),
                         THROUGHPUT_TTL_SECONDS, rpsStr);
 
                 pipeline.sync();

@@ -61,7 +61,7 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 | 融合行情与源健康 | IMPLEMENTED_OFFLINE | Redis 源状态、加权中位数、ClickHouse 快照、推送均存在；融合定时器只允许 collector leader 执行；跨模块 market/DQ/source-health key 已由 `RedisKeys` 统一，market/fusion/DQ 值已切到显式 JSON/数字字符串契约 |
 | depth 采集/盘口 API/流动性指标 | IMPLEMENTED_OFFLINE | producer、Redis 快照、`DepthLiquidityJob`、一分钟 ClickHouse 指标、聚合告警与条件 ReleaseGate 已闭环；统一开关默认关闭，真实深度流与 checkpoint 恢复待运行验收 |
 | 资金费率/基差历史 | IMPLEMENTED_OFFLINE | 默认关闭的协调调度、严格上游校验、小时事实、历史 API、统一告警、Agent 历史优先降级和条件 ReleaseGate 已闭环；30 天连续性、真实告警送达与前端图表待后续阶段 |
-| ODS→DWD→DWS→ADS | IMPLEMENTED_OFFLINE | 部署清单恰好 7 个 core Flink 作业；topic/class 机器校验；真实 checkpoint/吞吐排除 |
+| ODS→DWD→DWS→ADS | IMPLEMENTED_OFFLINE | 部署清单恰好 7 个 core Flink 作业；topic/class 机器校验；Flink/ClickHouse/throughput 监控按新鲜 subtask 分桶聚合；真实 checkpoint/吞吐排除 |
 | 跨源 suspect/信任分 | IMPLEMENTED_OFFLINE | `DqSuspectEvent` 已成为 common 正式契约；偏离 σ 以短期热信号进入融合权重，滚动 DQ、偏离因子和最终逐源权重可观测；断连按缺失报价零权重和 coverage 处理，避免重复扣分 |
 | 决策质量 horizon 统计 | IMPLEMENTED_OFFLINE | 独立 horizon fact 保留同 trace 多窗口 outcome；排除 synthetic 后输出成本后净收益、买入持有基准、Wilson/均值区间、分位数和成对窗口漂移；真实样本结论仍后置 |
 | 跨所套利 | CONDITIONAL | Flink 作业、API、告警事件和工作台真实；作业默认可选，成交可行性需真实深度/费用数据 |

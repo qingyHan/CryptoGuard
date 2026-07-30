@@ -9,6 +9,7 @@ import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
@@ -16,7 +17,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -72,7 +72,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private final OkxClientFactory          okxClientFactory;
     private final BinanceClientFactory      binanceClientFactory;
     private final BybitClientFactory        bybitClientFactory;
-    private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private CollectorLoadProfileMetrics loadProfileMetrics = CollectorLoadProfileMetrics.noop();
 
@@ -156,7 +155,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
-            RedisTemplate<String, Object> redisTemplate,
             StringRedisTemplate stringRedisTemplate) {
         this(
                 okxApiProperties,
@@ -166,7 +164,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 sourceHealthService,
                 symbolMappingClient,
                 tradeEventProcessor,
-                redisTemplate,
                 stringRedisTemplate,
                 null,
                 null,
@@ -182,33 +179,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
-            RedisTemplate<String, Object> redisTemplate,
-            SubscriptionSwitcher subscriptionSwitcher) {
-        this(
-                okxApiProperties,
-                binanceProperties,
-                bybitProperties,
-                binanceEndpointManager,
-                sourceHealthService,
-                symbolMappingClient,
-                tradeEventProcessor,
-                redisTemplate,
-                null,
-                subscriptionSwitcher,
-                null,
-                null,
-                null);
-    }
-
-    DataCollectorService(
-            OkxApiProperties okxApiProperties,
-            BinanceProperties binanceProperties,
-            BybitProperties bybitProperties,
-            BinanceEndpointManager binanceEndpointManager,
-            SourceHealthService sourceHealthService,
-            SymbolMappingClient symbolMappingClient,
-            TradeEventProcessor tradeEventProcessor,
-            RedisTemplate<String, Object> redisTemplate,
             StringRedisTemplate stringRedisTemplate,
             SubscriptionSwitcher subscriptionSwitcher) {
         this(
@@ -219,7 +189,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 sourceHealthService,
                 symbolMappingClient,
                 tradeEventProcessor,
-                redisTemplate,
                 stringRedisTemplate,
                 subscriptionSwitcher,
                 null,
@@ -235,7 +204,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             TradeEventProcessor tradeEventProcessor,
-            RedisTemplate<String, Object> redisTemplate,
             StringRedisTemplate stringRedisTemplate,
             SubscriptionSwitcher subscriptionSwitcher,
             OkxClientFactory okxClientFactory,
@@ -248,7 +216,6 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         this.sourceHealthService    = sourceHealthService;
         this.symbolMappingClient    = symbolMappingClient;
         this.tradeEventProcessor    = tradeEventProcessor;
-        this.redisTemplate          = redisTemplate;
         this.stringRedisTemplate    = stringRedisTemplate;
         this.subscriptionSwitcher   = subscriptionSwitcher == null
                 ? new DefaultSubscriptionSwitcher()
@@ -457,7 +424,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         CollectorMonitorDaemon daemon = new CollectorMonitorDaemon(
                 okxApiProperties, binanceProperties, bybitProperties,
                 sourceHealthService, symbolMappingClient, binanceEndpointManager,
-                redisTemplate, this, tradeEventProcessor.getMessageCount(), sourceReconnectStaleMs);
+                stringRedisTemplate, this, tradeEventProcessor.getMessageCount(), sourceReconnectStaleMs);
         monitorDaemon = daemon;
         tradeEventProcessor.setOnMessageSentCallback((count, now) -> {
             CollectorMonitorDaemon currentDaemon = monitorDaemon;
@@ -993,16 +960,24 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private void initKafkaMonitorStats() {
         try {
             long now = System.currentTimeMillis();
-            redisTemplate.opsForValue().set("monitor:kafka:messages_received",   0L);
-            redisTemplate.opsForValue().set("monitor:kafka:messages_per_second", 0.0);
-            redisTemplate.opsForValue().set("monitor:kafka:last_message_time",   now);
-            redisTemplate.opsForValue().set("monitor:kafka:status",              "STARTING");
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_received", 0L);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_per_second", "0.0");
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_message_time", now);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_update_time", now);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":status", "STARTING");
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":producer", "CollectorService");
+            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, "0");
+            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, "0.0");
+            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, String.valueOf(now));
+            stringRedisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "STARTING");
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), "0");
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), "0.0");
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"),
+                    String.valueOf(now));
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"),
+                    String.valueOf(now));
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "STARTING");
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
         } catch (Exception e) {
             log.warn("Failed to init Kafka monitor stats: {}", e.getMessage());
         }
@@ -1224,13 +1199,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private Object loadDqRemediationPayload() {
-        if (stringRedisTemplate != null) {
-            return stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
-        }
-        if (redisTemplate == null) {
-            return null;
-        }
-        return redisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
+        return stringRedisTemplate == null ? null : stringRedisTemplate.opsForValue().get(DQ_REMEDIATION_KEY);
     }
 
     private String stringValue(Object value) {

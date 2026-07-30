@@ -1,11 +1,13 @@
 package com.crypto.api.service;
 
+import com.crypto.api.service.support.RedisScanSupport;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -38,9 +40,11 @@ public class FlinkMonitorService {
             "Kline Aggregation Job,Feature Snapshot Job,Trade Ingest Job,DWD ETL Job";
     private static final String ARBITRAGE_JOB_NAME = "Cross-Exchange Arbitrage Job";
     private static final String DEPTH_LIQUIDITY_JOB_NAME = "Depth Liquidity Job";
+    private static final long SUBTASK_METRIC_FRESHNESS_MS = 120_000L;
+    private static final int MAX_SCANNED_SUBTASKS = 1_024;
 
     private final RestTemplate flinkRestTemplate;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
 
     @Value("${crypto.monitor.flink.required-jobs:" + DEFAULT_REQUIRED_JOBS + "}")
     private String requiredJobsConfig = DEFAULT_REQUIRED_JOBS;
@@ -53,7 +57,7 @@ public class FlinkMonitorService {
 
     public FlinkMonitorService(
             @Qualifier("flinkRestTemplate") RestTemplate flinkRestTemplate,
-            RedisTemplate<String, Object> redisTemplate) {
+            StringRedisTemplate redisTemplate) {
         this.flinkRestTemplate = flinkRestTemplate;
         this.redisTemplate = redisTemplate;
     }
@@ -67,10 +71,9 @@ public class FlinkMonitorService {
 
         try {
             String status = "STARTING";
-            long processed = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get("monitor:flink:records_processed"));
-            double rps = MonitoringUtils.toDouble(
-                    redisTemplate.opsForValue().get("monitor:flink:records_per_second"));
+            FlinkRedisMetrics redisMetrics = readFlinkRedisMetrics(System.currentTimeMillis());
+            long processed = redisMetrics.recordsProcessed();
+            double rps = redisMetrics.recordsPerSecond();
             int runningTasks = 0;
             int parallelism = 0;
             long checkpointCount = 0L;
@@ -220,6 +223,8 @@ public class FlinkMonitorService {
 
             stats.put("recordsProcessed", processed);
             stats.put("recordsPerSecond", rps);
+            stats.put("metricActiveSubtasks", redisMetrics.activeSubtasks());
+            stats.put("lastMetricUpdate", redisMetrics.lastUpdateTime());
             stats.put("checkpointCount", checkpointCount);
             stats.put("lastCheckpointTime", lastCheckpointTime > 0 ? lastCheckpointTime : System.currentTimeMillis());
             stats.put("parallelism", parallelism > 0 ? parallelism : null);
@@ -267,16 +272,63 @@ public class FlinkMonitorService {
      */
     public boolean isAvailable() {
         try {
-            Object lastUpdateTime = redisTemplate.opsForValue().get("monitor:flink:last_update");
-            if (lastUpdateTime != null) {
-                long lastUpdate = ((Number) lastUpdateTime).longValue();
-                return (System.currentTimeMillis() - lastUpdate) < 120_000;
-            }
-            return false;
+            long now = System.currentTimeMillis();
+            return readFlinkRedisMetrics(now).lastUpdateTime() > now - SUBTASK_METRIC_FRESHNESS_MS;
         } catch (Exception e) {
             log.warn("检查Flink可用性失败：{}", e.getMessage());
             return false;
         }
+    }
+
+    private FlinkRedisMetrics readFlinkRedisMetrics(long now) {
+        try {
+            return readFlinkRedisMetricsInternal(now);
+        } catch (Exception exception) {
+            log.warn("读取 Flink Redis 分桶指标失败，保留 REST 作业状态判断: {}", exception.getMessage());
+            return new FlinkRedisMetrics(0L, 0.0d, 0L, 0);
+        }
+    }
+
+    private FlinkRedisMetrics readFlinkRedisMetricsInternal(long now) {
+        long processed = MonitoringUtils.toLong(
+                redisTemplate.opsForValue().get(RedisKeys.FLINK_RECORDS_PROCESSED));
+        Map<String, String> lastUpdates = RedisScanSupport.scanValues(
+                redisTemplate,
+                RedisKeys.FLINK_SUBTASK_MONITOR_PREFIX + "*:last_update",
+                MAX_SCANNED_SUBTASKS);
+        if (lastUpdates.isEmpty()) {
+            return new FlinkRedisMetrics(processed, 0.0d, 0L, 0);
+        }
+
+        List<String> activeRpsKeys = new ArrayList<>();
+        long latestUpdate = 0L;
+        for (Map.Entry<String, String> entry : lastUpdates.entrySet()) {
+            String value = entry.getValue();
+            long lastUpdate = MonitoringUtils.toLong(value);
+            if (lastUpdate <= 0L || lastUpdate > now + SUBTASK_METRIC_FRESHNESS_MS
+                    || now - lastUpdate > SUBTASK_METRIC_FRESHNESS_MS) {
+                continue;
+            }
+            latestUpdate = Math.max(latestUpdate, lastUpdate);
+            String lastUpdateKey = entry.getKey();
+            activeRpsKeys.add(lastUpdateKey.substring(0, lastUpdateKey.length() - "last_update".length())
+                    + "records_per_second");
+        }
+
+        List<String> rpsValues = activeRpsKeys.isEmpty()
+                ? List.of()
+                : redisTemplate.opsForValue().multiGet(activeRpsKeys);
+        double recordsPerSecond = rpsValues == null
+                ? 0.0d
+                : rpsValues.stream().mapToDouble(MonitoringUtils::toDouble).sum();
+        return new FlinkRedisMetrics(processed, recordsPerSecond, latestUpdate, activeRpsKeys.size());
+    }
+
+    private record FlinkRedisMetrics(
+            long recordsProcessed,
+            double recordsPerSecond,
+            long lastUpdateTime,
+            int activeSubtasks) {
     }
 
     // ── Private helpers ──────────────────────────────────────────────

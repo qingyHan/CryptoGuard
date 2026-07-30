@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -109,12 +110,16 @@ public class KafkaTopicMonitorService {
     }
 
     private TopicSnapshot buildTopicSnapshot(String topic, boolean required, boolean observed, long now) {
-        String prefix = "monitor:kafka:topic:" + topic + ":";
-        Object messagesReceived = redisTemplate.opsForValue().get(prefix + "messages_received");
-        Object messagesPerSecond = redisTemplate.opsForValue().get(prefix + "messages_per_second");
-        Object lastMessageTime = redisTemplate.opsForValue().get(prefix + "last_message_time");
-        Object statusObj = redisTemplate.opsForValue().get(prefix + "status");
-        Object producerObj = redisTemplate.opsForValue().get(prefix + "producer");
+        Object messagesReceived = redisTemplate.opsForValue().get(
+                RedisKeys.buildKafkaTopicMetricKey(topic, "messages_received"));
+        Object messagesPerSecond = redisTemplate.opsForValue().get(
+                RedisKeys.buildKafkaTopicMetricKey(topic, "messages_per_second"));
+        Object lastMessageTime = redisTemplate.opsForValue().get(
+                RedisKeys.buildKafkaTopicMetricKey(topic, "last_message_time"));
+        Object statusObj = redisTemplate.opsForValue().get(
+                RedisKeys.buildKafkaTopicMetricKey(topic, "status"));
+        Object producerObj = redisTemplate.opsForValue().get(
+                RedisKeys.buildKafkaTopicMetricKey(topic, "producer"));
 
         long received = MonitoringUtils.toLong(messagesReceived);
         double mps = MonitoringUtils.toDouble(messagesPerSecond);

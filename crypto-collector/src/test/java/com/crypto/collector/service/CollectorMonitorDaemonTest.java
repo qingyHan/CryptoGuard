@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.List;
@@ -36,10 +36,10 @@ class CollectorMonitorDaemonTest {
     private BinanceEndpointManager binanceEndpointManager;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     @Mock
     private CollectorMonitorDaemon.ReconnectDelegate reconnectDelegate;
@@ -83,7 +83,7 @@ class CollectorMonitorDaemonTest {
         when(valueOperations.get(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0, String.class);
             return Map.of(
-                    "monitor:source:last_seen:okx", freshTs
+                    "monitor:source:last_seen:okx", String.valueOf(freshTs)
             ).get(key);
         });
 
@@ -99,8 +99,8 @@ class CollectorMonitorDaemonTest {
         when(valueOperations.get(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0, String.class);
             return Map.of(
-                    "monitor:source:last_seen:okx:BTC-USDT", staleTs,
-                    "monitor:source:last_seen:okx", System.currentTimeMillis()
+                    "monitor:source:last_seen:okx:BTC-USDT", String.valueOf(staleTs),
+                    "monitor:source:last_seen:okx", String.valueOf(System.currentTimeMillis())
             ).get(key);
         });
 
@@ -118,9 +118,9 @@ class CollectorMonitorDaemonTest {
         when(valueOperations.get(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0, String.class);
             return Map.of(
-                    "monitor:source:last_seen:okx:BTC-USDT", staleTs,
-                    "monitor:source:last_seen:okx:ETH-USDT", staleTs,
-                    "monitor:source:last_seen:okx", System.currentTimeMillis()
+                    "monitor:source:last_seen:okx:BTC-USDT", String.valueOf(staleTs),
+                    "monitor:source:last_seen:okx:ETH-USDT", String.valueOf(staleTs),
+                    "monitor:source:last_seen:okx", String.valueOf(System.currentTimeMillis())
             ).get(key);
         });
 
@@ -146,9 +146,9 @@ class CollectorMonitorDaemonTest {
         when(valueOperations.get(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0, String.class);
             return Map.of(
-                    "monitor:source:last_seen:okx:BTC-USDT", staleTs,
-                    "monitor:source:last_seen:okx:ETH-USDT", staleTs,
-                    "monitor:source:last_seen:okx", freshTs
+                    "monitor:source:last_seen:okx:BTC-USDT", String.valueOf(staleTs),
+                    "monitor:source:last_seen:okx:ETH-USDT", String.valueOf(staleTs),
+                    "monitor:source:last_seen:okx", String.valueOf(freshTs)
             ).get(key);
         });
 

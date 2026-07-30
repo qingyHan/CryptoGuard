@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
@@ -45,9 +44,6 @@ class DataFlowMonitorControllerSecurityTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @MockitoBean
     private StorageStatsRepository storageStatsRepository;
 
     @MockitoBean
@@ -69,9 +65,9 @@ class DataFlowMonitorControllerSecurityTest {
     private AuditLogPersistService auditLogPersistService;
 
     @MockitoBean
-    private StringRedisTemplate stringRedisTemplate;
+    private StringRedisTemplate redisTemplate;
 
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -132,7 +128,7 @@ class DataFlowMonitorControllerSecurityTest {
         verify(valueOperations).set("monitor:kafka:status", "RUNNING", 5L, TimeUnit.MINUTES);
     }
 
-    private static ValueOperations<String, Object> mockValueOperations() {
+    private static ValueOperations<String, String> mockValueOperations() {
         return mock();
     }
 }

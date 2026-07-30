@@ -403,6 +403,15 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
         '"monitor:dq:outlier_rate"',
         '"monitor:dq:total"',
         '"monitor:dq:outliers"',
+        '"monitor:kafka:messages_received"',
+        '"monitor:kafka:messages_per_second"',
+        '"monitor:kafka:last_message_time"',
+        '"monitor:kafka:topic:',
+        '"monitor:flink:records_processed"',
+        '"monitor:flink:subtask:',
+        '"monitor:clickhouse:records_written"',
+        '"monitor:clickhouse:subtask:',
+        '"monitor:throughput:subtask:',
     ]
     source_roots = [
         ROOT / "crypto-api-service" / "src" / "main" / "java",
@@ -447,6 +456,22 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
     assert "StringRedisTemplate stringRedisTemplate" in api_market
     assert "stringRedisTemplate.opsForValue().get(" in api_market
     assert "StringRedisTemplate" in api_dq
+
+    collector_service = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/DataCollectorService.java"
+    )
+    collector_monitor = read(
+        "crypto-collector/src/main/java/com/crypto/collector/service/CollectorMonitorDaemon.java"
+    )
+    flink_monitor = read(
+        "crypto-api-service/src/main/java/com/crypto/api/service/FlinkMonitorService.java"
+    )
+    assert "RedisTemplate<String, Object>" not in collector_service
+    assert "RedisTemplate<String, Object>" not in collector_monitor
+    assert "StringRedisTemplate" in collector_service
+    assert "StringRedisTemplate" in collector_monitor
+    assert "RedisScanSupport.scanValues" in flink_monitor
+    assert 'FLINK_SUBTASK_MONITOR_PREFIX + "*:last_update"' in flink_monitor
 
 
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():

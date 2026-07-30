@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.MediaType;
@@ -56,13 +55,7 @@ class MonitorControllerIntegrationTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @MockitoBean
     private StringRedisTemplate stringRedisTemplate;
-
-    @MockitoBean
-    private ValueOperations<String, Object> valueOperations;
 
     @MockitoBean
     private ValueOperations<String, String> stringValueOperations;
@@ -96,7 +89,6 @@ class MonitorControllerIntegrationTest {
 
     @BeforeEach
     void passThroughJwtFilter() throws Exception {
-        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         doAnswer(invocation -> {
             ServletRequest request = invocation.getArgument(0);

@@ -14,7 +14,7 @@ import org.java_websocket.enums.ReadyState;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.URI;
@@ -50,7 +50,7 @@ class DataCollectorServiceConnectionTest {
     private TradeEventProcessor tradeEventProcessor;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
 
     @Mock
     private DataCollectorService.SubscriptionSwitcher subscriptionSwitcher;
@@ -116,7 +116,6 @@ class DataCollectorServiceConnectionTest {
                 symbolMappingClient,
                 tradeEventProcessor,
                 redisTemplate,
-                null,
                 subscriptionSwitcher,
                 okxClientFactory,
                 binanceClientFactory,

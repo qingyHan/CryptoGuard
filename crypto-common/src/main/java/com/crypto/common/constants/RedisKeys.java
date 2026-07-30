@@ -101,6 +101,32 @@ public final class RedisKeys {
     /** 当前平均 DQ 分。 */
     public static final String DQ_AVG_SCORE = "monitor:dq:avg_score";
 
+    /** Collector 已发送 Kafka 消息总数。 */
+    public static final String KAFKA_MESSAGES_RECEIVED = "monitor:kafka:messages_received";
+    /** Collector 当前 Kafka 发送速率。 */
+    public static final String KAFKA_MESSAGES_PER_SECOND = "monitor:kafka:messages_per_second";
+    /** Collector 最近一次 Kafka 消息时间。 */
+    public static final String KAFKA_LAST_MESSAGE_TIME = "monitor:kafka:last_message_time";
+    /** Collector Kafka 运行状态。 */
+    public static final String KAFKA_STATUS = "monitor:kafka:status";
+    /** Kafka consumer lag；由外部监控或受保护接口写入。 */
+    public static final String KAFKA_CONSUMER_LAG = "monitor:kafka:consumer_lag";
+    /** Kafka topic 监控前缀：monitor:kafka:topic:{topic}:{metric}。 */
+    public static final String KAFKA_TOPIC_MONITOR_PREFIX = "monitor:kafka:topic:";
+
+    /** Flink Redis sink 已处理记录总数。 */
+    public static final String FLINK_RECORDS_PROCESSED = "monitor:flink:records_processed";
+    /** Flink subtask 监控前缀：monitor:flink:subtask:{index}:{metric}。 */
+    public static final String FLINK_SUBTASK_MONITOR_PREFIX = "monitor:flink:subtask:";
+
+    /** ClickHouse sink 已写入记录总数。 */
+    public static final String CLICKHOUSE_RECORDS_WRITTEN = "monitor:clickhouse:records_written";
+    /** ClickHouse subtask 监控前缀：monitor:clickhouse:subtask:{index}:{metric}。 */
+    public static final String CLICKHOUSE_SUBTASK_MONITOR_PREFIX = "monitor:clickhouse:subtask:";
+
+    /** Flink 吞吐历史前缀：monitor:throughput:subtask:{index}:{second}。 */
+    public static final String THROUGHPUT_SUBTASK_PREFIX = "monitor:throughput:subtask:";
+
     /**
      * 构建实时价格键
      *
@@ -203,6 +229,58 @@ public final class RedisKeys {
     public static String buildSourceDegradedSymbolKey(String symbol) {
         validateSymbol(symbol);
         return SOURCE_DEGRADED_SYMBOL_PREFIX + symbol;
+    }
+
+    public static String buildKafkaTopicMetricKey(String topic, String metric) {
+        return buildNamedMetricKey(KAFKA_TOPIC_MONITOR_PREFIX, topic, metric);
+    }
+
+    public static String buildFlinkSubtaskMetricKey(int subtaskIndex, String metric) {
+        return buildIndexedMetricKey(FLINK_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
+    }
+
+    public static String buildClickHouseSubtaskMetricKey(int subtaskIndex, String metric) {
+        return buildIndexedMetricKey(CLICKHOUSE_SUBTASK_MONITOR_PREFIX, subtaskIndex, metric);
+    }
+
+    public static String buildThroughputSubtaskLatestKey(int subtaskIndex) {
+        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "latest");
+    }
+
+    public static String buildThroughputSubtaskLastUpdateKey(int subtaskIndex) {
+        return buildIndexedMetricKey(THROUGHPUT_SUBTASK_PREFIX, subtaskIndex, "last_update");
+    }
+
+    public static String buildThroughputSubtaskHistoryKey(int subtaskIndex, long epochSecond) {
+        if (epochSecond < 0L) {
+            throw new IllegalArgumentException("epochSecond must not be negative");
+        }
+        return THROUGHPUT_SUBTASK_PREFIX + validateSubtaskIndex(subtaskIndex) + ":" + epochSecond;
+    }
+
+    private static String buildNamedMetricKey(String prefix, String name, String metric) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("name must not be blank");
+        }
+        return prefix + name.trim() + ":" + validateMetric(metric);
+    }
+
+    private static String buildIndexedMetricKey(String prefix, int subtaskIndex, String metric) {
+        return prefix + validateSubtaskIndex(subtaskIndex) + ":" + validateMetric(metric);
+    }
+
+    private static int validateSubtaskIndex(int subtaskIndex) {
+        if (subtaskIndex < 0) {
+            throw new IllegalArgumentException("subtaskIndex must not be negative");
+        }
+        return subtaskIndex;
+    }
+
+    private static String validateMetric(String metric) {
+        if (metric == null || metric.isBlank() || metric.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("metric must be a non-blank path segment");
+        }
+        return metric.trim();
     }
 
     private static String buildSourceSymbolKey(String prefix, String source, String symbol) {

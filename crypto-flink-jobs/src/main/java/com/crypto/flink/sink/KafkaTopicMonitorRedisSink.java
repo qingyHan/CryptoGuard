@@ -1,5 +1,6 @@
 package com.crypto.flink.sink;
 
+import com.crypto.common.constants.RedisKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -67,7 +68,7 @@ public class KafkaTopicMonitorRedisSink<T> implements Sink<T> {
         private TopicMonitorWriter(String topic, String producerName, String redisHost, int redisPort) {
             this.topic = topic;
             this.producerName = producerName;
-            this.keyPrefix = "monitor:kafka:topic:" + topic + ":";
+            this.keyPrefix = RedisKeys.KAFKA_TOPIC_MONITOR_PREFIX + topic + ":";
             JedisPoolConfig poolConfig = new JedisPoolConfig();
             poolConfig.setMaxTotal(POOL_MAX_TOTAL);
             poolConfig.setMaxIdle(POOL_MAX_IDLE);

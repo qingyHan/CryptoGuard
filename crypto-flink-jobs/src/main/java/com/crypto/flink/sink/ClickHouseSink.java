@@ -1,5 +1,6 @@
 package com.crypto.flink.sink;
 
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
@@ -124,8 +125,10 @@ public class ClickHouseSink implements Sink<KlineData> {
             this.subtaskIndex = subtaskIndex;
             // [C-07 修复] 速率类 key 必须按 subtask 分桶，否则多并行实例互相覆盖；
             // 累计计数器仍走 INCRBY，由消费方做 SUM/AVG 聚合。
-            this.perInstanceRpsKey = "monitor:clickhouse:subtask:" + subtaskIndex + ":writes_per_second";
-            this.perInstanceLastWriteKey = "monitor:clickhouse:subtask:" + subtaskIndex + ":last_write_time";
+            this.perInstanceRpsKey = RedisKeys.buildClickHouseSubtaskMetricKey(
+                    subtaskIndex, "writes_per_second");
+            this.perInstanceLastWriteKey = RedisKeys.buildClickHouseSubtaskMetricKey(
+                    subtaskIndex, "last_write_time");
             this.buffer = new ArrayList<>(BATCH_SIZE);
             this.lastFlushTime = System.currentTimeMillis();
 
@@ -271,7 +274,7 @@ public class ClickHouseSink implements Sink<KlineData> {
             double rps = elapsed > 0 ? (written * 1000.0) / elapsed : 0.0;
             lastStatsUpdateTime = now;
             try (Jedis jedis = jedisPool.getResource()) {
-                jedis.incrBy("monitor:clickhouse:records_written", written);
+                jedis.incrBy(RedisKeys.CLICKHOUSE_RECORDS_WRITTEN, written);
                 jedis.set(perInstanceRpsKey, String.format("%.2f", rps));
                 jedis.set(perInstanceLastWriteKey, String.valueOf(now));
             } catch (Exception e) {

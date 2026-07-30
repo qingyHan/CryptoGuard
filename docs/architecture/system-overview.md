@@ -127,7 +127,9 @@ confidence = avgDq × coverage
 collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen key 全部由
 `crypto-common.RedisKeys` 构建。market/fusion/DQ 值族使用显式字符串契约：对象是无 Jackson 类型元数据的 JSON，
 价格、分数、计数和时间戳是普通数字字符串；collector 与 API 使用 `StringRedisTemplate`，Flink/Jedis 生产者
-可直接互操作。model/strategy 与 Kafka monitor stats 等其余对象值仍按 B8 分 key 族迁移。
+可直接互操作。Kafka/Flink/ClickHouse/throughput 监控同样使用公共 key 与字符串值；API 对 Flink 速率、
+新鲜度和吞吐历史按 subtask 分桶聚合，不依赖不存在的全局派生键。model/strategy 与 API 内部短期行情缓存
+仍按 B8 分 key 族迁移。
 
 ### 4.3 Kafka 主题
 

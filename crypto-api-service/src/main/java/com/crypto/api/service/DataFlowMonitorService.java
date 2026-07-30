@@ -1,11 +1,13 @@
 package com.crypto.api.service;
 
 import com.crypto.api.repository.StorageStatsRepository;
+import com.crypto.api.service.support.RedisScanSupport;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisCallback;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -43,13 +45,13 @@ import java.util.concurrent.TimeUnit;
 public class DataFlowMonitorService {
     private static final long KAFKA_MESSAGE_STALE_THRESHOLD_MS = 30_000L;
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final StorageStatsRepository storageStatsRepository;
     private final FlinkMonitorService flinkMonitorService;
     private final KafkaTopicMonitorService kafkaTopicMonitorService;
     private final SchedulerCoordinatorMonitorService schedulerCoordinatorMonitorService;
 
-    public DataFlowMonitorService(RedisTemplate<String, Object> redisTemplate,
+    public DataFlowMonitorService(StringRedisTemplate redisTemplate,
             StorageStatsRepository storageStatsRepository,
             FlinkMonitorService flinkMonitorService,
             KafkaTopicMonitorService kafkaTopicMonitorService,
@@ -77,10 +79,10 @@ public class DataFlowMonitorService {
 
         try {
             // 从Redis获取Kafka统计信息
-            Object messagesReceived = redisTemplate.opsForValue().get("monitor:kafka:messages_received");
-            Object messagesPerSecond = redisTemplate.opsForValue().get("monitor:kafka:messages_per_second");
-            Object lastMessageTime = redisTemplate.opsForValue().get("monitor:kafka:last_message_time");
-            Object consumerLag = redisTemplate.opsForValue().get("monitor:kafka:consumer_lag");
+            Object messagesReceived = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_RECEIVED);
+            Object messagesPerSecond = redisTemplate.opsForValue().get(RedisKeys.KAFKA_MESSAGES_PER_SECOND);
+            Object lastMessageTime = redisTemplate.opsForValue().get(RedisKeys.KAFKA_LAST_MESSAGE_TIME);
+            Object consumerLag = redisTemplate.opsForValue().get(RedisKeys.KAFKA_CONSUMER_LAG);
 
             // 转换数据类型（处理Redis返回的Object类型）
             long received = messagesReceived != null
@@ -165,7 +167,7 @@ public class DataFlowMonitorService {
 
         try {
             // 从Redis获取ClickHouse统计
-            Object recordsWritten = redisTemplate.opsForValue().get("monitor:clickhouse:records_written");
+            Object recordsWritten = redisTemplate.opsForValue().get(RedisKeys.CLICKHOUSE_RECORDS_WRITTEN);
             Object writesPerSecond = redisTemplate.opsForValue().get("monitor:clickhouse:writes_per_second");
             Object lastWriteTime = redisTemplate.opsForValue().get("monitor:clickhouse:last_write_time");
             Object tableSize = redisTemplate.opsForValue().get("monitor:clickhouse:table_size");
@@ -350,7 +352,7 @@ public class DataFlowMonitorService {
      * <p>
      * 获取最近60秒的吞吐量历史数据，用于前端绘制实时吞吐量图表。
      * <p>
-     * 数据来源：从Redis缓存获取，键格式为monitor:throughput:{timestamp}。
+     * 数据来源：聚合 Redis 中每个 Flink subtask 的秒级分桶，避免多并行实例互相覆盖。
      * <p>
      * 示例请求：{@code GET /api/monitor/throughput}
      *
@@ -360,31 +362,48 @@ public class DataFlowMonitorService {
         Map<String, Object> data = new HashMap<>();
 
         try {
-            // [P2-5 FIX] 使用 multiGet 一次性获取 60 个 key，替代 60 次循环 GET
             long now = System.currentTimeMillis();
-            List<String> keys = new ArrayList<>(60);
-            List<Long> timestamps = new ArrayList<>(60);
-            for (int i = 59; i >= 0; i--) {
-                long timestamp = now - (i * 1000);
-                timestamps.add(timestamp);
-                keys.add("monitor:throughput:" + (timestamp / 1000));
+            long nowSecond = now / 1000L;
+            long firstSecond = nowSecond - 59L;
+            Map<Long, Double> totalsBySecond = new HashMap<>();
+            Map<String, String> buckets = RedisScanSupport.scanValues(
+                    redisTemplate,
+                    RedisKeys.THROUGHPUT_SUBTASK_PREFIX + "*:*",
+                    10_000);
+            for (Map.Entry<String, String> entry : buckets.entrySet()) {
+                String key = entry.getKey();
+                int separator = key.lastIndexOf(':');
+                if (separator < 0 || separator == key.length() - 1) {
+                    continue;
+                }
+                try {
+                    long epochSecond = Long.parseLong(key.substring(separator + 1));
+                    if (epochSecond >= firstSecond && epochSecond <= nowSecond) {
+                        totalsBySecond.merge(
+                                epochSecond,
+                                MonitoringUtils.toDouble(entry.getValue()),
+                                Double::sum);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // latest、last_update 等非历史分桶不参与秒级聚合。
+                }
             }
 
-            List<Object> values = redisTemplate.opsForValue().multiGet(keys);
+            for (int i = 59; i >= 0; i--) {
+                totalsBySecond.putIfAbsent(nowSecond - i, 0.0d);
+            }
 
             List<Map<String, Object>> throughputHistory = new ArrayList<>(60);
-            for (int i = 0; i < timestamps.size(); i++) {
+            for (long second = firstSecond; second <= nowSecond; second++) {
                 Map<String, Object> point = new HashMap<>();
-                point.put("timestamp", timestamps.get(i));
-                Object value = (values != null && i < values.size()) ? values.get(i) : null;
-                point.put("value", value != null ? MonitoringUtils.toDouble(value) : 0.0);
+                point.put("timestamp", second * 1000L);
+                point.put("value", totalsBySecond.getOrDefault(second, 0.0d));
                 throughputHistory.add(point);
             }
 
-            Object latest = redisTemplate.opsForValue().get("monitor:throughput:latest");
             data.put("history", throughputHistory);
-            data.put("current", latest != null ? MonitoringUtils.toDouble(latest)
-                    : (throughputHistory.isEmpty() ? 0.0 : throughputHistory.get(throughputHistory.size() - 1).get("value")));
+            data.put("current", totalsBySecond.getOrDefault(nowSecond, 0.0d));
+            data.put("metricBucketCount", buckets.size());
 
         } catch (Exception e) {
             log.error("获取吞吐量数据失败：{}", e.getMessage(), e);
@@ -431,7 +450,7 @@ public class DataFlowMonitorService {
                     String key = "monitor:" + component + ":" + entry.getKey();
                     Object val = entry.getValue();
                     if (val != null) {
-                        redisTemplate.opsForValue().set(key, val, 5, TimeUnit.MINUTES);
+                        redisTemplate.opsForValue().set(key, String.valueOf(val), 5, TimeUnit.MINUTES);
                     }
                 }
 
@@ -469,7 +488,7 @@ public class DataFlowMonitorService {
         }
 
         // 计算运行时间（当前时间 - 启动时间）
-        long uptime = System.currentTimeMillis() - ((Number) startTime).longValue();
+        long uptime = System.currentTimeMillis() - MonitoringUtils.toLong(startTime);
         long hours = TimeUnit.MILLISECONDS.toHours(uptime);
         long minutes = TimeUnit.MILLISECONDS.toMinutes(uptime) % 60;
 

@@ -3,13 +3,13 @@ package com.crypto.collector.service;
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
+import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -49,12 +49,6 @@ class DataCollectorServiceSwitchTest {
     private TradeEventProcessor tradeEventProcessor;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @Mock
-    private ValueOperations<String, Object> valueOperations;
-
-    @Mock
     private StringRedisTemplate stringRedisTemplate;
 
     @Mock
@@ -76,12 +70,10 @@ class DataCollectorServiceSwitchTest {
                 .thenAnswer(invocation -> normalizeStd(invocation.getArgument(0, String.class)));
         lenient().when(tradeEventProcessor.isIngressPressureMode()).thenReturn(true);
         lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        lenient().when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of());
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         lenient().when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
 
-        service = newServiceWithoutStringRedisTemplate();
+        service = newService();
         service.setLoadProfileMetrics(loadProfileMetrics);
         configureActiveProfile(service);
     }
@@ -202,7 +194,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldApplyExternalSuppressionWithoutForcingGlobalLoadShedding() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.of(
                 "active", true,
                 "action", "SUPPRESS_SYMBOLS",
                 "exchange", "BINANCE",
@@ -211,7 +203,7 @@ class DataCollectorServiceSwitchTest {
                 "reason", "dqIncident=WATCH,exchange=BINANCE",
                 "incidentStatus", "WATCH",
                 "expireAt", System.currentTimeMillis() + 120_000L,
-                "updatedAt", System.currentTimeMillis()));
+                "updatedAt", System.currentTimeMillis())));
 
         service.reconcileLoadShedding();
 
@@ -227,7 +219,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldForceReducedProfileWhenExternalRemediationRequiresIt() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.of(
                 "active", true,
                 "action", "REDUCE_LOAD_AND_SUPPRESS_SYMBOLS",
                 "exchange", "BYBIT",
@@ -236,7 +228,7 @@ class DataCollectorServiceSwitchTest {
                 "reason", "dqIncident=ALERT,exchange=BYBIT",
                 "incidentStatus", "ALERT",
                 "expireAt", System.currentTimeMillis() + 120_000L,
-                "updatedAt", System.currentTimeMillis()));
+                "updatedAt", System.currentTimeMillis())));
 
         service.reconcileLoadShedding();
 
@@ -252,7 +244,7 @@ class DataCollectorServiceSwitchTest {
     @Test
     void reconcileLoadSheddingShouldPauseExchangeWhenRemediationRequiresFullExchangeStop() throws Exception {
         ReflectionTestUtils.setField(service, "loadSheddingEnabled", false);
-        when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.ofEntries(
+        when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(JsonUtil.toJson(Map.ofEntries(
                 Map.entry("active", true),
                 Map.entry("action", "PAUSE_EXCHANGE_AND_REDUCE_LOAD"),
                 Map.entry("scope", "EXCHANGE"),
@@ -263,7 +255,7 @@ class DataCollectorServiceSwitchTest {
                 Map.entry("reason", "dqIncident=ALERT,exchange=BYBIT"),
                 Map.entry("incidentStatus", "ALERT"),
                 Map.entry("expireAt", System.currentTimeMillis() + 120_000L),
-                Map.entry("updatedAt", System.currentTimeMillis())));
+                Map.entry("updatedAt", System.currentTimeMillis()))));
 
         service.reconcileLoadShedding();
 
@@ -277,7 +269,7 @@ class DataCollectorServiceSwitchTest {
 
     @Test
     void reconcileLoadSheddingShouldConsumeJsonRemediationFromStringRedisTemplate() throws Exception {
-        DataCollectorService jsonService = newServiceWithStringRedisTemplate();
+        DataCollectorService jsonService = newService();
         configureActiveProfile(jsonService);
         ReflectionTestUtils.setField(jsonService, "loadSheddingEnabled", false);
         when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn("""
@@ -292,19 +284,17 @@ class DataCollectorServiceSwitchTest {
         verify(subscriptionSwitcher).rebuildOkx(List.of("BTC-USDT", "ETH-USDT"));
         verify(subscriptionSwitcher).rebuildBinance(List.of("ethusdt"));
         verify(subscriptionSwitcher).rebuildBybit(List.of("BTC-USDT", "ETH-USDT"));
-        verify(valueOperations, never()).get("control:collector:dq:remediation:current");
     }
 
     @Test
-    void reconcileLoadSheddingShouldNotFallbackToObjectRemediationWhenStringRedisTemplateIsPresent() {
-        DataCollectorService jsonService = newServiceWithStringRedisTemplate();
+    void reconcileLoadSheddingShouldKeepProfileWhenRemediationIsMissing() {
+        DataCollectorService jsonService = newService();
         configureActiveProfile(jsonService);
         ReflectionTestUtils.setField(jsonService, "loadSheddingEnabled", false);
         when(stringValueOperations.get("control:collector:dq:remediation:current")).thenReturn(null);
 
         jsonService.reconcileLoadShedding();
 
-        verify(valueOperations, never()).get("control:collector:dq:remediation:current");
         verifyNoInteractions(subscriptionSwitcher);
     }
 
@@ -363,7 +353,7 @@ class DataCollectorServiceSwitchTest {
         }
     }
 
-    private DataCollectorService newServiceWithoutStringRedisTemplate() {
+    private DataCollectorService newService() {
         return new DataCollectorService(
                 new OkxApiProperties(),
                 new BinanceProperties(),
@@ -372,20 +362,6 @@ class DataCollectorServiceSwitchTest {
                 sourceHealthService,
                 symbolMappingClient,
                 tradeEventProcessor,
-                redisTemplate,
-                subscriptionSwitcher);
-    }
-
-    private DataCollectorService newServiceWithStringRedisTemplate() {
-        return new DataCollectorService(
-                new OkxApiProperties(),
-                new BinanceProperties(),
-                new BybitProperties(),
-                binanceEndpointManager,
-                sourceHealthService,
-                symbolMappingClient,
-                tradeEventProcessor,
-                redisTemplate,
                 stringRedisTemplate,
                 subscriptionSwitcher);
     }

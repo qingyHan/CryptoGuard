@@ -7,7 +7,7 @@ import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -74,7 +74,7 @@ public class CollectorMonitorDaemon {
     private final SourceHealthService   sourceHealthService;
     private final SymbolMappingClient   symbolMappingClient;
     private final BinanceEndpointManager binanceEndpointManager;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final ReconnectDelegate     reconnectDelegate;
     private final AtomicLong            messageCount;
     private final long                  sourceReconnectStaleMs;
@@ -93,7 +93,7 @@ public class CollectorMonitorDaemon {
             SourceHealthService sourceHealthService,
             SymbolMappingClient symbolMappingClient,
             BinanceEndpointManager binanceEndpointManager,
-            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate redisTemplate,
             ReconnectDelegate reconnectDelegate,
             AtomicLong messageCount,
             long sourceReconnectStaleMs) {
@@ -279,16 +279,25 @@ public class CollectorMonitorDaemon {
             double mps = DataCollectorService.computeMessagesPerSecond(
                     previousCount, totalCount, previousTime, currentTime);
 
-            redisTemplate.opsForValue().set("monitor:kafka:messages_received",  totalCount);
-            redisTemplate.opsForValue().set("monitor:kafka:messages_per_second", mps);
-            redisTemplate.opsForValue().set("monitor:kafka:last_message_time",   currentTime);
-            redisTemplate.opsForValue().set("monitor:kafka:status",             "RUNNING");
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_received", totalCount);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":messages_per_second", String.format("%.2f", mps));
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_message_time", currentTime);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":last_update_time", currentTime);
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":status", "RUNNING");
-            redisTemplate.opsForValue().set("monitor:kafka:topic:" + KafkaTopics.CRYPTO_TRADES + ":producer", "CollectorService");
+            String total = String.valueOf(totalCount);
+            String rate = String.format("%.2f", mps);
+            String timestamp = String.valueOf(currentTime);
+            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_RECEIVED, total);
+            redisTemplate.opsForValue().set(RedisKeys.KAFKA_MESSAGES_PER_SECOND, rate);
+            redisTemplate.opsForValue().set(RedisKeys.KAFKA_LAST_MESSAGE_TIME, timestamp);
+            redisTemplate.opsForValue().set(RedisKeys.KAFKA_STATUS, "RUNNING");
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_received"), total);
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "messages_per_second"), rate);
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_message_time"), timestamp);
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "last_update_time"), timestamp);
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "status"), "RUNNING");
+            redisTemplate.opsForValue().set(
+                    RedisKeys.buildKafkaTopicMetricKey(KafkaTopics.CRYPTO_TRADES, "producer"), "CollectorService");
 
             log.debug("Updated Kafka monitoring stats: total={}, rate={}/s",
                     totalCount, String.format("%.2f", mps));

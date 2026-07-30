@@ -12,7 +12,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.java_websocket.enums.ReadyState;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -70,13 +69,7 @@ class DataCollectorServiceLeadershipTest {
     private TradeEventProcessor tradeEventProcessor;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @Mock
     private StringRedisTemplate stringRedisTemplate;
-
-    @Mock
-    private ValueOperations<String, Object> valueOperations;
 
     @Mock
     private ValueOperations<String, String> stringValueOperations;
@@ -97,9 +90,7 @@ class DataCollectorServiceLeadershipTest {
         bybitProperties.setSymbols(List.of());
 
         lenient().when(tradeEventProcessor.getMessageCount()).thenReturn(new AtomicLong());
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
-        lenient().when(valueOperations.get("control:collector:dq:remediation:current")).thenReturn(Map.of());
 
         service = new DataCollectorService(
                 okxApiProperties,
@@ -109,7 +100,6 @@ class DataCollectorServiceLeadershipTest {
                 sourceHealthService,
                 symbolMappingClient,
                 tradeEventProcessor,
-                redisTemplate,
                 stringRedisTemplate,
                 null);
         ReflectionTestUtils.setField(service, "leadershipEnabled", true);

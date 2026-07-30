@@ -185,7 +185,11 @@
   JSON 字符串，价格、DQ 和时间戳固定为普通十进制/整数字符串；生产者和消费者均使用 `StringRedisTemplate`
   或 Jedis 原始字符串。此项同时修复偏离热信号由 Flink/Jedis 写入 `timestamp|sigma`、融合引擎却按 Jackson
   对象读取而始终降级的问题。旧对象值由 2～5 分钟 TTL 自然过期，不引入长期双读。
-- **序列化迁移（剩余）**：model/strategy 及 collector Kafka monitor stats 仍有
+- **运行监控值契约（IMPLEMENTED_OFFLINE）**：collector Kafka 统计和 source last-seen 已改为普通字符串，
+  collector 的对象模板及专用配置已删除；Kafka/Flink/ClickHouse/throughput 的跨模块 key 由 `RedisKeys`
+  统一。API 不再读取从未有生产者的 Flink 全局速率/时间键，而是通过有界 `SCAN` + `MGET` 汇总 120 秒内
+  新鲜 subtask 分桶；60 秒吞吐历史也按秒汇总各 subtask，修复长期显示 0 和可用性恒 false 的错误。
+- **序列化迁移（剩余）**：model/strategy 与 API 内部短期行情缓存仍有
   `RedisTemplate<String,Object>`。后续继续逐 key 族定义 schema、同步迁移生产者与消费者；禁止一次性全局替换。
 
 ### B9. WebSocket 投递语义（按需）
