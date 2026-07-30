@@ -53,7 +53,7 @@ public final class KafkaTopics {
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.DqRejectedTradeEvent} JSON<br>
      * <strong>Producer:</strong> Flink DwdEtlJob<br>
-     * <strong>Consumer:</strong> API/排障系统（当前主要用于事件留痕与未来 drill-down）<br>
+     * <strong>Consumer:</strong> API 实时工作台、Flink DqDiagnosticJob<br>
      * <strong>用途:</strong> 保留被 DQ 过滤拒绝的原始证据，避免低质事件直接蒸发
      * </p>
      */
@@ -90,11 +90,6 @@ public final class KafkaTopics {
      * </p>
      */
     public static final String CRYPTO_ALERTS = "crypto-alerts";
-
-    /**
-     * 市场统计数据主题
-     */
-    public static final String CRYPTO_MARKET_STATS = "crypto-market-stats";
 
     /**
      * 跨交易所套利预警主题 (LT6)
@@ -145,7 +140,11 @@ public final class KafkaTopics {
                         TradeEvent.class,
                         "realtime",
                         List.of("DwdEtlJob"),
-                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
+                        List.of(
+                                "KlineAggregationJob",
+                                "CrossExchangeArbitrageJob",
+                                "CrossSourceValidator",
+                                "TrustScoreRollingJob"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
                         CRYPTO_TRADES_DQ_QUARANTINE,
@@ -154,7 +153,7 @@ public final class KafkaTopics {
                         DqRejectedTradeEvent.class,
                         "data-quality",
                         List.of("DwdEtlJob"),
-                        List.of("KafkaConsumerService"),
+                        List.of("KafkaConsumerService", "DqDiagnosticJob"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
                         CRYPTO_TRADES_SUSPECT,
@@ -173,7 +172,7 @@ public final class KafkaTopics {
                         KlineData.class,
                         "realtime",
                         List.of("KlineAggregationJob"),
-                        List.of("PriceCepAlertJob", "PriceAnomalyDetectionJob"),
+                        List.of("FeatureSnapshotJob"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
                         CRYPTO_ALERTS,
@@ -184,15 +183,6 @@ public final class KafkaTopics {
                         List.of("KlineAggregationJob", "CrossExchangeArbitrageJob"),
                         List.of("KafkaConsumerService"),
                         TopicLifecycle.ACTIVE),
-                new TopicContract(
-                        CRYPTO_MARKET_STATS,
-                        "v1.market-stats",
-                        "Market statistics JSON",
-                        Map.class,
-                        "market",
-                        List.of(),
-                        List.of("KafkaConsumerService"),
-                        TopicLifecycle.RESERVED),
                 new TopicContract(
                         CRYPTO_ARBITRAGE,
                         "v1.arbitrage-alert",
@@ -218,7 +208,10 @@ public final class KafkaTopics {
                         DepthEvent.class,
                         "market",
                         List.of("DepthCollectorService"),
-                        List.of("DepthLiquidityJob"),
+                        // No Kafka consumer exists yet. The collector also writes the latest
+                        // snapshot to Redis for the order-book API; the planned liquidity job
+                        // must be added to this contract only when it is implemented.
+                        List.of(),
                         TopicLifecycle.OPTIONAL)
         );
     }

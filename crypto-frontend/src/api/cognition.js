@@ -2,7 +2,7 @@ import request from '@/utils/request'
 import { devWarn } from '@/utils/devLog'
 
 /*
- * [3.1.0] Java agent 已退役，对话推理与持久化由 Python 认知 Sidecar 独占。
+ * Java agent 已退役，对话推理与持久化由 Python 认知 Sidecar 独占。
  * http 拦截器已解包后端 ApiResponse → 直接得到 Python 载荷（camelCase）。
  * 以下归一化层把 Python 契约映射为前端内部 message 模型，组件无需感知后端变化：
  *   AgentResponse{sessionId,answer,steps[stepIndex,actionName,actionInput,latencyMs,...]}
@@ -331,7 +331,7 @@ export const compileCepRule = (data) => {
 }
 
 /**
- * 30天历史数据 Dry-Run 诊断接口：在 Mini-Cluster 回放 CEP 规则并返回评估诊断
+ * 使用最多 30 天可观测 K 线执行受限的 1–2 步确定性 CEP 近似评估。
  *
  * @param {Object} data { compiledRuleJson }
  * @returns {Promise<ApiResponse<Object>>}

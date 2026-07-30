@@ -56,30 +56,6 @@ class RedisKeysTest {
     }
 
     // ──────────────────────────────────────────────
-    // buildStatsKey
-    // ──────────────────────────────────────────────
-
-    @Test
-    @DisplayName("buildStatsKey: 正常构建")
-    void buildStatsKey_normal() {
-        assertEquals("crypto:stats:SOL-USDT:5m", RedisKeys.buildStatsKey("SOL-USDT", "5m"));
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @DisplayName("buildStatsKey: symbol无效 → 异常")
-    void buildStatsKey_invalidSymbol(String symbol) {
-        assertThrows(IllegalArgumentException.class, () -> RedisKeys.buildStatsKey(symbol, "5m"));
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @DisplayName("buildStatsKey: timeWindow无效 → 异常")
-    void buildStatsKey_invalidTimeWindow(String tw) {
-        assertThrows(IllegalArgumentException.class, () -> RedisKeys.buildStatsKey("BTC-USDT", tw));
-    }
-
-    // ──────────────────────────────────────────────
     // buildVolumeMaKey
     // ──────────────────────────────────────────────
 

@@ -173,7 +173,7 @@ submit_all_jobs_once() {
 
   # 1. K 线聚合 + 技术分析 + 智能预警（超级作业）
   #    内含 RealTimeAnalyzer + EnhancedAlertEngine，已覆盖价格/量能/趋势检测
-  #    输出: ClickHouse ODS/DWS/ADS + Redis + Kafka (kline/alerts/market-stats)
+  #    输出: ClickHouse ODS/DWS/ADS + Redis + Kafka (kline/alerts)
   submit_job_if_needed "Kline Aggregation Job" \
     --class com.crypto.flink.job.KlineAggregationJob \
     "${FLINK_JAR_PATH}" \
@@ -353,9 +353,6 @@ submit_all_jobs_once() {
   # 已停用作业（勿取消注释，功能已被核心作业覆盖或非必要）
   # ===================================================================
 
-  # ❌ PriceAnomalyDetectionJob — 功能完全被 KlineAggregationJob 内置 EnhancedAlertEngine 覆盖
-  # ❌ VolumeAnalysisJob         — 源码自承"仅用于演示流处理数据流转"，量能异常逻辑不正确
-  # ❌ PriceCepAlertJob          — 与 KlineAgg AlertEngine 功能重叠，CEP 状态机开销高
   # ❌ DwdToKlineAggJob          — 批量补偿作业，不应常驻。需要时手动执行:
   #      flink run --class com.crypto.flink.job.DwdToKlineAggJob \
   #        crypto-flink-jobs-1.0.0-shaded.jar \

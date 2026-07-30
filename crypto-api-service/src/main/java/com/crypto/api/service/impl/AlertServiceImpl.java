@@ -9,6 +9,7 @@ import com.crypto.api.dto.PageResult;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertBriefService;
+import com.crypto.api.service.AlertCaseIndexService;
 import com.crypto.api.service.AlertIngestionResult;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.security.CurrentUserContext;
@@ -56,13 +57,16 @@ public class AlertServiceImpl implements AlertService {
 
     private final AlertRecordMapper alertRecordMapper;
     private final AlertBriefService alertBriefService;
+    private final AlertCaseIndexService alertCaseIndexService;
 
     @Value("${crypto.alert.dedup-suppression-minutes:5}")
     private int dedupSuppressionMinutes = 5;
 
-    public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService) {
+    public AlertServiceImpl(AlertRecordMapper alertRecordMapper, AlertBriefService alertBriefService,
+            AlertCaseIndexService alertCaseIndexService) {
         this.alertRecordMapper = alertRecordMapper;
         this.alertBriefService = alertBriefService;
+        this.alertCaseIndexService = alertCaseIndexService;
     }
 
     /**
@@ -499,6 +503,10 @@ public class AlertServiceImpl implements AlertService {
                 .set(AlertRecordPO::getUpdatedAt, now);
         int updated = alertRecordMapper.update(null, updateWrapper);
         log.info("解除预警：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
+        if (updated > 0) {
+            // [P5-A5] RESOLVED 即异步归档进案例库（旁路，失败不影响解除结果）
+            alertCaseIndexService.indexResolvedAlertAsync(existing);
+        }
         return updated > 0;
     }
 

@@ -55,7 +55,11 @@ class CaseLibraryServiceTest {
         cognitionProperties.setEnabled(true);
         cognitionProperties.getCaselib().setEnabled(true);
 
-        service = new CaseLibraryService(pgvectorClient, featureVectorizer, klineSource, cognitionProperties);
+        service = new CaseLibraryService(
+                pgvectorClient, featureVectorizer, klineSource, cognitionProperties, (taskName, action) -> {
+                    action.run();
+                    return true;
+                });
     }
 
     @Test

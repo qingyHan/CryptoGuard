@@ -1,6 +1,6 @@
 package com.crypto.cognition.report;
 
-import com.crypto.cognition.config.CognitionProperties;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,12 +21,11 @@ import static org.mockito.Mockito.*;
  * @author Antigravity
  * @since 1.0.0
  */
-@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java monthly-report fallback.
 class MonthlyReviewServiceTest {
 
     private JdbcTemplate mysqlJdbcTemplate;
     private JdbcTemplate clickHouseJdbcTemplate;
-    private CognitionProperties cognitionProperties;
+    private CognitionSidecarGateway sidecarGateway;
     private ObjectMapper objectMapper;
     private MonthlyReviewService monthlyReviewService;
 
@@ -34,13 +33,13 @@ class MonthlyReviewServiceTest {
     void setUp() {
         mysqlJdbcTemplate = mock(JdbcTemplate.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
-        cognitionProperties = new CognitionProperties();
+        sidecarGateway = mock(CognitionSidecarGateway.class);
         objectMapper = new ObjectMapper();
 
         monthlyReviewService = new MonthlyReviewService(
                 mysqlJdbcTemplate,
                 clickHouseJdbcTemplate,
-                cognitionProperties,
+                sidecarGateway,
                 objectMapper
         );
     }
@@ -51,14 +50,14 @@ class MonthlyReviewServiceTest {
         Long userId = 88888L;
         int year = 2026;
         int month = 5;
-        cognitionProperties.setEnabled(false); // 关闭 Python 引擎
+        when(sidecarGateway.isEnabled()).thenReturn(false);
 
-        // 模拟 ClickHouse 胜率查询 (返回 80% 胜率)
+        // 模拟 ClickHouse 全局反馈指标（80% 建议接受率，10 个样本）
         when(clickHouseJdbcTemplate.query(
                 contains("cog_feedback_log"),
                 anyResultSetExtractor(),
                 eq(202605)
-        )).thenReturn(0.80f);
+        )).thenReturn(new MonthlyReviewService.FeedbackMetric("AVAILABLE", 10L, 0.80f));
 
         // 模拟 MySQL 决策轨迹查询
         List<Map<String, Object>> mockHistory = new ArrayList<>();
@@ -83,13 +82,14 @@ class MonthlyReviewServiceTest {
         assertNotNull(report);
         assertTrue(report.contains("月度认知复盘与诊断报告 (生成降级)"));
         assertTrue(report.contains("用户 ID**: `88888`"));
-        assertTrue(report.contains("当月胜率**: `80.00%`"));
-        assertTrue(report.contains("认知得分**: `92.00`")); // 60.0 + 0.8 * 40.0 = 92.0
+        assertTrue(report.contains("全局建议接受率**: `80.00%（全局，样本 10）`"));
+        assertTrue(report.contains("不是个人胜率、收益率或认知评分"));
 
         // 验证 ClickHouse 是否落库成功
         ArgumentCaptor<Object> argCaptor = ArgumentCaptor.forClass(Object.class);
         verify(clickHouseJdbcTemplate).update(
                 contains("INSERT INTO crypto_data.user_monthly_reports"),
+                argCaptor.capture(),
                 argCaptor.capture(),
                 argCaptor.capture(),
                 argCaptor.capture(),
@@ -103,8 +103,9 @@ class MonthlyReviewServiceTest {
         assertEquals(userId, values.get(1)); // user_id
         assertEquals("2026-05", values.get(2)); // year_month
         assertEquals(report, values.get(3)); // content
-        assertEquals(92.0f, (Float) values.get(4), 0.01f); // cognitive_score
-        assertEquals(0.80f, (Float) values.get(5), 0.01f); // verdict_accuracy
+        assertEquals("AVAILABLE", values.get(4));
+        assertEquals(10L, values.get(5));
+        assertEquals(0.80f, (Float) values.get(6), 0.01f);
     }
 
     @Test
@@ -113,16 +114,19 @@ class MonthlyReviewServiceTest {
         Long userId = 99999L;
         int year = 2026;
         int month = 5;
-        cognitionProperties.setEnabled(true);
-        // 设置一个无效的 Python 服务端 URL 触发 HTTP 连接异常，确保自愈降级
-        cognitionProperties.setPythonEngineUrl("http://invalid-engine-service-host-port:8989");
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(
+                eq("/api/cognition/review/monthly"),
+                any(),
+                eq(MonthlyReviewService.MonthlyReviewResponseDto.class)))
+                .thenThrow(new RuntimeException("Sidecar unavailable"));
 
-        // 模拟 ClickHouse 胜率查询 (返回 70% 胜率)
+        // 模拟 ClickHouse 全局建议接受率
         when(clickHouseJdbcTemplate.query(
                 anyString(),
                 anyResultSetExtractor(),
                 eq(202605)
-        )).thenReturn(0.70f);
+        )).thenReturn(new MonthlyReviewService.FeedbackMetric("AVAILABLE", 20L, 0.70f));
 
         // 模拟 MySQL 决策轨迹查询为空
         when(mysqlJdbcTemplate.query(
@@ -139,33 +143,34 @@ class MonthlyReviewServiceTest {
         assertNotNull(report);
         assertTrue(report.contains("月度认知复盘与诊断报告 (生成降级)"));
         assertTrue(report.contains("用户 ID**: `99999`"));
-        assertTrue(report.contains("当月胜率**: `70.00%`"));
-        assertTrue(report.contains("认知得分**: `88.00`")); // 60.0 + 0.7 * 40.0 = 88.0
+        assertTrue(report.contains("全局建议接受率**: `70.00%（全局，样本 20）`"));
+        assertTrue(report.contains("不是个人胜率、收益率或认知评分"));
 
-        // 验证即使 HTTP 请求抛出异常，Java 侧也优雅落库降级报告，实现 100% 高可用
+        // HTTP 失败后仍落库，但保留真实指标语义，不生成认知评分。
         verify(clickHouseJdbcTemplate, times(1)).update(
                 contains("INSERT INTO crypto_data.user_monthly_reports"),
                 anyString(),
                 eq(userId),
                 eq("2026-05"),
                 eq(report),
-                eq(88.0f),
+                eq("AVAILABLE"),
+                eq(20L),
                 eq(0.70f)
         );
     }
 
     @Test
-    void shouldCalculateDefaultAccuracyWhenNoSamplesFound() {
+    void shouldExposeNoSampleInsteadOfInventingDefaultAccuracy() {
         // Given
         Long userId = 77777L;
-        cognitionProperties.setEnabled(false);
+        when(sidecarGateway.isEnabled()).thenReturn(false);
 
-        // 模拟 ClickHouse 胜率查询返回 0 total，返回默认基准 75% 胜率
+        // 无样本时必须显式 NO_SAMPLE，不得伪造 75% 胜率。
         when(clickHouseJdbcTemplate.query(
                 anyString(),
                 anyResultSetExtractor(),
                 anyInt()
-        )).thenReturn(0.75f);
+        )).thenReturn(MonthlyReviewService.FeedbackMetric.noSample());
 
         when(mysqlJdbcTemplate.query(
                 anyString(),
@@ -179,7 +184,8 @@ class MonthlyReviewServiceTest {
 
         // Then
         assertNotNull(report);
-        assertTrue(report.contains("当月胜率**: `75.00%`"));
-        assertTrue(report.contains("认知得分**: `90.00`")); // 60.0 + 0.75 * 40.0 = 90.0
+        assertTrue(report.contains("全局建议接受率**: `不可用（NO_SAMPLE）`"));
+        assertTrue(report.contains("不是个人胜率、收益率或认知评分"));
+        assertFalse(report.contains("75.00%"));
     }
 }

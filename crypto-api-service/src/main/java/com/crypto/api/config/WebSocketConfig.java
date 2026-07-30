@@ -127,9 +127,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 // [H-A5] SUBSCRIBE destination ACL
                 if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
                     String dest = accessor.getDestination();
-                    if (dest != null && !isDestinationAllowed(dest, accessor.getUser())) {
+                    java.security.Principal user = accessor.getUser();
+                    if (dest != null && !isDestinationAllowed(dest, user)) {
                         log.warn("Reject STOMP SUBSCRIBE: user={} dest={}",
-                                accessor.getUser() == null ? "anon" : accessor.getUser().getName(), dest);
+                                user == null ? "anon" : user.getName(), dest);
                         throw new org.springframework.messaging.MessageDeliveryException(
                                 "Subscription not permitted: " + dest);
                     }

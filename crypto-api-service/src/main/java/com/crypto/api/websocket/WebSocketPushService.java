@@ -1,5 +1,6 @@
 package com.crypto.api.websocket;
 
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -20,7 +21,6 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>{@code /topic/alerts}: 所有预警广播</li>
  *   <li>{@code /topic/alerts/{symbol}}: 特定币种预警</li>
  *   <li>{@code /topic/alert-brief}: 告警自动简报</li>
- *   <li>{@code /topic/market-stats}: 市场统计数据</li>
  *   <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
  * </ul>
  *
@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Slf4j
 @Service
-public class WebSocketPushService {
+public class WebSocketPushService implements RealtimeEventPublisher {
 
     private final SimpMessagingTemplate messagingTemplate;
 
@@ -75,6 +75,7 @@ public class WebSocketPushService {
      *
      * @param alertRecord 预警记录对象，不能为null
      */
+    @Override
     public void pushAlert(AlertRecord alertRecord) {
         if (alertRecord == null) {
             log.warn("尝试推送空的预警记录");
@@ -101,6 +102,7 @@ public class WebSocketPushService {
      * @param symbol      交易对符号，如"BTCUSDT"，不能为空
      * @param alertRecord 预警记录对象，不能为null
      */
+    @Override
     public void pushAlertToSymbol(String symbol, AlertRecord alertRecord) {
         if (symbol == null || symbol.isBlank() || alertRecord == null) {
             log.warn("pushAlertToSymbol参数无效：交易对={}", symbol);
@@ -119,6 +121,7 @@ public class WebSocketPushService {
         }
     }
 
+    @Override
     public void pushAlertBrief(Map<String, Object> brief) {
         if (brief == null || brief.isEmpty()) {
             log.warn("尝试推送空的告警简报");
@@ -133,30 +136,9 @@ public class WebSocketPushService {
     }
 
     /**
-     * 推送市场统计数据
-     * <p>
-     * 客户端需要订阅 /topic/market-stats 主题
-     *
-     * @param statistics 市场统计数据
-     */
-    public void pushMarketStats(Map<String, Object> statistics) {
-        if (statistics == null || statistics.isEmpty()) {
-            log.warn("尝试推送空的统计数据");
-            return;
-        }
-        try {
-            messagingTemplate.convertAndSend("/topic/market-stats", statistics);
-
-            log.debug("推送市场统计数据到WebSocket");
-
-        } catch (Exception e) {
-            log.error("通过WebSocket推送市场统计数据失败：{}", e.getMessage(), e);
-        }
-    }
-
-    /**
      * 推送套利机会到全量主题。
      */
+    @Override
     public void pushArbitrage(Object arbitragePayload) {
         if (arbitragePayload == null) {
             log.warn("尝试推送空的套利机会");
@@ -173,6 +155,7 @@ public class WebSocketPushService {
     /**
      * 推送套利机会到指定交易对主题。
      */
+    @Override
     public void pushArbitrageToSymbol(String symbol, Object arbitragePayload) {
         if (symbol == null || symbol.isBlank() || arbitragePayload == null) {
             log.warn("pushArbitrageToSymbol参数无效：交易对={}", symbol);
@@ -190,6 +173,7 @@ public class WebSocketPushService {
     /**
      * 推送 DQ 隔离事件到全量主题。
      */
+    @Override
     public void pushDqQuarantine(Object dqPayload) {
         if (dqPayload == null) {
             log.warn("尝试推送空的 DQ 隔离事件");
@@ -206,6 +190,7 @@ public class WebSocketPushService {
     /**
      * 推送 DQ 隔离事件到指定交易对主题。
      */
+    @Override
     public void pushDqQuarantineToSymbol(String symbol, Object dqPayload) {
         if (symbol == null || symbol.isBlank() || dqPayload == null) {
             log.warn("pushDqQuarantineToSymbol 参数无效：交易对={}", symbol);
@@ -223,6 +208,7 @@ public class WebSocketPushService {
     /**
      * 推送 DQ 事件态到工作台主题。
      */
+    @Override
     public void pushDqIncident(Object incidentPayload) {
         if (incidentPayload == null) {
             log.warn("尝试推送空的 DQ 事件态");
@@ -284,6 +270,7 @@ public class WebSocketPushService {
      * @param username 用户名
      * @param message  消息内容
      */
+    @Override
     public boolean pushToUser(String username, Object message) {
         if (username == null || username.isBlank() || message == null) {
             log.warn("pushToUser参数无效：用户名={}", username);
@@ -308,6 +295,7 @@ public class WebSocketPushService {
      *
      * @param message 系统消息
      */
+    @Override
     public void broadcastSystemMessage(Object message) {
         if (message == null) {
             log.warn("尝试广播空的系统消息");

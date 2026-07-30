@@ -93,7 +93,7 @@ public class StorageStatsRepository {
     }
 
     public static List<String> monitoringTables() {
-        return MONITORING_TABLES;
+        return List.copyOf(MONITORING_TABLES);
     }
 
     /**

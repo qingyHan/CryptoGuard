@@ -5,7 +5,7 @@ import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
-import com.crypto.api.service.MarketDataService;
+import com.crypto.api.port.outbound.MarketDataQueryPort;
 import com.crypto.common.utils.DateTimeUtil;
 import org.springframework.stereotype.Service;
 
@@ -20,10 +20,10 @@ public class PaperTradingRealtimeFeedSource {
 
     private static final String DEFAULT_INTERVAL = "1m";
 
-    private final MarketDataService marketDataService;
+    private final MarketDataQueryPort marketDataQueryPort;
 
-    public PaperTradingRealtimeFeedSource(MarketDataService marketDataService) {
-        this.marketDataService = marketDataService;
+    public PaperTradingRealtimeFeedSource(MarketDataQueryPort marketDataQueryPort) {
+        this.marketDataQueryPort = marketDataQueryPort;
     }
 
     public PaperTradingBarRequest latestBar(String symbol, String interval,
@@ -43,7 +43,7 @@ public class PaperTradingRealtimeFeedSource {
 
     private PaperTradingBarRequest latestKlineBar(String symbol, String interval,
             PaperTradingRealtimeFeedRequest request, String strategyType) {
-        MarketDataDTO.KlineResponse response = marketDataService.getKlineData(MarketDataDTO.KlineQueryRequest.builder()
+        MarketDataDTO.KlineResponse response = marketDataQueryPort.getKlineData(MarketDataDTO.KlineQueryRequest.builder()
                 .symbol(symbol)
                 .interval(interval)
                 .limit(1)
@@ -73,7 +73,7 @@ public class PaperTradingRealtimeFeedSource {
 
     private PaperTradingBarRequest latestTickerBar(String symbol, String interval,
             PaperTradingRealtimeFeedRequest request, String strategyType) {
-        MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice(symbol, "fused");
+        MarketDataDTO.PriceData priceData = marketDataQueryPort.getRealtimePrice(symbol, "fused");
         if (priceData == null || priceData.getPrice() == null) {
             return null;
         }

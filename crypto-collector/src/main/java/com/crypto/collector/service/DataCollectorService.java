@@ -938,7 +938,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             }
         }
         clientsToClose.forEach(client -> {
-            try { client.close(); } catch (Exception ignore) { /* ignore */ }
+            try {
+                client.close();
+            } catch (Exception failure) {
+                log.debug("Best-effort shared client close failed: type={}",
+                        failure.getClass().getSimpleName());
+            }
         });
     }
 
@@ -967,7 +972,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             mapping.put(symbol, newClient);
         }
         previousClients.forEach(client -> {
-            try { client.close(); } catch (Exception ignore) { /* ignore */ }
+            try {
+                client.close();
+            } catch (Exception failure) {
+                log.debug("Best-effort replaced client close failed: type={}",
+                        failure.getClass().getSimpleName());
+            }
         });
     }
 
@@ -1156,12 +1166,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     private void closeAllOkxClients() {
-        new LinkedHashSet<>(clientMap.values()).forEach(c -> { try { c.close(); } catch (Exception ignore) { /* ignore */ } });
+        new LinkedHashSet<>(clientMap.values()).forEach(c -> closeClientBestEffort(c, "OKX"));
         clientMap.clear();
     }
 
     private void closeAllBinanceClients() {
-        new LinkedHashSet<>(binanceClientMap.values()).forEach(c -> { try { c.close(); } catch (Exception ignore) { /* ignore */ } });
+        new LinkedHashSet<>(binanceClientMap.values()).forEach(c -> closeClientBestEffort(c, "Binance"));
         binanceClientMap.clear();
     }
 
@@ -1169,7 +1179,18 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         if (clientToClose == null || clientToClose == retainedClient) {
             return;
         }
-        try { clientToClose.close(); } catch (Exception ignore) { /* ignore */ }
+        closeClientBestEffort(clientToClose, "Bybit");
+    }
+
+    private void closeClientBestEffort(
+            org.java_websocket.client.WebSocketClient client,
+            String source) {
+        try {
+            client.close();
+        } catch (Exception failure) {
+            log.debug("Best-effort {} client close failed: type={}",
+                    source, failure.getClass().getSimpleName());
+        }
     }
 
     private List<String> normalizeStdSymbols(List<String> symbols) {

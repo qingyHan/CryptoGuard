@@ -1,6 +1,7 @@
 package com.crypto.api.service;
 
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.api.port.outbound.MarketDataQueryPort;
 
 import java.util.List;
 import java.util.Map;
@@ -12,7 +13,7 @@ import java.util.Map;
  * @author Qingyang Han
  * @since 1.0.0
  */
-public interface MarketDataService {
+public interface MarketDataService extends MarketDataQueryPort {
 
     /**
      * 获取实时价格

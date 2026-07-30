@@ -12,9 +12,10 @@
       </div>
       <div v-if="idx < stages.length - 1" class="pipeline-arrow">
         <svg width="40" height="20">
+          <!-- stroke 走 CSS 属性而非 SVG presentation attribute：后者不解析 var() -->
           <path
             :d="`M0 10 L30 10 M25 5 L30 10 L25 15`"
-            :stroke="stage.arrowColor || '#1890ff'"
+            :style="{ stroke: stage.arrowColor || 'var(--color-brand-500)' }"
             fill="none"
             stroke-width="2"
           />
@@ -49,28 +50,28 @@ const stages = computed(() => [
     iconClass: 'collector',
     icon: Connection,
     value: props.okxReceived,
-    arrowColor: '#1890ff'
+    arrowColor: 'var(--color-brand-500)'
   },
   {
     name: 'Kafka',
     iconClass: 'kafka',
     icon: FolderOpened,
     value: props.kafkaBuffered,
-    arrowColor: '#52c41a'
+    arrowColor: 'var(--color-success)'
   },
   {
     name: 'Flink',
     iconClass: 'flink',
     icon: DataLine,
     value: props.flinkProcessed,
-    arrowColor: '#722ed1'
+    arrowColor: 'var(--color-cognition)'
   },
   {
     name: 'ClickHouse',
     iconClass: 'clickhouse',
     icon: DocumentCopy,
     value: props.clickhouseStored,
-    arrowColor: '#faad14'
+    arrowColor: 'var(--color-warning)'
   },
   {
     name: '预警',
@@ -120,25 +121,26 @@ const stages = computed(() => [
   flex-shrink: 0;
 }
 
+/* 阶段图标配色映射到 token 语义序列：brand / success / violet(认知紫作二级分类色) / amber / danger */
 .stage-icon.collector {
-  background: rgba(24, 144, 255, 0.1);
-  color: #1890ff;
+  background: var(--color-brand-50);
+  color: var(--color-brand-500);
 }
 .stage-icon.kafka {
-  background: rgba(82, 196, 26, 0.1);
-  color: #52c41a;
+  background: var(--color-success-bg);
+  color: var(--color-success);
 }
 .stage-icon.flink {
-  background: rgba(114, 46, 209, 0.1);
-  color: #722ed1;
+  background: var(--color-cognition-bg);
+  color: var(--color-cognition);
 }
 .stage-icon.clickhouse {
-  background: rgba(250, 173, 20, 0.1);
-  color: #faad14;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 .stage-icon.alert {
-  background: rgba(245, 34, 45, 0.1);
-  color: #f5222d;
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
 }
 
 .stage-text {
@@ -161,7 +163,7 @@ const stages = computed(() => [
 }
 
 .stage-text .value.alert-num {
-  color: #f5222d;
+  color: var(--color-danger);
 }
 
 .pipeline-arrow {

@@ -1,0 +1,104 @@
+"""验证 Python 独占的诊断策略与结构化输出约束。"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from crypto_cognition_sidecar.api.contracts import DqDiagnoseRequest, OpsDiagnoseRequest
+from crypto_cognition_sidecar.diagnostics import DataQualityDiagnoser, OperationsDiagnoser
+
+
+@pytest.mark.asyncio
+async def test_data_quality_diagnosis_returns_controlled_vocabulary(monkeypatch):
+    class Response:
+        content = (
+            '{"cause":"seq_gap","confidence":0.8,'
+            '"suggestedAction":"quarantine","reason":"序列号不连续。"}'
+        )
+
+    async def fake_complete(**kwargs):
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.diagnostics.data_quality.complete_llm", fake_complete
+    )
+    request = DqDiagnoseRequest(
+        symbol="BTC-USDT",
+        source="BINANCE",
+        eventTime=1,
+        totalCount=10,
+        clockSkewCount=0,
+        latencySpikeCount=0,
+        seqGapCount=2,
+        avgDqScore=0.8,
+    )
+
+    response = await DataQualityDiagnoser().diagnose(request)
+
+    assert response.cause == "seq_gap"
+    assert response.suggested_action == "quarantine"
+
+
+@pytest.mark.asyncio
+async def test_data_quality_diagnosis_rejects_uncontrolled_model_action(monkeypatch):
+    class Response:
+        content = (
+            '{"cause":"restart_everything","confidence":4.2,'
+            '"suggestedAction":"delete_cluster","reason":"越界输出"}'
+        )
+
+    async def fake_complete(**kwargs):
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.diagnostics.data_quality.complete_llm", fake_complete
+    )
+    request = DqDiagnoseRequest(
+        symbol="BTC-USDT",
+        source="BINANCE",
+        eventTime=1,
+        totalCount=1,
+        clockSkewCount=0,
+        latencySpikeCount=0,
+        seqGapCount=0,
+        avgDqScore=1.0,
+    )
+
+    with pytest.raises(ValidationError):
+        await DataQualityDiagnoser().diagnose(request)
+
+
+@pytest.mark.asyncio
+async def test_operations_diagnosis_uses_runtime_evidence(monkeypatch):
+    captured: dict = {}
+
+    class Response:
+        content = (
+            '{"cause":"堆使用率过高","confidence":0.9,'
+            '"suggestedAction":"CAPTURE_HEAP_DUMP",'
+            '"remediationSteps":["先保存堆转储"]}'
+        )
+
+    async def fake_complete(**kwargs):
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.diagnostics.operations.complete_llm", fake_complete
+    )
+    request = OpsDiagnoseRequest(
+        serviceName="crypto-api-service",
+        errorMessage="OutOfMemoryError",
+        stackTrace="at service.method",
+        cpuUsage=50.0,
+        physicalMemoryUsage=80.0,
+        jvmHeapUsage=95.0,
+        runtimeEvidence={"provenance": "OBSERVED_DEPLOYMENT_RUNTIME"},
+    )
+
+    response = await OperationsDiagnoser().diagnose(request)
+
+    assert response.suggested_action == "CAPTURE_HEAP_DUMP"
+    assert "OBSERVED_DEPLOYMENT_RUNTIME" in captured["user_message"]
+    assert "Git" not in captured["user_message"]

@@ -18,7 +18,6 @@ import static org.mockito.Mockito.*;
  * UserDashboardService 单元测试类
  *
  * @author Qingyang Han
- * @since 3.6.0
  */
 public class UserDashboardServiceTest {
 

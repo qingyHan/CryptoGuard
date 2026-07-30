@@ -42,7 +42,6 @@ const callbacks = {
   onDqQuarantine: new Set(),
   onDqIncident: new Set(),
   onNotification: new Set(),
-  onMarketStats: new Set(),
   onPriceUpdate: new Set()
 }
 
@@ -65,8 +64,6 @@ const eventAliases = {
   onDqIncident: 'onDqIncident',
   notification: 'onNotification',
   onNotification: 'onNotification',
-  marketStats: 'onMarketStats',
-  onMarketStats: 'onMarketStats',
   priceUpdate: 'onPriceUpdate',
   onPriceUpdate: 'onPriceUpdate'
 }
@@ -230,7 +227,7 @@ export async function initWebSocket() {
  */
 // [M-W3] 拆分为"核心主题（连接即订阅）"+"feature 主题（按需懒订阅）"。
 // 核心：alerts + 个人 notifications + system —— 任何已登录用户都需要。
-// 按需：arbitrage / dq-quarantine / dq-incident / market-stats —— 仅相关 Workspace 打开时订阅。
+// 按需：arbitrage / dq-quarantine / dq-incident —— 仅相关 Workspace 打开时订阅。
 const FEATURE_TOPIC_DESCRIPTORS = {
   arbitrage: {
     destination: '/topic/arbitrage',
@@ -246,11 +243,6 @@ const FEATURE_TOPIC_DESCRIPTORS = {
     destination: '/topic/dq-quarantine/incident',
     callbackKey: 'onDqIncident',
     parseLabel: 'dq incident'
-  },
-  'market-stats': {
-    destination: '/topic/market-stats',
-    callbackKey: 'onMarketStats',
-    parseLabel: 'market stats'
   }
 }
 
@@ -386,7 +378,7 @@ export function unsubscribeFromPriceUpdate(symbol) {
 
 /**
  * 注册事件回调
- * @param {string} event 事件名称: 'connect', 'disconnect', 'error', 'alert', 'marketStats', 'priceUpdate'
+ * @param {string} event 事件名称: 'connect', 'disconnect', 'error', 'alert', 'priceUpdate'
  * @param {Function} callback 回调函数
  */
 export function onWebSocketEvent(event, callback) {

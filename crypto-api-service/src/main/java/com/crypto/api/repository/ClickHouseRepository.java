@@ -302,6 +302,22 @@ public class ClickHouseRepository {
     /**
      * 查询 DQ 隔离事件明细
      */
+    // [P5-A7] 跨源可疑事件读路径（monitor 域公开端点使用）
+    public List<java.util.Map<String, Object>> querySuspectEvents(String symbol, String source,
+            double minSigma, int recentHours, int limit) {
+        return dqRepository.querySuspectEvents(symbol, source, minSigma, recentHours, limit);
+    }
+
+    public java.util.Map<String, Object> querySuspectSummary(String symbol, String source,
+            double minSigma, int recentHours) {
+        return dqRepository.querySuspectSummary(symbol, source, minSigma, recentHours);
+    }
+
+    public List<java.util.Map<String, Object>> querySuspectSourceSummary(String symbol,
+            double minSigma, int recentHours, int limit) {
+        return dqRepository.querySuspectSourceSummary(symbol, minSigma, recentHours, limit);
+    }
+
     public List<java.util.Map<String, Object>> queryDqQuarantineEvents(String symbol, String exchange, String reasonCode, int limit) {
         return dqRepository.queryDqQuarantineEvents(symbol, exchange, reasonCode, limit);
     }

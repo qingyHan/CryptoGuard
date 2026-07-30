@@ -1,6 +1,5 @@
 package com.crypto.api.security;
 
-import com.crypto.api.config.SecurityConfigProperties;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.common.utils.DateTimeUtil;
 import io.jsonwebtoken.Jwts;

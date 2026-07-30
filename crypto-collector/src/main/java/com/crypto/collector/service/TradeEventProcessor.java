@@ -566,35 +566,33 @@ public class TradeEventProcessor {
         if (queue == null || hotKey == null || queue.isEmpty()) {
             return false;
         }
-        synchronized (queue) {
-            TradeEvent matched = null;
-            Iterator<TradeEvent> iterator = queue.descendingIterator();
-            int scanned = 0;
-            while (iterator.hasNext() && scanned < INGRESS_COALESCE_SCAN_LIMIT) {
-                TradeEvent queuedEvent = iterator.next();
-                scanned++;
-                if (hotKey.equals(buildIngressHotKey(queuedEvent))) {
-                    matched = queuedEvent;
-                    break;
-                }
+        TradeEvent matched = null;
+        Iterator<TradeEvent> iterator = queue.descendingIterator();
+        int scanned = 0;
+        while (iterator.hasNext() && scanned < INGRESS_COALESCE_SCAN_LIMIT) {
+            TradeEvent queuedEvent = iterator.next();
+            scanned++;
+            if (hotKey.equals(buildIngressHotKey(queuedEvent))) {
+                matched = queuedEvent;
+                break;
             }
-            if (matched == null || !queue.remove(matched)) {
-                return false;
-            }
-            if (queue.offerLast(latestEvent)) {
-                coalescedEventCount.incrementAndGet();
-                ingressHotKeyTrackers
-                        .computeIfAbsent(hotKey, ignored -> new IngressHotKeyTracker())
-                        .recordCoalesced(now);
-                logIngressGuard("coalesced_hot_key", hotKey, latestEvent);
-                return true;
-            }
-            if (!queue.offerFirst(matched)) {
-                log.warn("Collector ingress queue failed to restore coalesced event: hotKey={}, depth={}, capacity={}",
-                        hotKey, getIngressQueueDepth(), getIngressQueueCapacity());
-            }
+        }
+        if (matched == null || !queue.remove(matched)) {
             return false;
         }
+        if (queue.offerLast(latestEvent)) {
+            coalescedEventCount.incrementAndGet();
+            ingressHotKeyTrackers
+                    .computeIfAbsent(hotKey, ignored -> new IngressHotKeyTracker())
+                    .recordCoalesced(now);
+            logIngressGuard("coalesced_hot_key", hotKey, latestEvent);
+            return true;
+        }
+        if (!queue.offerFirst(matched)) {
+            log.warn("Collector ingress queue failed to restore coalesced event: hotKey={}, depth={}, capacity={}",
+                    hotKey, getIngressQueueDepth(), getIngressQueueCapacity());
+        }
+        return false;
     }
 
     private void cleanupIngressHotKeyTrackersIfNeeded(long now) {

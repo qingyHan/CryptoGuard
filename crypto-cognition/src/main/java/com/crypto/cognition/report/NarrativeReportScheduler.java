@@ -1,5 +1,6 @@
 package com.crypto.cognition.report;
 
+import com.crypto.cognition.port.outbound.ScheduledTaskCoordinator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,18 +28,24 @@ import java.util.List;
 @SuppressWarnings("deprecation") // Scheduler remains attached to legacy Java report fallback until Python review fully owns it.
 public class NarrativeReportScheduler {
 
+    static final String DAILY_TASK_NAME = "cognition-narrative-daily";
+    static final String WEEKLY_TASK_NAME = "cognition-narrative-weekly";
+
     private final NarrativeReportService reportService;
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JavaMailSender mailSender;
+    private final ScheduledTaskCoordinator scheduledTaskCoordinator;
 
     @Autowired
     public NarrativeReportScheduler(
             NarrativeReportService reportService,
             JdbcTemplate mysqlJdbcTemplate,
-            @Autowired(required = false) JavaMailSender mailSender) {
+            @Autowired(required = false) JavaMailSender mailSender,
+            ScheduledTaskCoordinator scheduledTaskCoordinator) {
         this.reportService = reportService;
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.mailSender = mailSender;
+        this.scheduledTaskCoordinator = scheduledTaskCoordinator;
     }
 
     /**
@@ -46,6 +53,10 @@ public class NarrativeReportScheduler {
      */
     @Scheduled(cron = "0 0 9 * * ?")
     public void generateDailyReport() {
+        scheduledTaskCoordinator.run(DAILY_TASK_NAME, this::generateDailyReportInternal);
+    }
+
+    private void generateDailyReportInternal() {
         log.info("定时任务触发：开始生成每日叙事报告");
         try {
             NarrativeReportResult report = reportService.generateReport("DAILY");
@@ -61,6 +72,10 @@ public class NarrativeReportScheduler {
      */
     @Scheduled(cron = "0 0 9 * * MON")
     public void generateWeeklyReport() {
+        scheduledTaskCoordinator.run(WEEKLY_TASK_NAME, this::generateWeeklyReportInternal);
+    }
+
+    private void generateWeeklyReportInternal() {
         log.info("定时任务触发：开始生成每周叙事报告");
         try {
             NarrativeReportResult report = reportService.generateReport("WEEKLY");

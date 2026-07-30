@@ -325,12 +325,12 @@ const {
 
 <style scoped lang="scss">
 .price-up {
-  color: #52c41a;
+  color: var(--color-up);
   font-weight: 500;
 }
 
 .price-down {
-  color: #f5222d;
+  color: var(--color-down);
   font-weight: 500;
 }
 

@@ -1,5 +1,6 @@
 package com.crypto.flink.analytics;
 
+import com.crypto.common.analytics.TechnicalIndicators;
 import com.crypto.common.entity.KlineData;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;

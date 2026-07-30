@@ -321,6 +321,27 @@ class EvidenceGraphBuilderTest {
     }
 
     @Test
+    @DisplayName("buildFor — 未知 provenance 不得升级为真实观测")
+    void unknownProvenanceIsConservativelySynthetic() {
+        when(klineSource.windowAround(any(), anyInt(), anyInt())).thenReturn(List.of());
+        when(orderbookSource.latestNear(any())).thenReturn(Map.of(
+                "symbol", "BTC_USDT",
+                "provenance", "UNTRUSTED_UNKNOWN",
+                "asks", List.of(),
+                "bids", List.of()));
+        when(tradeSource.burstNear(any(), anyLong())).thenReturn(List.of());
+        when(onChainEventSource.eventsNear(any(), any())).thenReturn(List.of());
+        when(featureSource.snapshotAt(any())).thenReturn(Map.of());
+        when(caseLibrarySource.recallTop(any(), anyInt())).thenReturn(List.of());
+        when(modelPredictionSource.predictionAt(any())).thenReturn(Map.of());
+        when(suspectSource.suspectNear(any())).thenReturn(List.of());
+
+        EvidenceNode orderbookNode = builder.buildFor(trigger).nodesByType(NodeType.ORDERBOOK_SNAPSHOT).getFirst();
+
+        assertEquals(DataProvenance.SYNTHETIC, orderbookNode.getProvenance());
+    }
+
+    @Test
     @DisplayName("buildFor — 时序与因果边推断细粒度校验")
     void testEdgeInferenceRules() {
         // 设置全部 Mock 数据

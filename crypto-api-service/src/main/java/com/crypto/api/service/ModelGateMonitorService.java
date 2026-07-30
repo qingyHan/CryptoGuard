@@ -165,12 +165,12 @@ public class ModelGateMonitorService {
                 "champion",
                 modelProperties.getBaselineModelName(),
                 Math.max(0.0d, 1.0d - sanitizeCanaryRatio()),
-                gate != null && sameText(gate.selectedModel(), modelProperties.getBaselineModelName()));
+                sameText(gate.selectedModel(), modelProperties.getBaselineModelName()));
         ModelGovernanceCandidate challenger = governanceCandidate(
                 "challenger",
                 modelProperties.getCanaryModelName(),
                 sanitizeCanaryRatio(),
-                gate != null && sameText(gate.selectedModel(), modelProperties.getCanaryModelName()));
+                sameText(gate.selectedModel(), modelProperties.getCanaryModelName()));
         ModelGovernanceDecision decision = buildGovernanceDecision(gate, registry, champion, challenger);
         boolean ready = registry.ready() && !decision.manualReviewRequired();
         return new ModelGovernanceSnapshot(

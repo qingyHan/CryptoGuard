@@ -123,7 +123,7 @@ public class SourceHealthMetricsScheduler {
                 Map<String, Object> parsed = MAPPER.readValue(str,
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 return parsed == null ? Map.of() : parsed;
-            } catch (Exception e) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 return Map.of();
             }
         }

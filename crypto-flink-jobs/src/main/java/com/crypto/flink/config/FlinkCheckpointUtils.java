@@ -56,8 +56,7 @@ public final class FlinkCheckpointUtils {
         int maxConcurrent = params.getInt("checkpoint.max-concurrent", DEFAULT_MAX_CONCURRENT);
 
         // 启用 Checkpoint 并指定 EXACTLY_ONCE 语义
-        @SuppressWarnings({"deprecation", "unused"})
-        var ignored = env.enableCheckpointing(intervalMs, CheckpointingMode.EXACTLY_ONCE);
+        env.enableCheckpointing(intervalMs, CheckpointingMode.EXACTLY_ONCE);
 
         CheckpointConfig config = env.getCheckpointConfig();
         config.setCheckpointTimeout(timeoutMs);

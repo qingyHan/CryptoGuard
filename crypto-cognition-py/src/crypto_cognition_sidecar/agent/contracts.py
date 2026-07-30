@@ -1,0 +1,81 @@
+"""Agent 数据契约"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+
+class _BaseSchema(BaseModel):
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        from_attributes=True,
+    )
+
+
+def _utc_now_naive() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+class ChatRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+    TOOL = "tool"
+
+
+class ChatMessage(_BaseSchema):
+    message_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    role: ChatRole
+    content: str
+    created_at: datetime = Field(default_factory=_utc_now_naive)
+    correlation_id: str | None = None
+    extras: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatSession(_BaseSchema):
+    session_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    user_id: int | None = None
+    symbol: str | None = None
+    title: str | None = None
+    created_at: datetime = Field(default_factory=_utc_now_naive)
+    updated_at: datetime = Field(default_factory=_utc_now_naive)
+    message_count: int = 0
+
+
+class ChatStep(_BaseSchema):
+    """ReAct 单步推理结果（Thought / Action / Observation / Answer）"""
+
+    step_index: int
+    thought: str | None = None
+    action_name: str | None = None
+    action_input: dict[str, Any] | None = None
+    observation: Any | None = None
+    is_final: bool = False
+    latency_ms: int = 0
+
+
+class AgentResponse(_BaseSchema):
+    """Agent 完整推理输出"""
+
+    session_id: str
+    answer: str
+    steps: list[ChatStep] = Field(default_factory=list)
+    total_tokens: int = 0
+    total_latency_ms: int = 0
+    correlation_id: str
+    is_template_fallback: bool = False
+    fallback_reason: str | None = None
+    grounded: bool = False
+    evidence_count: int = 0
+    data_missing_reason: str | None = None
+    truncated: bool = False
+    # 由 orchestrator 从 ReAct 证据(query_kline 等)合成的动态视图规格，
+    # 前端 DynamicViewRenderer 直接据此渲染图表（{type,title,data}）。无可视化证据时为 None。
+    view_spec: dict[str, Any] | None = None

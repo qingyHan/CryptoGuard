@@ -36,18 +36,18 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: var(--color-slate-100);
   border-radius: var(--radius-sm);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
+  background: var(--color-slate-300);
   border-radius: var(--radius-sm);
   transition: background 0.3s;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8a8a8;
+  background: var(--color-slate-400);
 }
 
 /* Card —— 克制阴影，无 hover translate（避免数据卡片晃动）*/
@@ -181,23 +181,23 @@ body {
 }
 
 .el-tag--success {
-  background: rgba(82, 196, 26, 0.1) !important;
-  color: var(--success-color) !important;
+  background: var(--color-success-bg) !important;
+  color: var(--color-success) !important;
 }
 
 .el-tag--danger {
-  background: rgba(245, 34, 45, 0.1) !important;
-  color: var(--danger-color) !important;
+  background: var(--color-danger-bg) !important;
+  color: var(--color-danger) !important;
 }
 
 .el-tag--warning {
-  background: rgba(250, 173, 20, 0.1) !important;
-  color: var(--warning-color) !important;
+  background: var(--color-warning-bg) !important;
+  color: var(--color-warning) !important;
 }
 
 .el-tag--info {
-  background: rgba(19, 194, 194, 0.1) !important;
-  color: var(--info-color) !important;
+  background: var(--color-info-bg) !important;
+  color: var(--color-info) !important;
 }
 
 /* Input 优化 */
@@ -208,7 +208,7 @@ body {
 
 .el-input__wrapper:hover,
 .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 2px rgba(24, 144, 255, 0.2) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-brand-500) 20%, transparent) !important;
 }
 
 /* Select 优化 */
@@ -277,29 +277,8 @@ body {
   box-shadow: var(--shadow-md) !important;
 }
 
-/* 动画效果 */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes slideIn {
-  from {
-    transform: translateX(-20px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
+/* 动画效果（fadeIn/slideIn 及 .fade-in/.slide-in 已于 2026-07-26 随零引用清理删除；
+   pulse 保留——.status-dot.pulse 在用） */
 @keyframes pulse {
   0%, 100% {
     opacity: 1;
@@ -311,38 +290,13 @@ body {
   }
 }
 
-.fade-in {
-  animation: fadeIn 0.5s ease-out;
-}
-
-.slide-in {
-  animation: slideIn 0.5s ease-out;
-}
-
 .pulse {
   animation: pulse 2s infinite;
 }
 
-/* 实用工具类 */
-.gradient-bg {
-  background: var(--gradient-primary);
-  color: white;
-}
-
-.glass-effect {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.shadow-hover {
-  transition: box-shadow 0.3s ease, transform 0.3s ease;
-}
-
-.shadow-hover:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
-}
+/* 2026-07-26 删除零引用死工具类 .gradient-bg / .glass-effect / .shadow-hover：
+   前两者引用未定义的 --gradient-primary（渲染为透明，事实坏死），
+   三者均与本文件上方"弃渐变、无 hover translate"的既定原则冲突。 */
 
 /* 响应式优化 */
 @media (max-width: 768px) {
@@ -359,23 +313,7 @@ body {
 .echarts-container {
   border-radius: var(--radius-lg);
   overflow: hidden;
-  background: white;
-}
-
-/* 数据卡片优化 */
-.data-card {
-  position: relative;
-  overflow: hidden;
-}
-
-.data-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 4px;
-  background: var(--gradient-primary);
+  background: var(--color-bg-card);
 }
 
 /* 状态指示器 */
@@ -388,18 +326,18 @@ body {
 }
 
 .status-dot.success {
-  background: var(--success-color);
-  box-shadow: 0 0 8px rgba(82, 196, 26, 0.5);
+  background: var(--color-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-success) 50%, transparent);
 }
 
 .status-dot.warning {
-  background: var(--warning-color);
-  box-shadow: 0 0 8px rgba(250, 173, 20, 0.5);
+  background: var(--color-warning);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-warning) 50%, transparent);
 }
 
 .status-dot.danger {
-  background: var(--danger-color);
-  box-shadow: 0 0 8px rgba(245, 34, 45, 0.5);
+  background: var(--color-danger);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-danger) 50%, transparent);
 }
 
 .status-dot.pulse {

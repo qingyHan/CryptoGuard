@@ -2,18 +2,20 @@
 
 历史问题：requirements 装了 langfuse 与 4 个 opentelemetry 包，settings 里有
 ``otel_enabled`` / ``langfuse_*`` 字段，compose 还注入了 ``OTEL_ENABLED``，
-但 ``app/`` 下没有任何 Instrumentor 或 TracerProvider 初始化代码——
+但 ``src/crypto_cognition_sidecar/`` 下没有任何 Instrumentor 或 TracerProvider 初始化代码——
 链路追踪从未生效。这类"配置装点"会让接手者以为 tracing 已就绪，
 排障时白白浪费时间，也拖着 4 个没用的依赖进镜像。
 
 规则：要么真接线，要么不要留配置。本测试保证两者不脱节。
 """
+
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
-APP = Path(__file__).resolve().parents[1] / "app"
-REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
+APP = Path(__file__).resolve().parents[1] / "src" / "crypto_cognition_sidecar"
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 # parents[1] = crypto-cognition-py，parents[2] = 仓库根
 COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.yml"
 
@@ -30,7 +32,7 @@ TRACING_MARKERS = (
 
 def _tracing_is_actually_wired() -> bool:
     for path in APP.rglob("*.py"):
-        if path.name == "settings.py":
+        if path.name == "config.py":
             continue  # 配置声明不算接线
         source = path.read_text(encoding="utf-8")
         if any(marker in source for marker in TRACING_MARKERS):
@@ -39,23 +41,26 @@ def _tracing_is_actually_wired() -> bool:
 
 
 def test_tracing_dependencies_only_exist_when_wired():
-    # 只看真正的依赖行；注释里解释"为什么移除"不算声明依赖。
-    requirement_lines = [
-        line.strip().lower()
-        for line in REQUIREMENTS.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
+    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+    dependency_lines = [str(item).lower() for item in project["dependencies"]]
+    for extra_dependencies in project.get("optional-dependencies", {}).values():
+        dependency_lines.extend(str(item).lower() for item in extra_dependencies)
     declared = [
         name
-        for name in ("langfuse", "opentelemetry-api", "opentelemetry-sdk", "opentelemetry-instrumentation")
-        if any(line.startswith(name) for line in requirement_lines)
+        for name in (
+            "langfuse",
+            "opentelemetry-api",
+            "opentelemetry-sdk",
+            "opentelemetry-instrumentation",
+        )
+        if any(line.startswith(name) for line in dependency_lines)
     ]
 
     if _tracing_is_actually_wired():
         return
 
     assert not declared, (
-        "requirements.txt 声明了链路追踪依赖，但 app/ 下没有任何初始化代码："
+        "pyproject.toml 声明了链路追踪依赖，但 Sidecar 源码没有任何初始化代码："
         + ", ".join(declared)
     )
 
@@ -63,7 +68,7 @@ def test_tracing_dependencies_only_exist_when_wired():
 def test_tracing_settings_only_exist_when_wired():
     settings_lines = [
         line.strip().lower()
-        for line in (APP / "settings.py").read_text(encoding="utf-8").splitlines()
+        for line in (APP / "config.py").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
     declared = [
@@ -76,7 +81,7 @@ def test_tracing_settings_only_exist_when_wired():
         return
 
     assert not declared, (
-        "settings.py 声明了链路追踪配置项，但 app/ 下没有任何初始化代码：" + ", ".join(declared)
+        "config.py 声明了链路追踪配置项，但 Sidecar 源码没有任何初始化代码：" + ", ".join(declared)
     )
 
 

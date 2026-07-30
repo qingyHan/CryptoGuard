@@ -19,7 +19,6 @@ import java.util.List;
  * 提供前瞻性的弹性伸缩建议以保证高吞吐和低延迟。</p>
  *
  * @author Qingyang Han
- * @since 3.8.0
  */
 @Slf4j
 @Service
@@ -44,6 +43,8 @@ public class FlinkScalingAdvisor {
             int currentParallelism,
             int slotsPerTaskManager) {
 
+        validateInputs(metrics, currentParallelism, slotsPerTaskManager);
+
         log.info("Flink Scaling Advisor analyzing metrics: lag={}, rate={}, cpu={}, currentParallelism={}",
                 metrics.getCurrentLag(), metrics.getIngestionRate(), metrics.getCpuUsage(), currentParallelism);
 
@@ -54,6 +55,9 @@ public class FlinkScalingAdvisor {
         // 1. 扫描未来 30 分钟内是否有高波动性财经事件
         if (events != null) {
             for (MacroCalendarEvent event : events) {
+                if (event == null || event.getEventTime() == null) {
+                    continue;
+                }
                 if (event.getEventTime().isAfter(now) && event.getEventTime().isBefore(now.plusMinutes(30))) {
                     if (event.getVolatilityImpact() > multiplier) {
                         multiplier = event.getVolatilityImpact();
@@ -136,6 +140,19 @@ public class FlinkScalingAdvisor {
                 .predictionPeakRate(predictedPeakRate)
                 .triggerTime(now)
                 .build();
+    }
+
+    private void validateInputs(ScalingMetrics metrics, int currentParallelism, int slotsPerTaskManager) {
+        if (metrics == null) {
+            throw new IllegalArgumentException("metrics are required");
+        }
+        if (currentParallelism <= 0 || slotsPerTaskManager <= 0) {
+            throw new IllegalArgumentException("parallelism and slotsPerTaskManager must be positive");
+        }
+        if (metrics.getCurrentLag() < 0 || metrics.getIngestionRate() < 0
+                || metrics.getCpuUsage() < 0 || metrics.getCpuUsage() > 100) {
+            throw new IllegalArgumentException("lag, ingestionRate and cpuUsage must be within valid ranges");
+        }
     }
 
     /**

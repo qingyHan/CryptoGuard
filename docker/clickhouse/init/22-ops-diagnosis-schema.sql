@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (
     cpu_usage Float32,
     memory_usage Float32,
     jvm_heap_usage Float32,
-    git_diff_summary String,
+    git_diff_summary String DEFAULT '' COMMENT 'Deprecated: retained for existing table compatibility',
+    runtime_evidence String DEFAULT '',
     cause String,
     confidence Float32,
     suggested_action String,
@@ -16,3 +17,6 @@ CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (
 ) ENGINE = ReplacingMergeTree(created_at)
 ORDER BY (event_time, service_name)
 TTL created_at + INTERVAL 90 DAY;
+
+ALTER TABLE cog_ops_diagnosis_records
+    ADD COLUMN IF NOT EXISTS runtime_evidence String DEFAULT '' AFTER git_diff_summary;

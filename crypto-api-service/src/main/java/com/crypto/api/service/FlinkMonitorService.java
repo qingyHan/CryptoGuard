@@ -281,8 +281,8 @@ public class FlinkMonitorService {
         try {
             String url = String.format(FLINK_JOB_CONFIG_URL_TEMPLATE, jobId);
             ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return 0;
             Map<String, Object> body = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || body == null) return 0;
             Object direct = body.get("job-parallelism");
             if (direct instanceof Number number) return number.intValue();
             Object execConfigObj = body.get("execution-config");
@@ -302,8 +302,8 @@ public class FlinkMonitorService {
         try {
             String url = String.format(FLINK_CHECKPOINT_URL_TEMPLATE, jobId);
             ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) return result;
             Map<String, Object> body = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || body == null) return result;
             Map<?, ?> counts = body.get("counts") instanceof Map<?, ?> map ? map : Map.of();
             long completed = MonitoringUtils.toLong(counts.get("completed"));
             result.put("checkpointCount", completed);

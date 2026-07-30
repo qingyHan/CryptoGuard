@@ -3,6 +3,7 @@
 促使 promptfoo CLI 能直接 file:// 引用单文件；同时把 assertions 中的
 must_cite_any / banned_phrases / min_drivers 等暴露成每个 test 的 vars。
 """
+
 from __future__ import annotations
 
 import json
@@ -36,17 +37,19 @@ def main() -> None:
             if not line:
                 continue
             c = json.loads(line)
-            tests.append({
-                "description": c["case_id"],
-                "vars": {
-                    "EVENT_JSON": json.dumps(c["trigger"], ensure_ascii=False),
-                    "EVIDENCE_NODES": _fmt_nodes(c["ranked_nodes"]),
-                    "valid_node_ids": [n["node_id"] for n in c["ranked_nodes"]],
-                    "must_cite_any": c["assertions"].get("must_cite_any", []),
-                    "banned_phrases": c["assertions"].get("banned_phrases", []),
-                    "min_drivers": c["assertions"].get("min_drivers", 0),
-                },
-            })
+            tests.append(
+                {
+                    "description": c["case_id"],
+                    "vars": {
+                        "EVENT_JSON": json.dumps(c["trigger"], ensure_ascii=False),
+                        "EVIDENCE_NODES": _fmt_nodes(c["ranked_nodes"]),
+                        "valid_node_ids": [n["node_id"] for n in c["ranked_nodes"]],
+                        "must_cite_any": c["assertions"].get("must_cite_any", []),
+                        "banned_phrases": c["assertions"].get("banned_phrases", []),
+                        "min_drivers": c["assertions"].get("min_drivers", 0),
+                    },
+                }
+            )
     OUT_PATH.write_text(yaml.safe_dump({"tests": tests}, allow_unicode=True, sort_keys=False))
     print(f"Wrote {len(tests)} tests → {OUT_PATH}")
 

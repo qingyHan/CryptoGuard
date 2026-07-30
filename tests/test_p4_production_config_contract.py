@@ -62,7 +62,7 @@ def test_compose_reapplies_clickhouse_schema_before_schema_consumers_start():
 
 def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():
     compose = read("docker-compose.yml")
-    settings = read("crypto-cognition-py/app/settings.py")
+    settings = read("crypto-cognition-py/src/crypto_cognition_sidecar/config.py")
 
     assert "AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}" in compose
     assert "COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}" in compose
@@ -88,7 +88,7 @@ def test_local_minimal_bootstrap_defaults_are_marked_local_only():
     script = read("scripts/local-minimal-up.sh")
 
     assert 'set_env_default COGNITION_PY_ENV "dev"' in script
-    assert "local-only bootstrap defaults" in script
+    assert "以下默认值只用于本地启动" in script
     assert 'set_env_default APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD "admin123456"' in script
     assert 'set_env_default LLM_PRIMARY_MODEL "local-placeholder"' in script
 
@@ -117,7 +117,6 @@ def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
         "COGNITION_PY_ENV",
         "POSTGRES_PASSWORD",
         "JWT_SECRET",
-        "JAVA_INTERNAL_TOKEN",
         "COGNITION_PY_INTERNAL_TOKEN",
         "JAVA_API_INTERNAL_TOKEN",
         "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
@@ -136,6 +135,7 @@ def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
     assert not missing, ".env.example must list P4 prod secrets and forbidden defaults; missing: " + ", ".join(
         missing
     )
+    assert "JAVA_INTERNAL_TOKEN" not in env_example
 
 
 def test_k8s_prod_overlay_declares_p4_required_runtime_secrets():
@@ -146,7 +146,6 @@ def test_k8s_prod_overlay_declares_p4_required_runtime_secrets():
         "MYSQL_PASSWORD: ${MYSQL_PASSWORD}",
         "CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}",
         "REDIS_PASSWORD: ${REDIS_PASSWORD}",
-        "JAVA_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN}",
         "COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN}",
         "JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN}",
         "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD}",
@@ -159,6 +158,7 @@ def test_k8s_prod_overlay_declares_p4_required_runtime_secrets():
     assert not missing, "prod k8s secret patch must declare P4 required runtime secrets; missing: " + ", ".join(
         missing
     )
+    assert "JAVA_INTERNAL_TOKEN" not in secret_patch
 
 
 def test_k8s_secret_template_documents_no_blank_prod_secrets():
@@ -166,7 +166,6 @@ def test_k8s_secret_template_documents_no_blank_prod_secrets():
 
     required_terms = [
         "production overlays must replace every blank value",
-        "JAVA_INTERNAL_TOKEN",
         "COGNITION_PY_INTERNAL_TOKEN",
         "JAVA_API_INTERNAL_TOKEN",
         "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
@@ -179,6 +178,7 @@ def test_k8s_secret_template_documents_no_blank_prod_secrets():
     assert not missing, "base k8s secret template must document all P4 prod secret placeholders; missing: " + ", ".join(
         missing
     )
+    assert "JAVA_INTERNAL_TOKEN" not in secret_template
 
 
 def test_k8s_prod_overlay_forces_java_prod_profile():

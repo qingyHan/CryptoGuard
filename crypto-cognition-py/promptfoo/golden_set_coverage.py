@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Compare Why golden-set coverage with production alert type distribution."""
+"""比较 Why Golden Set 与生产告警类型分布的覆盖情况。"""
+
 from __future__ import annotations
 
 import argparse
@@ -91,12 +92,14 @@ def compare_coverage(
         golden_share = share(golden_counts[alert_type], golden_total)
         gap = production_share - golden_share
         if gap > 0:
-            underrepresented.append({
-                "alertType": alert_type,
-                "productionShare": round(production_share, 6),
-                "goldenShare": round(golden_share, 6),
-                "gap": round(gap, 6),
-            })
+            underrepresented.append(
+                {
+                    "alertType": alert_type,
+                    "productionShare": round(production_share, 6),
+                    "goldenShare": round(golden_share, 6),
+                    "gap": round(gap, 6),
+                }
+            )
 
     return {
         "goldenCaseCount": golden_total,
@@ -126,7 +129,9 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()
-    report = compare_coverage(load_golden_cases(args.golden), load_production_counts(args.production_counts))
+    report = compare_coverage(
+        load_golden_cases(args.golden), load_production_counts(args.production_counts)
+    )
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
         Path(args.output).write_text(payload + "\n", encoding="utf-8")

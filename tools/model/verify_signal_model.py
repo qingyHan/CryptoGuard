@@ -49,19 +49,13 @@ def check_files_exist(models_dir: pathlib.Path, strict: bool) -> tuple[bool, lis
     failures: list[str] = []
     warnings: list[str] = []
     required = ("signal_model.onnx", "baseline_weights.json")
-    optional = ("model_registry_manifest.json",)
     for name in required:
         path = models_dir / name
         if not path.exists():
             failures.append(f"missing artifact: {path}")
-    for name in optional:
-        path = models_dir / name
-        if not path.exists():
-            msg = f"optional artifact missing (skip strict checks): {path}"
-            if strict:
-                failures.append(msg)
-            else:
-                warnings.append(msg)
+    manifest_path = models_dir / "model_registry_manifest.json"
+    if strict and not manifest_path.exists():
+        failures.append(f"missing manifest in strict mode: {manifest_path}")
     return (not failures), failures + warnings
 
 
@@ -97,11 +91,11 @@ def check_manifest_consistency(models_dir: pathlib.Path, strict: bool) -> tuple[
     failures: list[str] = []
     manifest_path = models_dir / "model_registry_manifest.json"
     if not manifest_path.exists():
-        # 在非 strict 模式下，缺失 manifest 是允许的（与 bootstrap 模型共存）；
-        # 已经在 check_files_exist 中给出了 warning。
+        # 在非 strict 模式下，缺失 manifest 是允许的（与 bootstrap 模型共存），
+        # 但必须显示为 skip/warn，不能显示成已校验通过。
         if strict:
             return False, [f"missing manifest in strict mode: {manifest_path}"]
-        return True, []
+        return True, [f"not present; consistency check skipped: {manifest_path}"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception as exc:

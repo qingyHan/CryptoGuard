@@ -10,19 +10,21 @@
 description: "Why-Engine Golden Set L3 评测"
 
 prompts:
-  - file://../app/prompts/why_narrative.tmpl
+  - file://../src/crypto_cognition_sidecar/why_engine/prompts/why_narrative.tmpl
 
+# provider 与运行时严格对齐：评测目标 = src/crypto_cognition_sidecar/llm/clients.py 实际调用的
+# OpenAI-compatible 端点（src/crypto_cognition_sidecar/config.py 的 LLM_PRIMARY_* 三元组）。
+# 不再硬编码任何厂商模型——硬编码会让评测结论无法外推到线上行为。
+# 如需评测 secondary，模仿本条目手动加 LLM_SECONDARY_* 注入的同构 provider。
 providers:
-  - id: anthropic:messages:claude-sonnet-4-5
+  - id: openai:chat:{{ env.LLM_PRIMARY_MODEL }}
     config:
+      apiBaseUrl: '{{ env.LLM_PRIMARY_BASE_URL }}'
+      apiKey: '{{ env.LLM_PRIMARY_API_KEY }}'
       temperature: 0.2
       max_tokens: 3000
-  - id: anthropic:messages:claude-haiku-4-5
-    config:
-      temperature: 0.2
-      max_tokens: 2500
 
-# Tests 来自 golden_set/cases.jsonl，由 promptfooBuilder.py 转换
+# 测试来自 golden_set/cases.jsonl，由 build_promptfoo_tests.py 转换。
 tests: file://./golden_set/promptfoo_tests.yaml
 
 defaultTest:
@@ -30,7 +32,7 @@ defaultTest:
     # 强约束：必须是 JSON
     - type: is-json
 
-    # citation 校验（每个引用必须出现在 ranked_nodes 中）
+    # 引用校验（每个引用必须出现在 ranked_nodes 中）。
     - type: javascript
       value: |
         const out = JSON.parse(output);

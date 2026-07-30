@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * FlinkScalingAdvisor 单元测试类
  *
  * @author Qingyang Han
- * @since 3.8.0
  */
 public class FlinkScalingAdvisorTest {
 
@@ -129,5 +128,23 @@ public class FlinkScalingAdvisorTest {
         assertTrue(suggestion.getRecommendedParallelism() < currentParallelism);
         assertEquals(2, suggestion.getRecommendedParallelism()); // 缩减到 2，是 slotsPerTaskManager(2) 的倍数
         assertTrue(suggestion.getReason().contains("系统资源处于低负载浪费状态"));
+    }
+
+    @Test
+    void suggestScaling_拒绝无效容量输入() {
+        FlinkScalingAdvisor.ScalingMetrics metrics = FlinkScalingAdvisor.ScalingMetrics.builder()
+                .currentLag(0L)
+                .ingestionRate(100.0)
+                .cpuUsage(20.0)
+                .build();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(null, List.of(), 2, 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(metrics, List.of(), 2, 0));
+
+        metrics.setCpuUsage(101.0);
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(metrics, List.of(), 2, 1));
     }
 }

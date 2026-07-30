@@ -17,6 +17,7 @@
     pytest tests/test_golden_set.py -v                      # 离线
     GOLDEN_RUN_LIVE=1 GOLDEN_SAMPLE_SIZE=20 pytest tests/test_golden_set.py::test_live_llm -v
 """
+
 from __future__ import annotations
 
 import json
@@ -28,17 +29,19 @@ from typing import Any
 import pytest
 import yaml
 
-from app.schemas import EvidenceNodeSchema, MarketEventSchema, WhyResponse
-from app.why_engine.linter import CitationLinter
+from crypto_cognition_sidecar.api.contracts import (
+    EvidenceNodeSchema,
+    MarketEventSchema,
+    WhyResponse,
+)
+from crypto_cognition_sidecar.why_engine.linter import CitationLinter
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES_PATH = ROOT / "promptfoo" / "golden_set" / "cases.jsonl"
 REFERENCE_PATH = ROOT / "promptfoo" / "golden_set" / "reference" / "why_engine_reference.yaml"
 
 
-# ────────────────────────────────────────────────────────────────────────────
-# 加载工具
-# ────────────────────────────────────────────────────────────────────────────
+# 加载工具。
 
 
 def _load_cases() -> list[dict[str, Any]]:
@@ -62,9 +65,7 @@ def _load_references() -> list[dict[str, Any]]:
         return yaml.safe_load(f).get("references", [])
 
 
-# ────────────────────────────────────────────────────────────────────────────
-# 共享 fixture
-# ────────────────────────────────────────────────────────────────────────────
+# 共享 fixture。
 
 
 @pytest.fixture(scope="module")
@@ -82,9 +83,7 @@ def linter() -> CitationLinter:
     return CitationLinter()
 
 
-# ────────────────────────────────────────────────────────────────────────────
-# L1 — cases.jsonl 自洽性
-# ────────────────────────────────────────────────────────────────────────────
+# L1：cases.jsonl 自洽性。
 
 
 def test_cases_count_at_least_200(cases):
@@ -154,9 +153,7 @@ def test_reference_cited_nodes_exist(cases, references):
             assert nid in node_ids, f"{r['case_id']} reference cites missing node {nid}"
 
 
-# ────────────────────────────────────────────────────────────────────────────
-# L2 — CitationLinter 对人工 skeleton 永远放行
-# ────────────────────────────────────────────────────────────────────────────
+# L2：CitationLinter 对人工 skeleton 永远放行。
 
 
 def _build_mock_response_from_skeleton(case: dict[str, Any], skeleton: str) -> WhyResponse:
@@ -213,9 +210,7 @@ def test_reference_forbidden_concepts_absent(cases, references):
     assert not failures, failures
 
 
-# ────────────────────────────────────────────────────────────────────────────
-# L3 — 在线模式：真 LLM 调用 + 抽样统计
-# ────────────────────────────────────────────────────────────────────────────
+# L3：在线模式执行真实 LLM 调用与抽样统计。
 
 
 def _is_live_mode() -> bool:
@@ -232,8 +227,8 @@ def _is_live_mode() -> bool:
 @pytest.mark.asyncio
 async def test_live_llm(cases, linter):
     """跑真 LLM 抽样评测，输出报告 promptfoo/golden_set/last_run_report.json"""
-    from app.schemas import WhyRequest
-    from app.why_engine.why_service import get_why_engine_service
+    from crypto_cognition_sidecar.api.contracts import WhyRequest
+    from crypto_cognition_sidecar.why_engine.why_service import get_why_engine_service
 
     sample_size = int(os.getenv("GOLDEN_SAMPLE_SIZE", "20"))
     chosen = cases[:sample_size]
@@ -253,27 +248,37 @@ async def test_live_llm(cases, linter):
         any_cited = any(
             nid in resp.model_dump_json() for nid in c["assertions"].get("must_cite_any", [])
         ) or not c["assertions"].get("must_cite_any")
-        banned = [bp for bp in c["assertions"]["banned_phrases"] if bp.lower() in resp.summary.lower()]
+        banned = [
+            bp for bp in c["assertions"]["banned_phrases"] if bp.lower() in resp.summary.lower()
+        ]
         passed = linter_ok and any_cited and not banned
         if passed:
             pass_count += 1
-        results.append({
-            "case_id": c["case_id"],
-            "linter_ok": linter_ok,
-            "must_cite_any_hit": any_cited,
-            "banned_hit": banned,
-            "tokens": (resp.tokens_in or 0) + (resp.tokens_out or 0),
-            "latency_ms": resp.latency_ms,
-            "passed": passed,
-        })
+        results.append(
+            {
+                "case_id": c["case_id"],
+                "linter_ok": linter_ok,
+                "must_cite_any_hit": any_cited,
+                "banned_hit": banned,
+                "tokens": (resp.tokens_in or 0) + (resp.tokens_out or 0),
+                "latency_ms": resp.latency_ms,
+                "passed": passed,
+            }
+        )
 
     report_path = ROOT / "promptfoo" / "golden_set" / "last_run_report.json"
-    report_path.write_text(json.dumps({
-        "sample_size": sample_size,
-        "pass_count": pass_count,
-        "pass_rate": pass_count / max(1, sample_size),
-        "results": results,
-    }, indent=2, ensure_ascii=False))
+    report_path.write_text(
+        json.dumps(
+            {
+                "sample_size": sample_size,
+                "pass_count": pass_count,
+                "pass_rate": pass_count / max(1, sample_size),
+                "results": results,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
 
     # 阶段 1 Exit Gate: ≥ 80%
     assert pass_count / max(1, sample_size) >= 0.80, (

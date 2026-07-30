@@ -1,11 +1,18 @@
 package com.crypto.api.controller;
 
-import com.crypto.api.cognition.sidecar.CognitionRouteOwnership;
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.dto.cognition.DqDiagnoseRequest;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
+import com.crypto.api.service.CognitionKpiQueryService;
+import com.crypto.api.service.DqDiagnosisService;
+import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
+import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
+import com.crypto.api.service.kpi.FeedbackKpiQuery;
+import com.crypto.api.service.kpi.PaperTradingKpiQuery;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
@@ -21,21 +28,16 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
-import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.cognition.cep.CepRuleCompiler;
-import com.crypto.cognition.cep.FlinkDryRunService;
+import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.sandbox.ReplayShareService;
-
-import com.crypto.cognition.llm.LlmGateway;
-import com.crypto.cognition.llm.LlmRequest;
-import com.crypto.cognition.llm.LlmResponse;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 
 import com.crypto.cognition.ops.OpsCopilotService;
-import com.crypto.cognition.model.ModelDriftService;
 import com.crypto.api.service.UserDashboardService;
 import com.crypto.api.entity.UserDashboardEntity;
-import com.crypto.cognition.feedback.ModelRetrainService;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.report.MonthlyReviewService;
 import ch.qos.logback.classic.Logger;
@@ -62,7 +64,7 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
-@SuppressWarnings("deprecation") // Unit tests intentionally cover P3 Java fallback legacy routes.
+@SuppressWarnings("deprecation") // 单元测试仍覆盖待退役的 Java 降级实现。
 class CognitionControllerTest {
 
     private WhyEngineService whyEngineService;
@@ -74,15 +76,13 @@ class CognitionControllerTest {
     private KpiEventService kpiEventService;
     private CognitionPyClient cognitionPyClient;
     private CepRuleCompiler cepRuleCompiler;
-    private FlinkDryRunService flinkDryRunService;
+    private CepRuleDryRunService cepRuleDryRunService;
     private CounterfactualReplayService counterfactualReplayService;
     private ReplayShareService replayShareService;
-    private LlmGateway llmGateway;
+    private CognitionSidecarGateway cognitionSidecarGateway;
 
     private OpsCopilotService opsCopilotService;
-    private ModelDriftService modelDriftService;
     private UserDashboardService userDashboardService;
-    private ModelRetrainService modelRetrainService;
     private FlinkScalingAdvisor flinkScalingAdvisor;
     private MonthlyReviewService monthlyReviewService;
 
@@ -98,15 +98,13 @@ class CognitionControllerTest {
         kpiEventService = mock(KpiEventService.class);
         cognitionPyClient = mock(CognitionPyClient.class);
         cepRuleCompiler = mock(CepRuleCompiler.class);
-        flinkDryRunService = mock(FlinkDryRunService.class);
+        cepRuleDryRunService = mock(CepRuleDryRunService.class);
         counterfactualReplayService = mock(CounterfactualReplayService.class);
         replayShareService = mock(ReplayShareService.class);
-        llmGateway = mock(LlmGateway.class);
+        cognitionSidecarGateway = mock(CognitionSidecarGateway.class);
 
         opsCopilotService = mock(OpsCopilotService.class);
-        modelDriftService = mock(ModelDriftService.class);
         userDashboardService = mock(UserDashboardService.class);
-        modelRetrainService = mock(ModelRetrainService.class);
         flinkScalingAdvisor = mock(FlinkScalingAdvisor.class);
         monthlyReviewService = mock(MonthlyReviewService.class);
 
@@ -118,18 +116,20 @@ class CognitionControllerTest {
                 alertRecordMapper,
                 objectMapper,
                 feedbackLogger,
-                clickHouseJdbcTemplate,
+                new CognitionKpiQueryService(
+                        new FeedbackKpiQuery(clickHouseJdbcTemplate),
+                        new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
+                        new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
                 kpiEventService,
                 cognitionPyClient,
                 cepRuleCompiler,
-                flinkDryRunService,
+                cepRuleDryRunService,
                 counterfactualReplayService,
                 replayShareService,
-                llmGateway,
+                new DqDiagnosisService(cognitionSidecarGateway),
                 opsCopilotService,
-                modelDriftService,
                 userDashboardService,
-                modelRetrainService,
                 flinkScalingAdvisor,
                 monthlyReviewService
         );
@@ -163,7 +163,7 @@ class CognitionControllerTest {
         assertEquals("Success", response.getMessage());
         assertNotNull(response.getData());
         assertEquals(whyResponse.getSummary(), response.getData().getSummary());
-        assertJavaFallbackMetadata(response, "/api/cognition/why/{alertId}");
+        assertNoFallbackMetadata(response);
 
         ArgumentCaptor<MarketEvent> triggerCaptor = ArgumentCaptor.forClass(MarketEvent.class);
         verify(whyEngineService).analyze(triggerCaptor.capture());
@@ -202,7 +202,7 @@ class CognitionControllerTest {
         assertEquals(200, response.getCode());
         assertNotNull(response.getData());
         assertEquals(whyResponse.getSummary(), response.getData().getSummary());
-        assertJavaFallbackMetadata(response, "/api/cognition/why/{alertId}");
+        assertNoFallbackMetadata(response);
 
         verify(alertService).updateAlertExplanation(789L, whyResponse.getSummary());
     }
@@ -218,7 +218,7 @@ class CognitionControllerTest {
 
         assertEquals(200, response.getCode());
         assertEquals("{\"rule\":\"ok\"}", response.getData());
-        assertJavaFallbackMetadata(response, "/api/cognition/cep/compile");
+        assertNoFallbackMetadata(response);
     }
 
     @Test
@@ -1277,7 +1277,7 @@ class CognitionControllerTest {
     @Test
     void shouldDiagnoseDqAnomaliesWithLlm() {
         // Given
-        CognitionController.DqDiagnoseRequest request = new CognitionController.DqDiagnoseRequest();
+        DqDiagnoseRequest request = new DqDiagnoseRequest();
         request.setSymbol("BTC_USDT");
         request.setSource("binance");
         request.setEventTime(1234567890L);
@@ -1285,12 +1285,18 @@ class CognitionControllerTest {
         request.setClockSkewCount(10);
         request.setAvgDqScore(0.85);
 
-        LlmResponse llmResponse = new LlmResponse();
-        llmResponse.setContent("{\"cause\":\"clock_skew\",\"confidence\":0.95,\"suggestedAction\":\"throttle\",\"reason\":\"LLM clock skew diagnosis\"}");
-        when(llmGateway.complete(any(LlmRequest.class))).thenReturn(llmResponse);
+        DqDiagnoseResponse sidecarResponse = new DqDiagnoseResponse();
+        sidecarResponse.setCause("clock_skew");
+        sidecarResponse.setConfidence(0.95f);
+        sidecarResponse.setSuggestedAction("throttle");
+        sidecarResponse.setReason("Sidecar clock skew diagnosis");
+        when(cognitionSidecarGateway.post(
+                eq("/api/cognition/dq/diagnose"),
+                any(DqDiagnoseRequest.class),
+                eq(DqDiagnoseResponse.class))).thenReturn(sidecarResponse);
 
         // When
-        ApiResponse<CognitionController.DqDiagnoseResponse> response = controller.diagnoseDqAnomalies(request);
+        ApiResponse<DqDiagnoseResponse> response = controller.diagnoseDqAnomalies(request);
 
         // Then
         assertEquals(200, response.getCode());
@@ -1298,13 +1304,13 @@ class CognitionControllerTest {
         assertEquals("clock_skew", response.getData().getCause());
         assertEquals(0.95f, response.getData().getConfidence(), 0.001);
         assertEquals("throttle", response.getData().getSuggestedAction());
-        assertEquals("LLM clock skew diagnosis", response.getData().getReason());
+        assertEquals("Sidecar clock skew diagnosis", response.getData().getReason());
     }
 
     @Test
     void shouldDiagnoseDqAnomaliesWithFallback() {
         // Given
-        CognitionController.DqDiagnoseRequest request = new CognitionController.DqDiagnoseRequest();
+        DqDiagnoseRequest request = new DqDiagnoseRequest();
         request.setSymbol("BTC_USDT");
         request.setSource("binance");
         request.setEventTime(1234567890L);
@@ -1314,15 +1320,18 @@ class CognitionControllerTest {
         request.setSeqGapCount(0);
         request.setAvgDqScore(0.85);
 
-        // Simulate LLM failure to trigger fallback
-        when(llmGateway.complete(any(LlmRequest.class))).thenThrow(new RuntimeException(
+        // 模拟 Sidecar 故障，验证确定性降级路径。
+        when(cognitionSidecarGateway.post(
+                eq("/api/cognition/dq/diagnose"),
+                any(DqDiagnoseRequest.class),
+                eq(DqDiagnoseResponse.class))).thenThrow(new RuntimeException(
                 "authorization token='must-not-log' payload='{secret}'"));
 
         // When
         @SuppressWarnings("unchecked")
-        ApiResponse<CognitionController.DqDiagnoseResponse>[] responseHolder = new ApiResponse[1];
+        ApiResponse<DqDiagnoseResponse>[] responseHolder = new ApiResponse[1];
         String logs = captureControllerLogs(() -> responseHolder[0] = controller.diagnoseDqAnomalies(request));
-        ApiResponse<CognitionController.DqDiagnoseResponse> response = responseHolder[0];
+        ApiResponse<DqDiagnoseResponse> response = responseHolder[0];
 
         // Then
         assertEquals(200, response.getCode());
@@ -1365,41 +1374,6 @@ class CognitionControllerTest {
         // ops/diagnose 是 JAVA_ONLY：OpsCopilotService 从不请求 Python sidecar，
         // 因此不得贴 java-fallback 标记，否则会把"从未发生的降级"写进审计字段。
         assertNoFallbackMetadata(response);
-    }
-
-    @Test
-    void checkModelDrift_手动触发模型漂移切换测试() {
-        // Given
-        CognitionController.ModelDriftCheckRequest request = new CognitionController.ModelDriftCheckRequest();
-        request.setCurrentMae(0.35);
-        request.setActiveModelVersion("v1.0");
-        request.setCandidateModelVersion("v2.0_shadow");
-        request.setCandidateModelPath("models/signal_model_v2.onnx");
-
-        when(modelDriftService.checkDriftAndSwitch(anyDouble(), anyString(), anyString(), anyString())).thenReturn(true);
-
-        // When
-        ApiResponse<Boolean> response = controller.checkModelDrift(request);
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertTrue(response.getData());
-    }
-
-    @Test
-    void retrainModel_手动触发主动学习重训测试() {
-        // Given
-        CognitionController.ModelRetrainRequest request = new CognitionController.ModelRetrainRequest();
-        request.setModelName("anomaly_detector");
-
-        when(modelRetrainService.evaluateAndTriggerRetrain("anomaly_detector")).thenReturn(Optional.of("v2.1_shadow"));
-
-        // When
-        ApiResponse<String> response = controller.retrainModel(request);
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertEquals("v2.1_shadow", response.getData());
     }
 
     @Test
@@ -1580,17 +1554,8 @@ class CognitionControllerTest {
         // Then
         assertEquals(200, response.getCode());
         assertEquals(mockReport, response.getData());
-        assertJavaFallbackMetadata(response, "/api/cognition/report/monthly");
+        assertNoFallbackMetadata(response);
         verify(monthlyReviewService, times(1)).generateMonthlyReport(userId, year, month);
-    }
-
-    private static void assertJavaFallbackMetadata(ApiResponse<?> response, String route) {
-        CognitionRouteOwnership.Policy policy = CognitionRouteOwnership.require(route);
-        assertEquals(CognitionRouteOwnership.Owner.JAVA_FALLBACK, policy.owner(),
-                route + " 必须真的是 Java-fallback 路由，否则该断言会退化成空转");
-        assertEquals("java-fallback", response.getSource());
-        assertEquals(policy.fallbackReason(), response.getFallbackReason());
-        assertFalse(response.getFallbackReason().isBlank(), route + " 的 fallbackReason 不得为空");
     }
 
     private static void assertNoFallbackMetadata(ApiResponse<?> response) {
@@ -1611,10 +1576,17 @@ class CognitionControllerTest {
     }
 
     private static String captureControllerLogs(Runnable action) {
-        Logger logger = (Logger) LoggerFactory.getLogger(CognitionController.class);
+        List<Logger> loggers = List.of(
+                (Logger) LoggerFactory.getLogger(CognitionController.class),
+                (Logger) LoggerFactory.getLogger(CognitionKpiQueryService.class),
+                (Logger) LoggerFactory.getLogger(FeedbackKpiQuery.class),
+                (Logger) LoggerFactory.getLogger(AgentExperienceKpiQuery.class),
+                (Logger) LoggerFactory.getLogger(DecisionQualityKpiQuery.class),
+                (Logger) LoggerFactory.getLogger(PaperTradingKpiQuery.class),
+                (Logger) LoggerFactory.getLogger(DqDiagnosisService.class));
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        logger.addAppender(appender);
+        loggers.forEach(logger -> logger.addAppender(appender));
         try {
             action.run();
             StringBuilder logs = new StringBuilder();
@@ -1623,7 +1595,7 @@ class CognitionControllerTest {
             }
             return logs.toString();
         } finally {
-            logger.detachAppender(appender);
+            loggers.forEach(logger -> logger.detachAppender(appender));
             appender.stop();
         }
     }

@@ -121,6 +121,11 @@ public class BybitConnectorAdapter implements ExchangeConnector {
         if (clientToClose == null || clientToClose == retainedClient) {
             return;
         }
-        try { clientToClose.close(); } catch (Exception ignore) { /* best-effort */ }
+        try {
+            clientToClose.close();
+        } catch (Exception failure) {
+            log.debug("Best-effort Bybit connector close failed: type={}",
+                    failure.getClass().getSimpleName());
+        }
     }
 }

@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 from prometheus_client import REGISTRY
 
-from app.agent.tool_registry import ToolRegistry
-from app.schemas import DriverSchema, WhyResponse
-from app.why_engine.linter import CitationLinter
+from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
+from crypto_cognition_sidecar.api.contracts import DriverSchema, WhyResponse
+from crypto_cognition_sidecar.why_engine.linter import CitationLinter
 
 
 def _sample_value(sample_name: str, labels: dict[str, str]) -> float:
@@ -19,7 +19,7 @@ def _sample_value(sample_name: str, labels: dict[str, str]) -> float:
 
 
 def test_tool_invocation_metric_helper_increments_by_outcome():
-    from app.observability.metrics import record_agent_tool_invocation
+    from crypto_cognition_sidecar.observability.metrics import record_agent_tool_invocation
 
     labels = {"tool": "unit_tool", "outcome": "success"}
     before = _sample_value("agent_tool_invocations_total", labels)

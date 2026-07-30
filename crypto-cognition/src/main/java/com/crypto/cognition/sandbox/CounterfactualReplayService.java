@@ -1,6 +1,5 @@
 package com.crypto.cognition.sandbox;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Builder;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -18,10 +17,9 @@ import java.util.List;
 /**
  * 认知分析反事实 (What-If) 量化指标回放沙箱。
  * <p>
- * 用于对已发生的预警进行“反事实”假设推导（如：如果 10:15 那笔 2000 万的大额鲸鱼转账没有发生，后市走势和 RSI 会怎样？）。
- * 系统提取预警时刻前后各 30 分钟的真实行情，若排除指定的大单成交或链上转账，
- * 则采用经典市场冲击模型 (Market Impact Model) 对价格轨迹进行平移和衰减修正，
- * 并重新计算双轨量化技术指标 (RSI/EMA)，输出给前端完成“真实 vs 反事实”虚实折线渲染对比。
+ * 用于对已发生的预警进行显式假设下的敏感性分析。系统读取用户指定转账的观测金额与目标时刻前后
+ * 30 分钟行情，再按固定冲击系数和指数衰减生成一条 synthetic scenario，并重算 RSI。
+ * 输出不是因果估计，也不得用于声称该转账实际导致了价格变化。
  * </p>
  *
  * @author Antigravity
@@ -29,24 +27,18 @@ import java.util.List;
  */
 @Slf4j
 @Service
-@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class CounterfactualReplayService {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
-    private final ObjectMapper objectMapper;
 
     @Autowired
-    @Deprecated(since = "3.0.0")
     public CounterfactualReplayService(
-            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
-            ObjectMapper objectMapper) {
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
-        this.objectMapper = objectMapper;
     }
 
     @Data
     @Builder
-    @Deprecated(since = "3.0.0")
     public static class ReplayResult {
         private String symbol;
         private String targetTime;
@@ -58,6 +50,9 @@ public class CounterfactualReplayService {
         private List<Double> realRsi;
         private List<Double> counterfactualRsi;
         private String narrative;
+        private String provenance;
+        private boolean causalClaim;
+        private List<String> modelAssumptions;
     }
 
     @Data
@@ -75,7 +70,6 @@ public class CounterfactualReplayService {
      * @param excludeWhaleTxHash 需排除的鲸鱼大额交易哈希
      * @return 量化回放结果 ReplayResult
      */
-    @Deprecated(since = "3.0.0")
     public ReplayResult replay(String symbol, String targetTimeStr, String excludeWhaleTxHash) {
         log.info("启动反事实 What-If 回放模拟: symbol={}, targetTime={}, excludeHash={}",
                 symbol, targetTimeStr, excludeWhaleTxHash);
@@ -88,17 +82,26 @@ public class CounterfactualReplayService {
             LocalDateTime startTime = targetTime.minusMinutes(30);
             LocalDateTime endTime = targetTime.plusMinutes(30);
 
-            // 2. 查询大单大小 (从链上转账表或大单成交表中检索)
-            double excludedVolumeUsd = 15000000.0; // 默认 1500 万美元大额转账
-            String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm WHERE tx_hash = ? LIMIT 1";
+            // 2. 查询用户指定转账的观测金额。证据缺失时 fail-closed，禁止生成默认“鲸鱼大单”。
+            if (excludeWhaleTxHash == null || excludeWhaleTxHash.isBlank()) {
+                throw new IllegalArgumentException("excludeWhaleTxHash is required");
+            }
+            String queryTxSql = "SELECT amount_usd FROM dwd_onchain_transfer_norm " +
+                    "WHERE tx_hash = ? AND std_symbol = ? LIMIT 1";
+            double excludedVolumeUsd;
             try {
-                List<Double> valList = clickHouseJdbcTemplate.query(queryTxSql, (rs, rowNum) -> rs.getDouble("amount_usd"), excludeWhaleTxHash);
-                if (!valList.isEmpty() && valList.get(0) > 0) {
-                    excludedVolumeUsd = valList.get(0);
-                    log.info("找到链上大单转账记录: hash={}, 金额=${}", excludeWhaleTxHash, excludedVolumeUsd);
+                List<Double> valList = clickHouseJdbcTemplate.query(
+                        queryTxSql,
+                        (rs, rowNum) -> rs.getDouble("amount_usd"),
+                        excludeWhaleTxHash,
+                        symbol);
+                if (valList.isEmpty() || valList.getFirst() == null || valList.getFirst() <= 0) {
+                    throw new IllegalStateException("excluded transfer evidence not found: " + excludeWhaleTxHash);
                 }
+                excludedVolumeUsd = valList.getFirst();
+                log.info("找到链上转账观测记录: hash={}, 金额=${}", excludeWhaleTxHash, excludedVolumeUsd);
             } catch (Exception e) {
-                log.warn("查询 ClickHouse 链上大单哈希失败，采用默认大单值(15M USD). error={}", e.getMessage());
+                throw new IllegalStateException("excluded transfer evidence unavailable: " + e.getMessage(), e);
             }
 
             // 3. 从 ClickHouse 查询前后 60 分钟的 1m K线
@@ -153,11 +156,15 @@ public class CounterfactualReplayService {
             double lastCf = counterfactualPrices.get(counterfactualPrices.size() - 1);
             double finalDiffPct = (lastReal - lastCf) / lastCf * 100;
 
-            String narrative = String.format("### 📊 反事实(What-If)量化冲击评估总结\n\n" +
-                            "- **大单排除**：我们对大额链上哈希 `%.8s...` 执行了反事实剔除。\n" +
-                            "- **价格偏离**：剔除这笔价值 **$%s** 美元的转账冲击后，资产价格在预警时刻瞬间产生了 **-%.3f%%** 的反事实回撤。\n" +
-                            "- **后市收敛**：随着流动性吸收和套利机制发生，截至区间尾盘，真实价格与反事实价格的差异收敛至 **%.3f%%**。\n" +
-                            "- **技术指标偏离**：真实 RSI 最终为 **%.1f**，反事实 RSI 为 **%.1f**。表明若无该大单异动，该资产将不会触发超买预警，市场处于健康的稳健波动状态。",
+            List<String> assumptions = List.of(
+                    "positive price impact sensitivity: 0.5% per 10M USD",
+                    "impact decay: exp(-0.03 * minutesAfter)",
+                    "observed transfer amount is a scenario input, not causal proof");
+            String narrative = String.format("### 反事实敏感性分析（非因果估计）\n\n" +
+                            "- **观测输入**：链上哈希 `%.8s...` 的金额为 **$%s**。\n" +
+                            "- **模型假设**：每 1000 万美元对应 0.5%% 正向价格冲击，并按 `exp(-0.03 × 分钟)` 衰减。\n" +
+                            "- **情景偏离**：在上述假设下，目标时刻 synthetic scenario 相对观测价格偏移 **-%.3f%%**，区间尾部差异为 **%.3f%%**。\n" +
+                            "- **指标结果**：观测 RSI 为 **%.1f**，情景 RSI 为 **%.1f**；该差异只描述模型敏感性，不证明转账导致行情变化。",
                     excludeWhaleTxHash, String.format("%,.0f", excludedVolumeUsd), maxImpactPct * 100, finalDiffPct,
                     realRsi.get(realRsi.size() - 1), counterfactualRsi.get(counterfactualRsi.size() - 1));
 
@@ -172,9 +179,12 @@ public class CounterfactualReplayService {
                     .realRsi(realRsi)
                     .counterfactualRsi(counterfactualRsi)
                     .narrative(narrative)
+                    .provenance("OBSERVED_INPUT_WITH_SYNTHETIC_SCENARIO")
+                    .causalClaim(false)
+                    .modelAssumptions(assumptions)
                     .build();
 
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("反事实回放模拟发生异常", e);
             throw new RuntimeException("Counterfactual replay simulation failed: " + e.getMessage(), e);
         }

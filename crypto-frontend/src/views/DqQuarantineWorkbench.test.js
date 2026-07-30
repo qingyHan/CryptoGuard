@@ -10,12 +10,17 @@ const analysisApi = vi.hoisted(() => ({
   releaseManualDqOverride: vi.fn()
 }))
 
+const monitorApi = vi.hoisted(() => ({
+  getDqSuspectEvents: vi.fn()
+}))
+
 const websocketState = vi.hoisted(() => ({
   handlers: new Map(),
   connected: true
 }))
 
 vi.mock('@/api/analysis', () => analysisApi)
+vi.mock('@/api/monitor', () => monitorApi)
 vi.mock('@/utils/websocket', () => ({
   getConnectionStatus: () => websocketState.connected,
   onWebSocketEvent: (event, callback) => {
@@ -41,6 +46,11 @@ describe('DqQuarantineWorkbench', () => {
   beforeEach(() => {
     analysisApi.getDqQuarantine.mockReset()
     analysisApi.getDqAutonomyStatus.mockReset()
+    monitorApi.getDqSuspectEvents.mockReset()
+    // [P5-A7] 默认给 suspect 一个空成功响应，避免既有用例受未 stub 的新请求影响
+    monitorApi.getDqSuspectEvents.mockResolvedValue({
+      data: { summary: {}, bySource: [], items: [] }
+    })
     websocketState.handlers.clear()
     websocketState.connected = true
   })
@@ -237,5 +247,107 @@ describe('DqQuarantineWorkbench', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('ALERT')
     expect(wrapper.text()).toContain('REDUCE_LOAD_AND_SUPPRESS_SYMBOLS')
+  })
+
+  it('[P5-A7] renders cross-source suspect card with sigma formatting and source-chip filtering', async () => {
+    analysisApi.getDqQuarantine.mockResolvedValue({ data: {} })
+    analysisApi.getDqAutonomyStatus.mockResolvedValue({ data: {} })
+    monitorApi.getDqSuspectEvents.mockResolvedValue({
+      data: {
+        summary: { total_events: 3, max_deviation_sigma: 4.2 },
+        bySource: [{ suspect_source: 'Binance', event_count: 2, max_deviation_sigma: 4.2 }],
+        items: [
+          {
+            event_id: 'e-1',
+            event_time: 1713600000000,
+            symbol: 'BTC-USDT',
+            source: 'Binance',
+            source_median: '100.1',
+            consensus_median: '99.2',
+            deviation_sigma: 4.2
+          }
+        ]
+      }
+    })
+
+    const wrapper = shallowMount(DqQuarantineWorkbench, {
+      global: {
+        stubs: {
+          PageShell: makeComponent('PageShell'),
+          'el-row': makeComponent('ElRow'),
+          'el-col': makeComponent('ElCol'),
+          'el-card': makeComponent('ElCard'),
+          'el-form': makeComponent('ElForm'),
+          'el-form-item': makeComponent('ElFormItem'),
+          'el-select': makeComponent('ElSelect'),
+          'el-option': makeComponent('ElOption'),
+          'el-input': makeComponent('ElInput'),
+          'el-input-number': makeComponent('ElInputNumber'),
+          'el-switch': makeComponent('ElSwitch'),
+          'el-button': makeComponent('ElButton'),
+          'el-tag': makeComponent('ElTag'),
+          'el-table': makeComponent('ElTable'),
+          'el-table-column': makeStaticComponent('ElTableColumn'),
+          SymbolSelector: makeComponent('SymbolSelector')
+        },
+        directives: {
+          loading: () => {}
+        }
+      }
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('24h 跨源可疑')
+    expect(wrapper.text()).toContain('跨源可疑事件')
+    expect(wrapper.text()).toContain('Binance')
+    expect(wrapper.text()).toContain('4.20σ')
+
+    // 点击源芯片 → 以 source 过滤重新拉取 suspect
+    const chip = wrapper.findAll('button.reason-chip').find((b) => b.text().includes('Binance'))
+    expect(chip).toBeTruthy()
+    await chip.trigger('click')
+    await flushPromises()
+    const lastCall = monitorApi.getDqSuspectEvents.mock.calls.at(-1)[0]
+    expect(lastCall.source).toBe('Binance')
+  })
+
+  it('[P5-A7] keeps quarantine main data healthy when suspect request fails', async () => {
+    analysisApi.getDqQuarantine.mockResolvedValue({
+      data: { summary: { quarantined_last_24h: 7 } }
+    })
+    analysisApi.getDqAutonomyStatus.mockResolvedValue({ data: {} })
+    monitorApi.getDqSuspectEvents.mockRejectedValue(new Error('suspect down'))
+
+    const wrapper = shallowMount(DqQuarantineWorkbench, {
+      global: {
+        stubs: {
+          PageShell: makeComponent('PageShell'),
+          'el-row': makeComponent('ElRow'),
+          'el-col': makeComponent('ElCol'),
+          'el-card': makeComponent('ElCard'),
+          'el-form': makeComponent('ElForm'),
+          'el-form-item': makeComponent('ElFormItem'),
+          'el-select': makeComponent('ElSelect'),
+          'el-option': makeComponent('ElOption'),
+          'el-input': makeComponent('ElInput'),
+          'el-input-number': makeComponent('ElInputNumber'),
+          'el-switch': makeComponent('ElSwitch'),
+          'el-button': makeComponent('ElButton'),
+          'el-tag': makeComponent('ElTag'),
+          'el-table': makeComponent('ElTable'),
+          'el-table-column': makeStaticComponent('ElTableColumn'),
+          SymbolSelector: makeComponent('SymbolSelector')
+        },
+        directives: {
+          loading: () => {}
+        }
+      }
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('24h 隔离事件')
+    expect(wrapper.text()).toContain('跨源可疑数据暂不可用（不影响隔离主数据）')
   })
 })

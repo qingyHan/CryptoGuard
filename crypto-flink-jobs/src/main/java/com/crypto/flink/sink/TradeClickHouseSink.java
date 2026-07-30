@@ -223,12 +223,23 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         }
 
         private void closeQuietly() {
-            try { if (tradeDetailsStmt != null) tradeDetailsStmt.close(); } catch (Exception ignore) { /* ignore */ }
-            try { if (odsStmt != null) odsStmt.close(); } catch (Exception ignore) { /* ignore */ }
-            try { if (connection != null) connection.close(); } catch (Exception ignore) { /* ignore */ }
+            closeResource(tradeDetailsStmt, "trade_details statement");
+            closeResource(odsStmt, "ods statement");
+            closeResource(connection, "ClickHouse connection");
             tradeDetailsStmt = null;
             odsStmt = null;
             connection = null;
+        }
+
+        private void closeResource(AutoCloseable resource, String description) {
+            if (resource == null) {
+                return;
+            }
+            try {
+                resource.close();
+            } catch (Exception closeError) {
+                log.warn("Failed to close {}: {}", description, closeError.getMessage());
+            }
         }
     }
 }

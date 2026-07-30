@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crypto-cognition-sdk"
-version = "0.1.0"
-description = "Official Python SDK for Crypto Cognition Platform — Why-Engine, Agent, Case Library, CEP Compiler."
+version = "0.2.0"
+description = "Typed async SDK for the CryptoGuard public cognition API."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "Crypto Cognition Team", email = "noreply@crypto-cognition.local" }
 ]
-keywords = ["crypto", "cognition", "llm", "agent", "why-engine", "case-library"]
+keywords = ["crypto", "cognition", "agent", "why-engine", "public-api"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -36,11 +36,14 @@ dev = [
     "ruff>=0.5",
 ]
 
-[project.urls]
-Homepage = "https://github.com/your-org/crypto-cognition"
-Documentation = "https://github.com/your-org/crypto-cognition/blob/main/crypto-cognition-sdk/README.md"
-Issues = "https://github.com/your-org/crypto-cognition/issues"
-
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["src"]
 include = ["crypto_cognition_sdk*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "ASYNC"]
+ignore = ["E501"]

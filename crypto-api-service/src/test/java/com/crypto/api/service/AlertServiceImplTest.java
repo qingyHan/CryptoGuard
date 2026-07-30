@@ -47,6 +47,9 @@ class AlertServiceImplTest {
     @Mock
     private AlertBriefService alertBriefService;
 
+    @Mock
+    private AlertCaseIndexService alertCaseIndexService;
+
     @InjectMocks
     private AlertServiceImpl alertService;
 
@@ -225,6 +228,17 @@ class AlertServiceImplTest {
 
         assertTrue(resolved);
         verify(alertRecordMapper).update(any(), any());
+        // [P5-A5] 解除成功必须触发案例自动归档旁路
+        verify(alertCaseIndexService).indexResolvedAlertAsync(active);
+    }
+
+    @Test
+    void resolveAlertShouldNotIndexCaseWhenAlertMissing() {
+        when(alertRecordMapper.selectById(404L)).thenReturn(null);
+
+        assertFalse(alertService.resolveAlert(404L));
+
+        org.mockito.Mockito.verifyNoInteractions(alertCaseIndexService);
     }
 
     @Test

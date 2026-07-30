@@ -261,7 +261,7 @@ function endpointTop(item) {
   padding: 20px;
   border-radius: 12px;
   transition: all 0.3s ease;
-  border-left: 4px solid #1890ff;
+  border-left: 4px solid var(--color-brand-500);
   margin-bottom: 20px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
   position: relative;
@@ -283,10 +283,10 @@ function endpointTop(item) {
 @keyframes priceFlash {
   0%,
   100% {
-    background-color: white;
+    background-color: var(--color-bg-card);
   }
   50% {
-    background-color: rgba(24, 144, 255, 0.1);
+    background-color: var(--color-brand-50);
   }
 }
 
@@ -312,12 +312,13 @@ function endpointTop(item) {
   color: #1a1a2e;
 }
 
+/* 币种头像统一实色（弃渐变，与 global.css 既定原则一致）：默认 brand，涨跌用金融语义色 */
 .symbol-icon {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #1890ff, #722ed1);
-  color: white;
+  background: var(--color-brand-500);
+  color: var(--color-text-inverse);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -326,11 +327,11 @@ function endpointTop(item) {
 }
 
 .symbol-icon.up {
-  background: linear-gradient(135deg, #10b981, #34d399);
+  background: var(--color-up);
 }
 
 .symbol-icon.down {
-  background: linear-gradient(135deg, #ef4444, #f87171);
+  background: var(--color-down);
 }
 
 /* ---- 价格区域 ---- */
@@ -530,18 +531,17 @@ function endpointTop(item) {
 .card-action {
   text-align: center;
   padding: 10px;
-  background: linear-gradient(135deg, #e0f7fa 0%, #e8f5e9 100%);
+  background: var(--color-brand-50);
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: #1890ff;
+  color: var(--color-brand-600);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background var(--duration-base) var(--ease-out);
 }
 
 .card-action:hover {
-  background: linear-gradient(135deg, #b2ebf2 0%, #c8e6c9 100%);
-  transform: scale(1.02);
+  background: var(--color-brand-100);
 }
 
 /* ---- 加载更多 ---- */

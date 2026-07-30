@@ -391,7 +391,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-compile-' + Date.now(),
         sender: 'agent',
-        content: `### ⚙️ 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 Flink CEP 引擎 JSON 中间体（**已通过 24 小时最大滑动窗口安全阻断门**）。\n\n系统将自动对该规则执行 30 天历史 Dry-Run，评估触发频次：`,
+        content: `### ⚙️ 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 CEP JSON 中间体（**已通过 24 小时最大滑动窗口安全阻断门**）。\n\n系统将使用最多 30 天的可观测 K 线执行受限近似评估：`,
         viewSpec: JSON.stringify({
           type: 'GENERIC',
           title: 'Flink CEP JSON 规格书',
@@ -401,17 +401,22 @@ const handleSendMessage = async () => {
       })
       scrollToBottom()
 
-      // 编译成功后自动串联 30 天 Dry-Run，形成「编译→回放评估」闭环
+      // 编译成功后自动串联最多 30 天的受限近似评估，不宣称部署或 Flink 等价执行。
       messages.value.push({
         messageId: 'cep-dryrun-loading-' + Date.now(),
         sender: 'system',
-        content: `🔄 系统正在将编译好的规则部署至 Flink Local Mini-Cluster 中，抓取 ClickHouse 过去 30 天 1m 数据进行 Dry-run 中...`,
+        content: `🔄 正在读取 ClickHouse 可观测 K 线，并执行受限的 1–2 步确定性 CEP 近似评估...`,
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
 
       const dryRunRes = await dryRunCepRule({ compiledRuleJson: compiledJson })
       const dryResult = dryRunRes.data || dryRunRes
+      const limitations = Array.isArray(dryResult.limitations) ? dryResult.limitations : []
+      const limitationText =
+        limitations.length > 0
+          ? limitations.map((item) => `- ${item}`).join('\n')
+          : '- 未返回限制说明'
 
       // 移除加载中通知
       messages.value = messages.value.filter((m) => !m.messageId.startsWith('cep-dryrun-loading-'))
@@ -420,14 +425,20 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-dryrun-result-' + Date.now(),
         sender: 'agent',
-        content: `### 📊 30天历史数据 Dry-Run 诊断评估报告\n\n- **规则匹配频次**: 近 30 天共触发 **${dryResult.triggerCount || 0}** 次异常检测警告。\n- **匹配健康评级**: **${dryResult.recommendationStatus || '健康'}**\n- **诊断意见**: ${dryResult.feedbackRecommendation || '该规则频率适中，适合注入主网生产集群。'}\n\n下方为真实触发时刻列表：`,
+        content: `### 📊 CEP 受限近似评估报告\n\n- **状态**: ${dryResult.status || 'UNKNOWN'}\n- **评估引擎**: ${dryResult.engine || 'UNKNOWN'}\n- **样本 K 线**: ${dryResult.sampleBars ?? 0} 条\n- **实际观测跨度**: ${dryResult.observedDays ?? 0} 天\n- **匹配总数**: **${dryResult.totalTriggers ?? 0}**\n- **日均匹配频次**: ${dryResult.triggerFrequencyPerDay ?? 0}\n- **诊断**: ${dryResult.diagnostics || '未返回诊断'}\n\n**限制**\n${limitationText}\n\n该结果不等价于 Flink 生产执行，也不表示规则已部署。下方仅展示观测窗口内的匹配时刻：`,
         // 真实呈现 dry-run 返回的触发时间戳；不再伪造 price/qty/maker 全 0 喂给成交脉冲图
         viewSpec: JSON.stringify({
           type: 'GENERIC',
           title: '触发时刻明细',
           data: {
-            triggerCount: dryResult.triggerCount || 0,
-            triggerTimestamps: dryResult.triggerTimestamps || []
+            status: dryResult.status || 'UNKNOWN',
+            engine: dryResult.engine || 'UNKNOWN',
+            totalTriggers: dryResult.totalTriggers ?? 0,
+            triggerFrequencyPerDay: dryResult.triggerFrequencyPerDay ?? 0,
+            sampleBars: dryResult.sampleBars ?? 0,
+            observedDays: dryResult.observedDays ?? 0,
+            matchedTimes: dryResult.matchedTimes || [],
+            limitations
           }
         }),
         createdAt: new Date().toISOString()
@@ -440,7 +451,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-err-' + Date.now(),
         sender: 'agent',
-        content: `❌ **编译 CEP 规则安全阻断失败**：\n\n> ${err.message || err.data || '滑动窗口可能超过最大限制(24小时)，防止状态爆炸！'}\n\n请修改规则后重试。`,
+        content: `❌ **CEP 编译或近似评估失败**：\n\n> ${err.message || err.data || '规则超出支持范围或评估数据不可用。'}\n\n请检查规则条件、步数和滑动窗口后重试。`,
         createdAt: new Date().toISOString()
       })
       scrollToBottom()

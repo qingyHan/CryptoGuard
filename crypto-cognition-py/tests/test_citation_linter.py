@@ -1,12 +1,16 @@
 """CitationLinter 单元测试 — 验证引用合规校验"""
+
 from __future__ import annotations
 
-from app.schemas import (
+from crypto_cognition_sidecar.api.contracts import (
     CounterEvidenceSchema,
     DriverSchema,
     WhyResponse,
 )
-from app.why_engine.linter import CitationLinter, has_nested_or_unbalanced_brackets
+from crypto_cognition_sidecar.why_engine.linter import (
+    CitationLinter,
+    has_nested_or_unbalanced_brackets,
+)
 
 
 def _make_response(summary: str, drivers: list[DriverSchema], counter=None, analogies=None):
@@ -49,7 +53,9 @@ def test_fabricated_evidence_fails():
     linter = CitationLinter()
     resp = _make_response(
         summary="Event by [n1].",
-        drivers=[DriverSchema(claim="Driver by [fake_id]", evidence_ids=["fake_id"], confidence=0.5)],
+        drivers=[
+            DriverSchema(claim="Driver by [fake_id]", evidence_ids=["fake_id"], confidence=0.5)
+        ],
     )
     assert linter.verify(resp, {"n1"}) is False
 

@@ -2,7 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
-import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -95,7 +95,7 @@ public class DqIncidentMonitorService {
     public DqIncidentMonitorService(ClickHouseRepository clickHouseRepository,
             StringRedisTemplate stringRedisTemplate,
             SourceHealthEvidenceService sourceHealthEvidenceService,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.clickHouseRepository = clickHouseRepository;
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
@@ -230,7 +230,7 @@ public class DqIncidentMonitorService {
                 false,
                 "NONE",
                 "NONE",
-                current == null ? "" : current.exchange(),
+                current.exchange(),
                 List.of(),
                 false,
                 false,

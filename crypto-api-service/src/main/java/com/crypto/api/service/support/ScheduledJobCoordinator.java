@@ -2,9 +2,9 @@ package com.crypto.api.service.support;
 
 /**
  * Coordinates scheduled jobs so the trigger layer can stay thin while the
- * execution policy remains replaceable. The current implementation is local
- * process only; a distributed lock can be introduced later behind this
- * interface without rewriting every scheduler.
+ * execution policy remains replaceable. The primary implementation uses a
+ * renewable Redis lock and an execution guard; a local-process implementation
+ * is retained as the explicitly configured/failure fallback.
  */
 public interface ScheduledJobCoordinator {
 

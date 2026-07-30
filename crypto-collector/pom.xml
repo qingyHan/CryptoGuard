@@ -15,6 +15,11 @@
     <name>Crypto Collector Service</name>
     <description>数据采集服务 - 实时采集交易所WebSocket数据并发送到Kafka</description>
 
+    <properties>
+        <jacoco.line.minimum>0.55</jacoco.line.minimum>
+        <jacoco.branch.minimum>0.40</jacoco.branch.minimum>
+    </properties>
+
     <dependencies>
         <!-- Common Module -->
         <dependency>

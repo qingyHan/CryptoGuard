@@ -56,12 +56,26 @@
         </div>
         <div class="stat-card" :class="ackCardClass">
           <div class="stat-label">事件确认态</div>
-          <div class="stat-value compact">{{ acknowledgement.active ? 'ACKED' : 'PENDING' }}</div>
+          <div class="stat-value compact">{{ acknowledgement.active ? '已确认' : '待确认' }}</div>
           <div class="incident-meta">
             {{
               acknowledgement.active
                 ? `${acknowledgement.operator || 'ops'} / ${acknowledgement.ticketId || 'no-ticket'}`
                 : '待人工确认'
+            }}
+          </div>
+        </div>
+        <div
+          class="stat-card"
+          :class="{ warning: toFiniteNumber(suspectSummary.total_events) > 0 }"
+        >
+          <div class="stat-label">24h 跨源可疑</div>
+          <div class="stat-value">{{ formatCount(suspectSummary.total_events) }}</div>
+          <div class="incident-meta">
+            {{
+              toFiniteNumber(suspectSummary.total_events) > 0
+                ? `峰值 ${formatSigma(suspectSummary.max_deviation_sigma)}`
+                : '暂无交叉证伪告警'
             }}
           </div>
         </div>
@@ -115,6 +129,66 @@
               <span class="reason-meta subtle">{{ reason.affected_symbols }} 对</span>
             </button>
           </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <el-row :gutter="16" class="top-panels">
+      <el-col :xs="24" :lg="24">
+        <el-card class="panel-card">
+          <template #header>
+            <div class="panel-header">
+              <span>跨源可疑事件</span>
+              <span class="panel-hint"
+                >CrossSourceValidator 交叉证伪（≥{{ suspectFilter.minSigma }}σ
+                偏离）；点击源芯片可过滤</span
+              >
+            </div>
+          </template>
+          <div v-if="suspectLoadFailed" class="empty-state">
+            跨源可疑数据暂不可用（不影响隔离主数据）
+          </div>
+          <template v-else>
+            <div v-if="suspectBySource.length > 0" class="reason-list">
+              <button
+                v-for="row in suspectBySource"
+                :key="row.suspect_source"
+                class="reason-chip"
+                :class="{ active: suspectFilter.source === row.suspect_source }"
+                type="button"
+                @click="applySuspectSource(row.suspect_source)"
+              >
+                <span class="reason-name">{{ row.suspect_source }}</span>
+                <span class="reason-meta">{{ formatCount(row.event_count) }} 次</span>
+                <span class="reason-meta subtle"
+                  >max {{ formatSigma(row.max_deviation_sigma) }}</span
+                >
+              </button>
+            </div>
+            <div v-if="suspectItems.length === 0" class="empty-state">
+              最近 24 小时无 ≥{{ suspectFilter.minSigma }}σ 的跨源偏离事件（数据稀疏是常态）
+            </div>
+            <el-table v-else :data="suspectItems" size="small" class="suspect-table">
+              <el-table-column prop="symbol" label="交易对" width="120" />
+              <el-table-column prop="source" label="可疑源" width="110" />
+              <el-table-column label="源中位价" min-width="110">
+                <template #default="{ row }">{{ row.source_median }}</template>
+              </el-table-column>
+              <el-table-column label="共识中位价" min-width="110">
+                <template #default="{ row }">{{ row.consensus_median }}</template>
+              </el-table-column>
+              <el-table-column label="σ 倍数" width="100">
+                <template #default="{ row }">
+                  <span :class="sigmaClass(row.deviation_sigma)">{{
+                    formatSigma(row.deviation_sigma)
+                  }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="时间" min-width="150">
+                <template #default="{ row }">{{ formatDateTime(row.event_time) }}</template>
+              </el-table-column>
+            </el-table>
+          </template>
         </el-card>
       </el-col>
     </el-row>
@@ -540,11 +614,19 @@ import {
   releaseManualDqOverride
 } from '@/api/analysis'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
+import { getDqSuspectEvents } from '@/api/monitor'
+import { devWarn } from '@/utils/devLog'
 
 const loading = ref(false)
 const actionLoading = ref(false)
 const items = ref([])
 const topReasons = ref([])
+// [P5-A7] 跨源可疑事件视图状态（独立容错：加载失败不拖垮隔离主数据）
+const suspectSummary = ref({})
+const suspectBySource = ref([])
+const suspectItems = ref([])
+const suspectLoadFailed = ref(false)
+const suspectFilter = reactive({ source: '', minSigma: 3 })
 /**
  * DQ 状态码 → 中文显示映射。
  * 后端枚举保持英文（与 ClickHouse/接口契约一致），仅在 UI 呈现层翻译，
@@ -555,7 +637,13 @@ const DQ_STATUS_ZH = {
   HEALTHY: '健康',
   DEGRADED: '退化',
   CRITICAL: '严重',
+  WATCH: '观察',
+  PASS: '通过',
+  FAIL: '失败',
   OPEN: '待处理',
+  MITIGATING: '处置中',
+  RECOVERING: '恢复中',
+  CLOSED: '已关闭',
   ACKNOWLEDGED: '已确认',
   RESOLVED: '已解除',
   ESCALATED: '已升级',
@@ -569,6 +657,9 @@ const DQ_STATUS_ZH = {
   QUARANTINE: '隔离',
   WARN: '告警',
   SUPPRESS: '抑制',
+  SUPPRESS_SYMBOLS: '抑制交易对',
+  REDUCE_LOAD_AND_SUPPRESS_SYMBOLS: '降载并抑制',
+  PAUSE_EXCHANGE_AND_REDUCE_LOAD: '暂停并降载',
   ACTIVE: '生效中'
 }
 const dqZh = (code) => DQ_STATUS_ZH[code] || code || '—'
@@ -747,8 +838,46 @@ const buildParams = () => {
   return params
 }
 
+// [P5-A7] suspect 数据独立加载：与隔离主数据并行，失败只降级本卡片
+const loadSuspect = async () => {
+  try {
+    const params = { recentHours: 24, limit: 120, minSigma: suspectFilter.minSigma }
+    if (queryForm.symbol) {
+      params.symbol = queryForm.symbol
+    }
+    if (suspectFilter.source) {
+      params.source = suspectFilter.source
+    }
+    const res = await getDqSuspectEvents(params)
+    const data = res?.data || {}
+    suspectSummary.value = data.summary || {}
+    suspectBySource.value = Array.isArray(data.bySource) ? data.bySource : []
+    suspectItems.value = Array.isArray(data.items) ? data.items : []
+    suspectLoadFailed.value = false
+  } catch (error) {
+    suspectLoadFailed.value = true
+    devWarn('加载跨源可疑事件失败:', error)
+  }
+}
+
+const applySuspectSource = (source) => {
+  suspectFilter.source = suspectFilter.source === source ? '' : source
+  loadSuspect()
+}
+
+const formatSigma = (value) => `${toFiniteNumber(value).toFixed(2)}σ`
+
+const sigmaClass = (value) => {
+  const sigma = toFiniteNumber(value)
+  if (sigma >= 5) {
+    return 'sigma-high'
+  }
+  return sigma >= 3 ? 'sigma-mid' : ''
+}
+
 const loadData = async () => {
   loading.value = true
+  void loadSuspect()
   try {
     const [res, autonomyRes] = await Promise.all([
       getDqQuarantine(buildParams()),
@@ -1064,7 +1193,8 @@ onUnmounted(() => {
 /* 顶部由 PageShell 统一；stats-bar 用克制白底卡片 */
 .stats-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  /* 14 个运行指标在桌面端稳定排成 7×2，避免 auto-fit 形成 6+6+2 的孤行。 */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -1084,7 +1214,7 @@ onUnmounted(() => {
 
 .stat-card.warning {
   background: var(--color-warning-bg);
-  border-color: #fde68a;
+  border-color: color-mix(in srgb, var(--color-warning) 35%, var(--color-border-light));
 }
 
 .stat-card.highlight {
@@ -1093,17 +1223,17 @@ onUnmounted(() => {
 }
 
 .stat-card.subtle {
-  background: linear-gradient(145deg, #f8fafc, #f1f5f9);
+  background: var(--color-bg-hover);
 }
 
 .stat-card.danger {
-  background: linear-gradient(145deg, #fef2f2, #fee2e2);
-  border-color: #fecaca;
+  background: var(--color-danger-bg);
+  border-color: color-mix(in srgb, var(--color-danger) 30%, var(--color-border-light));
 }
 
 .stat-label {
   font-size: 13px;
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .stat-value {
@@ -1111,17 +1241,18 @@ onUnmounted(() => {
   font-size: 26px;
   line-height: 1.1;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .stat-value.compact {
   font-size: 15px;
+  overflow-wrap: anywhere;
 }
 
 .incident-meta {
   margin-top: 6px;
   font-size: 12px;
-  color: #7c2d12;
+  color: var(--color-warning);
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1130,7 +1261,7 @@ onUnmounted(() => {
 
 .panel-card,
 .table-card {
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
 }
 
 .panel-header {
@@ -1141,7 +1272,7 @@ onUnmounted(() => {
 }
 
 .panel-hint {
-  color: #64748b;
+  color: var(--color-text-secondary);
   font-size: 12px;
 }
 
@@ -1159,47 +1290,65 @@ onUnmounted(() => {
 
 .reason-chip {
   appearance: none;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  border-radius: 14px;
-  padding: 14px;
+  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   align-items: flex-start;
   cursor: pointer;
   text-align: left;
   transition:
-    transform 0.15s ease,
     border-color 0.15s ease,
     box-shadow 0.15s ease;
 }
 
+/* [P5-A7] 跨源可疑：源芯片激活态与 σ 分级着色（token 语义色，遵守色彩预算） */
+.reason-chip.active {
+  border-color: var(--color-brand-500);
+  background: var(--color-brand-50);
+}
+
+.sigma-mid {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.sigma-high {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.suspect-table {
+  margin-top: var(--space-3);
+}
+
 .reason-chip:hover {
-  transform: translateY(-1px);
-  border-color: #f59e0b;
-  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.14);
+  border-color: var(--color-brand-500);
+  box-shadow: var(--shadow-sm);
 }
 
 .reason-name {
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .reason-meta {
   font-size: 13px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .reason-meta.subtle {
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .audit-card {
-  border: 1px solid #e2e8f0;
-  background: linear-gradient(145deg, #fffaf0, #f8fafc);
-  border-radius: 14px;
-  padding: 14px;
+  border: 1px solid var(--color-border-base);
+  background: var(--color-warning-bg);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1214,19 +1363,19 @@ onUnmounted(() => {
 
 .audit-title {
   font-weight: 700;
-  color: #9a3412;
+  color: var(--color-warning);
 }
 
 .audit-time,
 .audit-meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .audit-main {
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .control-summary {
@@ -1245,18 +1394,18 @@ onUnmounted(() => {
 
 .summary-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .summary-value {
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text-primary);
 }
 
 .summary-value.small {
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .autonomy-grid {
@@ -1296,7 +1445,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .action-row {
@@ -1320,22 +1469,38 @@ onUnmounted(() => {
 
 .filter-label {
   font-size: 13px;
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .empty-state {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   padding: 18px 0;
 }
 
 .score-value {
   font-weight: 600;
-  color: #b45309;
+  color: var(--color-warning);
+}
+
+@media (max-width: 1320px) {
+  .stats-bar {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 900px) {
+  .stats-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .control-grid,
   .autonomy-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .stats-bar {
     grid-template-columns: 1fr;
   }
 }

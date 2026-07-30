@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import com.crypto.api.security.SecurityConfigProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;

@@ -15,6 +15,12 @@
     <name>Crypto Flink Jobs</name>
     <description>Flink流处理作业 - K线聚合、异常检测、预警生成</description>
 
+    <properties>
+        <!-- Flink job wiring remains the weakest tested module; ratchet from its measured 30.7/33.9 baseline. -->
+        <jacoco.line.minimum>0.30</jacoco.line.minimum>
+        <jacoco.branch.minimum>0.30</jacoco.branch.minimum>
+    </properties>
+
     <dependencies>
         <!-- Common Module -->
         <dependency>

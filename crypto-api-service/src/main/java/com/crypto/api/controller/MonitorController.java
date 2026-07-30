@@ -4,11 +4,13 @@ import com.crypto.api.dto.ApiResponse;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import com.crypto.common.utils.MonitoringUtils;
+import com.crypto.common.utils.SymbolUtils;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,7 +31,7 @@ import java.util.Map;
 public class MonitorController {
 
     private final RedisTemplate<String, Object> redisTemplate;
-    private final DataFlowMonitorController dataFlowMonitorController;
+    private final DataFlowMonitorService dataFlowMonitorService;
     private final ClickHouseRepository clickHouseRepository;
     private final LatencyMonitorService latencyMonitorService;
     private final ReleaseGateService releaseGateService;
@@ -38,7 +40,7 @@ public class MonitorController {
     private final SourceHealthEvidenceService sourceHealthEvidenceService;
 
     public MonitorController(RedisTemplate<String, Object> redisTemplate,
-            DataFlowMonitorController dataFlowMonitorController,
+            DataFlowMonitorService dataFlowMonitorService,
             ClickHouseRepository clickHouseRepository,
             LatencyMonitorService latencyMonitorService,
             ReleaseGateService releaseGateService,
@@ -46,7 +48,7 @@ public class MonitorController {
             DqAutonomyMonitorService dqAutonomyMonitorService,
             SourceHealthEvidenceService sourceHealthEvidenceService) {
         this.redisTemplate = redisTemplate;
-        this.dataFlowMonitorController = dataFlowMonitorController;
+        this.dataFlowMonitorService = dataFlowMonitorService;
         this.clickHouseRepository = clickHouseRepository;
         this.latencyMonitorService = latencyMonitorService;
         this.releaseGateService = releaseGateService;
@@ -98,6 +100,51 @@ public class MonitorController {
         int safeLimit = Math.max(10, Math.min(limit, 500));
         List<Map<String, Object>> rows = clickHouseRepository.queryDqMetrics(safeLimit);
         return ApiResponse.success(rows);
+    }
+
+    /**
+     * [P5-A7] 跨源可疑事件视图：CrossSourceValidator 交叉证伪产出的公开只读入口。
+     * 数据稀疏是常态（5s 窗口内 ≥2 源且偏离 ≥3σ 才产事件），空结果不是异常。
+     */
+    @GetMapping("/dq/suspect")
+    public ApiResponse<Map<String, Object>> dqSuspect(
+            @RequestParam(required = false) String symbol,
+            @RequestParam(required = false) String source,
+            @RequestParam(defaultValue = "0") double minSigma,
+            @RequestParam(defaultValue = "24") int recentHours,
+            @RequestParam(defaultValue = "120") int limit) {
+        String effectiveSymbol = normalizeNullableSymbol(symbol);
+        String effectiveSource = normalizeNullableText(source);
+        double effectiveMinSigma = Double.isFinite(minSigma)
+                ? Math.max(0.0, Math.min(minSigma, 100.0))
+                : 0.0;
+        int effectiveRecentHours = Math.max(1, Math.min(recentHours, 168));
+        int effectiveLimit = Math.max(10, Math.min(limit, 500));
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("symbol", effectiveSymbol);
+        data.put("source", effectiveSource);
+        data.put("minSigma", effectiveMinSigma);
+        data.put("recentHours", effectiveRecentHours);
+        data.put("limit", effectiveLimit);
+        data.put("summary", clickHouseRepository.querySuspectSummary(
+                effectiveSymbol, effectiveSource, effectiveMinSigma, effectiveRecentHours));
+        data.put("bySource", clickHouseRepository.querySuspectSourceSummary(
+                effectiveSymbol, effectiveMinSigma, effectiveRecentHours, 10));
+        data.put("items", clickHouseRepository.querySuspectEvents(
+                effectiveSymbol, effectiveSource, effectiveMinSigma, effectiveRecentHours, effectiveLimit));
+        return ApiResponse.success(data);
+    }
+
+    private static String normalizeNullableSymbol(String symbol) {
+        if (symbol == null || symbol.isBlank()) {
+            return null;
+        }
+        return SymbolUtils.normalizeSymbol(symbol);
+    }
+
+    private static String normalizeNullableText(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @GetMapping("/dq/incident")
@@ -190,12 +237,12 @@ public class MonitorController {
 
     @GetMapping("/pipeline")
     public ApiResponse<Map<String, Object>> pipeline() {
-        return ApiResponse.success(dataFlowMonitorController.getDataFlowOverview());
+        return ApiResponse.success(dataFlowMonitorService.getDataFlowOverview());
     }
 
     @GetMapping("/scheduler")
     public ApiResponse<SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot> scheduler() {
-        return ApiResponse.success(dataFlowMonitorController.getSchedulerStats());
+        return ApiResponse.success(dataFlowMonitorService.getSchedulerStats());
     }
 
     @GetMapping("/release-gate")

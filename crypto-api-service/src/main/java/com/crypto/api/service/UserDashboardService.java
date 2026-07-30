@@ -22,7 +22,6 @@ import java.util.UUID;
  * 以及公共看板共享广场检索服务。</p>
  *
  * @author Qingyang Han
- * @since 3.6.0
  */
 @Slf4j
 @Service

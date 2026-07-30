@@ -95,7 +95,8 @@ ensure_env() {
     fi
   fi
 
-  set_env_default JAVA_INTERNAL_TOKEN "$(random_secret)"
+  set_env_default COGNITION_PY_INTERNAL_TOKEN "$(random_secret)"
+  set_env_default JAVA_API_INTERNAL_TOKEN "$(random_secret)"
 }
 
 ensure_env

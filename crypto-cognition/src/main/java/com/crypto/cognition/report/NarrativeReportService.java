@@ -1,8 +1,7 @@
 package com.crypto.cognition.report;
 
-import com.crypto.cognition.config.CognitionProperties;
-import com.crypto.cognition.config.SidecarRequestFactory;
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,10 +11,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -26,8 +21,8 @@ import java.util.concurrent.Executors;
  * 叙事性日报与周报生成服务。
  * <p>
  * 并发拉取过去 24 小时或 7 天的高危告警事件，利用 Why-Engine 并行分析根因，
- * 并代理请求 Python FastAPI AI 微服务进行全局叙事聚合与降噪，最终产出结构化 Markdown 报告并落库 ClickHouse。
- * 若 Python 端离线或未启用，则完美触发 100% 确定性的本地模板优雅降级。
+ * 再调用 Python Sidecar 进行叙事聚合与降噪，最终产出结构化 Markdown 报告并写入 ClickHouse。
+ * Python 不可用时使用不调用模型的本地模板降级。
  * </p>
  *
  * @author Qingyang Han
@@ -35,51 +30,26 @@ import java.util.concurrent.Executors;
  */
 @Slf4j
 @Service
-@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class NarrativeReportService {
 
     private final WhyEngineService whyEngineService;
     private final JdbcTemplate mysqlJdbcTemplate;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
-    private final CognitionProperties cognitionProperties;
-    private final HttpClient httpClient;
+    private final CognitionSidecarGateway sidecarGateway;
 
     @Autowired
-    @Deprecated(since = "3.0.0")
     public NarrativeReportService(
             WhyEngineService whyEngineService,
             JdbcTemplate mysqlJdbcTemplate,
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             ObjectMapper objectMapper,
-            CognitionProperties cognitionProperties) {
+            CognitionSidecarGateway sidecarGateway) {
         this.whyEngineService = whyEngineService;
         this.mysqlJdbcTemplate = mysqlJdbcTemplate;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.objectMapper = objectMapper;
-        this.cognitionProperties = cognitionProperties;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
-    }
-
-    /**
-     * 专门用于单元测试的包私有构造函数，支持注入 Mock 好的 HttpClient。
-     */
-    @Deprecated(since = "3.0.0")
-    NarrativeReportService(
-            WhyEngineService whyEngineService,
-            JdbcTemplate mysqlJdbcTemplate,
-            JdbcTemplate clickHouseJdbcTemplate,
-            ObjectMapper objectMapper,
-            CognitionProperties cognitionProperties,
-            HttpClient httpClient) {
-        this.whyEngineService = whyEngineService;
-        this.mysqlJdbcTemplate = mysqlJdbcTemplate;
-        this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
-        this.objectMapper = objectMapper;
-        this.cognitionProperties = cognitionProperties;
-        this.httpClient = httpClient;
+        this.sidecarGateway = sidecarGateway;
     }
 
 
@@ -89,13 +59,12 @@ public class NarrativeReportService {
      * @param type 报告类型，"DAILY" 或 "WEEKLY"
      * @return 报告生成结果
      */
-    @Deprecated(since = "3.0.0")
     public NarrativeReportResult generateReport(String type) {
         log.info("开始生成叙事报告: 类型={}", type);
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime startTime = "DAILY".equalsIgnoreCase(type) ? now.minusDays(1) : now.minusDays(7);
 
-        // 1. 从 MySQL 中拉取高危告警记录
+        // 第一步：从 MySQL 拉取高危告警记录。
         List<MarketEvent> events = fetchHighSeverityAlerts(startTime);
         log.info("拉取到高危告警数: {}, 开始时间={}", events.size(), startTime);
 
@@ -104,17 +73,17 @@ public class NarrativeReportService {
             return saveEmptyReport(type);
         }
 
-        // 2. 利用虚拟线程池并发为每个告警构建 Evidence Graph 并通过 WhyEngine 进行因果追因
+        // 第二步：使用虚拟线程并发构建证据图谱和 Why 分析。
         List<WhyResponse> analysisList = runConcurrentAnalysis(events);
         log.info("并发追因分析完成，成功收集到 {} 条有效因果分析结果", analysisList.size());
 
-        // 3. 统计严重程度分布并构建 JSON 载荷
+        // 第三步：统计严重程度分布并构建 JSON 载荷。
         String severityDistributionJson = computeSeverityDistribution(events);
 
-        // 4. 调用大模型网关将局部论断聚合为 Markdown 整合报告
+        // 第四步：经 Sidecar 把局部论断聚合为 Markdown 报告。
         NarrativeReportResult result = aggregateAndGenerateMarkdown(type, analysisList, severityDistributionJson);
 
-        // 5. 将报告持久化写入 ClickHouse 叙事报告宽表
+        // 第五步：将报告持久化到 ClickHouse 叙事报告宽表。
         saveReportToClickHouse(result);
 
         return result;
@@ -214,37 +183,24 @@ public class NarrativeReportService {
         String markdownContent = null;
         String executiveSummary = "无重要市场异常异动";
 
-        if (cognitionProperties.isEnabled()) {
+        if (sidecarGateway.isEnabled()) {
             try {
-                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/report/aggregate";
-                log.info("代理请求 Python FastAPI 报告聚合端点: {}", targetUrl);
-
                 ReportAggregateRequestDto requestDto = ReportAggregateRequestDto.builder()
                         .reportType(type.toUpperCase())
                         .analyses(analyses)
                         .severityDistributionJson(severityDistributionJson)
                         .build();
 
-                String jsonPayload = objectMapper.writeValueAsString(requestDto);
-
-                HttpRequest request = SidecarRequestFactory.jsonPost(
-                        targetUrl,
-                        jsonPayload,
-                        Duration.ofSeconds(30),
-                        cognitionProperties.getPy().getInternalToken());
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-                if (response.statusCode() == 200) {
-                    ReportAggregateResponseDto responseDto = objectMapper.readValue(response.body(), ReportAggregateResponseDto.class);
-                    markdownContent = responseDto.getMarkdownContent();
-                    executiveSummary = responseDto.getExecutiveSummary();
-                    log.info("Python FastAPI 报告聚合成功");
-                } else {
-                    log.warn("Python 报告聚合返回非 200 状态码: {}", response.statusCode());
-                }
+                ReportAggregateResponseDto responseDto = sidecarGateway.post(
+                        "/api/cognition/report/aggregate",
+                        requestDto,
+                        ReportAggregateResponseDto.class);
+                markdownContent = responseDto.getMarkdownContent();
+                executiveSummary = responseDto.getExecutiveSummary();
+                log.info("Python Sidecar 报告聚合成功");
             } catch (Exception e) {
-                log.error("大模型生成整合报告失败，触发规则化模板降级: {}", e.getMessage(), e);
+                log.warn("Python Sidecar 报告聚合失败，触发规则化模板降级: type={}",
+                        e.getClass().getSimpleName());
             }
         }
 
@@ -313,7 +269,6 @@ public class NarrativeReportService {
     @lombok.Builder
     @lombok.NoArgsConstructor
     @lombok.AllArgsConstructor
-    @Deprecated(since = "3.0.0")
     public static class ReportAggregateRequestDto {
         private String reportType;
         private List<WhyResponse> analyses;
@@ -323,7 +278,6 @@ public class NarrativeReportService {
     @lombok.Data
     @lombok.NoArgsConstructor
     @lombok.AllArgsConstructor
-    @Deprecated(since = "3.0.0")
     public static class ReportAggregateResponseDto {
         private String markdownContent;
         private String executiveSummary;

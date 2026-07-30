@@ -104,7 +104,12 @@ public class DepthCollectorService {
             monitor.shutdownNow();
         }
         for (BinanceDepthWebSocketClient c : clients) {
-            try { c.close(); } catch (Exception ignore) { /* best-effort */ }
+            try {
+                c.close();
+            } catch (Exception failure) {
+                log.debug("Best-effort depth client close failed: type={}",
+                        failure.getClass().getSimpleName());
+            }
         }
         clients.clear();
     }
@@ -154,7 +159,11 @@ public class DepthCollectorService {
             }
             log.info("Depth monitor: detected closed connection(s), rebuilding all");
             for (BinanceDepthWebSocketClient c : clients) {
-                try { c.close(); } catch (Exception ignore) { /* best-effort */ }
+                try {
+                    c.close();
+                } catch (Exception closeError) {
+                    log.warn("Depth client close failed during rebuild: {}", closeError.getMessage());
+                }
             }
             clients.clear();
             connectAll(allSourceSymbols);

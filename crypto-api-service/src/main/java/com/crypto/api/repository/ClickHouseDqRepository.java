@@ -202,6 +202,117 @@ class ClickHouseDqRepository {
         }
     }
 
+    /**
+     * [P5-A7] 跨源可疑事件明细。
+     * <p>ReplacingMergeTree 合并异步，用 {@code LIMIT 1 BY event_id} 去合并前重复行；
+     * suspect_source 存原始大小写（如 'Binance'），过滤用 upper() 双侧匹配。</p>
+     */
+    List<Map<String, Object>> querySuspectEvents(String symbol, String source,
+            double minSigma, int recentHours, int limit) {
+        int safeLimit = Math.max(10, Math.min(limit, 500));
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        double safeMinSigma = Math.max(0.0, Math.min(minSigma, 100.0));
+        LocalDateTime cutoff = utcMinutesAgo(safeHours * 60);
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT event_id, timestamp AS event_time, symbol, suspect_source AS source, " +
+                "source_median, consensus_median, deviation, stddev, deviation_sigma " +
+                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "AND deviation_sigma >= ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(toClickHouseDateTime(cutoff));
+        params.add(safeMinSigma);
+
+        String normalizedSymbol = normalizeNullableSymbol(symbol);
+        if (normalizedSymbol != null) {
+            sql.append("AND symbol = ? ");
+            params.add(normalizedSymbol);
+        }
+        if (source != null && !source.isBlank()) {
+            sql.append("AND upper(suspect_source) = upper(?) ");
+            params.add(source.trim());
+        }
+        sql.append("ORDER BY timestamp DESC LIMIT 1 BY event_id LIMIT ?");
+        params.add(safeLimit);
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            log.warn("查询跨源可疑事件明细失败: reason={}", failureReason(e));
+            return List.of();
+        }
+    }
+
+    /** [P5-A7] 跨源可疑事件总览（uniqExact 防 ReplacingMergeTree 重复计数）。 */
+    Map<String, Object> querySuspectSummary(String symbol, String source, double minSigma, int recentHours) {
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        double safeMinSigma = Math.max(0.0, Math.min(minSigma, 100.0));
+        LocalDateTime cutoff = utcMinutesAgo(safeHours * 60);
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT uniqExact(event_id) AS total_events, " +
+                "uniqExact(symbol) AS affected_symbols, " +
+                "uniqExact(suspect_source) AS affected_sources, " +
+                "max(deviation_sigma) AS max_deviation_sigma, " +
+                "avg(deviation_sigma) AS avg_deviation_sigma, " +
+                "max(timestamp) AS latest_event_at " +
+                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "AND deviation_sigma >= ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(toClickHouseDateTime(cutoff));
+        params.add(safeMinSigma);
+
+        String normalizedSymbol = normalizeNullableSymbol(symbol);
+        if (normalizedSymbol != null) {
+            sql.append("AND symbol = ? ");
+            params.add(normalizedSymbol);
+        }
+        if (source != null && !source.isBlank()) {
+            sql.append("AND upper(suspect_source) = upper(?) ");
+            params.add(source.trim());
+        }
+        try {
+            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            return rows.isEmpty() ? Map.of() : rows.get(0);
+        } catch (Exception e) {
+            log.warn("查询跨源可疑事件总览失败: reason={}", failureReason(e));
+            return Map.of();
+        }
+    }
+
+    /** [P5-A7] 按可疑源聚合（供工作台芯片行）。 */
+    List<Map<String, Object>> querySuspectSourceSummary(String symbol, double minSigma, int recentHours, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 20));
+        int safeHours = Math.max(1, Math.min(recentHours, 168));
+        double safeMinSigma = Math.max(0.0, Math.min(minSigma, 100.0));
+        LocalDateTime cutoff = utcMinutesAgo(safeHours * 60);
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT suspect_source, uniqExact(event_id) AS event_count, " +
+                "uniqExact(symbol) AS affected_symbols, " +
+                "max(deviation_sigma) AS max_deviation_sigma, " +
+                "avg(deviation_sigma) AS avg_deviation_sigma, " +
+                "max(timestamp) AS latest_event_at " +
+                "FROM ads_dq_suspect_events WHERE timestamp >= toDateTime(?) " +
+                "AND deviation_sigma >= ? ");
+        List<Object> params = new ArrayList<>();
+        params.add(toClickHouseDateTime(cutoff));
+        params.add(safeMinSigma);
+
+        String normalizedSymbol = normalizeNullableSymbol(symbol);
+        if (normalizedSymbol != null) {
+            sql.append("AND symbol = ? ");
+            params.add(normalizedSymbol);
+        }
+        sql.append("GROUP BY suspect_source ORDER BY event_count DESC, suspect_source ASC LIMIT ?");
+        params.add(safeLimit);
+        try {
+            return clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+        } catch (Exception e) {
+            log.warn("查询跨源可疑事件按源聚合失败: reason={}", failureReason(e));
+            return List.of();
+        }
+    }
+
     private String failureReason(Exception e) {
         return e == null ? "UnknownException" : e.getClass().getSimpleName();
     }

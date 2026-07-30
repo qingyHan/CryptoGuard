@@ -1,8 +1,6 @@
 package com.crypto.cognition.cep;
 
-import com.crypto.cognition.config.CognitionProperties;
-import com.crypto.cognition.config.SidecarRequestFactory;
-import com.crypto.cognition.llm.LlmGateway;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -15,20 +13,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * 自然语言到 Flink CEP 规则 (JSON IR) 的智能编译器。
  * <p>
- * 现已升级为 Java + Python 双引擎混合计算架构。Java 作为事务和控制防线，
- * 负责代理请求 Python FastAPI 高性能 AI 端点执行自然语言到 CEP 规则的智能编译。
- * 同时，Java 端保留 24 小时滑动安全窗口校验作为硬性防护栏，防止 Flink State 状态爆炸与 OOM。
- * 若 Python AI 服务离线或出错，Java 侧将优雅降级到 100% 确定性的本地正则解析算法。
+ * Python Sidecar 是自然语言编译主路径；Java 保留 24 小时窗口校验，防止 Flink State 无界增长。
+ * Sidecar 不可用时使用受限的本地正则解析器，不在 Java 中调用 LLM。
  * </p>
  *
  * @author Antigravity
@@ -36,48 +28,18 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class CepRuleCompiler {
 
     private final ObjectMapper objectMapper;
-    private final CognitionProperties cognitionProperties;
-    private final HttpClient httpClient;
+    private final CognitionSidecarGateway sidecarGateway;
 
     /**
-     * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper)}
-     */
-    @Deprecated(since = "3.0.0")
-    public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper) {
-        this(objectMapper, new CognitionProperties());
-    }
-
-    /**
-     * @deprecated 请使用 {@link #CepRuleCompiler(ObjectMapper, CognitionProperties)}
-     */
-    @Deprecated(since = "3.0.0")
-    public CepRuleCompiler(LlmGateway llmGateway, ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
-        this(objectMapper, cognitionProperties);
-    }
-
-    /**
-     * 兼容原有注入的 1 参数构造函数。
-     */
-    @Deprecated(since = "3.0.0")
-    public CepRuleCompiler(ObjectMapper objectMapper) {
-        this(objectMapper, new CognitionProperties());
-    }
-
-    /**
-     * 支持 CognitionProperties 注入的 2 参数全装构造函数。
+     * 装配 JSON 护栏和 Python Sidecar 出站端口。
      */
     @Autowired
-    @Deprecated(since = "3.0.0")
-    public CepRuleCompiler(ObjectMapper objectMapper, CognitionProperties cognitionProperties) {
+    public CepRuleCompiler(ObjectMapper objectMapper, CognitionSidecarGateway sidecarGateway) {
         this.objectMapper = objectMapper;
-        this.cognitionProperties = cognitionProperties;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        this.sidecarGateway = sidecarGateway;
     }
 
     /**
@@ -88,40 +50,26 @@ public class CepRuleCompiler {
      * @return 编译出的规范 JSON 串
      * @throws IllegalArgumentException 当检测到规则窗口违背安全护栏（> 24小时）时抛出
      */
-    @Deprecated(since = "3.0.0")
     public String compile(String naturalLanguage, String defaultSymbol) {
         log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
 
         String rawJson = null;
-        if (cognitionProperties.isEnabled()) {
+        if (sidecarGateway.isEnabled()) {
             try {
-                String targetUrl = cognitionProperties.getPythonEngineUrl() + "/api/cognition/cep/compile";
-                log.info("代理请求 Python FastAPI CEP 编译端点: {}", targetUrl);
-
                 CepCompileRequestDto requestDto = CepCompileRequestDto.builder()
                         .naturalLanguage(naturalLanguage)
                         .defaultSymbol(defaultSymbol)
                         .build();
 
-                String jsonPayload = objectMapper.writeValueAsString(requestDto);
-
-                HttpRequest request = SidecarRequestFactory.jsonPost(
-                        targetUrl,
-                        jsonPayload,
-                        Duration.ofSeconds(15),
-                        cognitionProperties.getPy().getInternalToken());
-
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-                if (response.statusCode() == 200) {
-                    CepCompileResponseDto responseDto = objectMapper.readValue(response.body(), CepCompileResponseDto.class);
-                    rawJson = responseDto.getCompiledRuleJson();
-                    log.info("Python FastAPI CEP 编译成功");
-                } else {
-                    log.warn("Python CEP 编译端点返回状态码 {}, 将降级到本地正则解析", response.statusCode());
-                }
+                CepCompileResponseDto responseDto = sidecarGateway.post(
+                        "/api/cognition/cep/compile",
+                        requestDto,
+                        CepCompileResponseDto.class);
+                rawJson = responseDto.getCompiledRuleJson();
+                log.info("Python Sidecar CEP 编译成功");
             } catch (Exception e) {
-                log.warn("通过 Python FastAPI 编译 CEP 规则失败: {}, 将优雅降级到本地正则解析", e.getMessage());
+                log.warn("Python Sidecar CEP 编译失败，将降级到本地正则解析: type={}",
+                        e.getClass().getSimpleName());
             }
         }
 
@@ -130,7 +78,7 @@ public class CepRuleCompiler {
             rawJson = compileWithLocalRegex(naturalLanguage, defaultSymbol);
         }
 
-        // 2. 解析 JSON 并执行强制性滑窗大小校验 (Guard)
+        // 第二步：解析 JSON 并执行强制滑动窗口护栏。
         try {
             JsonNode root = objectMapper.readTree(rawJson);
             int windowSizeMinutes = 10;
@@ -151,7 +99,7 @@ public class CepRuleCompiler {
             return rawJson;
         } catch (IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.error("解析编译出的 CEP JSON IR 发生异常. rawContent='{}'", rawJson, e);
             throw new RuntimeException("大模型编译 JSON IR 格式错乱，原因为: " + e.getMessage());
         }
@@ -162,7 +110,7 @@ public class CepRuleCompiler {
      */
     private String compileWithLocalRegex(String naturalLanguage, String defaultSymbol) {
         try {
-            // 1. 滑动窗口提取 ((\\d+)\\s*(分钟|小时|天))
+            // 第一步：提取滑动窗口。
             int windowSizeMinutes = 10;
             Pattern windowPattern = Pattern.compile("(\\d+)\\s*(分钟|小时|天)");
             Matcher windowMatcher = windowPattern.matcher(naturalLanguage);
@@ -178,7 +126,7 @@ public class CepRuleCompiler {
                 }
             }
 
-            // 2. 交易对 symbol 提取
+            // 第二步：提取交易对。
             String symbol = defaultSymbol;
             Pattern symbolPattern = Pattern.compile("([A-Za-z]+)", Pattern.CASE_INSENSITIVE);
             Matcher symbolMatcher = symbolPattern.matcher(naturalLanguage);
@@ -193,7 +141,7 @@ public class CepRuleCompiler {
                 }
             }
 
-            // 3. 构建 JSON IR 树
+            // 第三步：构建 JSON IR 树。
             ObjectNode rootNode = objectMapper.createObjectNode();
             rootNode.put("ruleName", "本地正则规则引擎编译: " + naturalLanguage);
             rootNode.put("symbol", symbol);
@@ -280,7 +228,7 @@ public class CepRuleCompiler {
             rootNode.set("steps", stepsNode);
             return objectMapper.writeValueAsString(rootNode);
 
-        } catch (Exception e) {
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.error("本地正则编译 Flink CEP 规则发生严重异常: {}", e.getMessage(), e);
             return "{\"ruleName\":\"Fallback\",\"symbol\":\"" + defaultSymbol + "\",\"windowSizeMinutes\":10,\"steps\":[{\"patternName\":\"prev\",\"conditionType\":\"PRICE_SPIKE\",\"operator\":\"GREATER_THAN\",\"value\":\"2.0\"}]}";
         }
@@ -293,7 +241,6 @@ public class CepRuleCompiler {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    @Deprecated(since = "3.0.0")
     public static class CepCompileRequestDto {
         private String naturalLanguage;
         private String defaultSymbol;
@@ -305,7 +252,6 @@ public class CepRuleCompiler {
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
-    @Deprecated(since = "3.0.0")
     public static class CepCompileResponseDto {
         private String compiledRuleJson;
     }

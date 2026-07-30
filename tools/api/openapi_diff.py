@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Small OpenAPI diff gate for API migration reviews.
+"""用于 API 迁移审查的轻量 OpenAPI 差异门禁。
 
-The script intentionally uses only Python's standard library so it can run in CI
-without npm or Maven plugins.
+脚本只使用 Python 标准库，因此 CI 不需要额外安装 npm 或 Maven 插件。
 """
 
 from __future__ import annotations

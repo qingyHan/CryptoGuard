@@ -1,0 +1,95 @@
+"""Crypto Cognition Python Sidecar 应用装配入口。
+
+本模块只负责路由装配、生命周期和全局异常翻译；能力实现位于各自领域包。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI, status
+from fastapi.responses import JSONResponse
+
+from crypto_cognition_sidecar import __version__
+from crypto_cognition_sidecar.api.routes import agent as router_agent
+from crypto_cognition_sidecar.api.routes import brief as router_brief
+from crypto_cognition_sidecar.api.routes import cognition as cognition_routes
+from crypto_cognition_sidecar.api.routes import health as router_health
+from crypto_cognition_sidecar.api.security import install_internal_auth_middleware
+from crypto_cognition_sidecar.config import get_settings
+
+# 日志格式在组合根统一配置。
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)-5s %(name)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 启动阶段只读取并验证配置，不执行外部 I/O。
+    s = get_settings()
+    logger.info(
+        "Cognition-py starting: env=%s host=%s port=%s workers=%s",
+        s.service.env,
+        s.service.host,
+        s.service.port,
+        s.service.workers,
+    )
+    yield
+    # shutdown — 优雅释放 LLM 网关与 Java 客户端连接
+    from crypto_cognition_sidecar.integrations.java_api import get_java_client
+    from crypto_cognition_sidecar.llm import get_llm_gateway
+
+    try:
+        await get_llm_gateway().close()
+    except Exception:
+        logger.warning("关闭 LLM 网关失败", exc_info=True)
+    try:
+        await get_java_client().close()
+    except Exception:
+        logger.warning("关闭 Java API 客户端失败", exc_info=True)
+    logger.info("Cognition-py 已完成关闭")
+
+
+app = FastAPI(
+    title="Crypto Cognition Python Engine",
+    description=(
+        "Python AI Sidecar — LLM Gateway, Why-Engine, Agent ReAct, "
+        "NL→CEP Compiler, DQ/Ops diagnosis, Narrative Reports"
+    ),
+    version=__version__,
+    lifespan=lifespan,
+)
+
+install_internal_auth_middleware(app)
+
+# 全部端点在各自路由模块声明，组合根仅负责注册。
+app.include_router(router_health.router)
+app.include_router(router_agent.router)
+app.include_router(router_brief.router)
+app.include_router(cognition_routes.router)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request, exc):
+    logger.error("Global exception: %s", exc, exc_info=True)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": f"Internal Server Error: {exc}"},
+    )
+
+
+if __name__ == "__main__":
+    s = get_settings()
+    uvicorn.run(
+        "crypto_cognition_sidecar.main:app",
+        host=s.service.host,
+        port=s.service.port,
+        reload=(s.service.env == "dev"),
+        log_level=s.service.log_level.lower(),
+    )

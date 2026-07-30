@@ -19,8 +19,7 @@ class ClickHouseMetadataRepository {
         String sql = "SELECT DISTINCT symbol FROM kline_data ORDER BY symbol LIMIT 500";
 
         try {
-            List<String> result = clickHouseJdbcTemplate.queryForList(sql, String.class);
-            return result != null ? result : List.of();
+            return clickHouseJdbcTemplate.queryForList(sql, String.class);
         } catch (Exception e) {
             log.error("从ClickHouse查询交易对列表失败：err={}", failureReason(e));
             return List.of();

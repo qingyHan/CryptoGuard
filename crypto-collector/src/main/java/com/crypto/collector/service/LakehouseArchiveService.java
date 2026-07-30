@@ -91,7 +91,10 @@ public class LakehouseArchiveService {
     private void writeLine(WriterState state, Path path, String line) throws Exception {
         if (state.writer == null || state.currentPath == null || !state.currentPath.equals(path)) {
             state.close();
-            Files.createDirectories(path.getParent());
+            Path parent = path.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
             state.writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             state.currentPath = path;

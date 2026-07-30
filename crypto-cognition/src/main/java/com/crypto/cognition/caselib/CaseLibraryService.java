@@ -5,6 +5,7 @@ import com.crypto.cognition.caselib.model.CaseRecord;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.CaseLibrarySource;
 import com.crypto.cognition.evidence.source.KlineSource;
+import com.crypto.cognition.port.outbound.ScheduledTaskCoordinator;
 import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,21 +35,26 @@ import java.util.*;
 @Service
 public class CaseLibraryService implements CaseLibrarySource {
 
+    static final String BACKFILL_TASK_NAME = "cognition-case-backfill";
+
     private final PgvectorClient pgvectorClient;
     private final FeatureVectorizer featureVectorizer;
     private final KlineSource klineSource;
     private final CognitionProperties cognitionProperties;
+    private final ScheduledTaskCoordinator scheduledTaskCoordinator;
 
     @Autowired
     public CaseLibraryService(
             PgvectorClient pgvectorClient,
             FeatureVectorizer featureVectorizer,
             KlineSource klineSource,
-            CognitionProperties cognitionProperties) {
+            CognitionProperties cognitionProperties,
+            ScheduledTaskCoordinator scheduledTaskCoordinator) {
         this.pgvectorClient = pgvectorClient;
         this.featureVectorizer = featureVectorizer;
         this.klineSource = klineSource;
         this.cognitionProperties = cognitionProperties;
+        this.scheduledTaskCoordinator = scheduledTaskCoordinator;
     }
 
     /**
@@ -75,32 +81,17 @@ public class CaseLibraryService implements CaseLibrarySource {
             log.info("开始检索相似历史案例: eventId={}, symbol={}, triggerTime={}",
                     trigger.getEventId(), trigger.getSymbol(), trigger.getTriggerTime());
 
-            // 2. 抓取触发时刻前 60 分钟的历史 K 线进行向量化特征提取
-            List<KlineData> klines = klineSource.windowAround(trigger, 60, 0);
-            if (klines == null || klines.isEmpty()) {
-                log.warn("未抓取到触发时刻前的历史 K 线数据，特征向量可能全为默认零值。eventId={}", trigger.getEventId());
-            }
+            // 2. 抓取触发时刻前 60 分钟的历史 K 线并计算 30 维特征向量
+            double[] featureVector = vectorizeTrigger(trigger);
 
-            // 3. 计算 30 维特征向量
-            double[] featureVector = featureVectorizer.vectorize(klines);
-
-            // 4. 将本次触发事件持久化写入向量库中，标记为 PENDING 状态，等待后续定时任务回标
-            CaseRecord record = CaseRecord.builder()
-                    .caseId(trigger.getEventId())
-                    .symbol(trigger.getSymbol())
-                    .triggerTime(trigger.getTriggerTime())
-                    .eventType(trigger.getEventType())
-                    .message(trigger.getMessage())
-                    .featureVector(featureVector)
-                    .status("PENDING")
-                    .build();
-
-            boolean saveSuccess = pgvectorClient.save(record);
+            // 3. 建档与 resolve 自动索引共用同一 caseId；任一路径已建档时都不得重复 INSERT
+            boolean saveSuccess = pgvectorClient.exists(trigger.getEventId())
+                    || savePendingRecord(trigger, featureVector);
             if (!saveSuccess) {
                 log.error("将当前触发案例持久化至 pgvector 失败: caseId={}", trigger.getEventId());
             }
 
-            // 5. 使用 Cosine 相似度召回 Top-K 已完成回标的历史案例
+            // 4. 使用 Cosine 相似度召回 Top-K 已完成回标的历史案例
             List<CaseRecord> similarRecords = pgvectorClient.findSimilar(featureVector, k);
             List<Map<String, Object>> resultList = new ArrayList<>();
             for (CaseRecord r : similarRecords) {
@@ -128,6 +119,58 @@ public class CaseLibraryService implements CaseLibrarySource {
     }
 
     /**
+     * [P5-A5] 独立索引入口：把事件向量化后以 PENDING 状态入库，不做召回。
+     * <p>
+     * 供告警解决（RESOLVED）等自动归档路径调用，解决"从未被问过 Why 的告警永远进不了案例库"
+     * 的冷启动缺口。与 {@link #recallTop} 的建档口径一致（前 60 分钟 K 线 → 30 维向量 → PENDING，
+     * 由既有回标调度补 outcome）；通过 {@code exists} 预检实现跨路径静默幂等。
+     * </p>
+     *
+     * @return 已存在或写入成功返回 true；关闭/入参非法/写入失败返回 false
+     */
+    public boolean indexEvent(MarketEvent trigger) {
+        if (!isCaseLibEnabled()) {
+            return false;
+        }
+        if (trigger == null || trigger.getEventId() == null || trigger.getEventId().isBlank()
+                || trigger.getTriggerTime() == null) {
+            log.warn("indexEvent 入参不完整，跳过案例索引。");
+            return false;
+        }
+        try {
+            if (pgvectorClient.exists(trigger.getEventId())) {
+                log.debug("案例已存在，跳过重复索引: caseId={}", trigger.getEventId());
+                return true;
+            }
+            return savePendingRecord(trigger, vectorizeTrigger(trigger));
+        } catch (Exception e) {
+            log.error("自动索引案例失败: caseId={}, error={}", trigger.getEventId(), e.getMessage(), e);
+            return false;
+        }
+    }
+
+    private double[] vectorizeTrigger(MarketEvent trigger) {
+        List<KlineData> klines = klineSource.windowAround(trigger, 60, 0);
+        if (klines == null || klines.isEmpty()) {
+            log.warn("未抓取到触发前历史 K 线，特征向量可能为默认零值。eventId={}", trigger.getEventId());
+        }
+        return featureVectorizer.vectorize(klines);
+    }
+
+    private boolean savePendingRecord(MarketEvent trigger, double[] featureVector) {
+        CaseRecord record = CaseRecord.builder()
+                .caseId(trigger.getEventId())
+                .symbol(trigger.getSymbol())
+                .triggerTime(trigger.getTriggerTime())
+                .eventType(trigger.getEventType())
+                .message(trigger.getMessage())
+                .featureVector(featureVector)
+                .status("PENDING")
+                .build();
+        return pgvectorClient.save(record);
+    }
+
+    /**
      * 定时后台回标调度任务。
      * 每隔 5 分钟扫描一次发生时间超过 2 小时且仍为 PENDING 状态的案例，
      * 获取后市 2 小时内完整的 1m K 线数据，统一计算 30m/2h 的收益与最大回撤并回填，
@@ -135,6 +178,10 @@ public class CaseLibraryService implements CaseLibrarySource {
      */
     @Scheduled(cron = "0 */5 * * * *")
     public void backfillPendingCases() {
+        scheduledTaskCoordinator.run(BACKFILL_TASK_NAME, this::backfillPendingCasesInternal);
+    }
+
+    private void backfillPendingCasesInternal() {
         // 严格检查认知模块与案例库功能是否启用
         if (!isCaseLibEnabled()) {
             log.debug("定时回标任务已跳过，案例库或认知模块处于禁用状态。");

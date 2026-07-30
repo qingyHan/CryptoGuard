@@ -22,9 +22,7 @@ import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.Statement;
 import java.sql.Timestamp;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
@@ -77,7 +75,6 @@ public class DwdToKlineAggJob {
     private static final int DEFAULT_LOOKBACK_MINUTES = 5;
     /** 最大回填模式（30天），用于历史补算 */
     private static final int MAX_BACKFILL_MINUTES = 43_200; // 30 days
-    private static final DateTimeFormatter CLICKHOUSE_DT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -147,27 +144,28 @@ public class DwdToKlineAggJob {
      * <p>读取字段：std_symbol, event_time (floor to minute), price, qty</p>
      */
     private static List<Row> readDwdRows(String url, String password, int lookbackMinutes) throws Exception {
-        String cutoff = DateTimeUtil.nowUtc()
-                .minusMinutes(Math.max(0, lookbackMinutes))
-                .format(CLICKHOUSE_DT_FORMATTER);
+        java.time.LocalDateTime cutoff = DateTimeUtil.nowUtc()
+                .minusMinutes(Math.max(0, lookbackMinutes));
         String sql = "SELECT std_symbol, " +
                      "  toStartOfMinute(event_time) AS minute_ts, " +
                      "  price, qty " +
                      "FROM dwd_trade_norm " +
-                     "WHERE event_time >= toDateTime('" + cutoff + "') " +
+                     "WHERE event_time >= ? " +
                      "ORDER BY std_symbol, minute_ts, event_time";
 
         List<Row> rows = new ArrayList<>();
         try (Connection conn = ClickHouseJdbcUtils.openConnection(url, "default", password);
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-            while (rs.next()) {
-                rows.add(Row.of(
-                        rs.getString(1),     // std_symbol
-                        rs.getTimestamp(2),  // minute_ts
-                        rs.getBigDecimal(3), // price
-                        rs.getBigDecimal(4)  // qty
-                ));
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setTimestamp(1, Timestamp.valueOf(cutoff));
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    rows.add(Row.of(
+                            rs.getString(1),     // std_symbol
+                            rs.getTimestamp(2),  // minute_ts
+                            rs.getBigDecimal(3), // price
+                            rs.getBigDecimal(4)  // qty
+                    ));
+                }
             }
         }
         return rows;
@@ -247,9 +245,6 @@ public class DwdToKlineAggJob {
                 }
                 stmt.executeBatch();
                 log.info("DwdToKlineAggJob: wrote {} dws_kline_1m rows from DWD source", accMap.size());
-            } catch (Exception e) {
-                log.error("Failed to flush DWS kline rows to ClickHouse", e);
-                throw e;
             }
         }
     }

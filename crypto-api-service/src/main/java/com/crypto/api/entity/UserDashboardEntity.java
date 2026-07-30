@@ -18,7 +18,6 @@ import java.time.LocalDateTime;
  * <p>持久化存储用户定制的动态看板 DSL 配置，支持共享编码的防碰撞生成与数据大屏持久化。</p>
  *
  * @author Qingyang Han
- * @since 3.6.0
  */
 @Data
 @Builder

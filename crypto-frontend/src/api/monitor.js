@@ -94,3 +94,11 @@ export const getReleaseGate = () =>
     url: '/monitor/release-gate',
     method: 'get'
   })
+
+// [P5-A7] 跨源可疑事件（CrossSourceValidator 交叉证伪产出）
+export const getDqSuspectEvents = (params = {}) =>
+  request({
+    url: '/monitor/dq/suspect',
+    method: 'get',
+    params
+  })

@@ -119,6 +119,9 @@ class AlertNotificationRoutingServiceTest {
                 .status(1)
                 .build()));
         when(webSocketPushService.pushToUser(eq("alice"), any())).thenReturn(true);
+        when(externalChannelClient.send(any(String.class), any(AlertRecord.class), eq("alice")))
+                .thenReturn(AlertNotificationChannelClient.DeliveryAttempt.skipped(
+                        "CHANNEL_PENDING_CONFIGURATION"));
         AlertRecord criticalAlert = alert("alert-critical", "BTC-USDT");
         criticalAlert.setSeverity(AlertSeverity.CRITICAL);
 

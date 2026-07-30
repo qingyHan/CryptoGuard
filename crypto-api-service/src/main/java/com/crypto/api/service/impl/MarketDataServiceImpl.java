@@ -668,19 +668,19 @@ public class MarketDataServiceImpl implements MarketDataService {
                         JsonNode el = arr.get(1);
                         return el.isNumber() ? el.decimalValue() : new BigDecimal(el.asText());
                     }
-                } catch (Exception e) {
+                } catch (com.fasterxml.jackson.core.JsonProcessingException | NumberFormatException e) {
                     log.debug("JSON数组解析失败: {}", trimmed);
                 }
             }
             try {
                 return new BigDecimal(trimmed);
-            } catch (Exception e) {
+            } catch (NumberFormatException e) {
                 return null;
             }
         }
         try {
             return new BigDecimal(String.valueOf(value));
-        } catch (Exception e) {
+        } catch (NumberFormatException e) {
             return null;
         }
     }
@@ -701,7 +701,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                 Map<String, Object> parsed = objectMapper.readValue(str,
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
                 return parsed == null ? Map.of() : parsed;
-            } catch (Exception ignore) {
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignore) {
                 return Map.of();
             }
         }

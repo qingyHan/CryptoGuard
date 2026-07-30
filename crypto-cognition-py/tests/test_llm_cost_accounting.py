@@ -7,13 +7,14 @@
 修复口径：成本由 logger 依据可配置价目表自行计算；**价目未配置时保持 0，
 并把 status 标为 unpriced**，而不是编一个估算值冒充真实成本。
 """
+
 from __future__ import annotations
 
 import pytest
 
-from app.llm.call_logger import LlmCallLogger, compute_cost_usd
-from app.llm.schemas import LlmPurpose, LlmResponse
-from app.settings import get_settings
+from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.llm.call_logger import LlmCallLogger, compute_cost_usd
+from crypto_cognition_sidecar.llm.schemas import LlmPurpose, LlmResponse
 
 
 def _response(tokens_in: int = 1_000_000, tokens_out: int = 500_000) -> LlmResponse:
@@ -32,7 +33,7 @@ def test_cost_is_computed_from_configured_prices(monkeypatch):
     monkeypatch.setenv("COGNITION_LLM_PRICE_OUTPUT_PER_1M_USD", "15.0")
     get_settings.cache_clear()
 
-    # 1M input @ $3 + 0.5M output @ $15 = 3.0 + 7.5
+    # 100 万输入 token 按 3 美元，加 50 万输出 token 按 15 美元，共 10.5 美元。
     assert compute_cost_usd(_response()) == pytest.approx(10.5)
 
     get_settings.cache_clear()

@@ -1,9 +1,7 @@
 package com.crypto.cognition.ops;
 
-import com.crypto.cognition.llm.LlmGateway;
-import com.crypto.cognition.llm.LlmPurpose;
-import com.crypto.cognition.llm.LlmRequest;
-import com.crypto.cognition.llm.LlmResponse;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.crypto.cognition.port.outbound.OpsRuntimeEvidenceProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -15,44 +13,42 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 
 /**
- * Ops Copilot 故障归因智能体服务
+ * Ops 故障诊断服务。
  *
  * <p>提供全自动的系统级故障诊断与修复建议生成：
  * 1. 采集当前主机的 JVM 内存占用、堆占比及系统物理内存与 CPU 负载；
- * 2. 抓取工作区最近 24 小时的 Git 代码变更差异 (Git Diff)；
- * 3. 联合收集到的异常堆栈上下文，调用 LLM 进行全自动的因果归因与处方生成；
+ * 2. 读取部署产物版本、构建时间和当前进程身份；
+ * 3. 把受限运行证据交给 Python Sidecar 生成诊断，失败时执行确定性规则降级；
  * 4. 异步持久化诊断结果至 ClickHouse (ReplacingMergeTree)。</p>
  *
  * @author Qingyang Han
- * @since 3.4.0
  */
 @Slf4j
 @Service
-@Deprecated(since = "3.0.0") // Python sidecar migration — see plandoc/ADR-002
 public class OpsCopilotService {
 
-    private final LlmGateway llmGateway;
+    private static final String SIDECAR_PATH = "/api/cognition/ops/diagnose";
+    private final CognitionSidecarGateway sidecarGateway;
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final OpsRuntimeEvidenceProvider runtimeEvidenceProvider;
 
     @Autowired
-    @Deprecated(since = "3.0.0")
     public OpsCopilotService(
-            LlmGateway llmGateway,
-            @Autowired(required = false) @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
-        this.llmGateway = llmGateway;
+            CognitionSidecarGateway sidecarGateway,
+            @Autowired(required = false) @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            OpsRuntimeEvidenceProvider runtimeEvidenceProvider) {
+        this.sidecarGateway = sidecarGateway;
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
         this.objectMapper = new ObjectMapper();
+        this.runtimeEvidenceProvider = runtimeEvidenceProvider;
     }
 
     /**
@@ -63,11 +59,10 @@ public class OpsCopilotService {
      * @param stackTrace 详细错误堆栈
      * @return 智能诊断结论与自愈处方
      */
-    @Deprecated(since = "3.0.0")
     public DiagnosisResult diagnose(String serviceName, String errorMessage, String stackTrace) {
-        log.info("Ops Copilot starting diagnosis for service: {}, error: {}", serviceName, errorMessage);
+        log.info("开始执行 Ops 诊断: service={}", serviceName);
 
-        // 1. 收集机器/JVM指标
+        // 收集当前进程可观测的机器与 JVM 指标。
         double cpuUsage = 0.0;
         double physicalMemoryUsage = 0.0;
         double jvmHeapUsage = 0.0;
@@ -88,63 +83,35 @@ public class OpsCopilotService {
                 jvmHeapUsage = (double) (totalHeap - freeHeap) / totalHeap * 100.0;
             }
         } catch (Throwable t) {
-            log.warn("Failed to gather system/JVM metrics for Ops Copilot: {}", t.getMessage());
+            log.warn("采集 Ops 系统/JVM 指标失败: type={}", t.getClass().getSimpleName());
         }
 
-        // 2. 收集 Git 代码差异
-        String gitDiff = gatherGitDiffSummary();
-
-        // 3. 构建大模型诊断提示词
-        String systemPrompt = "你是一个顶尖的系统稳定性专家与故障运维分析智能体。你将分析系统异常、JVM性能指标和最近的代码变更(Git Diff)，诊断根本原因，给出置信度，以及具体、可操作的修复建议。";
-        String userMessage = String.format(
-                "【服务名称】: %s\n" +
-                "【错误消息】: %s\n" +
-                "【堆栈信息】:\n%s\n\n" +
-                "【CPU使用率】: %.2f%%\n" +
-                "【物理内存使用率】: %.2f%%\n" +
-                "【JVM堆内存使用率】: %.2f%%\n" +
-                "【近期代码提交日志】:\n%s\n\n" +
-                "请按照以下 JSON 格式响应，不要包含任何额外的Markdown包裹（如```json），确保可以直接被解析:\n" +
-                "{\n" +
-                "  \"cause\": \"故障原因分析\",\n" +
-                "  \"confidence\": 0.95,\n" +
-                "  \"suggestedAction\": \"建议紧急动作\",\n" +
-                "  \"remediationSteps\": [\n" +
-                "    \"步骤一...\",\n" +
-                "    \"步骤二...\"\n" +
-                "  ]\n" +
-                "}",
-                serviceName, errorMessage, stackTrace, cpuUsage, physicalMemoryUsage, jvmHeapUsage, gitDiff
-        );
-
-        LlmRequest request = LlmRequest.builder()
-                .purpose(LlmPurpose.OPS_DIAGNOSTIC)
-                .systemPrompt(systemPrompt)
-                .userMessage(userMessage)
-                .budgetTokens(4000)
-                .temperature(0.3)
-                .build();
+        // 生产诊断只使用部署与进程身份，不依赖容器内不存在的 Git 工作树。
+        OpsRuntimeEvidenceProvider.RuntimeEvidence runtimeEvidence = runtimeEvidenceProvider.snapshot(serviceName);
+        String runtimeEvidenceJson = serializeRuntimeEvidence(runtimeEvidence);
 
         DiagnosisResult result;
         try {
-            LlmResponse response = llmGateway.complete(request);
-            String json = cleanJsonResponse(response.getContent());
-            result = objectMapper.readValue(json, DiagnosisResult.class);
+            Map<String, Object> request = Map.of(
+                    "serviceName", bounded(serviceName, 120),
+                    "errorMessage", bounded(errorMessage, 2000),
+                    "stackTrace", bounded(stackTrace, 12000),
+                    "cpuUsage", cpuUsage,
+                    "physicalMemoryUsage", physicalMemoryUsage,
+                    "jvmHeapUsage", jvmHeapUsage,
+                    "runtimeEvidence", runtimeEvidence);
+            result = sidecarGateway.post(SIDECAR_PATH, request, DiagnosisResult.class);
+            if (!isValid(result)) {
+                throw new IllegalArgumentException("Sidecar Ops 诊断响应不满足结构约束");
+            }
         } catch (Exception e) {
-            log.error("LLM diagnosis completion or parsing failed: {}", e.getMessage(), e);
-            result = DiagnosisResult.builder()
-                    .cause("大模型分析失败，降级为常规诊断。异常原因可能由于以下原因引发：" + errorMessage)
-                    .confidence(0.5f)
-                    .suggestedAction("MANUAL_CHECK")
-                    .remediationSteps(List.of(
-                            "请人工排查服务 " + serviceName + " 的异常日志。",
-                            "检查近期系统指标：CPU " + String.format("%.2f%%", cpuUsage) + " / JVM堆内存 " + String.format("%.2f%%", jvmHeapUsage),
-                            "排查本地代码变更：" + (gitDiff.length() > 200 ? gitDiff.substring(0, 200) + "..." : gitDiff)
-                    ))
-                    .build();
+            log.warn("Python Sidecar Ops 诊断失败，使用确定性规则: type={}",
+                    e.getClass().getSimpleName());
+            result = deterministicFallback(
+                    serviceName, errorMessage, cpuUsage, jvmHeapUsage, runtimeEvidenceJson);
         }
 
-        // 4. 异步将结果持久化至 ClickHouse
+        // 诊断记录独立持久化，存储故障不影响当前响应。
         if (clickHouseJdbcTemplate != null) {
             saveDiagnosisRecordAsync(
                     LocalDateTime.now(),
@@ -154,7 +121,7 @@ public class OpsCopilotService {
                     cpuUsage,
                     physicalMemoryUsage,
                     jvmHeapUsage,
-                    gitDiff,
+                    runtimeEvidenceJson,
                     result
             );
         }
@@ -162,57 +129,69 @@ public class OpsCopilotService {
         return result;
     }
 
-    /**
-     * 清理 LLM 回应中的 JSON 格式（如包裹在 Markdown 代码块中的情况）
-     */
-    private String cleanJsonResponse(String content) {
-        if (content == null) return "{}";
-        String clean = content.trim();
-        if (clean.startsWith("```json")) {
-            clean = clean.substring("```json".length());
-        } else if (clean.startsWith("```")) {
-            clean = clean.substring("```".length());
-        }
-        if (clean.endsWith("```")) {
-            clean = clean.substring(0, clean.length() - "```".length());
-        }
-        return clean.trim();
+    private static boolean isValid(DiagnosisResult result) {
+        return result != null
+                && result.getCause() != null
+                && !result.getCause().isBlank()
+                && result.getSuggestedAction() != null
+                && !result.getSuggestedAction().isBlank()
+                && result.getConfidence() >= 0.0f
+                && result.getConfidence() <= 1.0f
+                && result.getRemediationSteps() != null
+                && result.getRemediationSteps().size() <= 12
+                && result.getRemediationSteps().stream().allMatch(step -> step != null && !step.isBlank());
     }
 
-    /**
-     * 收集本地最近提交的 Git 信息与 Diff
-     */
-    private String gatherGitDiffSummary() {
+    private static DiagnosisResult deterministicFallback(
+            String serviceName,
+            String errorMessage,
+            double cpuUsage,
+            double jvmHeapUsage,
+            String runtimeEvidenceJson) {
+        String normalizedError = errorMessage == null ? "" : errorMessage.toLowerCase(java.util.Locale.ROOT);
+        if (normalizedError.contains("outofmemory") || jvmHeapUsage >= 90.0d) {
+            return DiagnosisResult.builder()
+                    .cause("JVM 堆内存压力达到危险区间；当前证据不足以断言具体泄漏点。")
+                    .confidence(0.85f)
+                    .suggestedAction("CAPTURE_HEAP_DUMP")
+                    .remediationSteps(List.of(
+                            "先保存堆转储与 GC 日志，再决定是否重启实例。",
+                            "核对服务内存上限、堆参数和最近一次稳定构建。"))
+                    .build();
+        }
+        if (normalizedError.contains("timeout") || cpuUsage >= 90.0d) {
+            return DiagnosisResult.builder()
+                    .cause("运行指标显示依赖超时或 CPU 饱和，需要先确认瓶颈边界。")
+                    .confidence(0.75f)
+                    .suggestedAction("LIMIT_TRAFFIC_AND_INSPECT")
+                    .remediationSteps(List.of(
+                            "限制新请求并核对依赖延迟、线程池和 CPU 火焰图。",
+                            "确认告警窗口恢复后再解除限流。"))
+                    .build();
+        }
+        return DiagnosisResult.builder()
+                .cause("现有运行证据不足以自动判定根因。")
+                .confidence(0.50f)
+                .suggestedAction("MANUAL_CHECK")
+                .remediationSteps(List.of(
+                        "人工核对服务 " + serviceName + " 的受控日志与指标。",
+                        "核对部署构建与实例证据：" + bounded(runtimeEvidenceJson, 2000)))
+                .build();
+    }
+
+    private static String bounded(String value, int maxLength) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
+
+    private String serializeRuntimeEvidence(OpsRuntimeEvidenceProvider.RuntimeEvidence runtimeEvidence) {
         try {
-            File workspaceDir = new File("/Users/hanqingyang.3/Desktop/project/crypto");
-            if (!workspaceDir.exists() || !workspaceDir.isDirectory()) {
-                return "Workspace directory does not exist";
-            }
-
-            ProcessBuilder pb = new ProcessBuilder("git", "log", "-n", "3", "--oneline");
-            pb.directory(workspaceDir);
-            Process process = pb.start();
-            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                return "Git command timed out (5s)";
-            }
-            if (process.exitValue() != 0) {
-                return "Git command failed with exit code: " + process.exitValue();
-            }
-
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                StringBuilder sb = new StringBuilder();
-                sb.append("Recent Commits:\n");
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line).append("\n");
-                }
-                return sb.toString();
-            }
+            return objectMapper.writeValueAsString(runtimeEvidence);
         } catch (Exception e) {
-            log.warn("Failed to gather git diff summary for Ops Copilot: {}", e.getMessage());
-            return "No code changes detected or Git is unavailable: " + e.getMessage();
+            log.warn("序列化 Ops 运行证据失败: type={}", e.getClass().getSimpleName());
+            return "{\"provenance\":\"RUNTIME_EVIDENCE_UNAVAILABLE\"}";
         }
     }
 
@@ -227,13 +206,13 @@ public class OpsCopilotService {
             double cpuUsage,
             double memoryUsage,
             double jvmHeapUsage,
-            String gitDiffSummary,
+            String runtimeEvidence,
             DiagnosisResult result) {
         
         CompletableFuture.runAsync(() -> {
             String sql = "INSERT INTO cog_ops_diagnosis_records " +
                     "(event_time, service_name, error_message, stack_trace, cpu_usage, memory_usage, jvm_heap_usage, " +
-                    "git_diff_summary, cause, confidence, suggested_action, remediation_steps, created_at) " +
+                    "runtime_evidence, cause, confidence, suggested_action, remediation_steps, created_at) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             
             try {
@@ -245,7 +224,7 @@ public class OpsCopilotService {
                     ps.setFloat(5, (float) cpuUsage);
                     ps.setFloat(6, (float) memoryUsage);
                     ps.setFloat(7, (float) jvmHeapUsage);
-                    ps.setString(8, gitDiffSummary);
+                    ps.setString(8, runtimeEvidence);
                     ps.setString(9, result.getCause());
                     ps.setFloat(10, result.getConfidence());
                     ps.setString(11, result.getSuggestedAction());
@@ -257,9 +236,10 @@ public class OpsCopilotService {
                     
                     ps.setTimestamp(13, java.sql.Timestamp.valueOf(LocalDateTime.now()));
                 });
-                log.info("Successfully persisted ops diagnosis record in ClickHouse for service {}", serviceName);
+                log.info("Ops 诊断记录已写入 ClickHouse: service={}", serviceName);
             } catch (Exception e) {
-                log.error("Failed to persist ops diagnosis record in ClickHouse for service {}: {}", serviceName, e.getMessage(), e);
+                log.error("写入 Ops 诊断记录失败: service={}, type={}",
+                        serviceName, e.getClass().getSimpleName());
             }
         });
     }
@@ -271,7 +251,6 @@ public class OpsCopilotService {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    @Deprecated(since = "3.0.0")
     public static class DiagnosisResult {
         /** 根本原因 */
         private String cause;

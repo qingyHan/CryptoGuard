@@ -27,6 +27,9 @@
   },
   "bias": 0.0,
   "metadata": {
+    "provenance": "SYNTHETIC",
+    "trainingDataset": "synthetic://signal-model/bootstrap",
+    "trainingWindow": "synthetic-samples-10000",
     "trainSamples": 8000,
     "testSamples": 2000,
     "accuracy": 0.9065,

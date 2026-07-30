@@ -531,19 +531,12 @@ services:
       COGNITION_CASELIB_DATASOURCE_URL: jdbc:postgresql://postgres:5432/crypto_analysis
       COGNITION_CASELIB_DATASOURCE_USERNAME: postgres
       COGNITION_CASELIB_DATASOURCE_PASSWORD: ""
-      # LLM API (OpenAI-compatible)
-      COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL:?Set LLM_PRIMARY_BASE_URL in .env}
-      COGNITION_LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL:?Set LLM_PRIMARY_MODEL in .env}
-      COGNITION_LLM_PRIMARY_KEY: ${LLM_PRIMARY_API_KEY:?Set LLM_PRIMARY_API_KEY in .env}
-      COGNITION_LLM_SECONDARY_BASE_URL: ${LLM_SECONDARY_BASE_URL:-}
-      COGNITION_LLM_SECONDARY_MODEL: ${LLM_SECONDARY_MODEL:-}
-      COGNITION_LLM_SECONDARY_KEY: ${LLM_SECONDARY_API_KEY:-}
       # Python AI Sidecar 地址（Java→Python 代理调用）
       COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
-      COGNITION_PYTHON_ENGINE_URL: http://crypto-cognition-py:8090
       COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
       COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
-      COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
+      COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
+      JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
     volumes:
       - ./deploy/reports:/app/reports:U
     networks:
@@ -582,7 +575,7 @@ services:
 
   # ========================================
   # Crypto Cognition Python AI Sidecar
-  # Why-Engine / Agent ReAct / LLM Gateway / Case Library / Counterfactual Replay
+  # Why-Engine / Agent ReAct / LLM Gateway / Case Library / Narrative Reports
   # 不持久化状态；状态由 Java/Postgres/Redis/CH 持有
   # ========================================
   crypto-cognition-py:
@@ -620,9 +613,9 @@ services:
       CLICKHOUSE_DATABASE: crypto_data
       # Java callback
       JAVA_API_BASE_URL: http://crypto-api:8080
-      JAVA_API_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
-      # Java -> Python inbound auth; default shares local internal token, can be split by env later.
-      COGNITION_PY_INTERNAL_TOKEN: ${JAVA_INTERNAL_TOKEN:?Set JAVA_INTERNAL_TOKEN in .env}
+      JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
+      # Java→Python 与 Python→Java 使用不同令牌，缩小单个凭据泄露的影响面。
+      COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
       # Budget
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}
       BUDGET_DAILY_TOKENS: ${COGNITION_PY_BUDGET_DAILY:-5000000}

@@ -391,7 +391,8 @@ public class ReleaseGateService {
         try {
             ResponseEntity<Map<String, Object>> response =
                     restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+            Map<String, Object> body = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || body == null) {
                 return new CollectorIngressCheck(
                         false,
                         "FAIL",
@@ -410,7 +411,6 @@ public class ReleaseGateService {
                         List.of("httpStatus=" + response.getStatusCode().value()));
             }
 
-            Map<String, Object> body = response.getBody();
             String leadershipStatus = stringValue(body.get("leadershipStatus"), "UNKNOWN");
             String collectorRole = stringValue(body.get("collectorRole"), leadershipStatus);
             String healthStatus = stringValue(body.get("status"), "");

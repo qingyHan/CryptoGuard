@@ -19,7 +19,7 @@ import java.util.Map;
  * 增强预警引擎
  * <p>
  * 基于 {@link AnalysisResult} 进行多维度异常检测，直接产出统一的 {@link AlertRecord}，
- * 与 {@code PriceCepAlertJob} / {@code PriceAnomalyDetectionJob} 保持相同的输出契约，
+ * 统一承载价格突破、波动率和量能异常的告警输出契约，
  * 确保 {@code KafkaConsumerService} 可无差别反序列化所有预警。
  * </p>
  *

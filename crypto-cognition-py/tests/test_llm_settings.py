@@ -1,7 +1,8 @@
-"""LLM settings should stay provider-neutral and OpenAI-compatible."""
+"""LLM 设置应保持供应商中立，并兼容 OpenAI 协议。"""
+
 from __future__ import annotations
 
-from app.settings import get_settings
+from crypto_cognition_sidecar.config import get_settings
 
 
 def test_llm_settings_accept_openai_compatible_aliases(monkeypatch):

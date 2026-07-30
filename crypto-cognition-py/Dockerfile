@@ -16,10 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-COPY requirements.txt .
+COPY pyproject.toml README.md ./
+COPY src ./src
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip wheel \
-    && /opt/venv/bin/pip install -r requirements.txt
+    && /opt/venv/bin/pip install .
 
 # ── Runtime ─────────────────────────────────────────────────────────────
 FROM python:3.12-slim
@@ -39,8 +40,6 @@ RUN groupadd -r cognition --gid 10001 \
 
 COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
-COPY app /app/app
-COPY pyproject.toml requirements.txt /app/
 
 RUN chown -R cognition:cognition /app
 USER cognition
@@ -50,5 +49,5 @@ EXPOSE 8090
 HEALTHCHECK --interval=20s --timeout=5s --retries=3 --start-period=15s \
     CMD curl -fsS http://localhost:8090/health || exit 1
 
-# 生产用 4 worker；ENV WORKERS 可覆盖；reload 仅 dev
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8090 --workers ${WORKERS:-4} --log-level ${LOG_LEVEL:-info}"]
+# 生产默认 4 worker；WORKERS 可由部署环境覆盖。
+CMD ["sh", "-c", "uvicorn crypto_cognition_sidecar.main:app --host 0.0.0.0 --port 8090 --workers ${WORKERS:-4} --log-level ${LOG_LEVEL:-info}"]

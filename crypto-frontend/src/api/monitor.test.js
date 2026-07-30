@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+// [P5-A7] getDqSuspectEvents 契约测试在本文件尾部
 
 const requestMock = vi.hoisted(() => vi.fn())
 const devLog = vi.hoisted(() => ({
@@ -68,6 +69,26 @@ describe('monitor api', () => {
     expect(requestMock).toHaveBeenCalledWith({
       url: '/monitor/release-gate',
       method: 'get'
+    })
+  })
+
+  it('[P5-A7] getDqSuspectEvents passes filters straight through to /monitor/dq/suspect', async () => {
+    const { getDqSuspectEvents } = await import('./monitor')
+    const payload = { data: { summary: {}, bySource: [], items: [] } }
+    requestMock.mockResolvedValue(payload)
+
+    const params = {
+      symbol: 'BTC-USDT',
+      source: 'Binance',
+      minSigma: 3,
+      recentHours: 24,
+      limit: 120
+    }
+    await expect(getDqSuspectEvents(params)).resolves.toBe(payload)
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/monitor/dq/suspect',
+      method: 'get',
+      params
     })
   })
 })

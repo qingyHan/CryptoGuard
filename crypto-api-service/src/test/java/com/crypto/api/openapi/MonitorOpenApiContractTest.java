@@ -6,6 +6,7 @@ import com.crypto.api.controller.DataFlowMonitorController;
 import com.crypto.api.controller.MonitorController;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.DqAutonomyMonitorService;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
@@ -61,7 +62,7 @@ class MonitorOpenApiContractTest {
     private RedisTemplate<String, Object> redisTemplate;
 
     @MockitoBean
-    private DataFlowMonitorController dataFlowMonitorController;
+    private DataFlowMonitorService dataFlowMonitorService;
 
     @MockitoBean
     private ClickHouseRepository clickHouseRepository;
@@ -114,6 +115,7 @@ class MonitorOpenApiContractTest {
                     get("/api/v2/monitor/freshness", "/api/monitor/freshness"),
                     get("/api/v2/monitor/dq", "/api/monitor/dq"),
                     get("/api/v2/monitor/dq/trend", "/api/monitor/dq/trend"),
+                    get("/api/v2/monitor/dq/suspect", "/api/monitor/dq/suspect"),
                     get("/api/v2/monitor/dq/incident", "/api/monitor/dq/incident"),
                     get("/api/v2/monitor/dq/remediation", "/api/monitor/dq/remediation"),
                     get("/api/v2/monitor/dq/autonomy", "/api/monitor/dq/autonomy"),
@@ -145,6 +147,7 @@ class MonitorOpenApiContractTest {
     @SpringBootApplication(exclude = SecurityAutoConfiguration.class)
     @Import({
             MonitorController.class,
+            DataFlowMonitorController.class,
             OpenApiConfig.class,
             DeprecatedApiRegistry.class
     })

@@ -195,6 +195,61 @@ class ClickHouseDqRepositoryTest {
         assertEquals(List.of(), events);
     }
 
+    @Test
+    void querySuspectEventsShouldNormalizeFiltersClampBoundsAndDedupeByEventId() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        List<Map<String, Object>> rows = List.of(Map.of("event_id", "e-1"));
+        java.util.concurrent.atomic.AtomicReference<Object[]> invoked = new java.util.concurrent.atomic.AtomicReference<>();
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_dq_suspect_events"),
+                org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenAnswer(invocation -> {
+                    invoked.set(invocation.getArguments());
+                    return rows;
+                });
+
+        List<Map<String, Object>> events = repository.querySuspectEvents(
+                "btcusdt", "binance", -1.0, 999, 9999);
+
+        assertEquals(rows, events);
+        Object[] args = invoked.get();
+        String sql = (String) args[0];
+        assertTrue(sql.contains("LIMIT 1 BY event_id"), "ReplacingMergeTree 合并前重复行必须去重");
+        assertTrue(sql.contains("upper(suspect_source) = upper(?)"), "源过滤必须大小写不敏感");
+        assertEquals(0.0, args[2], "minSigma 负数钳为 0");
+        assertEquals("BTC-USDT", args[3], "symbol 必须归一化");
+        assertEquals("binance", args[4]);
+        assertEquals(500, args[args.length - 1], "limit 钳为 500");
+    }
+
+    @Test
+    void querySuspectSummaryShouldUseUniqExactAndReturnEmptyMapOnFailure() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_dq_suspect_events"),
+                org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenThrow(sensitiveFailure());
+
+        Map<String, Object> summary = captureRepositoryLogs(() ->
+                repository.querySuspectSummary("BTC-USDT", null, 3.0, 24));
+
+        assertEquals(Map.of(), summary);
+    }
+
+    @Test
+    void querySuspectSourceSummaryShouldReturnEmptyListOnFailureWithoutLeakingPayload() {
+        ClickHouseDqRepository repository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.queryForList(
+                contains("FROM ads_dq_suspect_events"),
+                org.mockito.ArgumentMatchers.any(Object[].class)))
+                .thenThrow(sensitiveFailure());
+
+        List<Map<String, Object>> bySource = captureRepositoryLogs(() ->
+                repository.querySuspectSourceSummary(null, 0.0, 24, 10));
+
+        assertEquals(List.of(), bySource);
+    }
+
     private static RuntimeException sensitiveFailure() {
         return new RuntimeException(
                 "SELECT * FROM ads_dq_event_quarantine WHERE token='must-not-log' AND payload='{secret}'"

@@ -29,7 +29,6 @@ create_topic "crypto-trades-dq-quarantine" 6 259200000
 create_topic "crypto-trades-suspect" 6 259200000
 create_topic "crypto-kline" 6 259200000
 create_topic "crypto-alerts" 3 604800000
-create_topic "crypto-market-stats" 3 604800000
 # LT6: cross-exchange arbitrage alerts (7 days retention — operational window)
 create_topic "crypto-arbitrage" 3 604800000
 # E-08: on-chain transfer evidence stream (14 days retention — replay/debug window)

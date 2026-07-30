@@ -53,6 +53,10 @@ public class PaperTradingPersistenceService {
             } else {
                 entity.setId(existing.getId());
                 entity.setCreatedAt(existing.getCreatedAt());
+                // [P5-A4] update 保留既有归属：调度线程（无认证上下文）与 ADMIN 代操作
+                // 都不得用当前上下文覆写账户的 tenant/user。
+                entity.setTenantId(existing.getTenantId());
+                entity.setUserId(existing.getUserId());
                 positionMapper.updateById(entity);
             }
             appendNewTrades(snapshot, persistedTradeCount);
@@ -145,6 +149,48 @@ public class PaperTradingPersistenceService {
                     .build());
         }
         return trades;
+    }
+
+    /**
+     * [P5-A4] 自动喂数候选：至少手动实时喂过一次（feed_mode=REALTIME）的账户，
+     * 按 updated_at 升序公平轮转，limit 即调度器单轮上限。系统级查询，不做用户上下文过滤——
+     * 仅供 PaperTradingAutoFeedScheduler 使用。
+     */
+    public List<String> listRealtimeFeedCandidates(int limit) {
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getFeedMode, "REALTIME")
+                .orderByAsc(PaperTradingPosition::getUpdatedAt)
+                .last("LIMIT " + Math.max(0, limit));
+        List<PaperTradingPosition> rows = positionMapper.selectList(wrapper);
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream()
+                .map(PaperTradingPosition::getAccountId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+    }
+
+    /**
+     * [P5-A4] 免用户上下文加载引擎——仅供调度器使用；请求路径必须继续走 loadEngine。
+     */
+    public PaperTradingEngine loadEngineSystem(String accountId) {
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1");
+        PaperTradingPosition position = positionMapper.selectOne(wrapper);
+        if (position == null) {
+            throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
+        }
+        try {
+            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
+            BacktestTradingEngine.State state = objectMapper.readValue(
+                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
+            return PaperTradingEngine.restore(position.getAccountId(), position.getSymbol(),
+                    position.getStrategyType(), params, state);
+        } catch (Exception ex) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                    "paper trading account state is invalid", ex);
+        }
     }
 
     private PaperTradingPosition selectAccessiblePosition(String accountId) {

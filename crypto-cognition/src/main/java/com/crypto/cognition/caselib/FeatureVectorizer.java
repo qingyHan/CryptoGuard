@@ -86,7 +86,7 @@ public class FeatureVectorizer {
         KlineData latest = cleanKlines.get(latestIdx);
         double latestClose = latest.getClose().doubleValue();
         double latestVolume = latest.getVolume().doubleValue();
-        double latestTrades = latest.getTrades() != null ? latest.getTrades() : 0.0;
+        double latestTrades = latest.getTrades() == null ? 0.0 : latest.getTrades().doubleValue();
 
         // 1-5. 价格累计涨跌幅 (Return)
         vector[0] = getReturn(cleanKlines, latestIdx, 1);
@@ -181,11 +181,13 @@ public class FeatureVectorizer {
     }
 
     private double getTradesRatio(List<KlineData> klines, int latestIdx, int period) {
-        double currentTrades = klines.get(latestIdx).getTrades() != null ? klines.get(latestIdx).getTrades() : 0.0;
+        Number currentTradeCount = klines.get(latestIdx).getTrades();
+        double currentTrades = currentTradeCount == null ? 0.0 : currentTradeCount.doubleValue();
         double sum = 0.0;
         int count = 0;
         for (int i = Math.max(0, latestIdx - period); i < latestIdx; i++) {
-            sum += klines.get(i).getTrades() != null ? klines.get(i).getTrades() : 0.0;
+            Number tradeCount = klines.get(i).getTrades();
+            sum += tradeCount == null ? 0.0 : tradeCount.doubleValue();
             count++;
         }
         double avg = count > 0 ? sum / count : 1.0;

@@ -204,6 +204,67 @@ class PaperTradingPersistenceServiceTest {
         assertThat(restored.getDataFreshnessMs()).isEqualTo(250L);
     }
 
+    @Test
+    @DisplayName("[P5-A4] 更新既有账户时必须保留原归属，不得用当前上下文覆写 tenant/user")
+    void saveSnapshot_shouldPreserveExistingOwnershipOnUpdate() {
+        // 场景：调度线程（无认证上下文 → default tenant=1/user=null）或 ADMIN 代操作时，
+        // update 覆写归属会把账户改挂到错误的 tenant/user 下。
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-owner", "BTC-USDT", "MANUAL", params());
+        PaperTradingSnapshot snapshot = engine.onBar(bar(2_000L, "101", "101", "HOLD"));
+        when(positionMapper.selectOne(any())).thenReturn(PaperTradingPosition.builder()
+                .id(88L)
+                .accountId("paper-owner")
+                .tenantId(999L)
+                .userId(555L)
+                .tradeCount(0)
+                .build());
+
+        service.saveSnapshot(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> positionCaptor = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(positionCaptor.capture());
+        assertThat(positionCaptor.getValue().getTenantId())
+                .as("update 必须保留既有 tenantId，而不是当前上下文的 42")
+                .isEqualTo(999L);
+        assertThat(positionCaptor.getValue().getUserId())
+                .as("update 必须保留既有 userId，而不是当前上下文的 7")
+                .isEqualTo(555L);
+    }
+
+    @Test
+    @DisplayName("[P5-A4] listRealtimeFeedCandidates 只取 REALTIME 账户并按 limit 截断")
+    void listRealtimeFeedCandidates_shouldFilterAndLimit() {
+        when(positionMapper.selectList(any())).thenReturn(List.of(
+                PaperTradingPosition.builder().accountId("acc-1").feedMode("REALTIME").build(),
+                PaperTradingPosition.builder().accountId("acc-2").feedMode("REALTIME").build()));
+
+        List<String> candidates = service.listRealtimeFeedCandidates(2);
+
+        assertThat(candidates).containsExactly("acc-1", "acc-2");
+    }
+
+    @Test
+    @DisplayName("[P5-A4] loadEngineSystem 不做用户上下文过滤（仅供调度器）")
+    void loadEngineSystem_shouldLoadWithoutUserContextFilter() throws Exception {
+        SecurityContextHolder.clearContext();
+        PaperTradingEngine engine = PaperTradingEngine.start("paper-sys", "BTC-USDT", "MANUAL", params());
+        engine.onBar(bar(1_000L, "100", "100", "BUY"));
+        when(positionMapper.selectOne(any())).thenReturn(PaperTradingPosition.builder()
+                .accountId("paper-sys")
+                .tenantId(999L)
+                .userId(555L)
+                .symbol("BTC-USDT")
+                .strategyType("MANUAL")
+                .paramsJson(objectMapper.writeValueAsString(params()))
+                .engineStateJson(objectMapper.writeValueAsString(engine.snapshotState()))
+                .status("RUNNING")
+                .build());
+
+        PaperTradingEngine restored = service.loadEngineSystem("paper-sys");
+
+        assertThat(restored.getSymbol()).isEqualTo("BTC-USDT");
+    }
+
     private BacktestParams params() {
         return BacktestParams.builder()
                 .symbol("BTC-USDT")

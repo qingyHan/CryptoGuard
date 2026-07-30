@@ -4,7 +4,7 @@ import importlib
 
 from fastapi.testclient import TestClient
 
-from app.settings import get_settings
+from crypto_cognition_sidecar.config import get_settings
 
 
 def _client(monkeypatch, *, token: str | None = "test-internal-token") -> TestClient:
@@ -16,7 +16,7 @@ def _client(monkeypatch, *, token: str | None = "test-internal-token") -> TestCl
         monkeypatch.delenv("JAVA_API_INTERNAL_TOKEN", raising=False)
     get_settings.cache_clear()
 
-    import app.main as main
+    import crypto_cognition_sidecar.main as main
 
     return TestClient(importlib.reload(main).app)
 
@@ -69,15 +69,16 @@ def test_cognition_api_routes_require_internal_token(monkeypatch):
     assert allowed.status_code == 200
 
 
-def test_java_api_internal_token_is_accepted_as_backward_compatible_alias(monkeypatch):
+def test_java_api_outbound_token_cannot_authenticate_sidecar_ingress(monkeypatch):
     monkeypatch.delenv("COGNITION_PY_INTERNAL_TOKEN", raising=False)
     monkeypatch.setenv("JAVA_API_INTERNAL_TOKEN", "shared-dev-token")
     get_settings.cache_clear()
 
-    import app.main as main
+    import crypto_cognition_sidecar.main as main
 
     client = TestClient(importlib.reload(main).app)
 
     response = client.get("/ready", headers={"X-Internal-Token": "shared-dev-token"})
 
-    assert response.status_code == 200
+    assert response.status_code == 401
+    assert response.json()["error"] == "internal_token_not_configured"

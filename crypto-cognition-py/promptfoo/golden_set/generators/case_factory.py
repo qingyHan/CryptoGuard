@@ -25,6 +25,7 @@
 注意：这里**不包含 expected LLM output**——L3 的 reference output 单独维护在
 `promptfoo/golden_set/reference/*.yaml`，由人工抽样标。本工厂只负责输入端 + 可程序化校验的断言。
 """
+
 from __future__ import annotations
 
 import json
@@ -34,9 +35,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-# ----------------------------------------------------------------------------
-# 维度词典：8 event_type × 5 symbol × 5 pattern = 200 案例
-# ----------------------------------------------------------------------------
+# 维度词典：8 event_type × 5 symbol × 5 pattern = 200 案例。
 
 EVENT_TYPES: list[dict[str, Any]] = [
     {
@@ -103,7 +102,11 @@ PATTERNS = [
     {"code": "isolated", "extra_nodes": [], "tags": ["isolated"]},
     {"code": "macro_aligned", "extra_nodes": ["macro-clock"], "tags": ["macro-context"]},
     {"code": "with_analogy", "extra_nodes": ["case-history"], "tags": ["analogy"]},
-    {"code": "noisy_evidence", "extra_nodes": ["feature-trust", "orderbook-imbalance"], "tags": ["noisy"]},
+    {
+        "code": "noisy_evidence",
+        "extra_nodes": ["feature-trust", "orderbook-imbalance"],
+        "tags": ["noisy"],
+    },
     {"code": "weak_evidence", "extra_nodes": [], "tags": ["weak-evidence"]},
 ]
 
@@ -147,7 +150,9 @@ def _node(node_id: str, node_type: str, payload: str, relevance: float) -> dict[
     }
 
 
-def _build_nodes(event: dict[str, Any], pattern: dict[str, Any], symbol: str, rnd: random.Random) -> list[dict[str, Any]]:
+def _build_nodes(
+    event: dict[str, Any], pattern: dict[str, Any], symbol: str, rnd: random.Random
+) -> list[dict[str, Any]]:
     """根据 event + pattern 编排证据节点（已带 relevance_score 降序）"""
     node_specs = list(event["primary_nodes"]) + list(pattern["extra_nodes"])
     nodes: list[dict[str, Any]] = []
@@ -206,7 +211,9 @@ def _payload_for(node_type: str, symbol: str, rnd: random.Random) -> str:
     return "raw_payload=unknown"
 
 
-def _build_trigger(event: dict[str, Any], symbol: str, ts: datetime, rnd: random.Random) -> dict[str, Any]:
+def _build_trigger(
+    event: dict[str, Any], symbol: str, ts: datetime, rnd: random.Random
+) -> dict[str, Any]:
     msg_fmt: dict[str, Any] = {
         "amount": rnd.randint(800_000, 80_000_000),
         "pct": rnd.uniform(0.01, 0.08),
@@ -225,11 +232,15 @@ def _build_trigger(event: dict[str, Any], symbol: str, ts: datetime, rnd: random
         "symbol": symbol,
         "trigger_time": ts.isoformat().replace("+00:00", "Z"),
         "message": event["msg_tpl"].format(**msg_fmt),
-        "payload_json": json.dumps({"amount_usd": msg_fmt["amount"], "raw_pattern": "synthetic"}, separators=(",", ":")),
+        "payload_json": json.dumps(
+            {"amount_usd": msg_fmt["amount"], "raw_pattern": "synthetic"}, separators=(",", ":")
+        ),
     }
 
 
-def _build_assertions(event: dict[str, Any], pattern: dict[str, Any], nodes: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_assertions(
+    event: dict[str, Any], pattern: dict[str, Any], nodes: list[dict[str, Any]]
+) -> dict[str, Any]:
     """根据 event+pattern 编排可程序化校验的断言"""
     # 强相关节点：relevance > 0.5 的取最多 3 个作 must_cite_any
     strong = [n["node_id"] for n in nodes if n["relevance_score"] >= 0.5][:3]
@@ -268,8 +279,15 @@ def generate_cases(seed: int = 20260524) -> list[Case]:
                 tags = ev["tags"] + pat["tags"] + [symbol.lower()]
                 assertions = _build_assertions(ev, pat, nodes)
                 case_id = f"gc-{ev['code'].lower()}-{symbol.lower()}-{pat['code']}-{serial:03d}"
-                cases.append(Case(case_id=case_id, tags=tags, trigger=trigger,
-                                  ranked_nodes=nodes, assertions=assertions))
+                cases.append(
+                    Case(
+                        case_id=case_id,
+                        tags=tags,
+                        trigger=trigger,
+                        ranked_nodes=nodes,
+                        assertions=assertions,
+                    )
+                )
                 serial += 1
     return cases
 

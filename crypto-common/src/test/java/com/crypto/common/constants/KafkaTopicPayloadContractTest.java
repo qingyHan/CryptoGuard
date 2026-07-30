@@ -66,6 +66,19 @@ class KafkaTopicPayloadContractTest {
         });
     }
 
+    @Test
+    void activeTopicsDeclareBothSidesOfTheirRuntimeFlow() {
+        KafkaTopics.contracts().stream()
+                .filter(KafkaTopics.TopicContract::requiresRuntimeFlow)
+                .forEach(contract -> {
+                    assertFalse(contract.producers().isEmpty(), contract.topic() + " must declare a producer");
+                    assertFalse(contract.consumers().isEmpty(), contract.topic() + " must declare a consumer");
+                });
+
+        KafkaTopics.TopicContract quarantine = contract(KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE);
+        assertEquals(List.of("KafkaConsumerService", "DqDiagnosticJob"), quarantine.consumers());
+    }
+
     private static KafkaTopics.TopicContract contract(String topic) {
         return KafkaTopics.contracts().stream()
                 .filter(item -> topic.equals(item.topic()))

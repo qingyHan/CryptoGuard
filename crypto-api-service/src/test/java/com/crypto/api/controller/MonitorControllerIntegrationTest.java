@@ -7,6 +7,7 @@ import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.DqAutonomyMonitorService;
 import com.crypto.api.service.DqIncidentMonitorService;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ModelVersionRegistry;
@@ -36,7 +37,10 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -64,7 +68,7 @@ class MonitorControllerIntegrationTest {
     private ValueOperations<String, String> stringValueOperations;
 
     @MockitoBean
-    private DataFlowMonitorController dataFlowMonitorController;
+    private DataFlowMonitorService dataFlowMonitorService;
 
     @MockitoBean
     private ClickHouseRepository clickHouseRepository;
@@ -161,6 +165,65 @@ class MonitorControllerIntegrationTest {
     void releaseGateShouldRequireAuthentication() throws Exception {
         mockMvc.perform(get("/api/monitor/release-gate"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void dqSuspectShouldRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/monitor/dq/suspect"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser
+    void dqSuspectShouldReturnSummaryBySourceAndItems() throws Exception {
+        when(clickHouseRepository.querySuspectSummary(any(), any(), anyDouble(), anyInt()))
+                .thenReturn(Map.of("total_events", 3L, "max_deviation_sigma", 4.2));
+        when(clickHouseRepository.querySuspectSourceSummary(any(), anyDouble(), anyInt(), anyInt()))
+                .thenReturn(List.of(Map.of("suspect_source", "Binance", "event_count", 2L)));
+        when(clickHouseRepository.querySuspectEvents(any(), any(), anyDouble(), anyInt(), anyInt()))
+                .thenReturn(List.of(Map.of(
+                        "event_id", "e-1",
+                        "symbol", "BTC-USDT",
+                        "source", "Binance",
+                        "deviation_sigma", 4.2)));
+
+        mockMvc.perform(get("/api/monitor/dq/suspect")
+                        .param("symbol", "BTC-USDT")
+                        .param("minSigma", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.summary.total_events").value(3))
+                .andExpect(jsonPath("$.data.bySource[0].suspect_source").value("Binance"))
+                .andExpect(jsonPath("$.data.items[0].event_id").value("e-1"))
+                .andExpect(jsonPath("$.data.items[0].deviation_sigma").value(4.2));
+    }
+
+    @Test
+    @WithMockUser
+    void dqSuspectShouldApplyAndEchoOneCanonicalSetOfQueryBounds() throws Exception {
+        when(clickHouseRepository.querySuspectSummary(any(), any(), anyDouble(), anyInt()))
+                .thenReturn(Map.of());
+        when(clickHouseRepository.querySuspectSourceSummary(any(), anyDouble(), anyInt(), anyInt()))
+                .thenReturn(List.of());
+        when(clickHouseRepository.querySuspectEvents(any(), any(), anyDouble(), anyInt(), anyInt()))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/monitor/dq/suspect")
+                        .param("symbol", " btcusdt ")
+                        .param("source", " Binance ")
+                        .param("minSigma", "-1")
+                        .param("recentHours", "999")
+                        .param("limit", "999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.symbol").value("BTC-USDT"))
+                .andExpect(jsonPath("$.data.source").value("Binance"))
+                .andExpect(jsonPath("$.data.minSigma").value(0.0))
+                .andExpect(jsonPath("$.data.recentHours").value(168))
+                .andExpect(jsonPath("$.data.limit").value(500));
+
+        verify(clickHouseRepository).querySuspectSummary("BTC-USDT", "Binance", 0.0, 168);
+        verify(clickHouseRepository).querySuspectSourceSummary("BTC-USDT", 0.0, 168, 10);
+        verify(clickHouseRepository).querySuspectEvents("BTC-USDT", "Binance", 0.0, 168, 500);
     }
 
     @Test

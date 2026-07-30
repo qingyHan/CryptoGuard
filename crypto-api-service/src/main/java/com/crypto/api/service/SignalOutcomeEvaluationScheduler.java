@@ -162,11 +162,12 @@ public class SignalOutcomeEvaluationScheduler {
         }
 
         Map<String, NavigableKlineSeries> result = new LinkedHashMap<>();
-        for (String symbol : minTsBySymbol.keySet()) {
+        for (Map.Entry<String, LocalDateTime> entry : minTsBySymbol.entrySet()) {
+            String symbol = entry.getKey();
             List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(
                     symbol,
                     "1m",
-                    minTsBySymbol.get(symbol),
+                    entry.getValue(),
                     maxTsBySymbol.get(symbol),
                     null);
             if (klines == null || klines.isEmpty()) {

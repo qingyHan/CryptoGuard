@@ -22,8 +22,16 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: API service full test suite
-        run: mvn -pl crypto-api-service -am test
+      - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
+        run: mvn clean install
+
+      - name: Bootstrap model artifact contract
+        run: python3 tools/model/verify_signal_model.py --models-dir crypto-api-service/src/main/resources/models
+
+      - name: SpotBugs priority and warning-count ratchet
+        run: |
+          mvn -q spotbugs:spotbugs
+          python3 tools/quality/spotbugs_baseline.py
 
       # 契约门禁：base = 版本库内按域基线（crypto-api-service/api-baseline/，刷新流程见其 README），
       # head = 同名 *OpenApiContractTest 刚生成的当前代码快照。API 无版本号（v1/v2 已彻底移除）。
@@ -81,22 +89,6 @@ jobs:
             --path-prefix /api/monitor \
             --fail-on-risky
 
-      - name: Collector unit tests
-        run: mvn -pl crypto-collector -am test
-
-      - name: Flink job unit tests
-        run: mvn -pl crypto-flink-jobs -am test
-
-      - name: Cognition library unit tests
-        run: mvn -pl crypto-cognition -am test
-
-      - name: Release gate contract subset
-        run: >
-          mvn -pl crypto-api-service -am
-          -Dtest=ReleaseGateServiceTest,KafkaTopicMonitorServiceTest,ModelRegistrySecurityIntegrationTest
-          -Dsurefire.failIfNoSpecifiedTests=false
-          test
-
   frontend:
     name: Frontend unit and build
     runs-on: ubuntu-latest
@@ -117,6 +109,12 @@ jobs:
 
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
+
+      - name: ESLint
+        run: npm run lint:check
+
+      - name: Prettier
+        run: npm run format:check
 
       - name: Unit tests
         run: npm run test:unit
@@ -150,10 +148,15 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: crypto-cognition-py/requirements.txt
+          cache-dependency-path: crypto-cognition-py/pyproject.toml
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -e ".[dev]"
+
+      - name: Ruff static analysis
+        run: |
+          python -m ruff check src tests promptfoo
+          python -m ruff format --check src tests promptfoo
 
       - name: Pytest (unit, external services skipped)
         run: python -m pytest
@@ -162,6 +165,8 @@ jobs:
         working-directory: crypto-cognition-sdk
         run: |
           pip install -e ".[dev]"
+          python -m ruff check src tests examples
+          python -m ruff format --check src tests examples
           python -m pytest tests/ -q
 
   script-gates:
@@ -179,6 +184,9 @@ jobs:
 
       - name: Repository governance tests
         run: python -m pytest tests -q
+
+      - name: Source naming and comment conventions
+        run: python tools/quality/source_conventions.py
 
       - name: PowerShell syntax validation
         shell: pwsh

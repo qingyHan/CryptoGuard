@@ -1,18 +1,15 @@
 package com.crypto.cognition.report;
 
 import com.crypto.cognition.evidence.model.MarketEvent;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.crypto.cognition.config.CognitionProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.io.IOException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -28,15 +25,13 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
-@SuppressWarnings("deprecation") // Test intentionally covers legacy Java narrative-report fallback behavior.
 public class NarrativeReportServiceTest {
 
     private WhyEngineService whyEngineService;
     private JdbcTemplate mysqlJdbcTemplate;
     private JdbcTemplate clickHouseJdbcTemplate;
     private ObjectMapper objectMapper;
-    private CognitionProperties cognitionProperties;
-    private HttpClient httpClient;
+    private CognitionSidecarGateway sidecarGateway;
     private NarrativeReportService reportService;
 
     @BeforeEach
@@ -44,21 +39,18 @@ public class NarrativeReportServiceTest {
         whyEngineService = mock(WhyEngineService.class);
         mysqlJdbcTemplate = mock(JdbcTemplate.class);
         clickHouseJdbcTemplate = mock(JdbcTemplate.class);
-        httpClient = mock(HttpClient.class);
+        sidecarGateway = mock(CognitionSidecarGateway.class);
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
 
-        cognitionProperties = new CognitionProperties();
-        cognitionProperties.setEnabled(true);
-        cognitionProperties.setPythonEngineUrl("http://localhost:8000");
+        when(sidecarGateway.isEnabled()).thenReturn(true);
 
         reportService = new NarrativeReportService(
                 whyEngineService,
                 mysqlJdbcTemplate,
                 clickHouseJdbcTemplate,
                 objectMapper,
-                cognitionProperties,
-                httpClient
+                sidecarGateway
         );
     }
 
@@ -119,12 +111,15 @@ public class NarrativeReportServiceTest {
 
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
 
-        java.net.http.HttpResponse<String> mockResponse = MockitoGenericSupport.httpResponse(
-                200,
-                "{\"markdownContent\":\"# 加密货币市场异常每日叙事性分析报告\\n\\n## 1. 宏观执行摘要\\n大单买入推高了价格。\",\"executiveSummary\":\"加密货币市场异常每日叙事性分析报告\"}");
-
-        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
-                .thenReturn(mockResponse);
+        NarrativeReportService.ReportAggregateResponseDto sidecarResponse =
+                new NarrativeReportService.ReportAggregateResponseDto(
+                        "# 加密货币市场异常每日叙事性分析报告\n\n大单买入推高了价格。",
+                        "加密货币市场异常每日叙事性分析报告");
+        when(sidecarGateway.post(
+                eq("/api/cognition/report/aggregate"),
+                any(),
+                eq(NarrativeReportService.ReportAggregateResponseDto.class)))
+                .thenReturn(sidecarResponse);
 
         // Act
         NarrativeReportResult result = reportService.generateReport("DAILY");
@@ -170,8 +165,11 @@ public class NarrativeReportServiceTest {
                 .build();
 
         when(whyEngineService.analyze(any(MarketEvent.class))).thenReturn(whyResponse);
-        when(httpClient.send(any(HttpRequest.class), MockitoGenericSupport.<String>anyBodyHandler()))
-                .thenThrow(new IOException("Python service offline"));
+        when(sidecarGateway.post(
+                eq("/api/cognition/report/aggregate"),
+                any(),
+                eq(NarrativeReportService.ReportAggregateResponseDto.class)))
+                .thenThrow(new RuntimeException("Python service offline"));
 
         // Act
         NarrativeReportResult result = reportService.generateReport("WEEKLY");

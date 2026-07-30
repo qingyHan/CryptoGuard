@@ -143,14 +143,14 @@ const getStatusText = (status) => {
   }
 
   &.alert-card {
-    border-left: 4px solid #ff4d4f;
+    border-left: 4px solid var(--color-danger);
     cursor: pointer;
   }
   &.system-card {
-    border-left: 4px solid #13c2c2;
+    border-left: 4px solid var(--color-info);
   }
   &.clickable:hover {
-    background: #fff5f5;
+    background: var(--color-danger-bg);
   }
 
   .mini-header {

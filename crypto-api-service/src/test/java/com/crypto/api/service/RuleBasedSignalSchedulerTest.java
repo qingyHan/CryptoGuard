@@ -167,7 +167,7 @@ class RuleBasedSignalSchedulerTest {
                 entry("recommendation_status", "KEEP_BASELINE"),
                 entry("model_version", "stat-v1.technical-v1"),
                 entry("feature_version", "technical-1m-v1"),
-                entry("training_window", "rule-calibrated-bootstrap"),
+                entry("training_window", properties.getBaselineTrainingWindow()),
                 entry("updated_at", latestTs.minusSeconds(10))));
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
                 new ModelGateMonitorService.ModelGateSnapshot(
@@ -211,7 +211,7 @@ class RuleBasedSignalSchedulerTest {
                 entry("recommendation_status", "KEEP_BASELINE"),
                 entry("model_version", "stat-v1.technical-v1"),
                 entry("feature_version", "technical-1m-v1"),
-                entry("training_window", "rule-calibrated-bootstrap"),
+                entry("training_window", properties.getBaselineTrainingWindow()),
                 entry("updated_at", latestTs.minusSeconds(10))));
         when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
                 new ModelGateMonitorService.ModelGateSnapshot(

@@ -1,11 +1,16 @@
 package com.crypto.cognition.cep;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * CepRuleCompiler 单元测试。
@@ -15,19 +20,17 @@ import static org.junit.jupiter.api.Assertions.*;
  * @since 2.0.0
  */
 @DisplayName("CepRuleCompiler — CEP 规则编译器")
-@SuppressWarnings("deprecation") // Test intentionally covers legacy Java CEP fallback compiler.
 class CepRuleCompilerTest {
 
     private ObjectMapper objectMapper;
-    private com.crypto.cognition.config.CognitionProperties cognitionProperties;
+    private CognitionSidecarGateway sidecarGateway;
     private CepRuleCompiler compiler;
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
-        cognitionProperties = new com.crypto.cognition.config.CognitionProperties();
-        cognitionProperties.setEnabled(false);
-        compiler = new CepRuleCompiler(objectMapper, cognitionProperties);
+        sidecarGateway = mock(CognitionSidecarGateway.class);
+        compiler = new CepRuleCompiler(objectMapper, sidecarGateway);
     }
 
     @Test
@@ -54,7 +57,12 @@ class CepRuleCompilerTest {
     @Test
     @DisplayName("compile — Python 引擎启用但离线，触发本地正则降级自愈")
     void testCompilePythonEnabledOfflineFallback() {
-        cognitionProperties.setEnabled(true);
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(
+                eq("/api/cognition/cep/compile"),
+                any(),
+                eq(CepRuleCompiler.CepCompileResponseDto.class)))
+                .thenThrow(new RuntimeException("Sidecar unavailable"));
         String result = compiler.compile("BTC 突破 70000", "BTCUSDT");
 
         assertNotNull(result);

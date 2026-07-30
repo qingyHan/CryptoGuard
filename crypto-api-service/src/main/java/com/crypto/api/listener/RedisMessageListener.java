@@ -178,9 +178,6 @@ public class RedisMessageListener implements MessageListener {
                 // 推送到对应交易对的价格主题
                 webSocketPushService.pushPriceUpdate(symbol, priceData);
 
-                // 同时推送到市场统计主题
-                webSocketPushService.pushMarketStats(priceData);
-
                 log.trace("价格更新已转发到WebSocket: {}", symbol);
             }
         } catch (Exception e) {

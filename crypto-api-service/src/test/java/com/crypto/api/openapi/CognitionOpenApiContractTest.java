@@ -1,19 +1,22 @@
 package com.crypto.api.openapi;
 
-import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.config.DeprecatedApiRegistry;
 import com.crypto.api.config.OpenApiConfig;
 import com.crypto.api.controller.CognitionController;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.CognitionKpiQueryService;
+import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.UserDashboardService;
+import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
+import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
+import com.crypto.api.service.kpi.FeedbackKpiQuery;
+import com.crypto.api.service.kpi.PaperTradingKpiQuery;
 import com.crypto.cognition.cep.CepRuleCompiler;
-import com.crypto.cognition.cep.FlinkDryRunService;
-import com.crypto.cognition.feedback.ModelRetrainService;
-import com.crypto.cognition.llm.LlmGateway;
+import com.crypto.cognition.cep.CepRuleDryRunService;
 import com.crypto.cognition.logging.FeedbackLogger;
-import com.crypto.cognition.model.ModelDriftService;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.ops.OpsCopilotService;
 import com.crypto.cognition.report.MonthlyReviewService;
@@ -95,7 +98,7 @@ class CognitionOpenApiContractTest {
     private CepRuleCompiler cepRuleCompiler;
 
     @MockitoBean
-    private FlinkDryRunService flinkDryRunService;
+    private CepRuleDryRunService cepRuleDryRunService;
 
     @MockitoBean
     private CounterfactualReplayService counterfactualReplayService;
@@ -104,19 +107,10 @@ class CognitionOpenApiContractTest {
     private ReplayShareService replayShareService;
 
     @MockitoBean
-    private LlmGateway llmGateway;
-
-    @MockitoBean
     private OpsCopilotService opsCopilotService;
 
     @MockitoBean
-    private ModelDriftService modelDriftService;
-
-    @MockitoBean
     private UserDashboardService userDashboardService;
-
-    @MockitoBean
-    private ModelRetrainService modelRetrainService;
 
     @MockitoBean
     private FlinkScalingAdvisor flinkScalingAdvisor;
@@ -172,8 +166,6 @@ class CognitionOpenApiContractTest {
                             "/api/cognition/sandbox/gallery/{id}/like"),
                     post("/api/v2/cognition/diagnose", "/api/cognition/diagnose"),
                     post("/api/v2/cognition/ops/diagnose", "/api/cognition/ops/diagnose"),
-                    post("/api/v2/cognition/model/drift-check", "/api/cognition/model/drift-check"),
-                    post("/api/v2/cognition/model/retrain", "/api/cognition/model/retrain"),
                     post("/api/v2/cognition/scaling/suggestions", "/api/cognition/scaling/suggestions"),
                     post("/api/v2/cognition/dashboard/save", "/api/cognition/dashboard/save"),
                     get("/api/v2/cognition/dashboard/load/{id}", "/api/cognition/dashboard/load/{id}"),
@@ -200,6 +192,12 @@ class CognitionOpenApiContractTest {
     @SpringBootApplication(exclude = SecurityAutoConfiguration.class)
     @Import({
             CognitionController.class,
+            CognitionKpiQueryService.class,
+            FeedbackKpiQuery.class,
+            AgentExperienceKpiQuery.class,
+            DecisionQualityKpiQuery.class,
+            PaperTradingKpiQuery.class,
+            DqDiagnosisService.class,
             OpenApiConfig.class,
             DeprecatedApiRegistry.class
     })

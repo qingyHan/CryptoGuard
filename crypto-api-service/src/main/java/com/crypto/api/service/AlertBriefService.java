@@ -1,10 +1,10 @@
 package com.crypto.api.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
-import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
@@ -41,13 +41,13 @@ public class AlertBriefService {
 
     private final CognitionPyClient cognitionPyClient;
     private final AlertRecordMapper alertRecordMapper;
-    private final WebSocketPushService webSocketPushService;
+    private final RealtimeEventPublisher webSocketPushService;
     private final KpiEventService kpiEventService;
     private final Executor executor;
 
     public AlertBriefService(CognitionPyClient cognitionPyClient,
             AlertRecordMapper alertRecordMapper,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             KpiEventService kpiEventService,
             @Qualifier("alertBriefExecutor") Executor executor) {
         this.cognitionPyClient = cognitionPyClient;

@@ -104,8 +104,7 @@ public class MysqlDataSourceConfig {
         factory.setConfiguration(configuration);
 
         log.info("MySQL SqlSessionFactory配置完成（使用MyBatis Plus）");
-        SqlSessionFactory sqlSessionFactory = factory.getObject();
-        return Objects.requireNonNull(sqlSessionFactory, "SqlSessionFactory creation failed");
+        return Objects.requireNonNull(factory.getObject(), "SqlSessionFactory creation failed");
     }
 
     /**

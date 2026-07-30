@@ -40,7 +40,7 @@ public enum AlertType {
     ARBITRAGE_OPPORTUNITY("ARBITRAGE_OPPORTUNITY", "套利机会"),
 
     /**
-     * 波动率异常（同比/环比统计型，来自 PriceCepAlertJob / PriceAnomalyDetectionJob）
+     * 波动率异常（同比/环比统计型，由 KlineAggregationJob 内置 EnhancedAlertEngine 产出）
      */
     VOLATILITY_ANOMALY("VOLATILITY_ANOMALY", "波动率异常"),
 

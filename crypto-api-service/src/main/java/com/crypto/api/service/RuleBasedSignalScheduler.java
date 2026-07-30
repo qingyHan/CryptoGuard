@@ -104,8 +104,7 @@ public class RuleBasedSignalScheduler {
                     modelGateMonitorService.getCurrentOrEvaluateGate(snapshot.symbol(), Math.max(24, gateLookbackHours));
             String baselineModel = properties.getBaselineModelName();
             String canaryModel = properties.getCanaryModelName();
-            String selectedModel = gateSnapshot == null || gateSnapshot.selectedModel() == null
-                    || gateSnapshot.selectedModel().isBlank()
+            String selectedModel = gateSnapshot.selectedModel() == null || gateSnapshot.selectedModel().isBlank()
                     ? baselineModel
                     : gateSnapshot.selectedModel();
 
@@ -159,9 +158,9 @@ public class RuleBasedSignalScheduler {
                     activeRecord.modelName(),
                     activeRecord.signal(),
                     activeRecord.score(),
-                    gateSnapshot == null ? "NO_GATE" : gateSnapshot.gateStatus(),
-                    gateSnapshot == null ? "HOLD_BASELINE" : gateSnapshot.gateAction(),
-                    gateSnapshot == null ? "" : gateSnapshot.recommendationStatus(),
+                    gateSnapshot.gateStatus(),
+                    gateSnapshot.gateAction(),
+                    gateSnapshot.recommendationStatus(),
                     DateTimeUtil.nowUtc(),
                     activeRecord.modelVersion(),
                     activeRecord.featureVersion(),

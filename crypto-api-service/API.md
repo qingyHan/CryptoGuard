@@ -144,8 +144,12 @@ next-bar 成交口径和 `BacktestMetricsCalculator`。实时 feed 响应会返�
 
 ### 数据质量 / 流监控 `MonitorController` + `DataFlowMonitorController`（base `/api/monitor`）
 
-延迟/新鲜度/DQ：`/latency`、`/freshness`、`/dq`、`/dq/trend`、`/dq/incident`、`/dq/remediation`、`/dq/autonomy`、
+延迟/新鲜度/DQ：`/latency`、`/freshness`、`/dq`、`/dq/trend`、`/dq/suspect`、`/dq/incident`、`/dq/remediation`、`/dq/autonomy`、
 `/dq/remediation/manual`(GET/POST)、`/dq/remediation/manual/release`、`/dq/incident/ack`(GET/POST)、`/dq/incident/lifecycle/history`
+
+`GET /dq/suspect` 读取 `ads_dq_suspect_events`，可按 `symbol`、`source`、`minSigma`、`recentHours`、
+`limit` 过滤，返回规范化后的有效查询范围、总览、来源聚合和按 `event_id` 去重的明细。
+跨源证伪事件本身稀疏，空结果属于正常状态，不会被解释为查询失败。
 
 管线：`/pipeline`、`/scheduler`、`/release-gate`、`/sources`、`/sources/trend`、`/throughput`、
 `/kafka/stats`、`/flink/jobs`、`/clickhouse/stats`、`/redis/stats`
@@ -182,11 +186,11 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 | GET | `/kpi` ・ POST `/kpi/event` | KPI / 埋点 |
 | POST | `/chat` | 智能对话（ReAct 原生 function-calling）|
 | GET | `/chat/sessions` ・ GET `/chat/sessions/{sessionId}/messages` ・ DELETE `/chat/sessions/{sessionId}` | 会话（按 userId 隔离）|
-| POST | `/cep/compile` ・ `/cep/dryrun` | 自然语言 → CEP 规则 |
-| POST | `/sandbox/replay` ・ `/sandbox/share` ・ GET `/sandbox/gallery` ・ POST `/sandbox/gallery/{id}/like` | 反事实回放 |
-| POST | `/diagnose` ・ `/ops/diagnose` ・ `/model/drift-check` ・ `/model/retrain` ・ `/scaling/suggestions` | 运维/模型诊断 |
+| POST | `/cep/compile` ・ `/cep/dryrun` | 自然语言 → CEP 规则；dry-run 为 1–2 步 K 线确定性近似器，非 Flink CEP 等价执行 |
+| POST | `/sandbox/replay` ・ `/sandbox/share` ・ GET `/sandbox/gallery` ・ POST `/sandbox/gallery/{id}/like` | 反事实敏感性分析（synthetic scenario，非因果声明）与分享 |
+| POST | `/diagnose` ・ `/ops/diagnose` ・ `/scaling/suggestions` | 运维/模型诊断 |
 | POST/GET | `/dashboard/save` `/dashboard/load/{id}` `/dashboard/share` `/dashboard/share/{shareCode}` `/dashboard/gallery` | 自定义看板 |
-| POST | `/report/monthly` | 月度复盘 |
+| POST | `/report/monthly` | 月度决策复盘；反馈指标仅为全局 ACCEPT 占比及样本状态，不是个人胜率/收益/认知评分 |
 
 > `CognitionController` 是公开门面；其中对话/会话类请求由它**转发到 Python 推理 Sidecar**（见 §7）。
 
@@ -398,7 +402,7 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 | `/topic/alerts`（及 `/statistics` `/unread-count` `/read-status`）| 预警实时推送 |
 | `/topic/alert-brief` | 告警自动简报（高严重度告警的 Agent 只读建议简报） |
 | `/topic/arbitrage` | 套利机会 |
-| `/topic/price`、`/topic/market`、`/topic/market-stats` | 行情/价格 |
+| `/topic/price/{symbol}` | 行情/价格 |
 | `/topic/dq-quarantine`、`/topic/dq` | 数据质量隔离/事件 |
 | `/topic/notification` | 个人通知 |
 | `/topic/heartbeat` | 心跳 |
@@ -434,7 +438,7 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 - 前缀 `/api/internal`（[`InternalDataController`](src/main/java/com/crypto/api/cognition/sidecar/InternalDataController.java)），
   以 `X-Internal-Token` 鉴权，仅供 Python Sidecar 回调拉数：`/kline` `/alerts` `/arbitrage` `/onchain`
   `/model/prediction` `/model/outcome/hit-rate` `/feature/snapshot` `/orderbook` `/suspect` `/ops/runtime`
-  `/cases/recall` `/replay/run` 等。
+  `/cases/recall` 等；反事实回放只由公开 Java `/api/cognition/sandbox/replay` 提供。
   内部 grounding 工具失败响应应逐步收敛为稳定错误码和低基数异常类型，避免把 SQL、token、payload 或底层异常 message
   传给 Python sidecar；`/kline` 失败时返回 `error=internal_data_unavailable` 与 `errorType`，并保留空 `klines`；
   `/alerts` 失败时返回空 `alerts`、`count=0`、`error=internal_data_unavailable` 与 `errorType`；
@@ -472,5 +476,5 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 - analysis：`/api/analysis/anomaly`、`/api/analysis/anomaly/{symbol}`、`/api/analysis/attribution/{runId}`、`/api/analysis/backtest/runs/recent`、`/api/analysis/correlation`、`/api/analysis/dq/quarantine`、`/api/analysis/drift`、`/api/analysis/factors`、`/api/analysis/indicators/{symbol}`、`/api/analysis/levels/{symbol}`、`/api/analysis/model/drift`、`/api/analysis/model/gate`、`/api/analysis/model/governance`、`/api/analysis/model/outcomes`、`/api/analysis/model/registry/approve`、`/api/analysis/model/registry/promote`、`/api/analysis/model/registry/register`、`/api/analysis/model/registry/rollback`、`/api/analysis/model/scorecard`、`/api/analysis/model/signals`、`/api/analysis/onchain/exchange-flow`、`/api/analysis/overview`、`/api/analysis/quality-report`、`/api/analysis/report/{symbol}`、`/api/analysis/risk/decision`、`/api/analysis/sentiment/{symbol}`、`/api/analysis/timeframe/confluence`、`/api/analysis/trend/{symbol}`、`/api/analysis/volatility/{symbol}`
 - backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
 - paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/feed/realtime`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
-- cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/dashboard/gallery`、`/api/cognition/dashboard/load/{id}`、`/api/cognition/dashboard/save`、`/api/cognition/dashboard/share`、`/api/cognition/dashboard/share/{shareCode}`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/model/drift-check`、`/api/cognition/model/retrain`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
-- monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`
+- cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/dashboard/gallery`、`/api/cognition/dashboard/load/{id}`、`/api/cognition/dashboard/save`、`/api/cognition/dashboard/share`、`/api/cognition/dashboard/share/{shareCode}`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
+- monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/suspect`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`

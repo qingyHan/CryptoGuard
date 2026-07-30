@@ -62,8 +62,8 @@ public class KlineSourceImpl implements KlineSource {
         try {
             // 调用 ClickHouseRepository 查询 Canonical K线数据（默认使用1分钟周期，不限条数限制）
             List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(symbol, "1m", startTime, endTime, null);
-            log.info("成功抓取K线数据：交易对={}, 数量={}", symbol, klines != null ? klines.size() : 0);
-            return klines != null ? klines : Collections.emptyList();
+            log.info("成功抓取K线数据：交易对={}, 数量={}", symbol, klines.size());
+            return klines;
         } catch (Exception e) {
             log.error("从 ClickHouse 抓取K线数据发生异常：symbol={}, error={}", symbol, e.getMessage(), e);
             return Collections.emptyList();

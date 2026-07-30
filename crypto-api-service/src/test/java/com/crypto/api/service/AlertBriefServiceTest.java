@@ -6,7 +6,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.crypto.api.cognition.sidecar.CognitionPyClient;
+import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.websocket.WebSocketPushService;

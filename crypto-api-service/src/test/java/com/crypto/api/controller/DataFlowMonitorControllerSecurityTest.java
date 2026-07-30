@@ -6,6 +6,7 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.FlinkMonitorService;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.KafkaTopicMonitorService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
 import jakarta.servlet.FilterChain;
@@ -36,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = DataFlowMonitorController.class)
-@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class })
+@Import({ SecurityConfig.class, com.crypto.api.config.ClientIpResolver.class, DataFlowMonitorService.class })
 @SuppressWarnings("null")
 class DataFlowMonitorControllerSecurityTest {
 

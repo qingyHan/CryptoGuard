@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-public class ModelVersionRegistry implements com.crypto.cognition.model.ModelRegistryPort {
+public class ModelVersionRegistry {
 
     private static final Pattern SAFE_TIMEFRAME = Pattern.compile("^[0-9]+[mhd]$");
     private static final String PHYSICAL_REGISTRY_READ_FAILED_REASON = "physicalRegistry.readFailed";
@@ -482,11 +482,12 @@ public class ModelVersionRegistry implements com.crypto.cognition.model.ModelReg
                         .modelName(blankTo(properties.getBaselineModelName(), "stat-v1"))
                         .modelVersion(blankTo(properties.getBaselineModelVersion(), "stat-v1.technical-v1"))
                         .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
-                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "rule-calibrated-bootstrap"))
-                        .artifactUri(blankTo(properties.getBaselineArtifactUri(), "registry://models/stat-v1/technical-v1"))
-                        .artifactSha256(blankTo(properties.getBaselineArtifactSha256(), "config-managed-stat-v1-technical-v1"))
+                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "synthetic-samples-10000"))
+                        .artifactUri(blankTo(properties.getBaselineArtifactUri(), "classpath:models/baseline_weights.json"))
+                        .artifactSha256(blankTo(properties.getBaselineArtifactSha256(),
+                                "772bc5962c72ae39b982c23687b4d44fedb675f719812ba5071408ba24f261ca"))
                         .trainingDataset(blankTo(properties.getBaselineTrainingDataset(),
-                                "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration"))
+                                "synthetic://signal-model/bootstrap"))
                         .metricsJson("{}")
                         .status("ACTIVE")
                         .registeredBy("system")
@@ -499,11 +500,12 @@ public class ModelVersionRegistry implements com.crypto.cognition.model.ModelReg
                         .modelName(blankTo(properties.getCanaryModelName(), "dl-v1"))
                         .modelVersion(blankTo(properties.getCanaryModelVersion(), "dl-v1.onnx-v1"))
                         .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
-                        .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "offline-xgboost-bootstrap"))
-                        .artifactUri(blankTo(properties.getCanaryArtifactUri(), "registry://models/dl-v1/onnx-v1"))
-                        .artifactSha256(blankTo(properties.getCanaryArtifactSha256(), "config-managed-dl-v1-onnx-v1"))
+                        .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "bootstrap-no-historical-data"))
+                        .artifactUri(blankTo(properties.getCanaryArtifactUri(), "classpath:models/signal_model.onnx"))
+                        .artifactSha256(blankTo(properties.getCanaryArtifactSha256(),
+                                "d74f6ef700f883f4c75718d1d9a74e8de960eeed556a00a0fa73e79c3ae5fa97"))
                         .trainingDataset(blankTo(properties.getCanaryTrainingDataset(),
-                                "clickhouse://ads_feature_snapshot_1m/offline-xgboost-bootstrap"))
+                                "bootstrap://generate-signal-model.py"))
                         .metricsJson("{}")
                         .status("REGISTERED")
                         .registeredBy("system")
@@ -789,80 +791,4 @@ public class ModelVersionRegistry implements com.crypto.cognition.model.ModelReg
             LocalDateTime createdAt
     ) {}
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void updateModelStatus(String version, String status) {
-        if (registryEntryMapper == null) {
-            log.warn("Cannot update model status: registryEntryMapper is null");
-            return;
-        }
-        ModelRegistryEntryEntity entity = registryEntryMapper.selectOne(
-                new QueryWrapper<ModelRegistryEntryEntity>()
-                        .eq("model_version", version)
-                        .last("LIMIT 1 FOR UPDATE"));
-        if (entity != null) {
-            entity.setStatus(status);
-            entity.setUpdatedAt(LocalDateTime.now());
-            if ("ACTIVE".equalsIgnoreCase(status)) {
-                entity.setPromotedAt(LocalDateTime.now());
-                retireActivePeers(entity, "Model promoted via Port", "system", LocalDateTime.now());
-            }
-            registryEntryMapper.updateById(entity);
-            persistAudit(entity, "STATUS_UPDATED", "Updated status to " + status, "system");
-        } else {
-            log.warn("Model version {} not found to update status", version);
-        }
-    }
-
-    @Override
-    public java.util.Optional<String> getModelPath(String version) {
-        if (registryEntryMapper == null) {
-            return java.util.Optional.empty();
-        }
-        ModelRegistryEntryEntity entity = registryEntryMapper.selectOne(
-                new QueryWrapper<ModelRegistryEntryEntity>()
-                        .eq("model_version", version)
-                        .last("LIMIT 1"));
-        return entity == null ? java.util.Optional.empty() : java.util.Optional.ofNullable(entity.getArtifactUri());
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void registerShadowModel(String name, String version, String uri) {
-        if (registryEntryMapper == null) {
-            log.warn("Cannot register shadow model: registryEntryMapper is null");
-            return;
-        }
-        LocalDateTime now = LocalDateTime.now();
-        ModelRegistryEntryEntity existing = registryEntryMapper.selectOne(
-                new QueryWrapper<ModelRegistryEntryEntity>()
-                        .eq("model_version", version)
-                        .last("LIMIT 1 FOR UPDATE"));
-        if (existing == null) {
-            ModelRegistryEntryEntity entity = ModelRegistryEntryEntity.builder()
-                    .role("shadow")
-                    .modelName(name)
-                    .modelVersion(version)
-                    .featureVersion(featureVersion())
-                    .trainingWindow("active-learning-retrain")
-                    .artifactUri(uri)
-                    .artifactSha256("sha256-active-learning-" + version)
-                    .trainingDataset("clickhouse://cog_feedback_log")
-                    .metricsJson("{}")
-                    .status("SHADOW")
-                    .registeredBy("system")
-                    .createdAt(now)
-                    .updatedAt(now)
-                    .build();
-            registryEntryMapper.insert(entity);
-            persistAudit(entity, "REGISTERED", "Registered shadow model from active learning retrain", "system");
-        } else {
-            existing.setRole("shadow");
-            existing.setStatus("SHADOW");
-            existing.setArtifactUri(uri);
-            existing.setUpdatedAt(now);
-            registryEntryMapper.updateById(existing);
-            persistAudit(existing, "UPDATED", "Updated shadow model from active learning retrain", "system");
-        }
-    }
 }

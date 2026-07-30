@@ -38,6 +38,23 @@ public class PgvectorClient {
     }
 
     /**
+     * [P5-A5] 判断某案例是否已入库（case_id 为主键）。
+     * <p>用于自动索引路径的静默幂等：同一告警"先问 Why 再解决"（或反序）只入库一次，
+     * 且不制造重复 INSERT 的错误日志。查询失败按不存在处理（后续 INSERT 仍受主键保护）。</p>
+     */
+    public boolean exists(String caseId) {
+        try {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(1) FROM cog_case_library WHERE case_id = ?", Integer.class, caseId);
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.warn("查询案例是否已存在失败，按不存在处理: caseId={}, error={}",
+                    caseId, e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
      * 向 pgvector 案例库中写入一条新的案例快照。
      *
      * @param record 待持久化的案例记录

@@ -15,6 +15,11 @@
     <name>Crypto Common Module</name>
     <description>公共模块 - 通用实体类、枚举、常量、工具类</description>
 
+    <properties>
+        <jacoco.line.minimum>0.65</jacoco.line.minimum>
+        <jacoco.branch.minimum>0.50</jacoco.branch.minimum>
+    </properties>
+
     <dependencies>
         <!-- Lombok -->
         <dependency>

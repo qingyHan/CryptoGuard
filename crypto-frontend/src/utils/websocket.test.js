@@ -129,7 +129,7 @@ describe('websocket utility', () => {
     expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
     expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
     // [M-W3/P2-2] 现行实现：核心主题 alerts + alert-brief + user-notifications + system 始终订阅；
-    //       arbitrage/dq-quarantine/dq-incident/market-stats 改为 subscribeFeatureTopic 懒订阅
+    //       arbitrage/dq-quarantine/dq-incident 改为 subscribeFeatureTopic 懒订阅
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith(
       '/topic/alert-brief',

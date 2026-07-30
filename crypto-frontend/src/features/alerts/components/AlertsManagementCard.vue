@@ -368,7 +368,7 @@ const getRowClassName = ({ row }) => {
 .active-filters {
   margin-bottom: 20px;
   padding: 12px;
-  background: #e6f7ff;
+  background: var(--color-brand-50);
   border-radius: 4px;
   display: flex;
   align-items: center;
@@ -378,16 +378,16 @@ const getRowClassName = ({ row }) => {
 
 .filter-label {
   font-weight: 500;
-  color: #1890ff;
+  color: var(--color-brand-600);
 }
 
 .price-up {
-  color: #52c41a;
+  color: var(--color-up);
   font-weight: 500;
 }
 
 .price-down {
-  color: #f5222d;
+  color: var(--color-down);
   font-weight: 500;
 }
 
@@ -397,7 +397,7 @@ const getRowClassName = ({ row }) => {
 }
 
 :deep(.unread-row) {
-  background-color: #e6f7ff !important;
+  background-color: var(--color-brand-50) !important;
   font-weight: 500;
 }
 
@@ -419,6 +419,6 @@ const getRowClassName = ({ row }) => {
   color: #64748b !important;
 }
 .more-link:hover {
-  color: #1890ff !important;
+  color: var(--color-brand-500) !important;
 }
 </style>

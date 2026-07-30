@@ -30,8 +30,6 @@ final class DqIncidentLifecycleTransitions {
             nextStatus = "OPEN";
         } else if ("OPEN".equalsIgnoreCase(previousStatus) || "MITIGATING".equalsIgnoreCase(previousStatus)) {
             nextStatus = "RECOVERING";
-        } else if ("RECOVERING".equalsIgnoreCase(previousStatus)) {
-            nextStatus = "CLOSED";
         } else {
             nextStatus = "CLOSED";
         }

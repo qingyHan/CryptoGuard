@@ -145,7 +145,7 @@ const getSeverityType = (severity) => {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #52c41a;
+    background: var(--color-success);
     margin-right: 8px;
     animation: blink 2s infinite;
   }
@@ -162,7 +162,7 @@ const getSeverityType = (severity) => {
 }
 
 :deep(.unread-row) {
-  background-color: #e6f7ff !important;
+  background-color: var(--color-brand-50) !important;
   font-weight: 500;
 }
 </style>

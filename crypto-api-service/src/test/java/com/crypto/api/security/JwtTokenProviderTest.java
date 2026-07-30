@@ -1,6 +1,5 @@
 package com.crypto.api.security;
 
-import com.crypto.api.config.SecurityConfigProperties;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;

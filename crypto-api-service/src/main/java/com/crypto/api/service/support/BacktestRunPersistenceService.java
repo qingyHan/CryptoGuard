@@ -6,8 +6,8 @@ import com.crypto.api.entity.BacktestRun;
 import com.crypto.api.entity.BacktestRunTag;
 import com.crypto.api.repository.BacktestRunMapper;
 import com.crypto.api.repository.BacktestRunTagMapper;
+import com.crypto.api.port.outbound.BuildIdentityProvider;
 import com.crypto.api.security.CurrentUserContext;
-import com.crypto.api.service.BuildInfoService;
 import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -36,18 +36,18 @@ public class BacktestRunPersistenceService {
 
     private final BacktestRunMapper backtestRunMapper;
     private final BacktestRunTagMapper backtestRunTagMapper;
-    private final BuildInfoService buildInfoService;
+    private final BuildIdentityProvider buildIdentityProvider;
     private final ObjectMapper objectMapper;
     private final BacktestRunSchemaSupport schemaSupport;
 
     public BacktestRunPersistenceService(BacktestRunMapper backtestRunMapper,
                                           BacktestRunTagMapper backtestRunTagMapper,
-                                          BuildInfoService buildInfoService,
+                                          BuildIdentityProvider buildIdentityProvider,
                                           ObjectMapper objectMapper,
                                           BacktestRunSchemaSupport schemaSupport) {
         this.backtestRunMapper = backtestRunMapper;
         this.backtestRunTagMapper = backtestRunTagMapper;
-        this.buildInfoService = buildInfoService;
+        this.buildIdentityProvider = buildIdentityProvider;
         this.objectMapper = objectMapper;
         this.schemaSupport = schemaSupport;
     }
@@ -68,12 +68,10 @@ public class BacktestRunPersistenceService {
             String paramsSnapshot = buildParamsSnapshot(params);
             String dataSnapshot = buildDataSnapshot(params, dataMeta);
             String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
-            String codeVersion = buildInfoService.getCodeVersion();
-            String buildTime = buildInfoService.getBuildTime();
+            String codeVersion = buildIdentityProvider.getCodeVersion();
+            String buildTime = buildIdentityProvider.getBuildTime();
             String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
             if (dataMeta != null) {
-                dataMeta.paramsSnapshot = paramsSnapshot;
-                dataMeta.dataSnapshot = dataSnapshot;
                 dataMeta.codeVersion = codeVersion;
                 dataMeta.buildTime = buildTime;
                 dataMeta.paramsHash = paramsHash;
@@ -379,8 +377,6 @@ public class BacktestRunPersistenceService {
         public LocalDateTime dataStart;
         public LocalDateTime dataEnd;
         public String dataVersion;
-        public String paramsSnapshot;
-        public String dataSnapshot;
         public String codeVersion;
         public String buildTime;
         public String paramsHash;

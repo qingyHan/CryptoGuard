@@ -8,16 +8,13 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.io.Serializable;
 import java.math.BigDecimal;
 
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class PaperTradingSnapshot implements Serializable {
-
-    private static final long serialVersionUID = 1L;
+public class PaperTradingSnapshot {
 
     private String accountId;
     private String symbol;

@@ -4,14 +4,17 @@ import asyncio
 
 import pytest
 
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools.base import Observation
-from app.llm import LlmPurpose, LlmResponse, ToolCall
+from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator
+from crypto_cognition_sidecar.agent.tools.base import Observation
+from crypto_cognition_sidecar.llm import LlmPurpose, LlmResponse, ToolCall
 
 
 def _tools_for(names: list[str]) -> list[dict]:
     return [
-        {"type": "function", "function": {"name": n, "description": n, "parameters": {"type": "object"}}}
+        {
+            "type": "function",
+            "function": {"name": n, "description": n, "parameters": {"type": "object"}},
+        }
         for n in names
     ]
 
@@ -24,15 +27,17 @@ class FakeRegistry:
         return "- query_kline(symbol): Get OHLCV\n- query_alerts(symbol): Get alerts\n- query_arbitrage_events(symbol): Get arbitrage"
 
     def as_openai_tools(self) -> list[dict]:
-        return _tools_for([
-            "query_kline",
-            "query_alerts",
-            "query_arbitrage_events",
-            "query_ops_runtime",
-            "query_dq_suspect_events",
-            "get_now",
-            "final_answer",
-        ])
+        return _tools_for(
+            [
+                "query_kline",
+                "query_alerts",
+                "query_arbitrage_events",
+                "query_ops_runtime",
+                "query_dq_suspect_events",
+                "get_now",
+                "final_answer",
+            ]
+        )
 
     async def dispatch(self, tool_name: str, args: dict) -> Observation:
         self.calls.append((tool_name, args))
@@ -49,10 +54,15 @@ class FakeRegistry:
                 "freshness": {"dws_fused_ticker_1s": {"status": "HEALTHY"}},
                 "sourceHealth": {"status": "HEALTHY"},
             },
-            "query_dq_suspect_events": {"events": [{"source": "binance"}, {"source": "okx"}], "count": 2},
+            "query_dq_suspect_events": {
+                "events": [{"source": "binance"}, {"source": "okx"}],
+                "count": 2,
+            },
             "get_now": {"now": "2026-06-19T00:00:00Z"},
         }
-        return Observation(tool_name=tool_name, success=True, result=counts.get(tool_name, {"count": 0}))
+        return Observation(
+            tool_name=tool_name, success=True, result=counts.get(tool_name, {"count": 0})
+        )
 
 
 class FailingRegistry(FakeRegistry):
@@ -142,9 +152,23 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT", "timeframe": "1m"})],
-                 text="先看K线"),
-            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "BTC 近一分钟走平。"})]),
+            _llm(
+                tool_calls=[
+                    ToolCall(
+                        id="t1",
+                        name="query_kline",
+                        arguments={"symbol": "BTC-USDT", "timeframe": "1m"},
+                    )
+                ],
+                text="先看K线",
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(
+                        id="t2", name="final_answer", arguments={"answer": "BTC 近一分钟走平。"}
+                    )
+                ]
+            ),
         ]
     )
 
@@ -160,7 +184,9 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
     # 第二轮请求的 messages 里应回灌了 tool 结果（增量 messages，而非重渲染大 prompt）
     second_req = orchestrator._gateway.requests[1]
     assert second_req.messages is not None
-    assert any(m.get("role") == "tool" and m.get("tool_call_id") == "t1" for m in second_req.messages)
+    assert any(
+        m.get("role") == "tool" and m.get("tool_call_id") == "t1" for m in second_req.messages
+    )
     assert any(m.get("role") == "assistant" and m.get("tool_calls") for m in second_req.messages)
     # query_kline 证据应被合成为 KLINE_TREND 视图
     assert response.view_spec is not None
@@ -173,7 +199,9 @@ async def test_empty_final_answer_uses_grounded_fallback_instead_of_reporting_su
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
             _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "   "})]),
         ]
     )
@@ -218,7 +246,9 @@ async def test_data_quality_query_fallback_collects_dq_suspect_evidence():
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway([_llm(text="直接回答：数据质量正常。")])
 
-    response = await orchestrator.run(session_id="s2", symbol="BTC-USDT", query="数据质量现在有没有异常")
+    response = await orchestrator.run(
+        session_id="s2", symbol="BTC-USDT", query="数据质量现在有没有异常"
+    )
 
     assert response.is_template_fallback is True
     assert response.fallback_reason == "missing_project_tool_call"
@@ -240,7 +270,13 @@ async def test_final_answer_without_project_evidence_collects_grounding_instead(
     registry = FakeRegistry()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
-        [_llm(tool_calls=[ToolCall(id="t1", name="final_answer", arguments={"answer": "无证据直接结论"})])]
+        [
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t1", name="final_answer", arguments={"answer": "无证据直接结论"})
+                ]
+            )
+        ]
     )
 
     response = await orchestrator.run(session_id="s2", symbol="ETH-USDT", query="风险如何")
@@ -261,8 +297,14 @@ async def test_final_answer_after_only_failed_tool_is_not_accepted():
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "可以做多"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t2", name="final_answer", arguments={"answer": "可以做多"})
+                ]
+            ),
         ]
     )
 
@@ -282,7 +324,11 @@ async def test_final_answer_after_only_non_project_data_tool_is_not_accepted():
     orchestrator._gateway = ScriptedGateway(
         [
             _llm(tool_calls=[ToolCall(id="t1", name="get_now", arguments={})]),
-            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "可以直接买入"})]),
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t2", name="final_answer", arguments={"answer": "可以直接买入"})
+                ]
+            ),
         ]
     )
 
@@ -326,7 +372,9 @@ async def test_native_request_uses_messages_and_tools_not_regex_prompt():
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
             _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "ok"})]),
         ]
     )
@@ -349,9 +397,15 @@ async def test_token_budget_exhaustion_falls_back_to_evidence_template():
     orchestrator._token_budget = 5  # 单轮 20 token 即超预算
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
             # 第二轮不会被调用：循环顶端的预算 guard 先触发
-            _llm(tool_calls=[ToolCall(id="t2", name="final_answer", arguments={"answer": "won't reach"})]),
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t2", name="final_answer", arguments={"answer": "won't reach"})
+                ]
+            ),
         ]
     )
 
@@ -372,8 +426,14 @@ async def test_step_budget_exhaustion_falls_back():
     orchestrator._max_steps = 2
     orchestrator._token_budget = 10_000
     orchestrator._gateway = ScriptedGateway(
-        [_llm(tool_calls=[ToolCall(id=f"t{i}", name="query_kline", arguments={"symbol": "BTC-USDT"})])
-         for i in range(2)]
+        [
+            _llm(
+                tool_calls=[
+                    ToolCall(id=f"t{i}", name="query_kline", arguments={"symbol": "BTC-USDT"})
+                ]
+            )
+            for i in range(2)
+        ]
     )
 
     response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="行情")
@@ -398,9 +458,23 @@ async def test_tool_error_is_threaded_back_and_loop_continues():
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t3", name="final_answer", arguments={"answer": "K线源暂不可用，告警侧无新增。已说明。"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})
+                ]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(
+                        id="t3",
+                        name="final_answer",
+                        arguments={"answer": "K线源暂不可用，告警侧无新增。已说明。"},
+                    )
+                ]
+            ),
         ]
     )
 
@@ -414,7 +488,9 @@ async def test_tool_error_is_threaded_back_and_loop_continues():
     assert isinstance(failed_step.observation, dict) and "error" in failed_step.observation
     # 错误也作为 tool 消息回灌给了第二轮请求
     second_req = orchestrator._gateway.requests[1]
-    tool_msg = next(m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1")
+    tool_msg = next(
+        m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1"
+    )
     assert "clickhouse_down" in tool_msg["content"]
 
 
@@ -435,9 +511,23 @@ async def test_sensitive_tool_error_is_sanitized_before_steps_and_llm_messages()
     orchestrator = AgentOrchestrator(registry=registry)
     orchestrator._gateway = ScriptedGateway(
         [
-            _llm(tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})]),
-            _llm(tool_calls=[ToolCall(id="t3", name="final_answer", arguments={"answer": "已基于可用告警证据降级说明。"})]),
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(id="t2", name="query_alerts", arguments={"symbol": "BTC-USDT"})
+                ]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(
+                        id="t3",
+                        name="final_answer",
+                        arguments={"answer": "已基于可用告警证据降级说明。"},
+                    )
+                ]
+            ),
         ]
     )
 
@@ -446,7 +536,9 @@ async def test_sensitive_tool_error_is_sanitized_before_steps_and_llm_messages()
     failed_step = next(s for s in response.steps if s.action_name == "query_kline")
     assert failed_step.observation == {"error": "RuntimeError: tool_execution_failed"}
     second_req = orchestrator._gateway.requests[1]
-    tool_msg = next(m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1")
+    tool_msg = next(
+        m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1"
+    )
     for text in (
         str(failed_step.observation),
         tool_msg["content"],
@@ -458,7 +550,7 @@ async def test_sensitive_tool_error_is_sanitized_before_steps_and_llm_messages()
 
 
 def test_synthesize_view_spec_from_kline_evidence():
-    from app.agent.schemas import ChatStep
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
 
     steps = [
         ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0}),
@@ -477,9 +569,11 @@ def test_synthesize_view_spec_from_kline_evidence():
 
 
 def test_synthesize_view_spec_none_without_kline():
-    from app.agent.schemas import ChatStep
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
 
-    steps = [ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0})]
+    steps = [
+        ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0})
+    ]
     assert AgentOrchestrator._synthesize_view_spec(steps, "BTC-USDT") is None
 
 

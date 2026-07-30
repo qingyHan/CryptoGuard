@@ -1,7 +1,6 @@
 package com.crypto.cognition.sandbox;
 
 import com.crypto.cognition.testsupport.MockitoGenericSupport;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +14,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -25,18 +26,15 @@ import static org.mockito.Mockito.when;
  * @since 2.0.0
  */
 @DisplayName("CounterfactualReplayService — 反事实 What-If 回放沙箱")
-@SuppressWarnings("deprecation") // Test intentionally covers the legacy Java replay sandbox.
 class CounterfactualReplayServiceTest {
 
     private JdbcTemplate clickHouseJdbcTemplate;
-    private ObjectMapper objectMapper;
     private CounterfactualReplayService replayService;
 
     @BeforeEach
     void setUp() {
         clickHouseJdbcTemplate = Mockito.mock(JdbcTemplate.class);
-        objectMapper = new ObjectMapper();
-        replayService = new CounterfactualReplayService(clickHouseJdbcTemplate, objectMapper);
+        replayService = new CounterfactualReplayService(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -46,7 +44,8 @@ class CounterfactualReplayServiceTest {
         when(clickHouseJdbcTemplate.query(
                 contains("dwd_onchain_transfer_norm"),
                 MockitoGenericSupport.<Double>anyRowMapper(),
-                eq("mock-tx-hash-123")
+                eq("mock-tx-hash-123"),
+                eq("BTCUSDT")
         )).thenReturn(List.of(12000000.0));
 
         // 2. 模拟 K 线历史数据；生产路径不允许无数据时生成 mock 走势
@@ -81,6 +80,9 @@ class CounterfactualReplayServiceTest {
         assertEquals("BTCUSDT", result.getSymbol());
         assertEquals(12000000.0, result.getExcludedVolumeUsd());
         assertEquals("mock-tx-hash-123", result.getExcludedTxHash());
+        assertEquals("OBSERVED_INPUT_WITH_SYNTHETIC_SCENARIO", result.getProvenance());
+        assertFalse(result.isCausalClaim());
+        assertEquals(3, result.getModelAssumptions().size());
 
         // 60分钟数据：61个时间点 (前30分钟，目标时刻，后30分钟)
         List<String> timestamps = result.getTimestamps();
@@ -126,8 +128,26 @@ class CounterfactualReplayServiceTest {
 
         // 5. 校验 AI 叙事结果是否包含核心指标字段
         assertNotNull(result.getNarrative());
-        assertTrue(result.getNarrative().contains("反事实回撤"), "叙事结论应包含分析结论");
-        assertTrue(result.getNarrative().contains("技术指标偏离"), "叙事结论应分析双轨 RSI 的超买超卖对比");
+        assertTrue(result.getNarrative().contains("非因果估计"), "叙事必须披露非因果边界");
+        assertTrue(result.getNarrative().contains("情景 RSI"), "叙事应报告双轨 RSI 的敏感性差异");
+    }
+
+    @Test
+    void replayMustFailClosedWhenExcludedTransferEvidenceIsMissing() {
+        when(clickHouseJdbcTemplate.query(
+                contains("dwd_onchain_transfer_norm"),
+                MockitoGenericSupport.<Double>anyRowMapper(),
+                eq("missing-hash"),
+                eq("BTCUSDT"))).thenReturn(List.of());
+
+        RuntimeException error = assertThrows(RuntimeException.class, () -> replayService.replay(
+                "BTCUSDT", "2026-05-21 12:30:00", "missing-hash"));
+
+        assertTrue(error.getMessage().contains("excluded transfer evidence unavailable"));
+        verify(clickHouseJdbcTemplate, never()).query(
+                contains("dws_kline_1m"),
+                MockitoGenericSupport.<RawPointProjection>anyRowMapper(),
+                any(), any(), any());
     }
 
     private static class RawPointProjection {

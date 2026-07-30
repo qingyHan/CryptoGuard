@@ -58,7 +58,7 @@ defineProps({
   border-radius: 10px;
   text-align: center;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
-  border-left: 3px solid #1890ff;
+  border-left: 3px solid var(--color-brand-500);
   transition:
     transform 0.2s,
     box-shadow 0.2s;

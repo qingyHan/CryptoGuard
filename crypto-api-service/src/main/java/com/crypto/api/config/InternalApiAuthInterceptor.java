@@ -17,7 +17,7 @@ import java.util.Map;
 /**
  * 内部 API（{@code /api/internal/**}）统一鉴权拦截器。
  * <p>
- * [3.1.0 安全加固 C4] 此前每个内部端点手写 {@code if(!authorized(req)) return unauthorized()}，
+ * 此前每个内部端点手写 {@code if(!authorized(req)) return unauthorized()}，
  * 新增端点极易遗漏；且 token 比较使用 {@code String.equals} 非常量时间，存在计时侧信道。
  * 本拦截器集中处理 {@code X-Internal-Token} 校验：
  * </p>
@@ -32,7 +32,6 @@ import java.util.Map;
  * 生产环境仍应通过 nginx / k8s NetworkPolicy 限制只允许内部容器访问。
  * </p>
  *
- * @since 3.1.0
  */
 @Slf4j
 @Component
@@ -43,14 +42,14 @@ public class InternalApiAuthInterceptor implements HandlerInterceptor {
     private final ObjectMapper objectMapper;
 
     public InternalApiAuthInterceptor(
-            @Value("${cognition.py.internal-token:}") String expectedToken,
+            @Value("${cognition.internal-api-token:}") String expectedToken,
             ObjectMapper objectMapper) {
         String token = expectedToken == null ? "" : expectedToken.trim();
         this.tokenConfigured = !token.isEmpty();
         this.expectedTokenBytes = token.getBytes(StandardCharsets.UTF_8);
         this.objectMapper = objectMapper;
         if (!tokenConfigured) {
-            log.warn("内部 API token 未配置（cognition.py.internal-token 为空）；"
+            log.warn("内部 API token 未配置（cognition.internal-api-token 为空）；"
                     + "/api/internal/** 将全部拒绝（fail-closed）。请配置内部 token 后再启用 Python Sidecar 回调。");
         }
     }

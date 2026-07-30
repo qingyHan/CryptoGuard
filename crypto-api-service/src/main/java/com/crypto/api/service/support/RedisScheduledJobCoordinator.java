@@ -98,7 +98,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
     @Value("${crypto.scheduler.execution-guard-default-window-ms:60000}")
     private long executionGuardDefaultWindowMs = 60_000L;
 
-    @Value("${crypto.scheduler.execution-guard-windows-ms:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000}")
+    @Value("${crypto.scheduler.execution-guard-windows-ms:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,alert-notification-retry=300000,cognition-case-backfill=300000,cognition-narrative-daily=86400000,cognition-narrative-weekly=604800000}")
     private String executionGuardWindowsConfig;
 
     @Value("${crypto.scheduler.interrupt-on-ownership-lost:true}")

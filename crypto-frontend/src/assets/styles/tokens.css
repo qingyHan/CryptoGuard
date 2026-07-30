@@ -173,28 +173,7 @@
   --z-popover:     1500;
   --z-tooltip:     1600;
   --z-notification: 1700;
-
-  /* ───── 兼容旧 token（过渡期，逐步迁移）───── */
-  --primary-color:   var(--color-brand-500);
-  --primary-light:   var(--color-brand-100);
-  --primary-dark:    var(--color-brand-700);
-  --success-color:   var(--color-success);
-  --warning-color:   var(--color-warning);
-  --danger-color:    var(--color-danger);
-  --info-color:      var(--color-info);
-  --text-primary:    var(--color-text-primary);
-  --text-secondary:  var(--color-text-secondary);
-  --text-tertiary:   var(--color-text-tertiary);
-  --border-color:    var(--color-border-base);
-  --bg-color:        var(--color-bg-page);
-  --bg-secondary:    var(--color-bg-card);
-  --radius-sm:       var(--radius-sm);
-  --radius-md:       var(--radius-md);
-  --radius-lg:       var(--radius-lg);
-  --radius-xl:       var(--radius-xl);
-  --spacing-xs:      var(--space-1);
-  --spacing-sm:      var(--space-2);
-  --spacing-md:      var(--space-4);
-  --spacing-lg:      var(--space-6);
-  --spacing-xl:      var(--space-8);
 }
+/* 2026-07-26 移除"兼容旧 token"别名块：全仓已无使用方（global.css 已迁到规范名）。
+   其中 --radius-sm/md/lg/xl 的同名自引用（--radius-sm: var(--radius-sm)）按 CSS 规范
+   构成变量环，会让四个圆角 token 整体失效（全站圆角退化为 0）——删除同时修复该缺陷。 */

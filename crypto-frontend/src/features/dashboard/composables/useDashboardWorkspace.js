@@ -190,7 +190,9 @@ export function useDashboardWorkspace() {
         smooth: true,
         lineStyle: {
           width: 2,
-          color: '#1890ff'
+          // ECharts 不解析 CSS var，此处取 tokens.css --color-brand-500 的字面值；
+          // 集中式图表主题（读 token 生成）见 docs/plans/frontend-design.md 的图表主题章节。
+          color: '#3b82f6'
         },
         areaStyle: {
           color: {
@@ -200,8 +202,8 @@ export function useDashboardWorkspace() {
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: 'rgba(24, 144, 255, 0.3)' },
-              { offset: 1, color: 'rgba(24, 144, 255, 0.05)' }
+              { offset: 0, color: 'rgba(59, 130, 246, 0.3)' },
+              { offset: 1, color: 'rgba(59, 130, 246, 0.05)' }
             ]
           }
         }

@@ -428,7 +428,8 @@ public class EvidenceGraphBuilder {
 
     /**
      * 从数据源返回体推断证据来源等级：数据源可在 payload 里自我声明 {@code synthetic=true}
-     * 或 {@code provenance=DERIVED/SYNTHETIC} 来标注自身可信等级；缺省视为真实观测（OBSERVED）。
+     * 或 {@code provenance=DERIVED/SYNTHETIC} 来标注自身可信等级；缺省视为真实观测（OBSERVED），
+     * 但显式提供未知 provenance 时按 SYNTHETIC 保守处理，禁止脏标签升级为观测事实。
      */
     private DataProvenance provenanceOf(Map<String, Object> source) {
         if (source == null || source.isEmpty()) {
@@ -442,8 +443,9 @@ public class EvidenceGraphBuilder {
         if (provenance instanceof String s) {
             try {
                 return DataProvenance.valueOf(s.trim().toUpperCase());
-            } catch (IllegalArgumentException ignored) {
-                // 未知取值按观测处理，避免因脏数据中断图构建
+            } catch (IllegalArgumentException invalidProvenance) {
+                log.warn("Unknown evidence provenance '{}'; treating as SYNTHETIC", s);
+                return DataProvenance.SYNTHETIC;
             }
         }
         return DataProvenance.OBSERVED;

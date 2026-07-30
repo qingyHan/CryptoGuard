@@ -466,7 +466,7 @@ def parse_args() -> argparse.Namespace:
     default_output = repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
 
     parser = argparse.ArgumentParser(description="Train signal model and export ONNX/registry artifacts.")
-    parser.add_argument("--source", choices=["auto", "clickhouse", "synthetic"], default="auto")
+    parser.add_argument("--source", choices=["auto", "clickhouse", "synthetic"], default="clickhouse")
     parser.add_argument("--clickhouse-url", default=os.getenv("CLICKHOUSE_HTTP_URL", "http://localhost:8123"))
     parser.add_argument("--database", default=os.getenv("CLICKHOUSE_DATABASE", "crypto_data"))
     parser.add_argument("--clickhouse-user", default=os.getenv("CLICKHOUSE_USER"))
@@ -487,7 +487,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-samples", type=int, default=int(os.getenv("MODEL_TRAIN_MIN_SAMPLES", "1000")))
     parser.add_argument("--samples", type=int, default=10000, help="Synthetic sample count.")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--fallback-synthetic", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--fallback-synthetic", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
     parser.add_argument("--model-name", default=os.getenv("MODEL_TRAIN_NAME", "dl-v1"))
     parser.add_argument("--role", default=os.getenv("MODEL_TRAIN_ROLE", "canary"))

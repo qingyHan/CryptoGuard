@@ -1,12 +1,13 @@
 """LlmGateway 单元测试 — 验证三级降级链与缓存"""
+
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.llm import FallbackStrategy, LlmPurpose, LlmRequest, LlmResponse
-from app.llm.gateway import LlmGateway
+from crypto_cognition_sidecar.llm import FallbackStrategy, LlmPurpose, LlmRequest, LlmResponse
+from crypto_cognition_sidecar.llm.gateway import LlmGateway
 
 
 @pytest.fixture
@@ -86,7 +87,9 @@ async def test_primary_fail_secondary_success(fresh_gateway):
     primary.model_id = "primary-model"
 
     secondary = MagicMock()
-    secondary.complete = AsyncMock(return_value=_resp(text="from-secondary", provider="openai-compatible"))
+    secondary.complete = AsyncMock(
+        return_value=_resp(text="from-secondary", provider="openai-compatible")
+    )
 
     fresh_gateway._primary = primary
     fresh_gateway._secondary = secondary

@@ -684,10 +684,10 @@ onMounted(() => {
 }
 
 .symbol-tag {
-  font-family: 'Monaco', monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
-  color: #1890ff;
-  background: #e6f7ff;
+  color: var(--color-brand-600);
+  background: var(--color-brand-50);
   padding: 2px 8px;
   border-radius: 4px;
 }

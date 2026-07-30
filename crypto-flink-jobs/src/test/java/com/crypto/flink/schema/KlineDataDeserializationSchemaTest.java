@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class KlineDataDeserializationSchemaTest {
@@ -47,5 +48,23 @@ class KlineDataDeserializationSchemaTest {
     @Test
     void deserializeMalformedJsonShouldReturnNull() throws Exception {
         assertNull(schema.deserialize("{invalid-json".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void deserializeNullEmptyAndWhitespaceShouldReturnNull() throws Exception {
+        assertNull(schema.deserialize(null));
+        assertNull(schema.deserialize(new byte[0]));
+        assertNull(schema.deserialize("  \n\t ".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void deserializeOversizedMalformedJsonShouldReturnNull() throws Exception {
+        assertNull(schema.deserialize(("{" + "x".repeat(256)).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void exposesStableFlinkSchemaContract() {
+        assertFalse(schema.isEndOfStream(null));
+        assertEquals(KlineData.class, schema.getProducedType().getTypeClass());
     }
 }

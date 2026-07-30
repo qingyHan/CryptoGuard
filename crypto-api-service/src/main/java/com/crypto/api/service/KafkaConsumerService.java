@@ -1,14 +1,12 @@
 package com.crypto.api.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.entity.StrategyConfig;
-import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.constants.KafkaTopics;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
-import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +16,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Kafka 消费者服务
@@ -29,7 +26,6 @@ import java.util.Map;
  * <h3>核心职责：</h3>
  * <ol>
  *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
- *   <li><strong>市场统计</strong>: 消费 {@code crypto-market-stats} &rarr; WebSocket 广播。</li>
  *   <li><strong>套利机会</strong>: 消费 {@code crypto-arbitrage} &rarr; 直接 WebSocket 推送到套利工作台。</li>
  *   <li><strong>DQ 隔离事件</strong>: 消费 {@code crypto-trades-dq-quarantine} &rarr; 直接 WebSocket 推送到 DQ 工作台。</li>
  * </ol>
@@ -48,36 +44,29 @@ import java.util.Map;
 @Service
 public class KafkaConsumerService {
 
-    private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
-    };
-
     private final AlertService alertService;
     private final StrategyService strategyService;
-    private final WebSocketPushService webSocketPushService;
+    private final RealtimeEventPublisher webSocketPushService;
     private final ObjectMapper objectMapper;
-    private final AlertExplanationService alertExplanationService;
     private final AlertNotificationRoutingService alertNotificationRoutingService;
 
     public KafkaConsumerService(AlertService alertService, 
                                  StrategyService strategyService,
-                                 WebSocketPushService webSocketPushService,
-                                 ObjectMapper objectMapper,
-                                 AlertExplanationService alertExplanationService) {
-        this(alertService, strategyService, webSocketPushService, objectMapper, alertExplanationService, null);
+                                 RealtimeEventPublisher webSocketPushService,
+                                 ObjectMapper objectMapper) {
+        this(alertService, strategyService, webSocketPushService, objectMapper, null);
     }
 
     @Autowired
     public KafkaConsumerService(AlertService alertService,
                                  StrategyService strategyService,
-                                 WebSocketPushService webSocketPushService,
+                                 RealtimeEventPublisher webSocketPushService,
                                  ObjectMapper objectMapper,
-                                 AlertExplanationService alertExplanationService,
                                  AlertNotificationRoutingService alertNotificationRoutingService) {
         this.alertService = alertService;
         this.strategyService = strategyService;
         this.webSocketPushService = webSocketPushService;
         this.objectMapper = objectMapper;
-        this.alertExplanationService = alertExplanationService;
         this.alertNotificationRoutingService = alertNotificationRoutingService;
     }
 
@@ -138,7 +127,6 @@ public class KafkaConsumerService {
                         alertNotificationRoutingService.routeAlert(persistedAlert);
                     }
                     // 对 HIGH/CRITICAL 预警异步触发 LLM 归因
-                    triggerExplanationIfHighSeverity(persistedAlert);
                 } else {
                     log.debug("重复预警已在服务层聚合，跳过实时推送：alertId={}，fingerprint={}",
                             persistedAlert.getAlertId(), persistedAlert.getFingerprint());
@@ -207,38 +195,6 @@ public class KafkaConsumerService {
             case WHALE_TRADE -> "WHALE_TRADE";
             default -> null; // 其他类型暂不匹配策略
         };
-    }
-
-    /**
-     * 消费市场统计数据
-     * <p>
-     * 接收市场统计数据并通过WebSocket广播
-     *
-     * @param message 统计数据JSON
-     */
-    @KafkaListener(topics = KafkaTopics.CRYPTO_MARKET_STATS, groupId = "crypto-api-service", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeMarketStats(String message, Acknowledgment ack) {
-        try {
-            log.debug("收到市场统计数据消息：{}", message);
-
-            // 解析统计数据
-            Map<String, Object> stats = objectMapper.readValue(message, STRING_OBJECT_MAP_TYPE);
-
-            if (stats != null && !stats.isEmpty()) {
-                webSocketPushService.pushMarketStats(stats);
-                log.debug("推送市场统计数据到WebSocket客户端");
-            }
-            // [H-A2] 必须显式 ack，否则 MANUAL_IMMEDIATE 模式下 offset 永不推进
-            ack.acknowledge();
-        } catch (com.fasterxml.jackson.core.JsonProcessingException jpe) {
-            // 反序列化失败属不可恢复，ack 跳过本条；DefaultErrorHandler 也会把其归到 notRetryable
-            log.warn("市场统计数据反序列化失败，跳过：{}", jpe.getMessage());
-            ack.acknowledge();
-        } catch (Exception e) {
-            log.error("处理市场统计数据消息错误：{}", e.getMessage(), e);
-            // 抛出异常交由 DefaultErrorHandler 决定重试或 DLT；切勿吞 + 默默 ack
-            throw new RuntimeException(e);
-        }
     }
 
     /**
@@ -378,20 +334,4 @@ public class KafkaConsumerService {
                 java.math.RoundingMode.HALF_UP);
     }
 
-    private void triggerExplanationIfHighSeverity(AlertRecord alertRecord) {
-        AlertSeverity severity = alertRecord.getSeverity();
-        if (severity != AlertSeverity.HIGH && severity != AlertSeverity.CRITICAL) {
-            return;
-        }
-        try {
-            Map<String, Object> metadata = alertRecord.getMetadata();
-            String type = alertRecord.getAlertType() != null
-                    ? alertRecord.getAlertType().name() : "UNKNOWN";
-            alertExplanationService.generateExplanationAsync(
-                    alertRecord.getId(), type, metadata != null ? metadata : Map.of());
-        } catch (Exception e) {
-            log.debug("触发 LLM 归因失败(非阻塞): alertId={}, err={}",
-                    alertRecord.getId(), e.getMessage());
-        }
-    }
 }

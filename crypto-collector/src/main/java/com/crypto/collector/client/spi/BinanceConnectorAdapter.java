@@ -118,6 +118,11 @@ public class BinanceConnectorAdapter implements ExchangeConnector {
         if (clientToClose == null || clientToClose == retainedClient) {
             return;
         }
-        try { clientToClose.close(); } catch (Exception ignore) { /* best-effort */ }
+        try {
+            clientToClose.close();
+        } catch (Exception failure) {
+            log.debug("Best-effort Binance connector close failed: type={}",
+                    failure.getClass().getSimpleName());
+        }
     }
 }

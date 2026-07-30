@@ -1,0 +1,416 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def test_docs_use_semantic_directories_instead_of_phase_diaries():
+    phase_docs = sorted(path.name for path in (ROOT / "docs").glob("P[0-9]-*.md"))
+
+    assert not phase_docs
+    for path in (
+        "docs/README.md",
+        "docs/architecture/system-overview.md",
+        "docs/development/setup-and-handoff.md",
+        "docs/development/standards.md",
+        "docs/plans/roadmap.md",
+        "docs/reviews/engineering-review-2026-07-30.md",
+    ):
+        assert (ROOT / path).is_file(), path
+
+
+def test_root_readme_describes_current_runtime_shape():
+    readme = read("Readme.md")
+
+    required_terms = [
+        "Java API",
+        "Python Agent Sidecar",
+        "Flink",
+        "ClickHouse",
+        "Vue3",
+    ]
+    missing = [term for term in required_terms if term not in readme]
+
+    assert not missing, "Readme.md 必须描述当前运行形态，缺少: " + ", ".join(missing)
+
+
+def test_legacy_cognition_readme_is_marked_as_historical_adr():
+    readme = read("crypto-cognition/README.md")
+
+    assert "历史 ADR" in readme
+    assert "crypto-cognition-py" in readme
+    assert "当前 Agent/LLM 推理主路径" in readme
+    assert "Embedded Cognition Layer" not in readme
+
+
+def test_cognition_sdk_readme_uses_java_public_api_contract():
+    readme = read("crypto-cognition-sdk/README.md")
+
+    unsupported_current_terms = [
+        "Multi-Agent",
+        "多 Agent",
+        "联邦协同",
+        "FastAPI v1 路径",
+        "v2 等",
+    ]
+    offenders = [term for term in unsupported_current_terms if term in readme]
+
+    assert not offenders, "SDK README keeps unsupported current architecture terms: " + ", ".join(offenders)
+    assert "/api/cognition/chat" in readme
+    assert "CRYPTO_API_TOKEN" in readme
+    assert "X-Internal-Token" not in readme
+
+
+def test_cognition_py_readme_uses_current_python_primary_scope():
+    readme = read("crypto-cognition-py/README.md")
+
+    unsupported_current_terms = [
+        "Multi-Agent",
+        "多 Agent",
+        "联邦协同",
+    ]
+    offenders = [term for term in unsupported_current_terms if term in readme]
+
+    assert not offenders, "Python sidecar README keeps unsupported current architecture terms: " + ", ".join(offenders)
+    assert "AI 编排 Sidecar" in readme
+    assert "/api/cognition/agent" in readme
+    assert "X-Internal-Token" in readme
+
+
+def test_cognition_py_package_metadata_matches_python_sidecar_scope():
+    pyproject = read("crypto-cognition-py/pyproject.toml")
+
+    unsupported_current_terms = ["Multi-Agent"]
+    offenders = [term for term in unsupported_current_terms if term in pyproject]
+
+    assert not offenders, "Python sidecar metadata keeps unsupported current architecture terms: " + ", ".join(
+        offenders
+    )
+    assert "Python AI Sidecar" in pyproject
+
+
+def test_signal_outcome_schema_exposes_mae_fact_column():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+    repository = read("crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java")
+
+    assert "max_adverse_excursion_bps Decimal(12, 4)" in ddl
+    assert "ALTER TABLE ads_signal_outcome_eval_1m" in ddl
+    assert "ADD COLUMN IF NOT EXISTS max_adverse_excursion_bps Decimal(12, 4)" in ddl
+    assert '"max_adverse_excursion_bps"' in release_gate
+    assert "max_adverse_excursion_bps" in repository
+
+
+def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
+    assert "cog_kpi_event" in ddl
+    assert "UNION ALL" in ddl
+    assert "FROM ads_model_signal_1m model_signal" in ddl
+    assert "FROM ads_signal_outcome_eval_1m model_outcome" in ddl
+    assert "'MODEL_SIGNAL'" in ddl
+    assert "'model_signal'" in ddl
+    assert "'model_signal_outcome'" in ddl
+    assert "'OUTCOME'" in ddl
+    assert "'model:'" in ddl
+    assert "model_signal.std_symbol" in ddl
+    assert "model_signal.timeframe" in ddl
+    assert "model_signal.model_name" in ddl
+    assert "model_outcome.std_symbol" in ddl
+    assert "model_outcome.timeframe" in ddl
+    assert "model_outcome.model_name" in ddl
+    for event_type in [
+        "agent_chat_response",
+        "agent_chat_feedback",
+        "paper_trading_signal",
+        "alert_brief_generated",
+        "alert_action",
+        "alert_view_duration",
+        "evidence_drilldown",
+    ]:
+        assert event_type in ddl
+    for column in [
+        "decision_trace_id",
+        "decision_source",
+        "event_role",
+        "decision_trigger_ts_ms",
+        "feedback_action",
+        "outcome_mode",
+        "risk_metric_type",
+        "outcome_provenance",
+        "advisory_only",
+        "account_id",
+        "feed_mode",
+        "data_source",
+        "data_freshness_ms",
+        "last_bar_ts_ms",
+        "signal",
+        "signal_source",
+        "strategy_type",
+        "timeframe",
+        "outcome_return_pct",
+        "outcome_max_drawdown_pct",
+        "outcome_win_rate_pct",
+        "outcome_trade_count",
+        "outcome_final_capital",
+        "outcome_horizon_minutes",
+        "outcome_return_bps",
+        "outcome_aligned_return_bps",
+        "outcome_max_adverse_excursion_bps",
+        "outcome_label",
+        "outcome_evaluated_at_ms",
+    ]:
+        assert column in ddl
+        assert f'"{column}"' in release_gate
+    assert "JSONExtractString(extra_json, 'decisionTraceId')" in ddl
+    assert "JSONExtractString(extra_json, 'traceId')" in ddl
+    assert "JSONExtractInt(extra_json, 'decisionTriggerTimestamp')" in ddl
+    assert "JSONExtractString(extra_json, 'accountId')" in ddl
+    assert "JSONExtractString(extra_json, 'feedMode')" in ddl
+    assert "JSONExtractString(extra_json, 'dataSource')" in ddl
+    assert "JSONExtractInt(extra_json, 'dataFreshnessMs')" in ddl
+    assert "JSONExtractInt(extra_json, 'lastBarTimestamp')" in ddl
+    assert "JSONExtractString(extra_json, 'signal')" in ddl
+    assert "JSONExtractString(extra_json, 'signalSource')" in ddl
+    assert "JSONExtractString(extra_json, 'strategyType')" in ddl
+    assert "JSONExtractString(extra_json, 'interval')" in ddl
+    assert "JSONExtractFloat(extra_json, 'resultTotalReturnPct')" in ddl
+    assert "JSONExtractFloat(extra_json, 'resultMaxDrawdownPct')" in ddl
+    assert "JSONExtractFloat(extra_json, 'resultWinRatePct')" in ddl
+    assert "JSONExtractInt(extra_json, 'resultTotalTrades')" in ddl
+    assert "JSONExtractFloat(extra_json, 'resultFinalCapital')" in ddl
+    assert "JSONExtractInt(extra_json, 'outcomeHorizonMinutes')" in ddl
+    assert "JSONExtractFloat(extra_json, 'outcomeReturnBps')" in ddl
+    assert "JSONExtractFloat(extra_json, 'outcomeAlignedReturnBps')" in ddl
+    assert "JSONExtractFloat(extra_json, 'outcomeMaxAdverseExcursionBps')" in ddl
+    assert "JSONExtractString(extra_json, 'outcomeLabel')" in ddl
+    assert "JSONExtractInt(extra_json, 'outcomeEvaluatedAt')" in ddl
+    assert "'FIXED_HORIZON'" in ddl
+    assert "'MAX_ADVERSE_EXCURSION'" in ddl
+    assert "event_type = 'paper_trading_signal'" in ddl
+    assert "event_type IN ('alert_action', 'alert_view_duration', 'evidence_drilldown', 'alert_brief_generated')" in ddl
+    assert "event_type IN ('agent_chat_response', 'paper_trading_signal', 'alert_brief_generated')" in ddl
+    assert "JSONExtractBool(extra_json, 'isAdvisoryOnly')" in ddl
+    assert "'SYNTHETIC'" in ddl
+    assert "AS outcome_provenance" in ddl
+    assert "JSONExtractBool(extra_json, 'advisoryOnly')" in ddl
+    assert "AS advisory_only" in ddl
+    assert "event_type IN ('agent_chat_feedback', 'alert_action')" not in ddl
+    assert "event_type = 'alert_action' AND (" in ddl
+    assert "JSONExtractString(extra_json, 'verdict') != ''" in ddl
+    assert "JSONExtractString(extra_json, 'feedback') != ''" in ddl
+    assert '"ads_decision_trace_event"' in release_gate
+
+
+def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
+    trace_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_trace_event")
+    fixed_horizon_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m")
+    fact_view_index = ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact")
+    assert trace_view_index < fixed_horizon_view_index < fact_view_index
+    assert "FROM ads_decision_trace_event" in ddl
+    assert "SELECT * FROM ads_decision_trace_event" not in ddl
+    for expression in [
+        "SELECT\n        event_time,\n        event_type,\n        decision_trace_id",
+        "outcome_evaluated_at_ms\n    FROM ads_decision_trace_event",
+        "'paper_trading_fixed_horizon_outcome' AS event_type",
+        "'PAPER_TRADING' AS decision_source",
+        "'OUTCOME' AS event_role",
+        "FROM ads_paper_trading_fixed_horizon_outcome_1m",
+        "toInt64(toUnixTimestamp(evaluated_at) * 1000) AS outcome_evaluated_at_ms",
+    ]:
+        assert expression in ddl
+    assert "GROUP BY decision_trace_id" in ddl
+    assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
+    for expression in [
+        "argMaxIf(source_decision_source, tuple(event_time, source_decision_trigger_ts_ms), source_decision_source != '') AS decision_source",
+        "argMaxIf(source_symbol, tuple(event_time, source_decision_trigger_ts_ms), source_symbol != '') AS symbol",
+        "argMaxIf(source_alert_id, tuple(event_time, source_decision_trigger_ts_ms), source_alert_id != '') AS alert_id",
+        "countIf(source_event_role = 'SUGGESTION') AS suggestion_event_count",
+        "countIf(source_event_role = 'FEEDBACK') AS feedback_event_count",
+        "countIf(source_event_role = 'EVIDENCE_INTERACTION') AS evidence_interaction_count",
+        "countIf(source_outcome_mode != '') > 0 AS has_outcome",
+        "argMaxIf(source_feedback_action, tuple(event_time, source_decision_trigger_ts_ms), source_feedback_action != '') AS feedback_action",
+    ]:
+        assert expression in ddl
+    for column in [
+        "decision_trace_id",
+        "decision_source",
+        "symbol",
+        "alert_id",
+        "first_event_time",
+        "last_event_time",
+        "decision_trigger_ts_ms",
+        "suggestion_event_count",
+        "feedback_event_count",
+        "evidence_interaction_count",
+        "has_suggestion",
+        "has_feedback",
+        "has_evidence_interaction",
+        "has_outcome",
+        "feedback_action",
+        "outcome_mode",
+        "risk_metric_type",
+        "outcome_provenance",
+        "advisory_only",
+        "account_id",
+        "feed_mode",
+        "data_source",
+        "data_freshness_ms",
+        "last_bar_ts_ms",
+        "signal",
+        "signal_source",
+        "strategy_type",
+        "timeframe",
+        "outcome_return_pct",
+        "outcome_max_drawdown_pct",
+        "outcome_win_rate_pct",
+        "outcome_trade_count",
+        "outcome_final_capital",
+        "outcome_horizon_minutes",
+        "outcome_return_bps",
+        "outcome_aligned_return_bps",
+        "outcome_max_adverse_excursion_bps",
+        "outcome_label",
+        "outcome_evaluated_at_ms",
+    ]:
+        assert column in ddl
+        assert f'"{column}"' in release_gate
+    for expression in [
+        "argMaxIf(source_outcome_mode, tuple(event_time, source_decision_trigger_ts_ms), source_outcome_mode != '') AS outcome_mode",
+        "argMaxIf(source_risk_metric_type, tuple(event_time, source_decision_trigger_ts_ms), source_risk_metric_type != '') AS risk_metric_type",
+        "argMaxIf(source_outcome_provenance, tuple(event_time, source_decision_trigger_ts_ms), source_outcome_provenance != '') AS outcome_provenance",
+        "countIf(source_event_role = 'SUGGESTION' AND source_advisory_only = 0) = 0 AS advisory_only",
+        "argMaxIf(source_account_id, tuple(event_time, source_decision_trigger_ts_ms), source_account_id != '') AS account_id",
+        "argMaxIf(source_feed_mode, tuple(event_time, source_decision_trigger_ts_ms), source_feed_mode != '') AS feed_mode",
+        "argMaxIf(source_data_source, tuple(event_time, source_decision_trigger_ts_ms), source_data_source != '') AS data_source",
+        "argMaxIf(source_data_freshness_ms, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_data_freshness_ms)) AS data_freshness_ms",
+        "argMaxIf(source_last_bar_ts_ms, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_last_bar_ts_ms)) AS last_bar_ts_ms",
+        "argMaxIf(source_signal, tuple(event_time, source_decision_trigger_ts_ms), source_signal != '') AS signal",
+        "argMaxIf(source_signal_source, tuple(event_time, source_decision_trigger_ts_ms), source_signal_source != '') AS signal_source",
+        "argMaxIf(source_strategy_type, tuple(event_time, source_decision_trigger_ts_ms), source_strategy_type != '') AS strategy_type",
+        "argMaxIf(source_timeframe, tuple(event_time, source_decision_trigger_ts_ms), source_timeframe != '') AS timeframe",
+        "argMaxIf(source_outcome_return_pct, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_return_pct)) AS outcome_return_pct",
+        "argMaxIf(source_outcome_max_drawdown_pct, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_max_drawdown_pct)) AS outcome_max_drawdown_pct",
+        "argMaxIf(source_outcome_win_rate_pct, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_win_rate_pct)) AS outcome_win_rate_pct",
+        "argMaxIf(source_outcome_trade_count, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_trade_count)) AS outcome_trade_count",
+        "argMaxIf(source_outcome_final_capital, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_final_capital)) AS outcome_final_capital",
+        "argMaxIf(source_outcome_horizon_minutes, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_horizon_minutes)) AS outcome_horizon_minutes",
+        "argMaxIf(source_outcome_return_bps, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_return_bps)) AS outcome_return_bps",
+        "argMaxIf(source_outcome_aligned_return_bps, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_aligned_return_bps)) AS outcome_aligned_return_bps",
+        "argMaxIf(source_outcome_max_adverse_excursion_bps, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_max_adverse_excursion_bps)) AS outcome_max_adverse_excursion_bps",
+        "argMaxIf(source_outcome_label, tuple(event_time, source_decision_trigger_ts_ms), source_outcome_label != '') AS outcome_label",
+        "argMaxIf(source_outcome_evaluated_at_ms, tuple(event_time, source_decision_trigger_ts_ms), isNotNull(source_outcome_evaluated_at_ms)) AS outcome_evaluated_at_ms",
+    ]:
+        assert expression in ddl
+    assert '"ads_decision_quality_fact"' in release_gate
+
+
+def test_decision_quality_read_models_are_recreated_for_existing_volumes():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+
+    dependent_view_order = [
+        "ads_decision_quality_fact",
+        "ads_paper_trading_fixed_horizon_outcome_1m",
+        "ads_decision_trace_event",
+    ]
+    create_view_order = [
+        "ads_decision_trace_event",
+        "ads_paper_trading_fixed_horizon_outcome_1m",
+        "ads_decision_quality_fact",
+    ]
+
+    drop_indexes = []
+    for view in dependent_view_order:
+        drop_statement = f"DROP VIEW IF EXISTS {view}"
+        create_statement = f"CREATE VIEW IF NOT EXISTS {view}"
+        assert drop_statement in ddl
+        assert create_statement in ddl
+        assert ddl.index(drop_statement) < ddl.index(create_statement)
+        drop_indexes.append(ddl.index(drop_statement))
+
+    assert drop_indexes == sorted(drop_indexes)
+    create_indexes = [ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order]
+    assert create_indexes == sorted(create_indexes)
+
+
+def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+
+    assert "decision_trigger_ts_ms AS source_decision_trigger_ts_ms" in ddl
+    assert "min(source_decision_trigger_ts_ms) AS decision_trigger_ts_ms" in ddl
+    assert "tuple(event_time, source_decision_trigger_ts_ms)" in ddl
+    assert "tuple(event_time, decision_trigger_ts_ms)" not in ddl[
+        ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_fact"):
+    ]
+
+
+def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+
+    assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl
+    assert "FROM ads_decision_trace_event" in ddl
+    assert "INNER JOIN dws_kline_1m entry" in ddl
+    assert "INNER JOIN dws_kline_1m exit" in ddl
+    assert "entry.open_time = toDateTime(intDiv(signal.last_bar_ts_ms, 1000))" in ddl
+    assert "exit.open_time = entry.open_time + INTERVAL 1 MINUTE" in ddl
+    assert "signal.feed_mode = 'REALTIME'" in ddl
+    assert "signal.data_source = 'REALTIME_KLINE'" in ddl
+    assert "modulo(signal.last_bar_ts_ms, 60000) = 0" in ddl
+    assert "now64(3) AS evaluated_at" not in ddl
+    assert "base.exit_time + INTERVAL 1 MINUTE AS evaluated_at" in ddl
+    assert "signal.decision_source = 'PAPER_TRADING'" in ddl
+    assert "signal.event_role = 'SUGGESTION'" in ddl
+    assert "'FIXED_HORIZON'" in ddl
+    assert "'MAX_ADVERSE_EXCURSION'" in ddl
+    assert "'DERIVED'" in ddl
+    assert "multiIf(\n        base.signal = 'BUY'" in ddl
+    assert "base.signal = 'SELL'" in ddl
+    assert "base.signal = 'HOLD'" in ddl
+    for column in [
+        "decision_trace_id",
+        "symbol",
+        "account_id",
+        "feed_mode",
+        "signal",
+        "signal_source",
+        "strategy_type",
+        "timeframe",
+        "horizon_minutes",
+        "decision_trigger_ts_ms",
+        "entry_time",
+        "exit_time",
+        "entry_price",
+        "exit_price",
+        "return_bps",
+        "aligned_return_bps",
+        "max_adverse_excursion_bps",
+        "outcome_label",
+        "outcome_mode",
+        "risk_metric_type",
+        "outcome_provenance",
+        "evaluated_at",
+    ]:
+        assert column in ddl
+        assert f'"{column}"' in release_gate
+    assert '"ads_paper_trading_fixed_horizon_outcome_1m"' in release_gate
+
+
+def test_latency_sensitive_kline_and_feature_sinks_do_not_wait_for_checkpoint_flush():
+    dws_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java")
+    feature_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/FeatureSnapshotClickHouseSink.java")
+
+    assert "super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);" in dws_sink
+    assert "super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);" in feature_sink
+    assert "LOW_LATENCY_BATCH_SIZE = 1" in dws_sink
+    assert "LOW_LATENCY_BATCH_SIZE = 1" in feature_sink

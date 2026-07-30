@@ -15,6 +15,11 @@
     <name>Crypto Cognition Module</name>
     <description>认知层模块 — 证据图谱、LLM 网关、Why-Engine、案例库</description>
 
+    <properties>
+        <jacoco.line.minimum>0.70</jacoco.line.minimum>
+        <jacoco.branch.minimum>0.55</jacoco.branch.minimum>
+    </properties>
+
     <dependencies>
         <!-- 内部共享模块 -->
         <dependency>

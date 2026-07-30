@@ -359,7 +359,7 @@ watch(visible, (isOpen) => {
     })
     fetchAnalysisData()
   } else if (!isOpen) {
-    // [P4-6] Passive close is view-duration telemetry, not decision feedback.
+    // 被动关闭只记录查看时长，不属于决策反馈。
     if (drawerOpenTs && props.alertRecord) {
       trackKpiEvent({
         eventType: 'alert_view_duration',

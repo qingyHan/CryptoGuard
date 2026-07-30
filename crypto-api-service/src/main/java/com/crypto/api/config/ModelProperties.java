@@ -67,22 +67,22 @@ public class ModelProperties {
     /**
      * 基线模型训练/校准窗口描述。
      */
-    private String baselineTrainingWindow = "rule-calibrated-bootstrap";
+    private String baselineTrainingWindow = "synthetic-samples-10000";
 
     /**
      * 基线模型产物 URI。
      */
-    private String baselineArtifactUri = "registry://models/stat-v1/technical-v1";
+    private String baselineArtifactUri = "classpath:models/baseline_weights.json";
 
     /**
      * 基线模型产物校验指纹。
      */
-    private String baselineArtifactSha256 = "config-managed-stat-v1-technical-v1";
+    private String baselineArtifactSha256 = "772bc5962c72ae39b982c23687b4d44fedb675f719812ba5071408ba24f261ca";
 
     /**
      * 基线模型训练数据集描述。
      */
-    private String baselineTrainingDataset = "clickhouse://ads_feature_snapshot_1m/bootstrap-rule-calibration";
+    private String baselineTrainingDataset = "synthetic://signal-model/bootstrap";
 
     /**
      * Canary模型名称
@@ -97,22 +97,22 @@ public class ModelProperties {
     /**
      * Canary模型训练窗口描述。
      */
-    private String canaryTrainingWindow = "offline-xgboost-bootstrap";
+    private String canaryTrainingWindow = "bootstrap-no-historical-data";
 
     /**
      * Canary模型产物 URI。
      */
-    private String canaryArtifactUri = "registry://models/dl-v1/onnx-v1";
+    private String canaryArtifactUri = "classpath:models/signal_model.onnx";
 
     /**
      * Canary模型产物校验指纹。
      */
-    private String canaryArtifactSha256 = "config-managed-dl-v1-onnx-v1";
+    private String canaryArtifactSha256 = "d74f6ef700f883f4c75718d1d9a74e8de960eeed556a00a0fa73e79c3ae5fa97";
 
     /**
      * Canary模型训练数据集描述。
      */
-    private String canaryTrainingDataset = "clickhouse://ads_feature_snapshot_1m/offline-xgboost-bootstrap";
+    private String canaryTrainingDataset = "bootstrap://generate-signal-model.py";
 
     /**
      * 特征集版本。

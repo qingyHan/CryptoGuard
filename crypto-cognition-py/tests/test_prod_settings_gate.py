@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.settings import get_settings
-
+from crypto_cognition_sidecar.config import get_settings
 
 REQUIRED_PROD_ENV = {
     "ENV": "prod",
@@ -28,7 +27,7 @@ def test_prod_settings_accepts_explicit_tokens_and_llm(monkeypatch):
 
     assert settings.is_prod
     assert settings.security.internal_token == "prod-sidecar-token"
-    assert settings.java.java_api_internal_token == "prod-java-callback-token"
+    assert settings.java_api.java_api_internal_token == "prod-java-callback-token"
     assert settings.llm.primary_model == "prod-model"
 
 
@@ -74,7 +73,9 @@ def test_prod_settings_accepts_documented_sidecar_token_alias(monkeypatch):
         ("COGNITION_LLM_PRIMARY_KEY", "COGNITION_LLM_PRIMARY_KEY"),
     ],
 )
-def test_prod_settings_rejects_missing_required_runtime_secret(monkeypatch, env_key, message_fragment):
+def test_prod_settings_rejects_missing_required_runtime_secret(
+    monkeypatch, env_key, message_fragment
+):
     _set_required_prod_env(monkeypatch)
     monkeypatch.setenv(env_key, "")
     get_settings.cache_clear()

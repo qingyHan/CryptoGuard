@@ -565,13 +565,13 @@ onMounted(() => {
   .param-item {
     font-size: 12px;
     color: #606266;
-    background: #f0f5ff;
+    background: var(--color-brand-50);
     padding: 3px 8px;
     border-radius: 4px;
     display: inline-flex;
     align-items: center;
     width: fit-content;
-    border-left: 2px solid #1890ff;
+    border-left: 2px solid var(--color-brand-500);
   }
 }
 
@@ -601,26 +601,26 @@ onMounted(() => {
 }
 
 :deep(.el-switch.is-checked .el-switch__core) {
-  background-color: #52c41a;
-  border-color: #52c41a;
+  background-color: var(--color-success);
+  border-color: var(--color-success);
 }
 
 :deep(.el-button--link) {
   padding: 0 8px;
 
   &.el-button--primary {
-    color: #1890ff;
+    color: var(--color-brand-500);
 
     &:hover {
-      color: #40a9ff;
+      color: var(--color-brand-400);
     }
   }
 
   &.el-button--danger {
-    color: #ff4d4f;
+    color: var(--color-danger);
 
     &:hover {
-      color: #ff7875;
+      color: color-mix(in srgb, var(--color-danger) 70%, white);
     }
   }
 }

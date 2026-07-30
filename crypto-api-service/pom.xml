@@ -18,9 +18,18 @@
     <properties>
         <surefire.excludedGroups>integration</surefire.excludedGroups>
         <surefire.groups></surefire.groups>
+        <jacoco.line.minimum>0.60</jacoco.line.minimum>
+        <jacoco.branch.minimum>0.40</jacoco.branch.minimum>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>com.github.spotbugs</groupId>
+            <artifactId>spotbugs-annotations</artifactId>
+            <version>4.8.6</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- Common Module -->
         <dependency>
             <groupId>com.crypto</groupId>

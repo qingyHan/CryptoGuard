@@ -3,31 +3,12 @@
 # ==============================================================================
 cognition:
   enabled: true
-  python-engine-url: ${COGNITION_PYTHON_ENGINE_URL:${COGNITION_PY_BASE_URL:http://crypto-cognition-py:8090}}
-
-  llm:
-    primary:
-      provider: openai-compatible
-      model: ${COGNITION_LLM_PRIMARY_MODEL:}
-      api-url: ${COGNITION_LLM_PRIMARY_BASE_URL:}
-      api-key: ${COGNITION_LLM_PRIMARY_KEY:}
-      timeout-seconds: 30
-      max-retries: 2
-    secondary:
-      provider: openai-compatible
-      model: ${COGNITION_LLM_SECONDARY_MODEL:}
-      api-url: ${COGNITION_LLM_SECONDARY_BASE_URL:}
-      api-key: ${COGNITION_LLM_SECONDARY_KEY:}
-      timeout-seconds: 15
-      max-retries: 1
-    budget:
-      daily-tokens: 5000000
-      monthly-tokens: 150000000
-      alert-threshold-pct: 80
-    cache:
-      enabled: true
-      ttl-hours: 6
-
+  internal-api-token: ${JAVA_API_INTERNAL_TOKEN:}
+  py:
+    base-url: ${COGNITION_PY_BASE_URL:http://crypto-cognition-py:8090}
+    enabled: ${COGNITION_PY_ENABLED:true}
+    timeout-ms: ${COGNITION_PY_TIMEOUT_MS:30000}
+    outbound-token: ${COGNITION_PY_INTERNAL_TOKEN:}
   evidence:
     clickhouse:
       url: ${CLICKHOUSE_URL:jdbc:clickhouse://localhost:8123/crypto_data}

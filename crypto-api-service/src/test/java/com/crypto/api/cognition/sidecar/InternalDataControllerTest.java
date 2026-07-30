@@ -5,7 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.controller.DataFlowMonitorController;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
@@ -13,7 +13,6 @@ import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
-import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,7 +38,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@SuppressWarnings("deprecation") // Test covers the legacy Java replay fallback exposed to the Python sidecar.
 class InternalDataControllerTest {
 
     @Mock
@@ -55,13 +53,10 @@ class InternalDataControllerTest {
     private AlertRecordMapper alertRecordMapper;
 
     @Mock
-    private CounterfactualReplayService counterfactualReplayService;
-
-    @Mock
     private ReleaseGateService releaseGateService;
 
     @Mock
-    private DataFlowMonitorController dataFlowMonitorController;
+    private DataFlowMonitorService dataFlowMonitorService;
 
     @Mock
     private LatencyMonitorService latencyMonitorService;
@@ -95,8 +90,8 @@ class InternalDataControllerTest {
                 "globalCoverage", 1.0d,
                 "activeSymbols", 2);
         when(releaseGateService.evaluate()).thenReturn(releaseGate);
-        when(dataFlowMonitorController.getDataFlowOverview()).thenReturn(pipeline);
-        when(dataFlowMonitorController.getSchedulerStats()).thenReturn(scheduler);
+        when(dataFlowMonitorService.getDataFlowOverview()).thenReturn(pipeline);
+        when(dataFlowMonitorService.getSchedulerStats()).thenReturn(scheduler);
         when(latencyMonitorService.getLatencySnapshots()).thenReturn(freshness);
         when(sourceHealthEvidenceService.getSourceHealth(null)).thenReturn(sourceHealth);
 
@@ -414,9 +409,8 @@ class InternalDataControllerTest {
                 pgJdbcTemplate,
                 alertService,
                 alertRecordMapper,
-                counterfactualReplayService,
                 releaseGateService,
-                dataFlowMonitorController,
+                dataFlowMonitorService,
                 latencyMonitorService,
                 sourceHealthEvidenceService,
                 orderbookSource);

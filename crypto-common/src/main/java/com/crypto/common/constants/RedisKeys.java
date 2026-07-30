@@ -11,7 +11,6 @@ package com.crypto.common.constants;
  *   <li>实时价格：crypto:price:{symbol}</li>
  *   <li>K线数据：crypto:kline:{symbol}:{interval}:latest</li>
  *   <li>预警列表：crypto:alerts:latest</li>
- *   <li>市场统计：crypto:stats:{symbol}:{timeWindow}</li>
  *   <li>交易量MA：crypto:volume:ma:{symbol}:{period}</li>
  * </ul>
  *
@@ -40,12 +39,6 @@ public final class RedisKeys {
      * 预警列表键
      */
     public static final String ALERTS_LATEST = "crypto:alerts:latest";
-
-    /**
-     * 市场统计数据前缀
-     * 格式: crypto:stats:{symbol}:{timeWindow}
-     */
-    public static final String STATS_PREFIX = "crypto:stats:";
 
     /**
      * 交易量移动平均前缀
@@ -84,17 +77,6 @@ public final class RedisKeys {
             throw new IllegalArgumentException("interval must not be blank");
         }
         return KLINE_PREFIX + symbol + ":" + interval + ":latest";
-    }
-
-    /**
-     * 构建统计数据键
-     */
-    public static String buildStatsKey(String symbol, String timeWindow) {
-        validateSymbol(symbol);
-        if (timeWindow == null || timeWindow.isBlank()) {
-            throw new IllegalArgumentException("timeWindow must not be blank");
-        }
-        return STATS_PREFIX + symbol + ":" + timeWindow;
     }
 
     /**

@@ -29,6 +29,7 @@ public class FusedMarketScheduler {
     private final OkxApiProperties okxApiProperties;
     private final BinanceProperties binanceProperties;
     private final BybitProperties bybitProperties;
+    private final CollectorLeadershipCoordinator leadershipCoordinator;
 
     @Value("${collector.fusion.enabled:true}")
     private boolean enabled;
@@ -37,19 +38,21 @@ public class FusedMarketScheduler {
                                 SymbolMappingClient symbolMappingClient,
                                 OkxApiProperties okxApiProperties,
                                 BinanceProperties binanceProperties,
-                                BybitProperties bybitProperties) {
+                                BybitProperties bybitProperties,
+                                CollectorLeadershipCoordinator leadershipCoordinator) {
         this.fusionPriceEngine = fusionPriceEngine;
         this.symbolMappingClient = symbolMappingClient;
         this.okxApiProperties = okxApiProperties;
         this.binanceProperties = binanceProperties;
         this.bybitProperties = bybitProperties;
+        this.leadershipCoordinator = leadershipCoordinator;
     }
 
     @Scheduled(
             fixedDelayString = "${collector.fusion.refresh-interval-ms:1000}",
             initialDelayString = "${collector.fusion.initial-delay-ms:1000}")
     public void refreshFusedPrices() {
-        if (!enabled) {
+        if (!enabled || !leadershipCoordinator.isLeadershipActive()) {
             return;
         }
         Set<String> symbols = resolveStandardSymbols();

@@ -1,0 +1,180 @@
+# CryptoGuard 当前拓展与纵深规划
+
+> 制定于 2026-07-26，2026-07-30 依据全仓源码级审查更新。
+> 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
+> 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
+> 2026-07-30 静态进度：A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
+> 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
+> 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
+
+---
+
+## 0. 准入原则：为什么这份清单是这些条目
+
+当前产品瓶颈主要在**运行时长与数据积累**：决策质量 KPI 的管道已经具备离线实现，
+但样本分母趋近于零；五类 AI 主路径与确定性降级尚未在真实栈上重新走通。
+这不等于代码结构已经无债务：DQ incident、collector 生命周期仍是千行级聚合职责，
+必须与真实数据验收并行治理，不能用“等数据”冻结工程演进。
+
+因此每个候选项必须通过以下二选一准入，否则不进清单：
+
+1. **让积累的数据更有价值**（新的信号维度、更可信的融合、更完整的质量归因）；
+2. **把已付架构成本、只兑现一半的管道接完**（半成品接线优于全新起造）。
+
+**明确不做**（价值/成本比不过关，写明防止反复议）：
+
+| 不做 | 原因 |
+|---|---|
+| 第四家交易所 | 每家所是长期维护负担；先让现有三家跑出 30 天稳定史 |
+| 多租户 / SaaS 化 / 移动端 | 产品定位（单人分析运营台）未变前是空转投入 |
+| 链上数据扩展 | `CRYPTO_ONCHAIN_TRANSFERS` 是 EXTERNAL_ACCEPTANCE，至今无真实数据源，先不加宽空管道 |
+| 新的 Agent 能力面 | 已有 13 个只读工具；约束框架的价值在"少而可信"，不在多 |
+| 实盘交易执行 | 产品红线：Agent 只建议不执行。任何阶段都不做 |
+
+---
+
+## 1. 横向拓展（新功能，按价值/成本比排序）
+
+### A1. 深度流消费作业：盘口流动性分析 ⭐ 最高优先
+
+- **现状**：`crypto-depth` topic 至今**零 Kafka 消费者**；审查已从 `KafkaTopics` 契约中删除不存在的
+  `DepthLiquidityJob` 声明，避免把路线图伪装成现状。depth 采集本身默认关闭
+  （`COLLECTOR_DEPTH_ENABLED=false`），最新快照仅写 Redis 供 order-book API 读取。
+- **价值**：盘口失衡（imbalance）、深度骤减是比价格异动更**领先**的信号；也补全套利分析的可成交量维度。
+- **现有基础**：`crypto-common` 的 `OrderBookAnalytics` 纯函数（walkTheBook VWAP/滑点/imbalance/depthWithin）**已实现且有 10 个测试**——只差一个 Flink 作业把它接到流上。
+- **做法**：新建 `DepthLiquidityJob`（消费 `crypto-depth` → 滑窗计算流动性指标 → ClickHouse 新表 `dws_depth_liquidity_1m` + 越限告警走 `crypto-alerts`）；开启 depth 采集开关；`KafkaTopics` 契约同步。
+- **验收**：真实 Binance 深度流驱动下，流动性指标落库且新鲜度进 ReleaseGate；imbalance 越限能产生带证据的告警。
+
+### A2. 资金费率 / 基差历史管道
+
+- **现状**：`query_funding_rate` 是 Agent 工具级实时拉取（Binance premiumIndex），**无历史、无告警、无图表**。
+- **价值**：费率翻转与基差异常是加密市场特有的高信息量信号；给套利分析补上资金成本维度；给 Agent 的费率回答提供历史上下文。
+- **做法**：api-service 定时 poller（复用 `ScheduledJobCoordinator` 分布式锁）→ ClickHouse `dws_funding_rate_1h` → 告警规则（费率符号翻转、基差超阈值）→ 前端 Market 页费率子图。
+- **验收**：30 天费率历史可查；费率翻转产生告警；Agent 回答费率问题时能引用历史趋势。
+
+### A3. 告警通知外送渠道（Telegram / 邮件）
+
+- **现状**：通知路由、重试调度、投递审计**整套框架已在**（`AlertNotificationRoutingService` / `AlertNotificationRetryScheduler` / `AlertNotificationDelivery` 表），但没有任何真实渠道 adapter——系统"离开浏览器就没用"。
+- **价值**：这是"30 天连续运行"能否产生真实使用的关键——没有推送，积累期里用户不会每天回来看。
+- **做法**：实现 `AlertNotificationChannelClient` 的 Telegram Bot adapter（最低成本）；渠道凭据走环境变量并纳入生产配置门禁；按严重度分级路由（CRITICAL 即时推、其余日报合并进已有 AlertBrief）。
+- **验收**：CRITICAL 告警 60 秒内到达 Telegram；投递失败进重试并可在通知总览页观测。
+
+### A4. 模拟盘后端自动喂数
+
+- **当前状态**：后端自动喂数调度、分布式锁、幂等、单轮限流、仅接受 `REALTIME_KLINE`、服务端 KPI 事件与归属保留已完成并有离线测试；无人值守运行观察仍待真实栈。
+- **价值**：**直接决定决策质量 KPI 有没有分母**——不自动喂数，无人值守期间 outcome 样本积累就是零，30 天运行期的核心产出会落空。
+- **做法**：api-service 新增调度（复用协调器锁），按启用的模拟盘账户自动推进实时 bar；幂等键 = 账户+bar 时间戳；速率限制防止补偿风暴；`REALTIME_KLINE` 信号自然进入既有 fixed-horizon read model。
+- **验收**：栈无人值守运行 24h 后，`ads_paper_trading_fixed_horizon_outcome_1m` 样本数持续增长；重复调度不产生重复成交。
+
+### A5. 案例库自动索引与回标
+
+- **当前状态**：告警进入 RESOLVED 后的异步索引、跨 Why/resolve 路径幂等与失败隔离已完成；真实 pgvector 入库和后续回标观察仍待真实栈。
+- **做法**：告警进入 RESOLVED/确认态时自动 `index_event`；复用既有 30m/2h 回标调度补 outcome 标签；给 Agent 的召回结果带"库内样本量"元数据，样本不足时如实说明。
+- **验收**：运行 30 天后案例库有三位数样本；Agent 对相似行情的回答开始引用历史案例。
+
+### A6. Agent Chat 真 SSE 流式
+
+- **现状**：此前评审明确选了"轻量版"（加载阶段提示+步骤淡入，非真流式），真 SSE 被记为"留作后续专项，需整栈验证"。Agent 真实响应约 20 秒，无流式的体验断崖明显。
+- **做法**：Python 侧 FastAPI SSE 端点逐步吐 ReAct step → Java 网关透传（需处理转发超时与背压）→ 前端 EventSource 渐进渲染。整栈三段都要验证，工作量为周级。
+- **优先级说明**：价值高但成本也高，排在 A1–A5 之后；若前端优化阶段（见 `frontend-design.md`）先行，可与其关键旅程阶段合并实施。
+
+### A7. suspect 事件消费闭环（小件）
+
+- **当前状态**：DQ 工作台 suspect 视图、公开 `/api/monitor/dq/suspect`、来源聚合、去重查询、参数规范化、独立失败空态与 OpenAPI/API.md 契约已完成。**刻意不做**独立 Flink 消费者——读 ClickHouse 足够，避免为小数据量增加流处理组件。
+
+---
+
+## 2. 纵深发展（已有能力的深挖，按依赖顺序排序）
+
+### B1. 运行验收欠账 + 30 天连续运行 ⭐ 一切纵深的前置
+
+- **欠账内容**：Java 直连 LLM 与分散 HTTP 已删除，Why/CEP/DQ/Ops/月报统一经出站端口调用 Python，并配置双向独立令牌；静态契约已通过，但尚未在真实栈证明模型路径、结构失败和确定性降级的比例。
+- **做法**：起栈（Podman）→ 逐路由验证 Python 成功、超时、无效结构与 Java 降级 → 观察 `cognition.sidecar.http.requests` 并补充实际 fallback 计数 → ReleaseGate PASS → **然后不关栈**，配合 A4 进入 30 天数据积累期。HTTP 响应不再用静态 `source=java-fallback` 冒充本次真实来源。
+- **30 天期的观测清单**：outcome 样本增长曲线、告警/简报量、Agent grounded 率、模型漂移 PSI、三所断连恢复次数、DQ 隔离率。这些数字是后续一切质量结论的分母。
+
+### B2. 信任分多维化
+
+- **现状**：`rollingTrust` = dqScore 的 1 分钟滑动均值，而 dqScore 只由"有效性+延迟"构成——单维。
+- **关键事实**：另外两个维度**系统已经在算，只是没喂进信任分**——`CrossSourceValidator` 的偏离 σ（交叉证伪）、`BinanceEndpointManager` 的断连/惩罚状态。纯算法工作，零新基础设施。
+- **做法**：`TrustScoreRollingJob` 聚合维度扩展为 `f(avgDq, deviationPenalty, disconnectPenalty)`；权重可配；`FusionPriceEngine` 消费端不变（仍读同一 Redis key）。先离线回放历史数据对比新旧信任分对融合价的影响，再切换。
+- **验收**：某源被交叉证伪标记期间，其融合权重可观测地下降；三所全正常时新旧信任分偏差 < 5%。
+
+### B3. 决策质量：从"闭合率"到"质量分布"
+
+当前统一 `ads_decision_quality_fact` 已覆盖 MODEL_SIGNAL/AGENT_CHAT/ALERT_WHY/PAPER_TRADING 四来源，
+并具备来源分层 breakdown、方向命中率、风险越界率、symbol/feedMode 过滤和 Agent 反馈。**真正的剩余**：
+
+1. **horizon 分层聚合**——多 horizon outcome 目前被压成"最新非空"，1m/5m/30m 的长期质量对比需要独立只读聚合（报告原文明确遗留）；
+2. **质量分布指标**——现有指标只回答"是否闭合到 outcome 锚点"，不评价正负收益分布、MAE 分布；
+3. **过滤维度补齐**——`signalSource`/`strategyType`/`interval`/账户维度未进查询参数；
+4. **统计有效性框架**——最小样本量、置信区间、基准策略（如买入持有）、费用/滑点、漂移阈值尚未实施。**没有这个框架，30 天积累的样本无法转化为可信结论**；
+5. 风险越界阈值目前是展示层硬编码 2.0%，按策略/symbol 配置化需先定义字段来源。
+
+**顺序**：B1 的 30 天期结束前完成 1+4（等数据到位即可出第一份质量报告）；2、3、5 按需跟进。
+
+### B4. 回测 ↔ 模拟盘撮合口径统一
+
+- **2026-07-26 调研修正**：原表述"两套独立实现"**不成立**——`PaperTradingEngine` 是 `BacktestTradingEngine` 的薄封装（类注释明示 fills/fees/slippage 全部走回测引擎，"avoid a second matching implementation"），撮合口径由构造统一。
+- **残余风险收窄为封装层**：`PaperTradingEngine.onBar` 的重复/陈旧 bar 保护、信号归一化不得使同序列产生与直喂内核不同的撮合结果。
+- **做法**：一个封装透明性契约测试（同 bar+信号序列走两条路径断言 trades/equity/fees 一致，含滑点/手续费非零与重复 bar 场景）。该契约测试已经落地。
+
+### B5. 模型重训自动闭环
+
+- **现状**：outcome 回算、真实离线训练脚本、注册表审批/晋升/回滚和发布闸门存在；自动重训编排尚未实现。2026-07-29 已删除原 `ModelRetrainService` 与 `model/drift-check`：前者只生成不存在的模型路径，后者把“24 小时影子验证通过”硬编码后立即晋升，均不具备生产语义。
+- **做法**：outcome 样本达到阈值（如 5000 条真实标签）→ 受控训练任务调用 `tools/model/train_signal_model.py --source clickhouse` → 校验产物 hash、数据集和指标 → 注册为 canary → scorecard 达标后**仍需人工审批晋升**（保持人在环，与产品红线一致）。任何一步失败均不得创建可晋升版本。
+- **前置**：依赖 B1/A4 的样本积累，30 天期后启动。
+
+### B6. 评测有效性对齐
+
+- **当前状态**：promptfoo provider 已改为与运行时相同的 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有防回潮测试；静态配置失配已关闭。
+- **剩余**：真实凭据下重跑 L3 抽样；持续分别统计模型合规输出率、模板降级率、超时率、引用拒绝率（四率分开，不把降级记成功）。
+
+### B7. 多副本真实验证（分布式声明的兑现）
+
+- **现状**：api-service 的分布式锁、collector 的 leader 租约+fencing **就是为多副本设计的**，但 k8s HPA 全部 min=max=1，从未在真实多副本下验证。**k8s manifests 未部署 Python sidecar**（需补 deployment/service/NetworkPolicy + 转发验证）；`POSTGRES_HOST_AUTH_METHOD=trust` 仅存在于本地 compose，**新增生产 profile 时必须把 trust 禁用纳入机器契约**。
+- **做法**：本地 kind/minikube 起 2 副本 api-service + 2 副本 collector → 验证：定时任务不重复执行（锁生效）、非 leader collector 不写 Kafka（fencing 生效）、leader kill 后 30s 内接管；补 sidecar 的 k8s 清单；生产 profile 契约测试扩展。
+- **验收**：双副本运行 24h，Kafka 无重复消息，调度审计无双跑记录。
+
+### B8. Redis 模板迁移收尾 + key 治理
+
+- **现状**：DQ/source-health 相关 key 已迁到 `StringRedisTemplate` + JSON 字符串契约，但 **market/fusion/model/strategy 及 collector 的 Kafka monitor stats/leadership 等 key 仍是 `RedisTemplate<String,Object>` 对象序列化**。collector 还有大量 `monitor:*`/`market:*` key 硬编码字符串，未走 `RedisKeys` 常量类——跨模块契约靠字符串对齐。
+- **做法**：逐 key 族分析读写双方和迁移成本，优先迁移跨模块 key；同步把硬编码 key 收进 `RedisKeys`。存量对象值靠 TTL 自然过期，不做读端兼容伪装。
+
+### B9. WebSocket 投递语义（按需）
+
+- **现状**：`DqBroadcastResult` 只能反映本地方法调用成功，不能证明客户端一定收到消息；如需端到端 delivery 语义，应单独设计 ack/metrics。
+- **判断**：单人使用场景下**优先级低**；若 A3（外送渠道）落地，关键告警的可达性由外送渠道兜底，WS 投递语义可长期搁置。列在此处防止将来误以为"广播成功=用户看到"。
+
+### B10. e2e 扩容
+
+- **现状**：Playwright 共 5 个 spec，CI 只跑 2 个 core（dashboard/market-kline）。
+- **做法**：全量 5 spec 进 CI；新增两条关键旅程——"告警 → Why 抽屉 → 让 Copilot 解释"（AI 主动线）与"回测 → 模拟盘"（策略验证动线）。与前端优化阶段合并实施最经济（UI 改版会重写选择器，先改版后补 e2e）。
+
+### B11. 遗留双写收敛
+
+- **现状**：`kline_data`/`trade_details`（遗留表）与 `dws_kline_1m`/`ods_trade_raw`（分层表）并行双写；`KlineAggregationJob` 同时挂两个 sink。
+- **做法**：确认读方（api-service 的 K 线查询已走 `dws_*`；`HistoryBackfillJob` 仍读 `kline_data`）→ 迁移 backfill 读源 → 停双写 → 遗留表转 TTL 归档。**放在 30 天期之后**：积累期内不动写路径，避免引入数据断层。
+
+### B12. 工程卫生（小件打包）
+
+- master 领先 origin 66 提交长期未推送——单点风险，应尽快 push；
+- 旧 chat 消息 grounded 三字段回填（报告遗留：需一次性迁移脚本+校验报告，非紧急）;
+- Agent 反馈"人工备注"（报告遗留：需先定义脱敏/存储/检索边界，按需）;
+- collector rollback-switch 失败后的运行态恢复 characterization（报告遗留）;
+- collector load profile 指标已暴露但未接 ReleaseGate/告警/前端运行总览（报告遗留：接入前先定义阈值窗口降噪）。
+
+---
+
+## 3. 执行顺序（整合建议）
+
+```
+第 1 步（天级）   B1 运行验收欠账清偿 → 栈保持运行
+第 2 步（A4/B6 静态已完成）A3 通知渠道                     ← 让积累期具备外部触达
+第 3 步（周级）   前端优化阶段（见 frontend-design.md）
+                  ← 数据积累自动进行，人力全投前端；后端"只修不加"
+第 4 步（A5 静态已完成）A1 深度流 + A2 费率管道             ← 扩数据面，丰富积累
+第 5 步（30天期后）B3 质量分布报告 + B5 重训闭环 + B11 双写收敛
+按需穿插          A6 SSE（可并入前端 P3）、B7 多副本、B8 Redis 收尾、B10 e2e、B12 卫生件
+```
+
+排序逻辑：先清运行欠账（第 1 步是硬前置）；再用三件小事保证积累期有效（第 2 步）；把人力主投可见面（第 3 步）；数据面扩展在积累期内完成才赶得上被积累（第 4 步）；质量结论类工作必须等分母（第 5 步）。

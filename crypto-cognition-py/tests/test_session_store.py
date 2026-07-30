@@ -1,9 +1,10 @@
 """ChatSessionStore 单元测试
 
-[3.1.0] Java agent 退役后，对话持久化由 Python Sidecar 独占（session_store.py）。
+Java agent 退役后，对话持久化由 Python Sidecar 独占（session_store.py）。
 本测试用 fake asyncpg pool 注入 `store._pool`，绕过真实数据库，覆盖：
 增删查 + role/sender 归一 + steps JSON 序列化/反序列化 + delete 返回判定。
 """
+
 from __future__ import annotations
 
 import json
@@ -12,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.agent.schemas import ChatMessage, ChatRole
-from app.agent.session_store import ChatSessionStore, get_session_store
+from crypto_cognition_sidecar.agent.contracts import ChatMessage, ChatRole
+from crypto_cognition_sidecar.agent.session_store import ChatSessionStore, get_session_store
 
 
 class FakeConn:

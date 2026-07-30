@@ -436,6 +436,47 @@ describe('ChatPanel characterization', () => {
     expect(composer.props('modelValue')).toBe('/replay 0xbc3a67d6db6c382f')
   })
 
+  it('renders CEP dry-run evidence without claiming Flink deployment or invented health fields', async () => {
+    cognitionApi.compileCepRule.mockResolvedValue({ data: '{"ruleName":"rule-1"}' })
+    cognitionApi.dryRunCepRule.mockResolvedValue({
+      data: {
+        status: 'NO_MATCHES',
+        engine: 'DETERMINISTIC_TWO_STEP_APPROXIMATION',
+        totalTriggers: 0,
+        triggerFrequencyPerDay: 0,
+        sampleBars: 1440,
+        observedDays: 1,
+        matchedTimes: [],
+        diagnostics: '观测窗口内没有匹配',
+        limitations: ['仅支持 1–2 步规则', '不等价于 Flink CEP 运行时']
+      }
+    })
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+
+    await composer.vm.$emit('update:modelValue', '/rule BTC 5分钟上涨 3%')
+    await composer.vm.$emit('input', '/rule BTC 5分钟上涨 3%')
+    await composer.vm.$emit('send')
+    await flushPromises()
+    await nextTick()
+
+    const messages = wrapper.findComponent({ name: 'ChatMessageList' }).props('messages')
+    const report = messages.find((message) => message.messageId.startsWith('cep-dryrun-result-'))
+    const viewSpec = JSON.parse(report.viewSpec)
+
+    expect(report.content).toContain('NO_MATCHES')
+    expect(report.content).toContain('1440 条')
+    expect(report.content).toContain('不表示规则已部署')
+    expect(report.content).not.toContain('适合注入主网生产集群')
+    expect(report.content).not.toContain('Local Mini-Cluster')
+    expect(viewSpec.data).toMatchObject({
+      totalTriggers: 0,
+      matchedTimes: [],
+      sampleBars: 1440,
+      observedDays: 1
+    })
+  })
+
   it('passes loading stage and elapsed seconds to the loading bubble while waiting', async () => {
     cognitionApi.sendChatMessage.mockReturnValue(new Promise(() => {}))
     const wrapper = await mountPanel()

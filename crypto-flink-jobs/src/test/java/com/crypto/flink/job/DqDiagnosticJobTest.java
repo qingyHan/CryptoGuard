@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link DqDiagnosticJob} 的单元测试类，针对累加器、聚合器和规则归因自愈逻辑进行多维度验证。
  *
  * @author Antigravity
- * @since 3.1.0
  */
 class DqDiagnosticJobTest {
 

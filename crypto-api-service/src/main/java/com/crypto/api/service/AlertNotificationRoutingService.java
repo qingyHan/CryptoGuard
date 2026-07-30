@@ -10,7 +10,7 @@ import com.crypto.api.repository.AlertNotificationDeliveryMapper;
 import com.crypto.api.repository.AlertNotificationRuleMapper;
 import com.crypto.api.repository.UserMapper;
 import com.crypto.api.repository.UserSymbolPreferenceMapper;
-import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
@@ -54,7 +54,7 @@ public class AlertNotificationRoutingService {
     private final AlertNotificationRuleMapper ruleMapper;
     private final UserSymbolPreferenceMapper symbolPreferenceMapper;
     private final UserMapper userMapper;
-    private final WebSocketPushService webSocketPushService;
+    private final RealtimeEventPublisher webSocketPushService;
     private final AlertNotificationChannelClient externalChannelClient;
     private final Supplier<LocalDateTime> utcClock;
 
@@ -64,7 +64,7 @@ public class AlertNotificationRoutingService {
             AlertNotificationRuleMapper ruleMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             AlertNotificationChannelClient externalChannelClient) {
         this(deliveryMapper, ruleMapper, symbolPreferenceMapper, userMapper, webSocketPushService,
                 externalChannelClient, DateTimeUtil::nowUtc);
@@ -74,7 +74,7 @@ public class AlertNotificationRoutingService {
             AlertNotificationDeliveryMapper deliveryMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             AlertNotificationChannelClient externalChannelClient) {
         this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
                 externalChannelClient, DateTimeUtil::nowUtc);
@@ -84,7 +84,7 @@ public class AlertNotificationRoutingService {
             AlertNotificationDeliveryMapper deliveryMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             AlertNotificationChannelClient externalChannelClient,
             Supplier<LocalDateTime> utcClock) {
         this(deliveryMapper, null, symbolPreferenceMapper, userMapper, webSocketPushService,
@@ -96,7 +96,7 @@ public class AlertNotificationRoutingService {
             AlertNotificationRuleMapper ruleMapper,
             UserSymbolPreferenceMapper symbolPreferenceMapper,
             UserMapper userMapper,
-            WebSocketPushService webSocketPushService,
+            RealtimeEventPublisher webSocketPushService,
             AlertNotificationChannelClient externalChannelClient,
             Supplier<LocalDateTime> utcClock) {
         this.deliveryMapper = deliveryMapper;
@@ -450,11 +450,7 @@ public class AlertNotificationRoutingService {
         if (isQuietHoursActive(nowUtc())) {
             return AlertNotificationChannelClient.DeliveryAttempt.skipped("QUIET_HOURS");
         }
-        AlertNotificationChannelClient.DeliveryAttempt attempt =
-                externalChannelClient.send(channel, alertRecord, username);
-        return attempt == null
-                ? AlertNotificationChannelClient.DeliveryAttempt.skipped("CHANNEL_PENDING_CONFIGURATION")
-                : attempt;
+        return externalChannelClient.send(channel, alertRecord, username);
     }
 
     private List<String> resolveExternalChannels(AlertRecord alertRecord, UserRouteTarget target) {

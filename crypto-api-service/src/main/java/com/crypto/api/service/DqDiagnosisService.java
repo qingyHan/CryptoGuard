@@ -1,0 +1,97 @@
+package com.crypto.api.service;
+
+import com.crypto.api.dto.cognition.DqDiagnoseRequest;
+import com.crypto.api.dto.cognition.DqDiagnoseResponse;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.util.Set;
+
+/**
+ * 负责数据质量诊断的跨运行时调用、响应约束与确定性降级。
+ */
+@Slf4j
+@Service
+public class DqDiagnosisService {
+
+    private static final Set<String> ALLOWED_CAUSES =
+            Set.of("clock_skew", "latency_spike", "seq_gap", "unknown");
+    private static final Set<String> ALLOWED_ACTIONS =
+            Set.of("quarantine", "throttle", "warn", "ignore");
+
+    private static final String SIDECAR_PATH = "/api/cognition/dq/diagnose";
+    private final CognitionSidecarGateway sidecarGateway;
+
+    public DqDiagnosisService(CognitionSidecarGateway sidecarGateway) {
+        this.sidecarGateway = sidecarGateway;
+    }
+
+    public DqDiagnoseResponse diagnose(DqDiagnoseRequest request) {
+        try {
+            DqDiagnoseResponse response = sidecarGateway.post(
+                    SIDECAR_PATH,
+                    request,
+                    DqDiagnoseResponse.class);
+            if (isValid(response)) {
+                log.info("Python Sidecar 数据质量诊断成功: cause={}, confidence={}",
+                        response.getCause(), response.getConfidence());
+                return response;
+            }
+            log.warn("Sidecar 诊断响应不满足受控枚举或置信度约束，使用规则引擎降级");
+        } catch (Exception e) {
+            log.warn("Sidecar 数据质量诊断失败，使用规则引擎降级: reason={}", exceptionType(e));
+        }
+        return deterministicFallback(request);
+    }
+
+    private static boolean isValid(DqDiagnoseResponse response) {
+        return response != null
+                && ALLOWED_CAUSES.contains(response.getCause())
+                && ALLOWED_ACTIONS.contains(response.getSuggestedAction())
+                && response.getConfidence() >= 0.0f
+                && response.getConfidence() <= 1.0f
+                && response.getReason() != null
+                && !response.getReason().isBlank();
+    }
+
+    private static DqDiagnoseResponse deterministicFallback(DqDiagnoseRequest request) {
+        DqDiagnoseResponse response = new DqDiagnoseResponse();
+        if (request.getClockSkewCount() > 0
+                && request.getClockSkewCount() >= request.getLatencySpikeCount()
+                && request.getClockSkewCount() >= request.getSeqGapCount()) {
+            populate(response, "clock_skew", 0.90f, "throttle",
+                    "规则自愈退避防线：检测到大量时钟偏置异常 (clock_skew)。");
+        } else if (request.getLatencySpikeCount() > 0
+                && request.getLatencySpikeCount() >= request.getClockSkewCount()
+                && request.getLatencySpikeCount() >= request.getSeqGapCount()) {
+            populate(response, "latency_spike", 0.85f, "warn",
+                    "规则自愈退避防线：检测到网络延迟异常 (latency_spike)。");
+        } else if (request.getSeqGapCount() > 0
+                && request.getSeqGapCount() >= request.getClockSkewCount()
+                && request.getSeqGapCount() >= request.getLatencySpikeCount()) {
+            populate(response, "seq_gap", 0.80f, "quarantine",
+                    "规则自愈退避防线：检测到序列递增不连续异常 (seq_gap)。");
+        } else {
+            populate(response, "unknown", 0.50f, "ignore",
+                    "规则自愈退避防线：未识别出明显的数据异常特征模式。");
+        }
+        return response;
+    }
+
+    private static void populate(
+            DqDiagnoseResponse response,
+            String cause,
+            float confidence,
+            String action,
+            String reason) {
+        response.setCause(cause);
+        response.setConfidence(confidence);
+        response.setSuggestedAction(action);
+        response.setReason(reason);
+    }
+
+    private static String exceptionType(Throwable failure) {
+        return failure == null ? "UnknownFailure" : failure.getClass().getSimpleName();
+    }
+}

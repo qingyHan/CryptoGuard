@@ -1,14 +1,13 @@
 package com.crypto.api.cognition.sidecar;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.crypto.api.controller.DataFlowMonitorController;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
+import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
-import com.crypto.cognition.sandbox.CounterfactualReplayService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
@@ -38,35 +37,31 @@ import java.util.function.Supplier;
  * </p>
  *
  * @author Qingyang Han
- * @since 3.0.0 (Python sidecar migration)
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/internal")
-@SuppressWarnings("deprecation") // Internal sidecar tools still expose legacy Java replay fallback until retired.
 public class InternalDataController {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final JdbcTemplate pgJdbcTemplate;
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
-    private final CounterfactualReplayService counterfactualReplayService;
     private final ReleaseGateService releaseGateService;
-    private final DataFlowMonitorController dataFlowMonitorController;
+    private final DataFlowMonitorService dataFlowMonitorService;
     private final LatencyMonitorService latencyMonitorService;
     private final SourceHealthEvidenceService sourceHealthEvidenceService;
     private final OrderbookSource orderbookSource;
 
-    // [3.1.0 安全加固 C4] X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor
+    // X-Internal-Token 鉴权已统一移交 InternalApiAuthInterceptor。
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
     public InternalDataController(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
             @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
-            CounterfactualReplayService counterfactualReplayService,
             ReleaseGateService releaseGateService,
-            DataFlowMonitorController dataFlowMonitorController,
+            DataFlowMonitorService dataFlowMonitorService,
             LatencyMonitorService latencyMonitorService,
             SourceHealthEvidenceService sourceHealthEvidenceService,
             OrderbookSource orderbookSource) {
@@ -74,9 +69,8 @@ public class InternalDataController {
         this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
-        this.counterfactualReplayService = counterfactualReplayService;
         this.releaseGateService = releaseGateService;
-        this.dataFlowMonitorController = dataFlowMonitorController;
+        this.dataFlowMonitorService = dataFlowMonitorService;
         this.latencyMonitorService = latencyMonitorService;
         this.sourceHealthEvidenceService = sourceHealthEvidenceService;
         this.orderbookSource = orderbookSource;
@@ -92,8 +86,8 @@ public class InternalDataController {
         response.put("provenance", "OBSERVED");
         response.put("observedAt", System.currentTimeMillis());
         response.put("releaseGate", readRuntimeSignal("releaseGate", releaseGateService::evaluate));
-        response.put("pipeline", readRuntimeSignal("pipeline", dataFlowMonitorController::getDataFlowOverview));
-        response.put("scheduler", readRuntimeSignal("scheduler", dataFlowMonitorController::getSchedulerStats));
+        response.put("pipeline", readRuntimeSignal("pipeline", dataFlowMonitorService::getDataFlowOverview));
+        response.put("scheduler", readRuntimeSignal("scheduler", dataFlowMonitorService::getSchedulerStats));
         response.put("freshness", readRuntimeSignal("freshness", latencyMonitorService::getLatencySnapshots));
         response.put("sourceHealth", readRuntimeSignal("sourceHealth", this::readSourceHealth));
         return response;
@@ -441,66 +435,6 @@ public class InternalDataController {
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e));
         }
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // 反事实回放（Counterfactual Replay）— 调 Java CounterfactualReplayService
-    // ─────────────────────────────────────────────────────────────────
-    @PostMapping("/replay/run")
-    public Object runReplay(
-            @RequestBody Map<String, Object> body) {
-        long start = System.currentTimeMillis();
-        String symbol = Objects.toString(body.getOrDefault("symbol", "BTCUSDT"));
-        String targetTime = Objects.toString(body.get("targetTime"), null);
-        String txHash = extractReplayTxHash(body);
-        if (targetTime == null || targetTime.isBlank()) {
-            return ResponseEntity.status(400).body(Map.of("error", "targetTime_required"));
-        }
-        CounterfactualReplayService.ReplayResult replay =
-                counterfactualReplayService.replay(symbol, targetTime, txHash);
-        int last = replay.getRealPrices() == null ? -1 : replay.getRealPrices().size() - 1;
-        Map<String, Object> baseline = new LinkedHashMap<>();
-        baseline.put("timestamps", replay.getTimestamps());
-        baseline.put("prices", replay.getRealPrices());
-        baseline.put("rsi", replay.getRealRsi());
-        Map<String, Object> counterfactual = new LinkedHashMap<>();
-        counterfactual.put("prices", replay.getCounterfactualPrices());
-        counterfactual.put("rsi", replay.getCounterfactualRsi());
-        counterfactual.put("excludedTxHash", replay.getExcludedTxHash());
-        counterfactual.put("excludedVolumeUsd", replay.getExcludedVolumeUsd());
-        Map<String, Object> diff = new LinkedHashMap<>();
-        if (last >= 0) {
-            double real = replay.getRealPrices().get(last);
-            double cf = replay.getCounterfactualPrices().get(last);
-            diff.put("lastPriceDiff", real - cf);
-            diff.put("lastPriceDiffPct", cf == 0.0 ? 0.0 : (real - cf) / cf);
-        }
-        diff.put("narrative", replay.getNarrative());
-        return Map.of(
-                "baseline", baseline,
-                "counterfactual", counterfactual,
-                "diff", diff,
-                "elapsedMs", System.currentTimeMillis() - start
-        );
-    }
-
-    private static String extractReplayTxHash(Map<String, Object> body) {
-        Object direct = body.get("excludeWhaleTxHash");
-        if (direct != null) {
-            return direct.toString();
-        }
-        Object tradeIds = body.get("tradeIds");
-        if (tradeIds instanceof List<?> list && !list.isEmpty() && list.get(0) != null) {
-            return list.get(0).toString();
-        }
-        Object extra = body.get("extra");
-        if (extra instanceof Map<?, ?> map) {
-            Object nested = map.get("excludeWhaleTxHash");
-            if (nested != null) {
-                return nested.toString();
-            }
-        }
-        return "";
     }
 
     // ─────────────────────────────────────────────────────────────────

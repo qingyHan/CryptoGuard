@@ -81,7 +81,7 @@ public class OnnxInferenceService implements SignalInferencePort {
             // 预处理与训练侧错位（例如训练用 v2 但 ONNX 元数据写成 v1）。
             String validationError = validateModelContract(candidateSession);
             if (validationError != null) {
-                try { candidateSession.close(); } catch (Exception ignore) { /* close best-effort */ }
+                closeSessionSafely(candidateSession, "invalid model during initialization");
                 log.error("ONNX model contract validation failed: {} — fallback to rule score.", validationError);
                 ortEnv = null;
                 return;
@@ -147,7 +147,7 @@ public class OnnxInferenceService implements SignalInferencePort {
             // 契约校验
             String validationError = validateModelContract(candidateSession);
             if (validationError != null) {
-                try { candidateSession.close(); } catch (Exception ignore) {}
+                closeSessionSafely(candidateSession, "invalid model during reload");
                 throw new IllegalStateException("Model contract validation failed during reload: " + validationError);
             }
 
@@ -165,7 +165,7 @@ public class OnnxInferenceService implements SignalInferencePort {
             this.ready = true;
             log.info("Successfully hot-reloaded ONNX model from {} (schema={}, modelVersion={})",
                     newModelPath, loadedSchemaVersion, loadedModelVersion);
-        } catch (Exception e) {
+        } catch (java.io.IOException | ai.onnxruntime.OrtException | RuntimeException e) {
             log.error("Failed to hot-reload ONNX model from {}: {}", newModelPath, e.getMessage(), e);
             throw new RuntimeException("Model hot-reload failed", e);
         } finally {
@@ -236,6 +236,14 @@ public class OnnxInferenceService implements SignalInferencePort {
             log.info("ONNX inference service shut down.");
         } finally {
             lifecycleLock.writeLock().unlock();
+        }
+    }
+
+    private void closeSessionSafely(OrtSession session, String context) {
+        try {
+            session.close();
+        } catch (Exception closeError) {
+            log.warn("Error closing ORT session ({}): {}", context, closeError.getMessage());
         }
     }
 

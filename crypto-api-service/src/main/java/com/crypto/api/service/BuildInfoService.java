@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.port.outbound.BuildIdentityProvider;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.stereotype.Service;
@@ -9,7 +10,7 @@ import org.springframework.stereotype.Service;
  * 用于提供代码版本与构建时间等信息，便于回测可复现审计。
  */
 @Service
-public class BuildInfoService {
+public class BuildInfoService implements BuildIdentityProvider {
 
     private final BuildProperties buildProperties;
 
@@ -17,6 +18,7 @@ public class BuildInfoService {
         this.buildProperties = provider.getIfAvailable();
     }
 
+    @Override
     public String getCodeVersion() {
         if (buildProperties != null && buildProperties.getVersion() != null) {
             return buildProperties.getVersion();
@@ -32,6 +34,7 @@ public class BuildInfoService {
         return "unknown";
     }
 
+    @Override
     public String getBuildTime() {
         if (buildProperties != null && buildProperties.getTime() != null) {
             return buildProperties.getTime().toString();

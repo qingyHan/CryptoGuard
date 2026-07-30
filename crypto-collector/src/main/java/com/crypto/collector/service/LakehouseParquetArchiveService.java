@@ -151,7 +151,10 @@ public class LakehouseParquetArchiveService {
         if (records == null || records.isEmpty()) {
             return;
         }
-        Files.createDirectories(path.getParent());
+        java.nio.file.Path parent = path.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
         Configuration conf = new Configuration();
         Path hadoopPath = new Path(path.toUri());
 

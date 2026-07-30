@@ -40,10 +40,11 @@ public class DqAutonomyMonitorService {
         try {
             ResponseEntity<Map<String, Object>> response =
                     restTemplate.exchange(collectorStatusUrl, HttpMethod.GET, null, STRING_OBJECT_MAP_TYPE);
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+            Map<String, Object> body = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || body == null) {
                 return unavailable(plan, now, "collectorHttpStatus=" + response.getStatusCode().value());
             }
-            return evaluateCollectorStatus(plan, response.getBody(), now);
+            return evaluateCollectorStatus(plan, body, now);
         } catch (Exception ex) {
             return unavailable(plan, now, ex.getMessage());
         }

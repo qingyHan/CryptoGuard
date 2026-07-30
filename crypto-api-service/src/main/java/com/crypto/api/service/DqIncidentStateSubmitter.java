@@ -1,6 +1,6 @@
 package com.crypto.api.service;
 
-import com.crypto.api.websocket.WebSocketPushService;
+import com.crypto.api.port.outbound.RealtimeEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
@@ -12,12 +12,12 @@ final class DqIncidentStateSubmitter {
 
     private final DqIncidentCurrentStateStore currentStateStore;
     private final DqIncidentAuditHistoryStore auditHistoryStore;
-    private final WebSocketPushService webSocketPushService;
+    private final RealtimeEventPublisher webSocketPushService;
 
     DqIncidentStateSubmitter(
             DqIncidentCurrentStateStore currentStateStore,
             DqIncidentAuditHistoryStore auditHistoryStore,
-            WebSocketPushService webSocketPushService) {
+            RealtimeEventPublisher webSocketPushService) {
         this.currentStateStore = currentStateStore;
         this.auditHistoryStore = auditHistoryStore;
         this.webSocketPushService = webSocketPushService;

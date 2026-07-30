@@ -1,12 +1,13 @@
 """ToolRegistry + 工具单元测试"""
+
 from __future__ import annotations
 
 import pytest
 
-from app.agent.tool_registry import ToolRegistry
-from app.agent.tools.base import AbstractTool, ToolSchema
-from app.agent.tools.final_answer import FinalAnswerTool
-from app.agent.tools.get_now import GetNowTool
+from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
+from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
+from crypto_cognition_sidecar.agent.tools.final_answer import FinalAnswerTool
+from crypto_cognition_sidecar.agent.tools.get_now import GetNowTool
 
 
 @pytest.mark.asyncio
@@ -53,7 +54,9 @@ class SensitiveFailingTool(AbstractTool):
         )
 
     async def invoke(self, args: dict) -> object:
-        raise RuntimeError("SELECT * FROM tool_payload WHERE token='must-not-log' AND payload='{secret}'")
+        raise RuntimeError(
+            "SELECT * FROM tool_payload WHERE token='must-not-log' AND payload='{secret}'"
+        )
 
 
 @pytest.mark.asyncio

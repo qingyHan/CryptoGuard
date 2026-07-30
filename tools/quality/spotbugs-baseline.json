@@ -1,0 +1,29 @@
+{
+  "crypto-api-service": {
+    "BX_UNBOXING_IMMEDIATELY_REBOXED": 11,
+    "CT_CONSTRUCTOR_THROW": 3,
+    "EI_EXPOSE_REP": 112,
+    "EI_EXPOSE_REP2": 251
+  },
+  "crypto-cognition": {
+    "EI_EXPOSE_REP": 29,
+    "EI_EXPOSE_REP2": 87,
+    "VA_FORMAT_STRING_USES_NEWLINE": 5
+  },
+  "crypto-collector": {
+    "BX_UNBOXING_IMMEDIATELY_REBOXED": 2,
+    "EI_EXPOSE_REP": 12,
+    "EI_EXPOSE_REP2": 46
+  },
+  "crypto-common": {
+    "EI_EXPOSE_REP": 5,
+    "EI_EXPOSE_REP2": 10
+  },
+  "crypto-flink-jobs": {
+    "EI_EXPOSE_REP": 10,
+    "EI_EXPOSE_REP2": 16,
+    "SE_BAD_FIELD": 3,
+    "SE_NO_SERIALVERSIONID": 3,
+    "VA_FORMAT_STRING_USES_NEWLINE": 6
+  }
+}

@@ -3,7 +3,7 @@ package com.crypto.api.websocket;
 import com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.crypto.api.config.SecurityConfig;
-import com.crypto.api.config.SecurityConfigProperties;
+import com.crypto.api.security.SecurityConfigProperties;
 import com.crypto.api.config.WebSocketConfig;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.api.security.JwtAuthenticationFilter;

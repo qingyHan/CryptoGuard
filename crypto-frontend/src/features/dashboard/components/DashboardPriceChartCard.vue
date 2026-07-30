@@ -88,7 +88,7 @@ const intervals = [
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #52c41a;
+    background: var(--color-success);
     margin-right: 8px;
     animation: blink 2s infinite;
   }

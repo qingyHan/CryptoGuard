@@ -86,14 +86,27 @@ public class DqMetricsService {
         try {
             tradeEventsCounter.increment();
 
-            long total    = redisTemplate.opsForValue().increment("monitor:dq:total", 1L);
+            Long totalValue = redisTemplate.opsForValue().increment("monitor:dq:total", 1L);
+            if (totalValue == null) {
+                log.debug("Redis returned no value for DQ total increment; skip derived rates");
+                return;
+            }
+            long total = totalValue;
             boolean outlier = isOutlier(symbol, event);
             if (outlier) {
                 outlierEventsCounter.increment();
             }
-            long outliers = outlier
-                    ? redisTemplate.opsForValue().increment("monitor:dq:outliers", 1L)
-                    : MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
+            long outliers;
+            if (outlier) {
+                Long outlierValue = redisTemplate.opsForValue().increment("monitor:dq:outliers", 1L);
+                if (outlierValue == null) {
+                    log.debug("Redis returned no value for DQ outlier increment; skip derived rates");
+                    return;
+                }
+                outliers = outlierValue;
+            } else {
+                outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
+            }
 
             double outlierRate = total > 0 ? (double) outliers / total : 0.0;
             gaugeOutlierRate[0] = outlierRate;

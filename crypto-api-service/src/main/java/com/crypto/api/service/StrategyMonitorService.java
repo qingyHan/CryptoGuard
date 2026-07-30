@@ -567,7 +567,7 @@ public class StrategyMonitorService {
             history.addLast(new PricePoint(now, price));
             
             // 保留最近2小时的数据
-            long cutoff = now - 2 * 60 * 60 * 1000;
+            long cutoff = now - 2L * 60L * 60L * 1000L;
             PricePoint head;
             while ((head = history.peekFirst()) != null && head.timestamp < cutoff) {
                 history.pollFirst();
@@ -584,7 +584,7 @@ public class StrategyMonitorService {
             return null;
         }
         
-        long targetTime = System.currentTimeMillis() - minutesAgo * 60 * 1000;
+        long targetTime = System.currentTimeMillis() - minutesAgo * 60_000L;
         
         // 找到最接近目标时间的价格点
         PricePoint closest = null;
@@ -599,7 +599,7 @@ public class StrategyMonitorService {
         }
         
         // 如果最接近的点在目标时间之后超过1分钟，则认为数据不足
-        if (closest == null || closest.timestamp > targetTime + 60 * 1000) {
+        if (closest == null || closest.timestamp > targetTime + 60_000L) {
             return null;
         }
         

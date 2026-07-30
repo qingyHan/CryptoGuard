@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext .vue,.js,.jsx,.ts,.tsx --fix",
+    "lint:check": "eslint . --ext .vue,.js,.jsx,.ts,.tsx --max-warnings=0",
     "format": "prettier --write \"src/**/*.{vue,js,ts,json,md,yml}\"",
     "format:check": "prettier --check \"src/**/*.{vue,js,ts,json,md,yml}\"",
     "prepare": "command -v husky >/dev/null 2>&1 && husky install || true",

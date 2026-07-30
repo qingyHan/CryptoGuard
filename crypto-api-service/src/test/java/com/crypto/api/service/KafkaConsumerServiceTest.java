@@ -41,9 +41,6 @@ class KafkaConsumerServiceTest {
     private WebSocketPushService webSocketPushService;
 
     @Mock
-    private AlertExplanationService alertExplanationService;
-
-    @Mock
     private Acknowledgment acknowledgment;
 
     @Test
@@ -53,8 +50,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                mapper,
-                alertExplanationService
+                mapper
         );
         AlertRecord alert = AlertRecord.builder()
                 .alertId("alert-arb-1")
@@ -96,8 +92,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                mapper,
-                alertExplanationService
+                mapper
         );
         AlertRecord alert = AlertRecord.builder()
                 .alertId("alert-price-dup")
@@ -124,8 +119,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                mapper,
-                alertExplanationService
+                mapper
         );
         ArbitrageAlertEvent event = ArbitrageAlertEvent.builder()
                 .symbol("BTC-USDT")
@@ -154,8 +148,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper(),
-                alertExplanationService
+                new ObjectMapper()
         );
 
         service.consumeArbitrage("{\"detectedAt\":123}", acknowledgment);
@@ -170,8 +163,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper(),
-                alertExplanationService
+                new ObjectMapper()
         );
         DqRejectedTradeEvent event = DqRejectedTradeEvent.builder()
                 .stdSymbol("BTC-USDT")
@@ -196,8 +188,7 @@ class KafkaConsumerServiceTest {
                 alertService,
                 strategyService,
                 webSocketPushService,
-                new ObjectMapper(),
-                alertExplanationService
+                new ObjectMapper()
         );
 
         service.consumeDqQuarantine("{\"reasonCode\":\"LOW_DQ_SCORE\"}", acknowledgment);

@@ -103,8 +103,8 @@ class BacktestRunPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("persistRun: 含 dataMeta → paramsSnapshot 与 dataSnapshot 被写入 dataMeta")
-    void persistRun_withMeta_snapshotPopulated() {
+    @DisplayName("persistRun: dataMeta receives persisted build identity and parameter hash")
+    void persistRun_withMeta_buildIdentityPopulated() {
         BacktestRunPersistenceService.BacktestDataMeta meta = new BacktestRunPersistenceService.BacktestDataMeta();
         meta.engineMode = "kline";
         meta.dataSource = "clickhouse";
@@ -113,8 +113,6 @@ class BacktestRunPersistenceServiceTest {
 
         service.persistRun("run-002", minimalParams(), minimalResult(), meta);
 
-        assertThat(meta.paramsSnapshot).isNotBlank();
-        assertThat(meta.dataSnapshot).isNotBlank();
         assertThat(meta.paramsHash).isNotBlank().hasSize(16);
         assertThat(meta.codeVersion).isEqualTo("v1.0-test");
     }
