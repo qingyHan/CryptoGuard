@@ -241,6 +241,8 @@ FeatureSnapshotScheduler → ads_feature_snapshot_1m
 `decision_source + outcome_horizon_minutes` 输出统计分布。统计样本明确排除 SYNTHETIC outcome；净收益按可配置
 往返成本扣减，并与相同决策时间锚点的买入持有净收益比较。命中率使用 Wilson 95% 区间，平均净收益暴露
 95% 区间；只有当前/上一等长窗口均达到最小样本量才判断均值漂移。所有状态只读，不触发发布、晋升或交易。
+总体 fact、来源 breakdown 与 horizon 分布共享 symbol、signal source、strategy type、timeframe、account、
+horizon 和 lookback 范围；响应回显规范化后的实际过滤值，避免报告把不同策略或账户的样本混为一体。
 
 配套：`ModelVersionRegistry`（注册 → 审批 → 晋升 → 回滚，全事务 + 审计）、
 `RuleBasedSignalScheduler` 的统计漂移记录、`ModelGateMonitorService`（发布闸门）。仓库内置的 baseline/ONNX

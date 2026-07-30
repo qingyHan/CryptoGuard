@@ -2,6 +2,7 @@ package com.crypto.api.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.dto.ApiResponse;
+import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseRequest;
 import com.crypto.api.dto.cognition.DqDiagnoseResponse;
 import com.crypto.api.entity.AlertRecordPO;
@@ -201,23 +202,33 @@ public class CognitionController {
             @RequestParam(required = false) String paperTradingAccountId,
             @RequestParam(required = false) String decisionQualityOutcomeHorizonMinutes,
             @RequestParam(required = false) String decisionQualityLookbackHours,
-            @RequestParam(required = false) String decisionQualityWindowAnchor) {
+            @RequestParam(required = false) String decisionQualityWindowAnchor,
+            @RequestParam(required = false) String decisionQualitySignalSource,
+            @RequestParam(required = false) String decisionQualityStrategyType,
+            @RequestParam(required = false) String decisionQualityInterval,
+            @RequestParam(required = false) String decisionQualityAccountId) {
         log.info("接收到获取追因决策 KPI 指标报告请求");
-        return ApiResponse.success(cognitionKpiQueryService.query(
+        return ApiResponse.success(cognitionKpiQueryService.query(new CognitionKpiQueryRequest(
                 symbol,
-                paperTradingFeedMode,
-                paperTradingSignalSource,
-                paperTradingStrategyType,
-                paperTradingInterval,
-                paperTradingAccountId,
-                decisionQualityOutcomeHorizonMinutes,
-                decisionQualityLookbackHours,
-                decisionQualityWindowAnchor
-        ));
+                new CognitionKpiQueryRequest.PaperTradingFilters(
+                        paperTradingFeedMode,
+                        paperTradingSignalSource,
+                        paperTradingStrategyType,
+                        paperTradingInterval,
+                        paperTradingAccountId),
+                new CognitionKpiQueryRequest.DecisionQualityFilters(
+                        decisionQualityOutcomeHorizonMinutes,
+                        decisionQualityLookbackHours,
+                        decisionQualityWindowAnchor,
+                        decisionQualitySignalSource,
+                        decisionQualityStrategyType,
+                        decisionQualityInterval,
+                        decisionQualityAccountId)
+        )));
     }
 
     public ApiResponse<CognitionKpiResponse> getKpiReport() {
-        return getKpiReport(null, null, null, null, null, null, null, null, null);
+        return ApiResponse.success(cognitionKpiQueryService.query(CognitionKpiQueryRequest.empty()));
     }
 
     /**

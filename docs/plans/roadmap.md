@@ -138,14 +138,16 @@
    `decision_trace_id + outcome_horizon_minutes` 保留每个窗口，不再被兼容 fact 的最新 outcome 覆盖；
 2. **质量分布指标（IMPLEMENTED_OFFLINE）**——`decisionQualityHorizonBreakdown` 按来源+horizon 输出净收益
    P10/P50/P90、MAE 均值/P95、方向命中及样本数；既有来源 breakdown 继续承担闭合率，不复制字段；
-3. **过滤维度补齐**——`signalSource`/`strategyType`/`interval`/账户维度未进查询参数；
+3. **过滤维度补齐（IMPLEMENTED_OFFLINE）**——新增 `decisionQualitySignalSource`、
+   `decisionQualityStrategyType`、`decisionQualityInterval`、`decisionQualityAccountId`，并一致作用于总体 fact、
+   来源 breakdown 与 horizon 分布；响应回显服务端实际范围，非法值安全退化为 `ALL`；
 4. **统计有效性框架（IMPLEMENTED_OFFLINE）**——排除 SYNTHETIC outcome，最小有效样本默认 30；命中率使用
    Wilson 95% 区间，均值公开 95% 区间；可配置往返成本默认 10 bps，并与相同锚点的买入持有净收益比较；
    仅当当前/上一等长窗口均达到样本门槛时评估均值漂移，默认阈值 20 bps；
 5. 风险越界阈值目前是展示层硬编码 2.0%，按策略/symbol 配置化需先定义字段来源。
 
-**剩余顺序**：真实样本统计结论仍等待 B1；过滤维度按实际报告使用补齐。风险阈值字段来源未定义前不做
-展示层参数搬运，也不把离线测试的 `READY` 冒充真实策略有效。
+**剩余顺序**：真实样本统计结论仍等待 B1。风险阈值字段来源未定义前不做展示层参数搬运，也不把离线测试的
+`READY` 冒充真实策略有效。
 
 ### B4. 回测 ↔ 模拟盘撮合口径统一
 

@@ -1,5 +1,6 @@
 package com.crypto.api.service.kpi;
 
+import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.cognition.logging.CognitionKpiResponse;
 import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -44,11 +45,12 @@ public class DecisionQualityKpiQuery {
 
     public CognitionKpiResponse query(
             String symbol,
-            String outcomeHorizonMinutes,
-            String lookbackHours,
-            String windowAnchor) {
+            CognitionKpiQueryRequest.DecisionQualityFilters filters) {
+        CognitionKpiQueryRequest.DecisionQualityFilters safeFilters = filters == null
+                ? CognitionKpiQueryRequest.DecisionQualityFilters.empty()
+                : filters;
         return queryDecisionQualityFactKpi(decisionQualityKpiScope(
-                symbol, outcomeHorizonMinutes, lookbackHours, windowAnchor));
+                symbol, safeFilters));
     }
 
     private CognitionKpiResponse queryDecisionQualityFactKpi(DecisionQualityKpiScope scope) {
@@ -177,6 +179,10 @@ public class DecisionQualityKpiQuery {
                             .decisionQualityScopeOutcomeHorizonMinutes(scope.responseOutcomeHorizonMinutes())
                             .decisionQualityScopeLookbackHours(scope.responseLookbackHours())
                             .decisionQualityScopeWindowAnchor(scope.responseWindowAnchor())
+                            .decisionQualityScopeSignalSource(scope.responseSignalSource())
+                            .decisionQualityScopeStrategyType(scope.responseStrategyType())
+                            .decisionQualityScopeInterval(scope.responseInterval())
+                            .decisionQualityScopeAccountId(scope.responseAccountId())
                             .build();
                 }
                 return emptyDecisionQualityFactKpi(scope);
@@ -440,6 +446,10 @@ public class DecisionQualityKpiQuery {
                 .decisionQualityScopeOutcomeHorizonMinutes(scope.responseOutcomeHorizonMinutes())
                 .decisionQualityScopeLookbackHours(scope.responseLookbackHours())
                 .decisionQualityScopeWindowAnchor(scope.responseWindowAnchor())
+                .decisionQualityScopeSignalSource(scope.responseSignalSource())
+                .decisionQualityScopeStrategyType(scope.responseStrategyType())
+                .decisionQualityScopeInterval(scope.responseInterval())
+                .decisionQualityScopeAccountId(scope.responseAccountId())
                 .decisionQualitySourceBreakdown(List.of())
                 .decisionQualityHorizonBreakdown(List.of())
                 .build();
@@ -447,15 +457,17 @@ public class DecisionQualityKpiQuery {
 
     private DecisionQualityKpiScope decisionQualityKpiScope(
             String symbol,
-            String decisionQualityOutcomeHorizonMinutes,
-            String decisionQualityLookbackHours,
-            String decisionQualityWindowAnchor
+            CognitionKpiQueryRequest.DecisionQualityFilters filters
     ) {
         return new DecisionQualityKpiScope(
                 normalizeKpiSymbol(symbol),
-                normalizeDecisionQualityOutcomeHorizonMinutes(decisionQualityOutcomeHorizonMinutes),
-                normalizeDecisionQualityLookbackHours(decisionQualityLookbackHours),
-                normalizeDecisionQualityWindowAnchor(decisionQualityWindowAnchor)
+                normalizeDecisionQualityOutcomeHorizonMinutes(filters.outcomeHorizonMinutes()),
+                normalizeDecisionQualityLookbackHours(filters.lookbackHours()),
+                normalizeDecisionQualityWindowAnchor(filters.windowAnchor()),
+                normalizeDecisionQualityDimension(filters.signalSource(), 80),
+                normalizeDecisionQualityDimension(filters.strategyType(), 80),
+                normalizeDecisionQualityDimension(filters.interval(), 20),
+                normalizeDecisionQualityDimension(filters.accountId(), 80)
         );
     }
 
@@ -502,6 +514,16 @@ public class DecisionQualityKpiQuery {
         return DECISION_QUALITY_WINDOW_ANCHOR_TRIGGER;
     }
 
+    private String normalizeDecisionQualityDimension(String value, int maxLength) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.trim();
+        return normalized.length() <= maxLength && normalized.matches("[A-Za-z0-9._:-]+")
+                ? normalized
+                : null;
+    }
+
     private DecisionQualityReadiness decisionQualityReadiness(
             long suggestionCount,
             long outcomeLinkedCount,
@@ -523,10 +545,14 @@ public class DecisionQualityKpiQuery {
             String symbol,
             Integer outcomeHorizonMinutes,
             Integer lookbackHours,
-            String windowAnchor
+            String windowAnchor,
+            String signalSource,
+            String strategyType,
+            String interval,
+            String accountId
     ) {
         String filterClause() {
-            List<String> filters = new java.util.ArrayList<>();
+            List<String> filters = dimensionFilters();
             if (symbol != null) {
                 filters.add("symbol = '" + symbol + "'");
             }
@@ -572,7 +598,7 @@ public class DecisionQualityKpiQuery {
         }
 
         String sourceBreakdownFilterClause() {
-            List<String> filters = new java.util.ArrayList<>();
+            List<String> filters = dimensionFilters();
             if (symbol != null) {
                 filters.add("symbol = '" + symbol + "'");
             }
@@ -583,7 +609,7 @@ public class DecisionQualityKpiQuery {
         }
 
         String horizonDimensionFilterClause() {
-            List<String> filters = new java.util.ArrayList<>();
+            List<String> filters = dimensionFilters();
             if (symbol != null) {
                 filters.add("symbol = '" + symbol + "'");
             }
@@ -591,6 +617,21 @@ public class DecisionQualityKpiQuery {
                 filters.add("outcome_horizon_minutes = " + outcomeHorizonMinutes);
             }
             return String.join(" AND ", filters);
+        }
+
+        private List<String> dimensionFilters() {
+            List<String> filters = new java.util.ArrayList<>();
+            addCaseInsensitiveFilter(filters, "signal_source", signalSource);
+            addCaseInsensitiveFilter(filters, "strategy_type", strategyType);
+            addCaseInsensitiveFilter(filters, "timeframe", interval);
+            addCaseInsensitiveFilter(filters, "account_id", accountId);
+            return filters;
+        }
+
+        private static void addCaseInsensitiveFilter(List<String> filters, String column, String value) {
+            if (value != null) {
+                filters.add("lowerUTF8(" + column + ") = lowerUTF8('" + value + "')");
+            }
         }
 
         String responseSymbol() {
@@ -607,6 +648,22 @@ public class DecisionQualityKpiQuery {
 
         String responseWindowAnchor() {
             return windowAnchor;
+        }
+
+        String responseSignalSource() {
+            return signalSource == null ? SCOPE_ALL : signalSource;
+        }
+
+        String responseStrategyType() {
+            return strategyType == null ? SCOPE_ALL : strategyType;
+        }
+
+        String responseInterval() {
+            return interval == null ? SCOPE_ALL : interval;
+        }
+
+        String responseAccountId() {
+            return accountId == null ? SCOPE_ALL : accountId;
         }
     }
 

@@ -118,6 +118,18 @@ public class CognitionKpiResponse {
     /** 建议级质量 KPI 最近小时窗口的时间锚点；当前为 DECISION_TRIGGER_TS_MS */
     private String decisionQualityScopeWindowAnchor;
 
+    /** 建议级质量 KPI 实际应用的信号来源；ALL 表示未过滤。 */
+    private String decisionQualityScopeSignalSource;
+
+    /** 建议级质量 KPI 实际应用的策略类型；ALL 表示未过滤。 */
+    private String decisionQualityScopeStrategyType;
+
+    /** 建议级质量 KPI 实际应用的时间周期；ALL 表示未过滤。 */
+    private String decisionQualityScopeInterval;
+
+    /** 建议级质量 KPI 实际应用的账户；ALL 表示未过滤。 */
+    private String decisionQualityScopeAccountId;
+
     /** 统一建议级质量 fact 的动态来源分层；用于避免继续按来源堆顶层字段 */
     private List<DecisionQualitySourceKpi> decisionQualitySourceBreakdown;
 

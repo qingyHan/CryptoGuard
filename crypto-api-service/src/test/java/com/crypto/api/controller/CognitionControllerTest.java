@@ -955,7 +955,7 @@ class CognitionControllerTest {
     }
 
     @Test
-    void shouldFilterPaperTradingKpiByDecisionContextScope() {
+    void shouldFilterPaperTradingAndDecisionQualityKpiByDecisionContextScope() {
         AtomicInteger decisionQualityScopeQueryCount = new AtomicInteger(0);
         AtomicBoolean fixedHorizonScopeQueried = new AtomicBoolean(false);
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
@@ -972,6 +972,7 @@ class CognitionControllerTest {
                     if (sql.contains("ads_decision_quality_horizon_fact")) {
                         assertTrue(sql.contains("symbol = 'BTC-USDT'"));
                         assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertDecisionQualityDimensionFilters(sql);
                         assertTrue(sql.contains(
                                 "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
                         when(rs.next()).thenReturn(false);
@@ -981,6 +982,7 @@ class CognitionControllerTest {
                         decisionQualityScopeQueryCount.incrementAndGet();
                         assertTrue(sql.contains("symbol = 'BTC-USDT'"));
                         assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertDecisionQualityDimensionFilters(sql);
                         assertTrue(sql.contains("decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
                         if (sql.contains("GROUP BY decision_source")) {
                             assertTrue(sql.contains("previous_suggestion_count"));
@@ -1053,7 +1055,11 @@ class CognitionControllerTest {
                 "paper-1234567890",
                 "30",
                 "72",
-                null
+                null,
+                "system",
+                "manual",
+                "1m",
+                "paper-1234567890"
         );
 
         assertEquals(200, response.getCode());
@@ -1068,6 +1074,10 @@ class CognitionControllerTest {
         assertEquals("30", response.getData().getDecisionQualityScopeOutcomeHorizonMinutes());
         assertEquals("72", response.getData().getDecisionQualityScopeLookbackHours());
         assertEquals("DECISION_TRIGGER_TS_MS", response.getData().getDecisionQualityScopeWindowAnchor());
+        assertEquals("system", response.getData().getDecisionQualityScopeSignalSource());
+        assertEquals("manual", response.getData().getDecisionQualityScopeStrategyType());
+        assertEquals("1m", response.getData().getDecisionQualityScopeInterval());
+        assertEquals("paper-1234567890", response.getData().getDecisionQualityScopeAccountId());
         assertEquals("REALTIME", response.getData().getPaperTradingScopeFeedMode());
         assertEquals("SYSTEM", response.getData().getPaperTradingScopeSignalSource());
         assertEquals("MANUAL", response.getData().getPaperTradingScopeStrategyType());
@@ -1104,6 +1114,7 @@ class CognitionControllerTest {
                         assertTrue(sql.contains("isNotNull(outcome_evaluated_at_ms)"));
                         assertFalse(sql.contains(
                                 "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
+                        assertNoDecisionQualityDimensionFilters(sql);
                         when(rs.next()).thenReturn(false);
                         return extractor.extractData(rs);
                     }
@@ -1118,6 +1129,7 @@ class CognitionControllerTest {
                         assertFalse(sql.contains(
                                 "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"
                         ));
+                        assertNoDecisionQualityDimensionFilters(sql);
                         if (sql.contains("GROUP BY decision_source")) {
                             assertTrue(sql.contains(
                                     "outcome_evaluated_at_ms < toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"
@@ -1142,7 +1154,11 @@ class CognitionControllerTest {
                 null,
                 "30",
                 "72",
-                "outcome_evaluated_at_ms"
+                "outcome_evaluated_at_ms",
+                "bad source'",
+                "bad/type",
+                "1 minute",
+                "account id"
         );
 
         assertEquals(200, response.getCode());
@@ -1150,6 +1166,10 @@ class CognitionControllerTest {
         assertEquals("30", response.getData().getDecisionQualityScopeOutcomeHorizonMinutes());
         assertEquals("72", response.getData().getDecisionQualityScopeLookbackHours());
         assertEquals("OUTCOME_EVALUATED_AT_MS", response.getData().getDecisionQualityScopeWindowAnchor());
+        assertEquals("ALL", response.getData().getDecisionQualityScopeSignalSource());
+        assertEquals("ALL", response.getData().getDecisionQualityScopeStrategyType());
+        assertEquals("ALL", response.getData().getDecisionQualityScopeInterval());
+        assertEquals("ALL", response.getData().getDecisionQualityScopeAccountId());
         assertEquals(2, decisionQualityScopeQueryCount.get());
     }
 
@@ -1589,6 +1609,20 @@ class CognitionControllerTest {
     private static void assertNoFallbackMetadata(ApiResponse<?> response) {
         assertNull(response.getSource(), "Java-only 路由不应声明跨运行时 source");
         assertNull(response.getFallbackReason(), "Java-only 路由不应声明 fallbackReason");
+    }
+
+    private static void assertDecisionQualityDimensionFilters(String sql) {
+        assertTrue(sql.contains("lowerUTF8(signal_source) = lowerUTF8('system')"));
+        assertTrue(sql.contains("lowerUTF8(strategy_type) = lowerUTF8('manual')"));
+        assertTrue(sql.contains("lowerUTF8(timeframe) = lowerUTF8('1m')"));
+        assertTrue(sql.contains("lowerUTF8(account_id) = lowerUTF8('paper-1234567890')"));
+    }
+
+    private static void assertNoDecisionQualityDimensionFilters(String sql) {
+        assertFalse(sql.contains("lowerUTF8(signal_source)"));
+        assertFalse(sql.contains("lowerUTF8(strategy_type)"));
+        assertFalse(sql.contains("lowerUTF8(timeframe)"));
+        assertFalse(sql.contains("lowerUTF8(account_id)"));
     }
 
     private static void assertKpiStringField(CognitionKpiResponse response, String fieldName, String expected) {

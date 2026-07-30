@@ -216,7 +216,9 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 反馈分母。
 抽屉被动关闭时前端写入 `alert_view_duration` KPI 事件，记录查看时长与同一组 trace 元数据；该事件表示浏览/离开信号，
 不进入人工采纳率、否决率或 outcome 反馈分母，显式提交 ACCEPT/REJECT/UNSURE 时才写入 `alert_action`。
-该接口支持可选查询参数 `symbol`、`decisionQualityOutcomeHorizonMinutes`、`decisionQualityLookbackHours`、`paperTradingFeedMode`、`paperTradingSignalSource`、
+该接口支持可选查询参数 `symbol`、`decisionQualityOutcomeHorizonMinutes`、`decisionQualityLookbackHours`、
+`decisionQualityWindowAnchor`、`decisionQualitySignalSource`、`decisionQualityStrategyType`、
+`decisionQualityInterval`、`decisionQualityAccountId`、`paperTradingFeedMode`、`paperTradingSignalSource`、
 `paperTradingStrategyType`、`paperTradingInterval` 与 `paperTradingAccountId`；其中 `symbol` 会同时过滤
 统一建议级 read model `ads_decision_quality_fact` 的总体闭合率、`decisionQualitySourceBreakdown` 来源分层与模拟盘
 `paper_trading_signal` 来源质量指标；`decisionQualityOutcomeHorizonMinutes` 只过滤建议级 read model 中 outcome 相关的
@@ -224,12 +226,17 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 Agent Chat KPI 口径；`decisionQualityLookbackHours` 按 `ads_decision_quality_fact.decision_trigger_ts_ms`
 过滤建议级 read model 的 fact 行，用于把累计质量视图限定到最近 N 小时，不改变告警反馈、Agent Chat 或模拟盘累计 KPI
 口径；响应字段 `decisionQualityScopeWindowAnchor=DECISION_TRIGGER_TS_MS` 明确该最近小时窗口以建议触发时间为锚点，
-不是 outcome 完成时间。`paperTradingFeedMode` 仅接受 `REALTIME` 或
+不是 outcome 完成时间。四个 `decisionQuality*` 维度参数会同时过滤总体 fact、来源分层与 horizon 分布，
+分别对应 `signal_source`、`strategy_type`、`timeframe` 与 `account_id`；比较不区分大小写，非法或超长值按
+未过滤处理。它们只缩小只读统计样本，不改变 outcome 生成、成本假设、样本门槛或漂移阈值。
+`paperTradingFeedMode` 仅接受 `REALTIME` 或
 `MANUAL_DEBUG`，其他模拟盘范围参数会先做安全规范化，非法值按未过滤处理。分析页默认传入当前交易对
 `symbol` 与当前分析周期 `paperTradingInterval`，避免把其他交易对的建议级 fact 或其他周期的模拟盘样本混入当前质量视图。
 响应会回传 `decisionQualityScopeSymbol`、`decisionQualityScopeOutcomeHorizonMinutes`、
-`decisionQualityScopeLookbackHours` 与 `decisionQualityScopeWindowAnchor`，表示服务端规范化后实际应用到建议级
-read model 的交易对范围、outcome 固定窗口范围、最近小时窗口范围与窗口锚点；值为 `ALL` 时代表该维度未过滤。
+`decisionQualityScopeLookbackHours`、`decisionQualityScopeWindowAnchor`、`decisionQualityScopeSignalSource`、
+`decisionQualityScopeStrategyType`、`decisionQualityScopeInterval` 与 `decisionQualityScopeAccountId`，表示服务端
+规范化后实际应用到建议级 read model 的交易对、outcome 固定窗口、最近小时窗口、窗口锚点和四个决策上下文
+范围；除窗口锚点外，值为 `ALL` 时代表该维度未过滤。
 响应会回传 `paperTradingScopeSymbol`、`paperTradingScopeFeedMode`、`paperTradingScopeSignalSource`、
 `paperTradingScopeStrategyType`、`paperTradingScopeInterval` 与 `paperTradingScopeAccountId`，表示服务端规范化后实际应用的模拟盘 KPI
 范围；值为 `ALL` 时代表对应维度未过滤。`paperTradingScopeFeedMode` 只会回显 `ALL`、`REALTIME` 或
@@ -286,7 +293,8 @@ fixed-horizon read model 会按 `dws_kline_1m.open_time` 对齐 entry bar；它�
 `decisionQualityModelSignalSuggestionCount`、`decisionQualityModelSignalOutcomeLinkedCount` 与
 `decisionQualityModelSignalOutcomeLinkedRate`、`decisionQualityScopeSymbol`、
 `decisionQualityScopeOutcomeHorizonMinutes`、`decisionQualityScopeLookbackHours`、
-`decisionQualityScopeWindowAnchor`，并返回
+`decisionQualityScopeWindowAnchor`、`decisionQualityScopeSignalSource`、
+`decisionQualityScopeStrategyType`、`decisionQualityScopeInterval`、`decisionQualityScopeAccountId`，并返回
 `decisionQualityReadinessStatus`、`decisionQualityReadinessReason`、`decisionQualityMinSuggestionCount`、
 `decisionQualityMaxSyntheticOutcomeRate`、`decisionQualitySyntheticOutcomeRate` 与结构化来源分层
 `decisionQualitySourceBreakdown`。其中 `has_suggestion` 的 fact

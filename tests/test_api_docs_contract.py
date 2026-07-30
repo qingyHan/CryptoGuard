@@ -528,6 +528,32 @@ def test_paper_trading_traceability_fields_are_documented_in_cognition_baseline(
         assert cognition_kpi_properties[field].get("type") == expected_type
 
 
+def test_decision_quality_dimension_filters_are_documented_in_cognition_baseline():
+    api_doc = API_DOC.read_text(encoding="utf-8")
+    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    operation = baseline["paths"]["/api/cognition/kpi"]["get"]
+    parameter_names = {parameter["name"] for parameter in operation.get("parameters", [])}
+    response_properties = baseline["components"]["schemas"]["CognitionKpiResponse"]["properties"]
+    request_parameters = {
+        "decisionQualitySignalSource",
+        "decisionQualityStrategyType",
+        "decisionQualityInterval",
+        "decisionQualityAccountId",
+    }
+    response_fields = {
+        "decisionQualityScopeSignalSource",
+        "decisionQualityScopeStrategyType",
+        "decisionQualityScopeInterval",
+        "decisionQualityScopeAccountId",
+    }
+
+    assert request_parameters <= parameter_names
+    assert response_fields <= response_properties.keys()
+    for name in request_parameters | response_fields:
+        assert name in api_doc
+    assert "总体 fact、来源分层与 horizon 分布" in api_doc
+
+
 def test_agent_chat_traceability_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
     baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))

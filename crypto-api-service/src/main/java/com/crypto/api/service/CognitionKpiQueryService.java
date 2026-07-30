@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.dto.CognitionKpiQueryRequest;
 import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
 import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
 import com.crypto.api.service.kpi.FeedbackKpiQuery;
@@ -31,33 +32,24 @@ public class CognitionKpiQueryService {
         this.paperTradingKpiQuery = paperTradingKpiQuery;
     }
 
-    public CognitionKpiResponse query(
-            String symbol,
-            String paperTradingFeedMode,
-            String paperTradingSignalSource,
-            String paperTradingStrategyType,
-            String paperTradingInterval,
-            String paperTradingAccountId,
-            String decisionQualityOutcomeHorizonMinutes,
-            String decisionQualityLookbackHours,
-            String decisionQualityWindowAnchor) {
+    public CognitionKpiResponse query(CognitionKpiQueryRequest request) {
         log.info("接收到获取追因决策 KPI 指标报告请求");
+        CognitionKpiQueryRequest scope = request == null ? CognitionKpiQueryRequest.empty() : request;
+        CognitionKpiQueryRequest.PaperTradingFilters paper = scope.paperTrading();
 
         CognitionKpiResponse feedbackKpi = feedbackKpiQuery.query();
         CognitionKpiResponse agentKpi = agentExperienceKpiQuery.queryAgentChat();
         CognitionKpiResponse alertBriefKpi = agentExperienceKpiQuery.queryAlertBrief();
         CognitionKpiResponse decisionQualityKpi = decisionQualityKpiQuery.query(
-                symbol,
-                decisionQualityOutcomeHorizonMinutes,
-                decisionQualityLookbackHours,
-                decisionQualityWindowAnchor);
+                scope.symbol(),
+                scope.decisionQuality());
         CognitionKpiResponse paperTradingKpi = paperTradingKpiQuery.query(
-                symbol,
-                paperTradingFeedMode,
-                paperTradingSignalSource,
-                paperTradingStrategyType,
-                paperTradingInterval,
-                paperTradingAccountId
+                scope.symbol(),
+                paper.feedMode(),
+                paper.signalSource(),
+                paper.strategyType(),
+                paper.interval(),
+                paper.accountId()
         );
         return CognitionKpiResponse.builder()
                 .mttdMs(feedbackKpi.getMttdMs())
@@ -102,6 +94,10 @@ public class CognitionKpiQueryService {
                         decisionQualityKpi.getDecisionQualityScopeOutcomeHorizonMinutes())
                 .decisionQualityScopeLookbackHours(decisionQualityKpi.getDecisionQualityScopeLookbackHours())
                 .decisionQualityScopeWindowAnchor(decisionQualityKpi.getDecisionQualityScopeWindowAnchor())
+                .decisionQualityScopeSignalSource(decisionQualityKpi.getDecisionQualityScopeSignalSource())
+                .decisionQualityScopeStrategyType(decisionQualityKpi.getDecisionQualityScopeStrategyType())
+                .decisionQualityScopeInterval(decisionQualityKpi.getDecisionQualityScopeInterval())
+                .decisionQualityScopeAccountId(decisionQualityKpi.getDecisionQualityScopeAccountId())
                 .decisionQualitySourceBreakdown(decisionQualityKpi.getDecisionQualitySourceBreakdown())
                 .decisionQualityHorizonBreakdown(decisionQualityKpi.getDecisionQualityHorizonBreakdown())
                 .agentChatCount(agentKpi.getAgentChatCount())
