@@ -60,7 +60,11 @@ class OpenApiConfigTest {
                                 .addProperty("decisionQualityScopeWindowAnchor", new Schema<>().type("string")))
                         .addSchemas("DecisionQualitySourceKpi", new Schema<>()
                                 .addProperty("decisionSource", new Schema<>().type("string"))
-                                .addProperty("readinessStatus", new Schema<>().type("string"))))
+                                .addProperty("readinessStatus", new Schema<>().type("string")))
+                        .addSchemas("DecisionQualityHorizonKpi", new Schema<>()
+                                .addProperty("decisionSource", new Schema<>().type("string"))
+                                .addProperty("statisticalStatus", new Schema<>().type("string"))
+                                .addProperty("driftStatus", new Schema<>().type("string"))))
                 .paths(new Paths()
                         .addPathItem("/api/cognition/kpi",
                                 new PathItem().get(new Operation()
@@ -92,6 +96,9 @@ class OpenApiConfigTest {
                 .get("DecisionQualitySourceKpi");
         Schema<?> sourceDecisionSource = sourceSchema.getProperties().get("decisionSource");
         Schema<?> sourceReadinessStatus = sourceSchema.getProperties().get("readinessStatus");
+        Schema<?> horizonSchema = openAPI.getComponents()
+                .getSchemas()
+                .get("DecisionQualityHorizonKpi");
 
         assertEquals(java.util.List.of("CUMULATIVE_SNAPSHOT"), outcomeMode.getEnum());
         assertTrue(outcomeMode.getDescription().contains("cumulative snapshot"));
@@ -118,6 +125,14 @@ class OpenApiConfigTest {
                 sourceDecisionSource.getEnum()
         );
         assertTrue(sourceDecisionSource.getDescription().contains("decision quality source"));
+        assertEquals(
+                java.util.List.of("READY", "INSUFFICIENT_SAMPLE", "NO_ELIGIBLE_OUTCOME"),
+                horizonSchema.getProperties().get("statisticalStatus").getEnum()
+        );
+        assertEquals(
+                java.util.List.of("NOT_EVALUATED", "STABLE", "WARNING"),
+                horizonSchema.getProperties().get("driftStatus").getEnum()
+        );
         assertEquals(
                 java.util.List.of("DECISION_TRIGGER_TS_MS", "OUTCOME_EVALUATED_AT_MS"),
                 decisionQualityScopeWindowAnchor.getEnum()

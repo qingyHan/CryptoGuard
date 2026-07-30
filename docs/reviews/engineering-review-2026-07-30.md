@@ -63,6 +63,7 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 | 资金费率/基差历史 | IMPLEMENTED_OFFLINE | 默认关闭的协调调度、严格上游校验、小时事实、历史 API、统一告警、Agent 历史优先降级和条件 ReleaseGate 已闭环；30 天连续性、真实告警送达与前端图表待后续阶段 |
 | ODS→DWD→DWS→ADS | IMPLEMENTED_OFFLINE | 部署清单恰好 7 个 core Flink 作业；topic/class 机器校验；真实 checkpoint/吞吐排除 |
 | 跨源 suspect/信任分 | IMPLEMENTED_OFFLINE | `DqSuspectEvent` 已成为 common 正式契约；偏离 σ 以短期热信号进入融合权重，滚动 DQ、偏离因子和最终逐源权重可观测；断连按缺失报价零权重和 coverage 处理，避免重复扣分 |
+| 决策质量 horizon 统计 | IMPLEMENTED_OFFLINE | 独立 horizon fact 保留同 trace 多窗口 outcome；排除 synthetic 后输出成本后净收益、买入持有基准、Wilson/均值区间、分位数和成对窗口漂移；真实样本结论仍后置 |
 | 跨所套利 | CONDITIONAL | Flink 作业、API、告警事件和工作台真实；作业默认可选，成交可行性需真实深度/费用数据 |
 | 告警生命周期/去重/简报 | IMPLEMENTED_OFFLINE | 状态、审计、升级、WebSocket、通知路由有测试；外部邮件/webhook 送达率排除 |
 | 外部通知重试 | IMPLEMENTED_OFFLINE | 失败扫描与重试真实；已接 Redis 调度租约和 5 分钟 execution guard，避免多副本重复外送 |

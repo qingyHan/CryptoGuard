@@ -146,3 +146,15 @@ def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
     assert '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"' in submitter_text
     assert compose_text.count("CROSS_SOURCE_SIGMA_THRESHOLD:") >= 2
     assert "TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:" in compose_text
+
+
+def test_decision_quality_statistical_assumptions_are_explicitly_configured():
+    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+
+    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT=30" in env_text
+    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS=10.0" in env_text
+    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS=20.0" in env_text
+    assert "DECISION_QUALITY_MIN_HORIZON_SAMPLE_COUNT:" in compose_text
+    assert "DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:" in compose_text
+    assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:" in compose_text

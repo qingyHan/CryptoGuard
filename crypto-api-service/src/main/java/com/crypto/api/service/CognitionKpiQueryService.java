@@ -103,6 +103,7 @@ public class CognitionKpiQueryService {
                 .decisionQualityScopeLookbackHours(decisionQualityKpi.getDecisionQualityScopeLookbackHours())
                 .decisionQualityScopeWindowAnchor(decisionQualityKpi.getDecisionQualityScopeWindowAnchor())
                 .decisionQualitySourceBreakdown(decisionQualityKpi.getDecisionQualitySourceBreakdown())
+                .decisionQualityHorizonBreakdown(decisionQualityKpi.getDecisionQualityHorizonBreakdown())
                 .agentChatCount(agentKpi.getAgentChatCount())
                 .agentGroundedCount(agentKpi.getAgentGroundedCount())
                 .agentMissingEvidenceCount(agentKpi.getAgentMissingEvidenceCount())

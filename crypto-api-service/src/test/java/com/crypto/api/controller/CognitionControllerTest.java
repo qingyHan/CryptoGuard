@@ -512,7 +512,7 @@ class CognitionControllerTest {
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
-                    ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     ResultSet rs = mock(ResultSet.class);
                     if (sql.contains("cog_feedback_log")) {
                         assertTrue(sql.contains("decision_action = 'UNSURE'"));
@@ -560,6 +560,14 @@ class CognitionControllerTest {
                         when(rs.getLong("alert_brief_count")).thenReturn(4L);
                         when(rs.getLong("alert_brief_provenance_warning_count")).thenReturn(1L);
                         when(rs.getDouble("alert_brief_provenance_warning_rate")).thenReturn(0.25);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_horizon_fact")) {
+                        assertTrue(sql.contains("outcome_horizon_minutes"));
+                        assertTrue(sql.contains("avg_net_aligned_return_bps"));
+                        assertTrue(sql.contains("avg_buy_hold_net_return_bps"));
+                        assertTrue(sql.contains("stddevSampIf"));
+                        when(rs.next()).thenReturn(false);
                         return extractor.extractData(rs);
                     }
                     if (sql.contains("ads_decision_quality_fact") && sql.contains("GROUP BY decision_source")) {
@@ -953,12 +961,20 @@ class CognitionControllerTest {
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
-                    ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     ResultSet rs = mock(ResultSet.class);
                     if (sql.contains("cog_feedback_log")
                             || sql.contains("agent_chat_response")
                             || sql.contains("alert_brief_generated")) {
                         when(rs.next()).thenReturn(true);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_horizon_fact")) {
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertTrue(sql.contains(
+                                "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
+                        when(rs.next()).thenReturn(false);
                         return extractor.extractData(rs);
                     }
                     if (sql.contains("ads_decision_quality_fact")) {
@@ -1072,13 +1088,22 @@ class CognitionControllerTest {
         when(clickHouseJdbcTemplate.query(anyString(), anyResultSetExtractor()))
                 .thenAnswer(invocation -> {
                     String sql = invocation.getArgument(0);
-                    ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                    ResultSetExtractor<?> extractor = invocation.getArgument(1);
                     ResultSet rs = mock(ResultSet.class);
                     if (sql.contains("cog_feedback_log")
                             || sql.contains("agent_chat_response")
                             || sql.contains("alert_brief_generated")
                             || sql.contains("paper_trading_signal")
                             || sql.contains("ads_paper_trading_fixed_horizon_outcome_1m")) {
+                        when(rs.next()).thenReturn(false);
+                        return extractor.extractData(rs);
+                    }
+                    if (sql.contains("ads_decision_quality_horizon_fact")) {
+                        assertTrue(sql.contains("symbol = 'BTC-USDT'"));
+                        assertTrue(sql.contains("outcome_horizon_minutes = 30"));
+                        assertTrue(sql.contains("isNotNull(outcome_evaluated_at_ms)"));
+                        assertFalse(sql.contains(
+                                "decision_trigger_ts_ms >= toUnixTimestamp64Milli(now64(3)) - 72 * 3600000"));
                         when(rs.next()).thenReturn(false);
                         return extractor.extractData(rs);
                     }
@@ -1138,7 +1163,7 @@ class CognitionControllerTest {
                             "feedback KPI query must not be coupled to optional agent KPI event table"
                     );
                     if (sql.contains("cog_feedback_log")) {
-                        ResultSetExtractor<CognitionKpiResponse> extractor = invocation.getArgument(1);
+                        ResultSetExtractor<?> extractor = invocation.getArgument(1);
                         ResultSet rs = mock(ResultSet.class);
                         when(rs.next()).thenReturn(true);
                         when(rs.getLong("mttd_ms")).thenReturn(15000L);

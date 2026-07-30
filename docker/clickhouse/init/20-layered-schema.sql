@@ -535,6 +535,7 @@ TTL toDateTime(event_time) + INTERVAL 180 DAY;
 -- [P4-6] 决策建议级 trace read model
 -- 从既有 KPI 事件中标准化建议、反馈和证据交互锚点，供后续 outcome/反馈对账复用。
 -- 这些 read model 会随 P4 口径演进，启动时先按依赖倒序刷新 view 定义，避免旧 volume 保留过期 SQL。
+DROP VIEW IF EXISTS ads_decision_quality_horizon_fact;
 DROP VIEW IF EXISTS ads_decision_quality_fact;
 DROP VIEW IF EXISTS ads_paper_trading_fixed_horizon_outcome_1m;
 DROP VIEW IF EXISTS ads_decision_trace_event;
@@ -962,6 +963,88 @@ FROM (
 ) decision_events
 WHERE decision_trace_id != ''
 GROUP BY decision_trace_id;
+
+-- [B3] 固定 horizon 决策质量事实
+-- 与兼容视图 ads_decision_quality_fact 分离：后者每个 trace 只保留最新 outcome，不能用于跨 horizon 比较。
+-- 本视图保持一条 decision_trace_id + outcome_horizon_minutes 一行，并复用建议级元数据。
+CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact AS
+SELECT
+    base.decision_trace_id,
+    base.decision_source,
+    base.symbol,
+    base.decision_trigger_ts_ms,
+    base.account_id,
+    base.feed_mode,
+    base.signal,
+    base.signal_source,
+    base.strategy_type,
+    base.timeframe,
+    outcome.outcome_horizon_minutes,
+    outcome.outcome_return_bps,
+    outcome.outcome_aligned_return_bps,
+    outcome.outcome_max_adverse_excursion_bps,
+    outcome.outcome_label,
+    outcome.outcome_mode,
+    outcome.risk_metric_type,
+    outcome.outcome_provenance,
+    outcome.outcome_evaluated_at_ms
+FROM ads_decision_quality_fact base
+INNER JOIN (
+    SELECT
+        decision_trace_id,
+        toUInt16(source_outcome_horizon_minutes) AS outcome_horizon_minutes,
+        argMaxIf(source_outcome_return_bps, tuple(event_time, source_outcome_evaluated_at_ms),
+            isNotNull(source_outcome_return_bps)) AS outcome_return_bps,
+        argMaxIf(source_outcome_aligned_return_bps, tuple(event_time, source_outcome_evaluated_at_ms),
+            isNotNull(source_outcome_aligned_return_bps)) AS outcome_aligned_return_bps,
+        argMaxIf(source_outcome_max_adverse_excursion_bps, tuple(event_time, source_outcome_evaluated_at_ms),
+            isNotNull(source_outcome_max_adverse_excursion_bps)) AS outcome_max_adverse_excursion_bps,
+        argMaxIf(source_outcome_label, tuple(event_time, source_outcome_evaluated_at_ms),
+            source_outcome_label != '') AS outcome_label,
+        argMaxIf(source_outcome_mode, tuple(event_time, source_outcome_evaluated_at_ms),
+            source_outcome_mode != '') AS outcome_mode,
+        argMaxIf(source_risk_metric_type, tuple(event_time, source_outcome_evaluated_at_ms),
+            source_risk_metric_type != '') AS risk_metric_type,
+        argMaxIf(source_outcome_provenance, tuple(event_time, source_outcome_evaluated_at_ms),
+            source_outcome_provenance != '') AS outcome_provenance,
+        max(source_outcome_evaluated_at_ms) AS outcome_evaluated_at_ms
+    FROM (
+        SELECT
+            event_time,
+            decision_trace_id,
+            outcome_horizon_minutes AS source_outcome_horizon_minutes,
+            outcome_return_bps AS source_outcome_return_bps,
+            outcome_aligned_return_bps AS source_outcome_aligned_return_bps,
+            outcome_max_adverse_excursion_bps AS source_outcome_max_adverse_excursion_bps,
+            outcome_label AS source_outcome_label,
+            outcome_mode AS source_outcome_mode,
+            risk_metric_type AS source_risk_metric_type,
+            outcome_provenance AS source_outcome_provenance,
+            coalesce(outcome_evaluated_at_ms, toInt64(0)) AS source_outcome_evaluated_at_ms
+        FROM ads_decision_trace_event
+        WHERE event_role = 'OUTCOME'
+          AND isNotNull(outcome_horizon_minutes)
+          AND outcome_horizon_minutes > 0
+        UNION ALL
+        SELECT
+            evaluated_at AS event_time,
+            decision_trace_id,
+            toInt64(horizon_minutes) AS source_outcome_horizon_minutes,
+            return_bps AS source_outcome_return_bps,
+            aligned_return_bps AS source_outcome_aligned_return_bps,
+            max_adverse_excursion_bps AS source_outcome_max_adverse_excursion_bps,
+            outcome_label AS source_outcome_label,
+            outcome_mode AS source_outcome_mode,
+            risk_metric_type AS source_risk_metric_type,
+            outcome_provenance AS source_outcome_provenance,
+            toInt64(toUnixTimestamp64Milli(evaluated_at)) AS source_outcome_evaluated_at_ms
+        FROM ads_paper_trading_fixed_horizon_outcome_1m
+        WHERE horizon_minutes > 0
+    ) horizon_events
+    WHERE decision_trace_id != ''
+    GROUP BY decision_trace_id, source_outcome_horizon_minutes
+) outcome ON outcome.decision_trace_id = base.decision_trace_id
+WHERE base.has_suggestion;
 
 CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
     event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),

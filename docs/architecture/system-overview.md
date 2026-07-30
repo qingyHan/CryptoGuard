@@ -209,7 +209,7 @@ L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
 | DWS | `dws_fused_ticker_1s`、`dws_depth_liquidity_1m`、`dws_funding_rate_1h`、`dws_kline_{1m,5m,15m,1h}`(90d→730d)、`dws_onchain_exchange_flow_1h` | ReplacingMergeTree |
 | ADS | `ads_feature_snapshot_1m`、`ads_model_signal_1m` / `_active_1m`、`ads_model_drift_1h`、`ads_signal_outcome_eval_1m`、`ads_dq_{event_quarantine,metrics_1m,diagnosis,suspect_events}`、`ads_source_health_1m`、`ads_arbitrage_alerts`、`ads_onchain_exchange_flow_1h` | 混合 |
 | COG | `cog_evidence_nodes/edges`、`cog_llm_call_log`、`cog_feedback_log`、`cog_kpi_event` | MergeTree |
-| VIEW | `ads_decision_trace_event`、`ads_paper_trading_fixed_horizon_outcome_1m`、`ads_decision_quality_fact` | 决策质量读模型 |
+| VIEW | `ads_decision_trace_event`、`ads_paper_trading_fixed_horizon_outcome_1m`、`ads_decision_quality_fact`、`ads_decision_quality_horizon_fact` | 决策质量读模型；horizon fact 保留同一 trace 的多窗口 outcome |
 
 > `ads_dq_metrics_1m` 与 `ads_source_health_1m` 由 **API 侧定时任务**写入，不是 Flink。
 
@@ -230,6 +230,11 @@ FeatureSnapshotScheduler → ads_feature_snapshot_1m
               → /api/analysis/model/outcomes（带 sampleCount / outcomeCoverage / syntheticExposure / provenance）
                  → 前端 ModelOutcomePanel
 ```
+
+`/api/cognition/kpi` 的 `decisionQualityHorizonBreakdown` 从独立 horizon fact 读取，按
+`decision_source + outcome_horizon_minutes` 输出统计分布。统计样本明确排除 SYNTHETIC outcome；净收益按可配置
+往返成本扣减，并与相同决策时间锚点的买入持有净收益比较。命中率使用 Wilson 95% 区间，平均净收益暴露
+95% 区间；只有当前/上一等长窗口均达到最小样本量才判断均值漂移。所有状态只读，不触发发布、晋升或交易。
 
 配套：`ModelVersionRegistry`（注册 → 审批 → 晋升 → 回滚，全事务 + 审计）、
 `RuleBasedSignalScheduler` 的统计漂移记录、`ModelGateMonitorService`（发布闸门）。仓库内置的 baseline/ONNX

@@ -35,6 +35,10 @@ public class OpenApiConfig {
             List.of("READY", "INSUFFICIENT_SAMPLE", "NO_OUTCOME", "HIGH_SYNTHETIC");
     private static final List<String> DECISION_QUALITY_SOURCE_VALUES =
             List.of("AGENT_CHAT", "PAPER_TRADING", "ALERT_WHY", "MODEL_SIGNAL", "UNKNOWN");
+    private static final List<String> DECISION_QUALITY_HORIZON_STATISTICAL_STATUS_VALUES =
+            List.of("READY", "INSUFFICIENT_SAMPLE", "NO_ELIGIBLE_OUTCOME");
+    private static final List<String> DECISION_QUALITY_HORIZON_DRIFT_STATUS_VALUES =
+            List.of("NOT_EVALUATED", "STABLE", "WARNING");
     private static final List<String> PAPER_TRADING_FEED_MODE_VALUES =
             List.of("REALTIME", "MANUAL_DEBUG");
     private static final List<String> PAPER_TRADING_SCOPE_FEED_MODE_VALUES =
@@ -119,6 +123,7 @@ public class OpenApiConfig {
         return openApi -> {
             applyCognitionKpiResponseSemanticEnums(openApi);
             applyDecisionQualitySourceKpiSemanticEnums(openApi);
+            applyDecisionQualityHorizonKpiSemanticEnums(openApi);
             applyCognitionKpiQueryParameterEnums(openApi);
         };
     }
@@ -194,6 +199,31 @@ public class OpenApiConfig {
                 "readinessStatus",
                 DECISION_QUALITY_READINESS_STATUS_VALUES,
                 "Decision quality source read-only readiness status for sample, outcome, and synthetic exposure checks."
+        );
+    }
+
+    private void applyDecisionQualityHorizonKpiSemanticEnums(OpenAPI openApi) {
+        Schema<?> horizonSchema = componentSchema(openApi, "DecisionQualityHorizonKpi");
+        if (horizonSchema == null || horizonSchema.getProperties() == null) {
+            return;
+        }
+        applyStringEnum(
+                horizonSchema.getProperties(),
+                "decisionSource",
+                DECISION_QUALITY_SOURCE_VALUES,
+                "decision quality source bucket for the fixed outcome horizon."
+        );
+        applyStringEnum(
+                horizonSchema.getProperties(),
+                "statisticalStatus",
+                DECISION_QUALITY_HORIZON_STATISTICAL_STATUS_VALUES,
+                "Statistical readiness after excluding synthetic outcomes and enforcing the minimum sample size."
+        );
+        applyStringEnum(
+                horizonSchema.getProperties(),
+                "driftStatus",
+                DECISION_QUALITY_HORIZON_DRIFT_STATUS_VALUES,
+                "Paired-window mean net-return drift status."
         );
     }
 

@@ -121,6 +121,9 @@ public class CognitionKpiResponse {
     /** 统一建议级质量 fact 的动态来源分层；用于避免继续按来源堆顶层字段 */
     private List<DecisionQualitySourceKpi> decisionQualitySourceBreakdown;
 
+    /** 按决策来源与固定 outcome 窗口拆分的质量分布和统计有效性。 */
+    private List<DecisionQualityHorizonKpi> decisionQualityHorizonBreakdown;
+
     /** Agent 对话回复总数（来自 cog_kpi_event.agent_chat_response） */
     private long agentChatCount;
 

@@ -5,6 +5,7 @@ import com.crypto.cognition.logging.DecisionQualitySourceKpi;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -22,12 +23,23 @@ public class DecisionQualityKpiQuery {
     private static final String DECISION_QUALITY_WINDOW_ANCHOR_OUTCOME_EVALUATED = "OUTCOME_EVALUATED_AT_MS";
     private static final String SCOPE_ALL = "ALL";
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final DecisionQualityHorizonKpiQuery horizonKpiQuery;
+
+    @Value("${cognition.kpi.decision-quality.min-horizon-sample-count:30}")
+    private long minHorizonSampleCount = 30L;
+
+    @Value("${cognition.kpi.decision-quality.assumed-round-trip-cost-bps:10.0}")
+    private double assumedRoundTripCostBps = 10.0d;
+
+    @Value("${cognition.kpi.decision-quality.max-mean-return-drift-bps:20.0}")
+    private double maxMeanReturnDriftBps = 20.0d;
 
     @SuppressFBWarnings(
             value = "EI_EXPOSE_REP2",
             justification = "JdbcTemplate 是由 Spring 管理并按设计共享的线程安全查询依赖")
     public DecisionQualityKpiQuery(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.horizonKpiQuery = new DecisionQualityHorizonKpiQuery(clickHouseJdbcTemplate);
     }
 
     public CognitionKpiResponse query(
@@ -173,6 +185,14 @@ public class DecisionQualityKpiQuery {
                 kpi = emptyDecisionQualityFactKpi(scope);
             }
             kpi.setDecisionQualitySourceBreakdown(queryDecisionQualitySourceBreakdown(scope));
+            kpi.setDecisionQualityHorizonBreakdown(horizonKpiQuery.query(
+                    scope.horizonDimensionFilterClause(),
+                    scope.currentWindowCondition(),
+                    scope.previousWindowCondition(),
+                    scope.lookbackHours() != null,
+                    assumedRoundTripCostBps,
+                    minHorizonSampleCount,
+                    maxMeanReturnDriftBps));
             return kpi;
         } catch (Exception e) {
             log.info("从 ClickHouse 查询建议级质量 fact KPI 失败，保留其他 KPI 并将 fact 指标降级为 0: reason={}",
@@ -421,6 +441,7 @@ public class DecisionQualityKpiQuery {
                 .decisionQualityScopeLookbackHours(scope.responseLookbackHours())
                 .decisionQualityScopeWindowAnchor(scope.responseWindowAnchor())
                 .decisionQualitySourceBreakdown(List.of())
+                .decisionQualityHorizonBreakdown(List.of())
                 .build();
     }
 
@@ -557,6 +578,17 @@ public class DecisionQualityKpiQuery {
             }
             if (lookbackHours != null) {
                 filters.add("((" + currentWindowCondition() + ") OR (" + previousWindowCondition() + "))");
+            }
+            return String.join(" AND ", filters);
+        }
+
+        String horizonDimensionFilterClause() {
+            List<String> filters = new java.util.ArrayList<>();
+            if (symbol != null) {
+                filters.add("symbol = '" + symbol + "'");
+            }
+            if (outcomeHorizonMinutes != null) {
+                filters.add("outcome_horizon_minutes = " + outcomeHorizonMinutes);
             }
             return String.join(" AND ", filters);
         }

@@ -4,7 +4,7 @@
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
 > 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
 > 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 Telegram Bot 直连与部署配置、
-> B1 语义级结果指标、B2 多维信任、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
+> B1 语义级结果指标、B2 多维信任、B3 horizon/统计框架、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
 > 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
 
@@ -134,13 +134,18 @@
 当前统一 `ads_decision_quality_fact` 已覆盖 MODEL_SIGNAL/AGENT_CHAT/ALERT_WHY/PAPER_TRADING 四来源，
 并具备来源分层 breakdown、方向命中率、风险越界率、symbol/feedMode 过滤和 Agent 反馈。**真正的剩余**：
 
-1. **horizon 分层聚合**——多 horizon outcome 目前被压成"最新非空"，1m/5m/30m 的长期质量对比需要独立只读聚合（报告原文明确遗留）；
-2. **质量分布指标**——现有指标只回答"是否闭合到 outcome 锚点"，不评价正负收益分布、MAE 分布；
+1. **horizon 分层聚合（IMPLEMENTED_OFFLINE）**——新增 `ads_decision_quality_horizon_fact`，按
+   `decision_trace_id + outcome_horizon_minutes` 保留每个窗口，不再被兼容 fact 的最新 outcome 覆盖；
+2. **质量分布指标（IMPLEMENTED_OFFLINE）**——`decisionQualityHorizonBreakdown` 按来源+horizon 输出净收益
+   P10/P50/P90、MAE 均值/P95、方向命中及样本数；既有来源 breakdown 继续承担闭合率，不复制字段；
 3. **过滤维度补齐**——`signalSource`/`strategyType`/`interval`/账户维度未进查询参数；
-4. **统计有效性框架**——最小样本量、置信区间、基准策略（如买入持有）、费用/滑点、漂移阈值尚未实施。**没有这个框架，30 天积累的样本无法转化为可信结论**；
+4. **统计有效性框架（IMPLEMENTED_OFFLINE）**——排除 SYNTHETIC outcome，最小有效样本默认 30；命中率使用
+   Wilson 95% 区间，均值公开 95% 区间；可配置往返成本默认 10 bps，并与相同锚点的买入持有净收益比较；
+   仅当当前/上一等长窗口均达到样本门槛时评估均值漂移，默认阈值 20 bps；
 5. 风险越界阈值目前是展示层硬编码 2.0%，按策略/symbol 配置化需先定义字段来源。
 
-**顺序**：B1 的 30 天期结束前完成 1+4（等数据到位即可出第一份质量报告）；2、3、5 按需跟进。
+**剩余顺序**：真实样本统计结论仍等待 B1；过滤维度按实际报告使用补齐。风险阈值字段来源未定义前不做
+展示层参数搬运，也不把离线测试的 `READY` 冒充真实策略有效。
 
 ### B4. 回测 ↔ 模拟盘撮合口径统一
 

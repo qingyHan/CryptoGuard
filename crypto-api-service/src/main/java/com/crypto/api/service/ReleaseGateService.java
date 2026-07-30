@@ -88,6 +88,12 @@ public class ReleaseGateService {
                     "outcome_trade_count", "outcome_final_capital",
                     "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
                     "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_evaluated_at_ms")),
+            Map.entry("ads_decision_quality_horizon_fact", List.of(
+                    "decision_trace_id", "decision_source", "symbol", "decision_trigger_ts_ms",
+                    "account_id", "feed_mode", "signal", "signal_source", "strategy_type", "timeframe",
+                    "outcome_horizon_minutes", "outcome_return_bps", "outcome_aligned_return_bps",
+                    "outcome_max_adverse_excursion_bps", "outcome_label", "outcome_mode",
+                    "risk_metric_type", "outcome_provenance", "outcome_evaluated_at_ms")),
             Map.entry("ads_paper_trading_fixed_horizon_outcome_1m", List.of(
                     "decision_trace_id", "symbol", "account_id", "feed_mode",
                     "signal", "signal_source", "strategy_type", "timeframe",

@@ -345,6 +345,19 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 结果缺失或合成暴露风险，不是来源级 ReleaseGate，也不会阻断发布或触发自动执行。
 这些质量与 provenance 字段仍然来自统一建议级 read model 的只读聚合，不代表真实收益承诺，也不会触发自动交易。
 后续新增来源对比应优先扩展该列表，避免继续为每个来源堆顶层字段。
+同一响应还返回 `decisionQualityHorizonBreakdown`。该列表来自
+`ads_decision_quality_horizon_fact`，一行对应一个 `decisionSource + outcomeHorizonMinutes`，不会把同一
+`decisionTraceId` 的 1m/5m/30m outcome 压成最新一条。每行公开 `sampleCount`、`hitCount`、`hitRate`、
+`hitRateCiLower/Upper`、`avgGrossAlignedReturnBps`、`avgNetAlignedReturnBps`、
+`avgBuyHoldNetReturnBps`、`excessNetReturnVsBuyHoldBps`、`netReturnStddevBps`、
+`meanNetReturnCiLowerBps/UpperBps`、净收益 P10/P50/P90、MAE 均值/P95、当前与上一等长窗口样本和均值漂移。
+统计分母只包含收益字段完整且 `outcomeProvenance != SYNTHETIC` 的 outcome；排除数量通过
+`excludedSyntheticCount` 公开。默认最小样本数 30、假设往返成本 10 bps、均值漂移告警阈值 20 bps，均由
+环境变量显式配置。命中率区间采用 Wilson 95% 区间，均值区间采用样本标准差的 95% 正态近似；买入持有
+基准使用相同决策时间锚点的原始标的收益并扣除同一往返成本。`statisticalStatus` 只可为
+`READY / INSUFFICIENT_SAMPLE / NO_ELIGIBLE_OUTCOME`；`driftStatus` 只可为
+`NOT_EVALUATED / STABLE / WARNING`，且仅当传入 lookback 且当前、上一等长窗口都达到最小样本数时评估。
+这些字段是只读统计解释，不是收益承诺，不触发 ReleaseGate、模型晋升、参数变更或交易执行。
 当前统一 read model 的 `decisionSource` 只读来源桶可取 `AGENT_CHAT`、`PAPER_TRADING`、`ALERT_WHY`、
 `MODEL_SIGNAL` 或 `UNKNOWN`；其中 `UNKNOWN` 表示事件暂未能归入已知建议来源桶。该字段只用于分层解释和
 客户端类型处理，不允许作为交易、参数变更、通知发送或 ReleaseGate 阻断动作的触发条件。

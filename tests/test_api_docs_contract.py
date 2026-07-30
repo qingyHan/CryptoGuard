@@ -271,6 +271,7 @@ def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline()
         "decisionQualityScopeLookbackHours": "string",
         "decisionQualityScopeWindowAnchor": "string",
         "decisionQualitySourceBreakdown": "array",
+        "decisionQualityHorizonBreakdown": "array",
         "paperTradingScopeFeedMode": "string",
     }
 
@@ -303,6 +304,11 @@ def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline()
     assert "INSUFFICIENT_SAMPLE" in api_doc
     assert "HIGH_SYNTHETIC" in api_doc
     assert "decisionQualitySourceBreakdown" in api_doc
+    assert "decisionQualityHorizonBreakdown" in api_doc
+    assert "ads_decision_quality_horizon_fact" in api_doc
+    assert "Wilson 95%" in api_doc
+    assert "avgBuyHoldNetReturnBps" in api_doc
+    assert "excludedSyntheticCount" in api_doc
     assert "GROUP BY decision_source" in api_doc
     assert "alert_brief_generated" in api_doc
     assert "alert brief 事件会作为 `ALERT_WHY` 来源的 `SUGGESTION`" in api_doc
@@ -318,6 +324,52 @@ def test_decision_quality_fact_kpi_fields_are_documented_in_cognition_baseline()
     }
     assert "decisionQualityWindowAnchor" in cognition_kpi_parameters
     assert "paperTradingFeedMode" in cognition_kpi_parameters
+
+    horizon_schema = baseline["components"]["schemas"]["DecisionQualityHorizonKpi"]
+    horizon_properties = horizon_schema["properties"]
+    expected_horizon_fields = {
+        "decisionSource",
+        "outcomeHorizonMinutes",
+        "sampleCount",
+        "hitCount",
+        "hitRate",
+        "hitRateCiLower",
+        "hitRateCiUpper",
+        "avgGrossAlignedReturnBps",
+        "avgNetAlignedReturnBps",
+        "avgBuyHoldNetReturnBps",
+        "excessNetReturnVsBuyHoldBps",
+        "netReturnStddevBps",
+        "meanNetReturnCiLowerBps",
+        "meanNetReturnCiUpperBps",
+        "p10NetReturnBps",
+        "p50NetReturnBps",
+        "p90NetReturnBps",
+        "avgMaeBps",
+        "p95MaeBps",
+        "excludedSyntheticCount",
+        "previousSampleCount",
+        "previousAvgNetAlignedReturnBps",
+        "avgNetReturnDriftBps",
+        "driftStatus",
+        "driftReason",
+        "statisticalStatus",
+        "statisticalReason",
+        "minSampleCount",
+        "assumedRoundTripCostBps",
+        "maxMeanReturnDriftBps",
+    }
+    assert expected_horizon_fields <= set(horizon_properties)
+    assert horizon_properties["statisticalStatus"]["enum"] == [
+        "READY",
+        "INSUFFICIENT_SAMPLE",
+        "NO_ELIGIBLE_OUTCOME",
+    ]
+    assert horizon_properties["driftStatus"]["enum"] == [
+        "NOT_EVALUATED",
+        "STABLE",
+        "WARNING",
+    ]
     paper_trading_feed_mode_values = ["REALTIME", "MANUAL_DEBUG"]
     paper_trading_feed_mode_schema = next(
         parameter["schema"]

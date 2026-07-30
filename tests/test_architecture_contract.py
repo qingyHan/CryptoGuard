@@ -319,6 +319,7 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
     ddl = read("docker/clickhouse/init/20-layered-schema.sql")
 
     dependent_view_order = [
+        "ads_decision_quality_horizon_fact",
         "ads_decision_quality_fact",
         "ads_paper_trading_fixed_horizon_outcome_1m",
         "ads_decision_trace_event",
@@ -327,6 +328,7 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
         "ads_decision_trace_event",
         "ads_paper_trading_fixed_horizon_outcome_1m",
         "ads_decision_quality_fact",
+        "ads_decision_quality_horizon_fact",
     ]
 
     drop_indexes = []
@@ -341,6 +343,44 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
     assert drop_indexes == sorted(drop_indexes)
     create_indexes = [ddl.index(f"CREATE VIEW IF NOT EXISTS {view}") for view in create_view_order]
     assert create_indexes == sorted(create_indexes)
+
+
+def test_decision_quality_horizon_fact_preserves_each_outcome_window():
+    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
+
+    assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
+    horizon_view = ddl[ddl.index("CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact"):]
+    assert "FROM ads_decision_quality_fact base" in horizon_view
+    assert "FROM ads_decision_trace_event" in horizon_view
+    assert "FROM ads_paper_trading_fixed_horizon_outcome_1m" in horizon_view
+    assert "GROUP BY decision_trace_id, source_outcome_horizon_minutes" in horizon_view
+    assert "outcome.decision_trace_id = base.decision_trace_id" in horizon_view
+    assert "WHERE base.has_suggestion" in horizon_view
+    assert '"ads_decision_quality_horizon_fact"' in release_gate
+    for column in [
+        "decision_trace_id",
+        "decision_source",
+        "symbol",
+        "decision_trigger_ts_ms",
+        "account_id",
+        "feed_mode",
+        "signal",
+        "signal_source",
+        "strategy_type",
+        "timeframe",
+        "outcome_horizon_minutes",
+        "outcome_return_bps",
+        "outcome_aligned_return_bps",
+        "outcome_max_adverse_excursion_bps",
+        "outcome_label",
+        "outcome_mode",
+        "risk_metric_type",
+        "outcome_provenance",
+        "outcome_evaluated_at_ms",
+    ]:
+        assert column in horizon_view
+        assert f'"{column}"' in release_gate
 
 
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
