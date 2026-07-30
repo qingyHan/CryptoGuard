@@ -114,10 +114,12 @@ Python 或部署级启停权威。
 `FusionPriceEngine` 每秒计算一次加权中位数：
 
 ```text
-effectiveWeight = staticBaseWeight × rollingTrust
+effectiveWeight = staticBaseWeight × currentDq × rollingDq × deviationTrust
   静态权重：binance 1.05 / okx 1.00 / bybit 0.95
-  rollingTrust ≤ 0.2 → 权重强制归零（闪崩阻断）
-  Redis 未命中 → 回退 1.0
+  rollingDq：TrustScoreRollingJob 的 1 分钟滑动均值
+  deviationTrust：CrossSourceValidator 偏离 σ 的短期惩罚；无/旧/非法信号为 1.0
+  rollingDq × deviationTrust ≤ 0.2 → 权重强制归零（闪崩阻断）
+  Redis 未命中 → 对应动态因子回退 1.0
 confidence = avgDq × coverage
 ```
 
@@ -172,8 +174,10 @@ L3 DWD 质量门  DwdEtlJob    阈值 dqScore < 0.5 → 隔离
      TradeDeduplicator: key = symbol|tradeId，ValueState TTL 10min
      Flink metrics: dwd_quality_gate.{input, passed, quarantined, late_event, reason.*}
 
-L4 跨源证伪   CrossSourceValidator
-     deviationSigma = deviation / stddev ≥ 3.0（至少 2 个源）
+L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
+     每源中位价对比“其余来源”的中位共识
+     deviationScale = max(peerStddev, |peerConsensus| × 0.5%)
+     deviationSigma = deviation / deviationScale ≥ 3.0
 ```
 
 **隔离事件流转与自愈闭环**：
@@ -188,9 +192,11 @@ L4 跨源证伪   CrossSourceValidator
               └─► Collector 读取 → SUPPRESS_SYMBOLS / REDUCE_LOAD / PAUSE_EXCHANGE → 重建订阅
 ```
 
-**信任分**：`TrustScoreRollingJob` 用 1 分钟滑窗（10s 步长）算 dqScore 均值，写 Redis（TTL 2h），回喂 `FusionPriceEngine` 权重。
-
-> 口径说明：信任分目前**只有 dqScore 一个维度**，而 dqScore 本身只由「有效性 + 延迟」决定，未纳入偏离度、断连率等。解读时不要当作综合可信度。
+**信任分**：`TrustScoreRollingJob` 用 1 分钟滑窗（10s 步长）算 dqScore 均值，写 Redis（TTL 2h）；
+`CrossSourceValidator` 把达到阈值的偏离 σ 写成短期热信号。`FusionPriceEngine` 在消费点合成滚动 DQ 与
+偏离惩罚，逐源 `sourceTrust/sourceWeights` 随融合事实公开。断连不重复计入信任分：缺失报价已经是零权重，
+覆盖率会独立降低 confidence；collector 内存中的端点惩罚也不跨运行时伪装成 Flink 输入。
+既有事件/表字段 `stddev` 为兼容名称，当前保存的是实际用于复算 σ 的 `deviationScale`。
 
 ### 4.6 存储分层
 

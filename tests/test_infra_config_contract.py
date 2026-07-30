@@ -132,3 +132,17 @@ def test_funding_history_uses_one_switch_for_collection_and_release_gate():
     assert "FUNDING_HISTORY_ENABLED: ${FUNDING_HISTORY_ENABLED:-false}" in compose_text
     assert "funding-history-required: ${FUNDING_HISTORY_ENABLED:false}" in api_text
     assert "RELEASE_GATE_FUNDING_HISTORY_REQUIRED" not in compose_text
+
+
+def test_cross_source_deviation_signal_is_wired_to_flink_and_collector():
+    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
+
+    assert "CROSS_SOURCE_SIGMA_THRESHOLD=3.0" in env_text
+    assert "CROSS_SOURCE_MIN_SOURCES=3" in env_text
+    assert "TRUST_DEVIATION_PENALTY_PER_SIGMA=0.25" in env_text
+    assert '--redis.host "${REDIS_HOST}"' in submitter_text
+    assert '--deviation.signal.ttl.seconds "${CROSS_SOURCE_DEVIATION_SIGNAL_TTL_SECONDS}"' in submitter_text
+    assert compose_text.count("CROSS_SOURCE_SIGMA_THRESHOLD:") >= 2
+    assert "TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:" in compose_text

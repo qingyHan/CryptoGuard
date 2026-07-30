@@ -53,6 +53,12 @@ public final class RedisKeys {
      */
     public static final String DEPTH_SNAPSHOT_PREFIX = "market:depth:";
 
+    /** 滚动 DQ 信任分：cognition:trust:{source}:{symbol}。 */
+    public static final String TRUST_SCORE_PREFIX = "cognition:trust:";
+
+    /** 跨源偏离热信号：cognition:trust:deviation:{source}:{symbol}。 */
+    public static final String TRUST_DEVIATION_PREFIX = "cognition:trust:deviation:";
+
     /**
      * 构建实时价格键
      *
@@ -102,6 +108,22 @@ public final class RedisKeys {
             throw new IllegalArgumentException("exchange must not be blank");
         }
         return DEPTH_SNAPSHOT_PREFIX + exchange + ":" + symbol;
+    }
+
+    public static String buildTrustScoreKey(String source, String symbol) {
+        return buildSourceSymbolKey(TRUST_SCORE_PREFIX, source, symbol);
+    }
+
+    public static String buildTrustDeviationKey(String source, String symbol) {
+        return buildSourceSymbolKey(TRUST_DEVIATION_PREFIX, source, symbol);
+    }
+
+    private static String buildSourceSymbolKey(String prefix, String source, String symbol) {
+        validateSymbol(symbol);
+        if (source == null || source.isBlank()) {
+            throw new IllegalArgumentException("source must not be blank");
+        }
+        return prefix + source.trim().toLowerCase() + ":" + symbol;
     }
 
     private static void validateSymbol(String symbol) {

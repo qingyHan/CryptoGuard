@@ -4,11 +4,11 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
+import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.OnChainTransferEvent;
 import com.crypto.common.entity.TradeEvent;
 
-import java.util.Map;
 import java.util.List;
 
 /**
@@ -62,11 +62,10 @@ public final class KafkaTopics {
     /**
      * 交叉证伪质疑异动主题 (3.3)
      * <p>
-     * <strong>Payload:</strong> SuspectEvent JSON（类型定义在 crypto-flink-jobs 的
-     * {@code CrossSourceValidator.SuspectEvent}，crypto-common 不依赖下游模块，故契约中以 Map 描述）<br>
+     * <strong>Payload:</strong> {@link DqSuspectEvent} JSON<br>
      * <strong>Producer:</strong> Flink CrossSourceValidator<br>
-     * <strong>Consumer:</strong> 暂无 Kafka 消费者；下游一律从 ClickHouse
-     * {@code ads_dq_suspect_events} 读取（该表由同一作业直接写入）。<br>
+     * <strong>Consumer:</strong> 暂无 Kafka 消费者；同一 Flink 作业会把事件并行写入 ClickHouse
+     * {@code ads_dq_suspect_events} 与 Redis 短期偏离信号，历史查询读取 ClickHouse。<br>
      * </p>
      */
     public static final String CRYPTO_TRADES_SUSPECT = "crypto-trades-suspect";
@@ -158,11 +157,11 @@ public final class KafkaTopics {
                 new TopicContract(
                         CRYPTO_TRADES_SUSPECT,
                         "v1.suspect-event",
-                        "SuspectEvent JSON (CrossSourceValidator.SuspectEvent, defined in crypto-flink-jobs)",
-                        Map.class,
+                        "DqSuspectEvent JSON",
+                        DqSuspectEvent.class,
                         "data-quality",
                         List.of("CrossSourceValidator"),
-                        // Kafka 侧无消费者：下游从 ClickHouse ads_dq_suspect_events 读取（同一作业直接写入）。
+                        // Kafka 侧暂无消费者：同一 Flink 作业直接投影 ClickHouse 历史事实与 Redis 热信号。
                         List.of(),
                         TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(

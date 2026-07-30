@@ -4,6 +4,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.entity.ArbitrageAlertEvent;
 import com.crypto.common.entity.DepthEvent;
 import com.crypto.common.entity.DqRejectedTradeEvent;
+import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.OrderBookLevel;
 import com.crypto.common.entity.TradeEvent;
@@ -32,6 +33,7 @@ class KafkaTopicPayloadContractTest {
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_TRADES, TradeEvent.class);
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_TRADES_DWD, TradeEvent.class);
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE, DqRejectedTradeEvent.class);
+        CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_TRADES_SUSPECT, DqSuspectEvent.class);
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_KLINE, KlineData.class);
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_ALERTS, AlertRecord.class);
         CORE_PAYLOAD_CLASSES.put(KafkaTopics.CRYPTO_ARBITRAGE, ArbitrageAlertEvent.class);
@@ -90,6 +92,7 @@ class KafkaTopicPayloadContractTest {
         return switch (topic) {
             case KafkaTopics.CRYPTO_TRADES, KafkaTopics.CRYPTO_TRADES_DWD -> tradeEvent();
             case KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE -> dqRejectedTradeEvent();
+            case KafkaTopics.CRYPTO_TRADES_SUSPECT -> dqSuspectEvent();
             case KafkaTopics.CRYPTO_KLINE -> klineData();
             case KafkaTopics.CRYPTO_ALERTS -> alertRecord();
             case KafkaTopics.CRYPTO_ARBITRAGE -> arbitrageAlertEvent();
@@ -136,6 +139,20 @@ class KafkaTopicPayloadContractTest {
                 .reasonDetail("price must be positive")
                 .stage("dwd-cleaning")
                 .rawEventJson("{\"fixture\":true}")
+                .build();
+    }
+
+    private static DqSuspectEvent dqSuspectEvent() {
+        return DqSuspectEvent.builder()
+                .eventId("suspect-contract-1")
+                .timestamp(1_780_000_002_000L)
+                .symbol("BTC-USDT")
+                .suspectSource("bybit")
+                .sourceMedian(90_000.0)
+                .consensusMedian(92_500.0)
+                .deviation(2_500.0)
+                .stddev(700.0)
+                .deviationSigma(3.5714)
                 .build();
     }
 
@@ -234,6 +251,11 @@ class KafkaTopicPayloadContractTest {
                 DqRejectedTradeEvent event = (DqRejectedTradeEvent) restored;
                 assertEquals("NEGATIVE_PRICE", event.getReasonCode());
                 assertEquals("{\"fixture\":true}", event.getRawEventJson());
+            }
+            case KafkaTopics.CRYPTO_TRADES_SUSPECT -> {
+                DqSuspectEvent event = (DqSuspectEvent) restored;
+                assertEquals("bybit", event.getSuspectSource());
+                assertEquals(3.5714, event.getDeviationSigma());
             }
             case KafkaTopics.CRYPTO_KLINE -> {
                 KlineData event = (KlineData) restored;

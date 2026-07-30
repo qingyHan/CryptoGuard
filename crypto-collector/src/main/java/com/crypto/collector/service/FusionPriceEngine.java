@@ -1,8 +1,10 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -24,15 +26,15 @@ import java.util.concurrent.TimeUnit;
  *
  * <h3>3.2 动态信任度加权升级</h3>
  * <p>
- * 融合价格计算公式由原来的纯静态权重升级为：
- * {@code effectiveWeight = staticBaseWeight × rollingTrust}。
- * 其中 {@code rollingTrust} 从 Redis 缓存 {@code cognition:trust:{source}:{symbol}} 读取，
- * 由 Flink {@code TrustScoreRollingJob} 以 1 分钟滑动窗口（10 秒步长）持续更新。
+ * 融合价格计算公式由原来的纯静态权重升级为
+ * {@code effectiveWeight = staticBaseWeight × currentDq × rollingDq × deviationTrust}。
+ * {@code rollingDq} 由 Flink {@code TrustScoreRollingJob} 以 1 分钟滑动窗口持续更新；
+ * {@code deviationTrust} 来自跨源证伪短期热信号，无有效信号时为 1。
  * </p>
  * <p>
  * <strong>安全防线</strong>：
  * <ul>
- *   <li>当某源 {@code rollingTrust ≤ 0.2} 时，物理将其权重降为 0，强力阻断闪崩污染</li>
+ *   <li>当某源综合信任因子不高于 0.2 时，物理将其权重降为 0</li>
  *   <li>当 Redis 超时或连接异常时，秒级退回到默认静态权重硬防线</li>
  * </ul>
  * </p>
@@ -49,8 +51,6 @@ import java.util.concurrent.TimeUnit;
 public class FusionPriceEngine {
 
     static final String PRICE_CHANNEL = "crypto:price";
-    /** Redis 信任度缓存 Key 前缀模板 */
-    static final String TRUST_KEY_PREFIX = "cognition:trust:";
     /** 信任度极低阈值——低于此值的数据源将被物理阻断 (3.2 安全防线) */
     static final BigDecimal TRUST_BLOCK_THRESHOLD = new BigDecimal("0.2");
     /** 信任度缓存未命中或 Redis 故障时的默认信任因子 (静态权重退避防线) */
@@ -58,6 +58,18 @@ public class FusionPriceEngine {
 
     private static final Map<String, BigDecimal> SOURCE_BASE_WEIGHTS = SourceConstants.SOURCE_BASE_WEIGHTS;
     private static final BigDecimal DQ_FALLBACK_SCORE = new BigDecimal("0.70");
+
+    @Value("${collector.fusion.deviation.sigma-threshold:3.0}")
+    private BigDecimal deviationSigmaThreshold = new BigDecimal("3.0");
+
+    @Value("${collector.fusion.deviation.penalty-per-sigma:0.25}")
+    private BigDecimal deviationPenaltyPerSigma = new BigDecimal("0.25");
+
+    @Value("${collector.fusion.deviation.max-penalty:0.80}")
+    private BigDecimal deviationMaxPenalty = new BigDecimal("0.80");
+
+    @Value("${collector.fusion.deviation.max-signal-age-ms:120000}")
+    private long deviationMaxSignalAgeMs = 120_000L;
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final SourceHealthService sourceHealthService;
@@ -114,10 +126,12 @@ public class FusionPriceEngine {
         Map<String, BigDecimal> sourceWeights = new ConcurrentHashMap<>();
         // 逐源数据质量分：供 api 侧在「按所选源重算置信度」时计算 avgDq，无需回读 market:source:* 键。
         Map<String, BigDecimal> sourceDq      = new ConcurrentHashMap<>();
+        Map<String, BigDecimal> sourceTrust   = new ConcurrentHashMap<>();
         for (SourceHealthService.SourceQuote q : quotes) {
             sourcePrices.put(q.source(), q.price());
             sourceWeights.put(q.source(), q.weight());
             sourceDq.put(q.source(), q.dqScore());
+            sourceTrust.put(q.source(), q.trustFactor());
         }
 
         Instant timestamp = Instant.now();
@@ -127,6 +141,7 @@ public class FusionPriceEngine {
         fusedPayload.put("sourcePrices",  sourcePrices);
         fusedPayload.put("sourceWeights", sourceWeights);
         fusedPayload.put("sourceDq",      sourceDq);
+        fusedPayload.put("sourceTrust",   sourceTrust);
         fusedPayload.put("confidence",    confidence);
         fusedPayload.put("timestamp",     timestamp.toString());
 
@@ -176,10 +191,19 @@ public class FusionPriceEngine {
 
             // 获取滚动信任因子
             BigDecimal rollingTrust = readRollingTrust(source, symbol);
+            BigDecimal deviationTrust = readDeviationTrust(source, symbol);
+            BigDecimal compositeTrust = rollingTrust.multiply(deviationTrust)
+                    .max(BigDecimal.ZERO)
+                    .min(BigDecimal.ONE);
+            if (compositeTrust.compareTo(TRUST_BLOCK_THRESHOLD) <= 0) {
+                log.warn("数据源 [{}:{}] 综合信任度 {} 低于阈值 {}，融合权重归零",
+                        source, symbol, compositeTrust, TRUST_BLOCK_THRESHOLD);
+                compositeTrust = BigDecimal.ZERO;
+            }
             // 计算有效融合权重
-            BigDecimal effectiveWeight = baseWeight.multiply(dqScore).multiply(rollingTrust);
+            BigDecimal effectiveWeight = baseWeight.multiply(dqScore).multiply(compositeTrust);
 
-            return new SourceHealthService.SourceQuote(source, price, dqScore, effectiveWeight);
+            return new SourceHealthService.SourceQuote(source, price, dqScore, effectiveWeight, compositeTrust);
         } catch (Exception e) {
             log.warn("解析数据源 [{}:{}] 原始行情数据失败: {}", source, symbol, e.getMessage());
             return null;
@@ -194,7 +218,7 @@ public class FusionPriceEngine {
      * @return 过滤后的动态信任评分
      */
     private BigDecimal readRollingTrust(String source, String symbol) {
-        String key = TRUST_KEY_PREFIX + source + ":" + symbol;
+        String key = RedisKeys.buildTrustScoreKey(source, symbol);
         try {
             Object val = redisTemplate.opsForValue().get(key);
             if (val == null) {
@@ -204,17 +228,68 @@ public class FusionPriceEngine {
             if (trust == null) {
                 return TRUST_DEFAULT;
             }
-            // 安全防线：低于阈值（0.2）则物理阻断，返回 ZERO
-            if (trust.compareTo(TRUST_BLOCK_THRESHOLD) <= 0) {
-                log.warn("数据源 [{}:{}] 滚动信任度 {} 低于阈值 {}，强力启动物理阻断安全线！",
-                        source, symbol, trust, TRUST_BLOCK_THRESHOLD);
-                return BigDecimal.ZERO;
-            }
-            return trust;
+            return trust.max(BigDecimal.ZERO).min(BigDecimal.ONE);
         } catch (Exception e) {
             log.warn("从 Redis 读取数据源 [{}:{}] 滚动信任评分时发生故障，将秒级退回到默认静态权重硬防线！错误：{}",
                     source, symbol, e.getMessage());
             return TRUST_DEFAULT;
+        }
+    }
+
+    private BigDecimal readDeviationTrust(String source, String symbol) {
+        String key = RedisKeys.buildTrustDeviationKey(source, symbol);
+        try {
+            Object raw = redisTemplate.opsForValue().get(key);
+            return deviationTrustFactor(
+                    raw,
+                    System.currentTimeMillis(),
+                    deviationMaxSignalAgeMs,
+                    deviationSigmaThreshold,
+                    deviationPenaltyPerSigma,
+                    deviationMaxPenalty);
+        } catch (Exception ex) {
+            log.warn("读取跨源偏离信号失败，保持当前滚动信任分: source={}, symbol={}, type={}",
+                    source, symbol, ex.getClass().getSimpleName());
+            return BigDecimal.ONE;
+        }
+    }
+
+    static BigDecimal deviationTrustFactor(
+            Object raw,
+            long nowMs,
+            long maxAgeMs,
+            BigDecimal sigmaThreshold,
+            BigDecimal penaltyPerSigma,
+            BigDecimal maxPenalty) {
+        if (raw == null) {
+            return BigDecimal.ONE;
+        }
+        try {
+            String[] parts = raw.toString().split("\\|", -1);
+            if (parts.length != 2) {
+                return BigDecimal.ONE;
+            }
+            long eventTime = Long.parseLong(parts[0]);
+            BigDecimal sigma = new BigDecimal(parts[1]);
+            long ageMs = nowMs - eventTime;
+            if (eventTime <= 0L || ageMs < -10_000L || ageMs > Math.max(1L, maxAgeMs)
+                    || sigma.signum() < 0) {
+                return BigDecimal.ONE;
+            }
+            BigDecimal safeThreshold = sigmaThreshold == null ? new BigDecimal("3.0")
+                    : sigmaThreshold.max(BigDecimal.ZERO);
+            if (sigma.compareTo(safeThreshold) < 0) {
+                return BigDecimal.ONE;
+            }
+            BigDecimal safePerSigma = penaltyPerSigma == null ? BigDecimal.ZERO
+                    : penaltyPerSigma.max(BigDecimal.ZERO).min(BigDecimal.ONE);
+            BigDecimal safeMaxPenalty = maxPenalty == null ? BigDecimal.ZERO
+                    : maxPenalty.max(BigDecimal.ZERO).min(BigDecimal.ONE);
+            BigDecimal penaltyUnits = sigma.subtract(safeThreshold).add(BigDecimal.ONE);
+            BigDecimal penalty = penaltyUnits.multiply(safePerSigma).min(safeMaxPenalty);
+            return BigDecimal.ONE.subtract(penalty).max(BigDecimal.ZERO);
+        } catch (RuntimeException ex) {
+            return BigDecimal.ONE;
         }
     }
 

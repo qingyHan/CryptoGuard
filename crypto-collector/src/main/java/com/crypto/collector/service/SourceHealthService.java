@@ -402,7 +402,12 @@ public class SourceHealthService {
 
     // ─── inner types ─────────────────────────────────────────────────
 
-    public record SourceQuote(String source, BigDecimal price, BigDecimal dqScore, BigDecimal weight) {
+    public record SourceQuote(
+            String source,
+            BigDecimal price,
+            BigDecimal dqScore,
+            BigDecimal weight,
+            BigDecimal trustFactor) {
     }
 
     public record SymbolSourceHealth(int expectedSources, int availableSources, Set<String> availableSourceSet,

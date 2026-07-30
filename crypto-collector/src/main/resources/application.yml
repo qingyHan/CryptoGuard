@@ -161,6 +161,11 @@ collector:
     enabled: ${COLLECTOR_FUSION_ENABLED:true}
     refresh-interval-ms: ${COLLECTOR_FUSION_REFRESH_INTERVAL_MS:1000}
     initial-delay-ms: ${COLLECTOR_FUSION_INITIAL_DELAY_MS:1000}
+    deviation:
+      sigma-threshold: ${CROSS_SOURCE_SIGMA_THRESHOLD:3.0}
+      penalty-per-sigma: ${TRUST_DEVIATION_PENALTY_PER_SIGMA:0.25}
+      max-penalty: ${TRUST_DEVIATION_MAX_PENALTY:0.80}
+      max-signal-age-ms: ${TRUST_DEVIATION_MAX_SIGNAL_AGE_MS:120000}
     clickhouse:
       enabled: ${COLLECTOR_FUSION_CLICKHOUSE_ENABLED:true}
       # 库名必须是 crypto_data（ClickHouse 分层建表脚本创建的库）。

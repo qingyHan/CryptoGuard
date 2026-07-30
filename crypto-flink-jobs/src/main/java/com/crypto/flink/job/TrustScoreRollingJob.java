@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
@@ -334,7 +335,7 @@ public class TrustScoreRollingJob {
             }
 
             CompletableFuture.runAsync(() -> {
-                String redisKey = "cognition:trust:" + safe(input.getSource()) + ":" + safe(input.getSymbol());
+                String redisKey = RedisKeys.buildTrustScoreKey(input.getSource(), input.getSymbol());
                 String value = String.valueOf(input.getAvgDqScore());
                 try (Jedis jedis = jedisPool.getResource()) {
                     jedis.setex(redisKey, REDIS_TTL_SECONDS, value);

@@ -63,8 +63,10 @@ class SourceHealthServiceTest {
                 List.of("BTC-USDT"));
 
         service.updateSourceCoverageMetrics("BTC-USDT", List.of(
-                new SourceHealthService.SourceQuote("okx", new BigDecimal("50000"), BigDecimal.ONE, BigDecimal.ONE),
-                new SourceHealthService.SourceQuote("binance", new BigDecimal("50001"), BigDecimal.ONE, BigDecimal.ONE)));
+                new SourceHealthService.SourceQuote(
+                        "okx", new BigDecimal("50000"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE),
+                new SourceHealthService.SourceQuote(
+                        "binance", new BigDecimal("50001"), BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE)));
 
         ArgumentCaptor<String> globalPayloadCaptor = ArgumentCaptor.forClass(String.class);
         verify(valueOperations).set(

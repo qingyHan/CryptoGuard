@@ -1,7 +1,7 @@
 package com.crypto.flink.sink;
 
+import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.utils.DateTimeUtil;
-import com.crypto.flink.job.CrossSourceValidator;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
@@ -11,10 +11,8 @@ import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
-/**
- * Persists cross-source suspect events to ClickHouse for evidence graph lookups.
- */
-public class DqSuspectEventClickHouseSink implements Sink<CrossSourceValidator.SuspectEvent> {
+/** 将跨源可疑事件持久化到 ClickHouse，供证据图谱与历史查询使用。 */
+public class DqSuspectEventClickHouseSink implements Sink<DqSuspectEvent> {
 
     private static final long serialVersionUID = 1L;
 
@@ -27,12 +25,12 @@ public class DqSuspectEventClickHouseSink implements Sink<CrossSourceValidator.S
     }
 
     @Override
-    public SinkWriter<CrossSourceValidator.SuspectEvent> createWriter(WriterInitContext context) throws IOException {
+    public SinkWriter<DqSuspectEvent> createWriter(WriterInitContext context) throws IOException {
         return new DqSuspectEventSinkWriter(clickhouseUrl, password);
     }
 
     private static class DqSuspectEventSinkWriter
-            extends AbstractClickHouseSinkWriter<CrossSourceValidator.SuspectEvent> {
+            extends AbstractClickHouseSinkWriter<DqSuspectEvent> {
 
         DqSuspectEventSinkWriter(String clickhouseUrl, String password) {
             super(clickhouseUrl, password);
@@ -47,7 +45,7 @@ public class DqSuspectEventClickHouseSink implements Sink<CrossSourceValidator.S
         }
 
         @Override
-        protected void bindRow(PreparedStatement ps, CrossSourceValidator.SuspectEvent row) throws SQLException {
+        protected void bindRow(PreparedStatement ps, DqSuspectEvent row) throws SQLException {
             ps.setString(1, safe(row.getEventId()));
             ps.setTimestamp(2, toTimestamp(DateTimeUtil.timestampToUtcDateTime(row.getTimestamp())));
             ps.setString(3, safe(row.getSymbol()));

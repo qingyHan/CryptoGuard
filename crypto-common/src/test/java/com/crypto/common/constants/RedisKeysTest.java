@@ -79,6 +79,15 @@ class RedisKeysTest {
         assertThrows(IllegalArgumentException.class, () -> RedisKeys.buildVolumeMaKey("BTC-USDT", period));
     }
 
+    @Test
+    @DisplayName("信任分与偏离信号使用统一跨模块键")
+    void buildTrustKeys_normal() {
+        assertEquals("cognition:trust:binance:BTC-USDT",
+                RedisKeys.buildTrustScoreKey(" BINANCE ", "BTC-USDT"));
+        assertEquals("cognition:trust:deviation:bybit:ETH-USDT",
+                RedisKeys.buildTrustDeviationKey("bybit", "ETH-USDT"));
+    }
+
     // ──────────────────────────────────────────────
     // 不可实例化
     // ──────────────────────────────────────────────

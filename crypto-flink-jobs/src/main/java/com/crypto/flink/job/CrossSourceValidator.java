@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
@@ -8,10 +9,7 @@ import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.DqSuspectEventClickHouseSink;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
+import com.crypto.flink.sink.TrustDeviationRedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.serialization.SerializationSchema;
@@ -27,7 +25,6 @@ import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
-import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -48,15 +45,16 @@ import java.util.UUID;
  * <h3>数据流向：</h3>
  * <p>
  * Kafka(crypto-trades-dwd) → keyBy(symbol) → 5s TumblingWindow
- * → CrossSourceWindowFunction → Kafka(crypto-trades-suspect)
+ * → CrossSourceWindowFunction → Kafka / ClickHouse / Redis 短期偏离信号
  * </p>
  *
  * <h3>检测逻辑：</h3>
  * <ol>
  *   <li>收集窗口内所有 TradeEvent，按 sourceExchange 分组</li>
  *   <li>计算每个来源的中位价格</li>
- *   <li>计算所有价格的共识中位价和标准差</li>
- *   <li>若某来源中位价偏离共识 ≥ 阈值σ 且 stddev &gt; 0，则发射 SuspectEvent</li>
+ *   <li>对每个来源计算“其余来源”的 peer 中位共识与离散尺度</li>
+ *   <li>尺度使用 peer 标准差和相对价格噪声底线的较大者</li>
+ *   <li>某来源相对 peer 共识的标准化偏离达到阈值时发射 DqSuspectEvent</li>
  * </ol>
  *
  * @author Qingyang Han
@@ -75,7 +73,11 @@ public class CrossSourceValidator {
         String kafkaStartingOffsets = params.get("kafka.starting.offsets",
                 System.getProperty("kafka.starting.offsets", "latest"));
         double sigmaThreshold = params.getDouble("deviation.sigma.threshold", 3.0);
-        int minSourcesRequired = params.getInt("min.sources.required", 2);
+        int minSourcesRequired = params.getInt("min.sources.required", 3);
+        double minRelativeScale = params.getDouble("deviation.min.relative.scale", 0.005);
+        String redisHost = params.get("redis.host", "redis");
+        int redisPort = params.getInt("redis.port", 6379);
+        int deviationSignalTtlSeconds = params.getInt("deviation.signal.ttl.seconds", 180);
         String clickhouseUrl = params.get("clickhouse.url", "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
 
@@ -103,7 +105,7 @@ public class CrossSourceValidator {
                 "Kafka Trade Source (CrossSourceValidator)");
 
         // ========== 交叉验证管线 ==========
-        DataStream<SuspectEvent> suspectStream = tradeStream
+        DataStream<DqSuspectEvent> suspectStream = tradeStream
                 .filter(event -> event != null
                         && event.getSymbol() != null
                         && event.getSourceExchange() != null
@@ -111,15 +113,16 @@ public class CrossSourceValidator {
                 .keyBy(TradeEvent::getSymbol)
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(5)))
                 .allowedLateness(Duration.ofSeconds(2))
-                .process(new CrossSourceWindowFunction(sigmaThreshold, minSourcesRequired))
+                .process(new CrossSourceWindowFunction(sigmaThreshold, minSourcesRequired, minRelativeScale))
                 .name("Cross Source Window Validator");
 
-        log.info("CrossSourceValidator starting: sigmaThreshold={}, minSourcesRequired={}",
-                sigmaThreshold, minSourcesRequired);
+        log.info("CrossSourceValidator starting: sigmaThreshold={}, minSourcesRequired={}, "
+                        + "minRelativeScale={}, deviationSignalTtlSeconds={}",
+                sigmaThreshold, minSourcesRequired, minRelativeScale, deviationSignalTtlSeconds);
 
         // ========== Kafka Sink ==========
-        KafkaSink<SuspectEvent> suspectSink = KafkaSinkUtils.withExactlyOnce(
-                        KafkaSink.<SuspectEvent>builder()
+        KafkaSink<DqSuspectEvent> suspectSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<DqSuspectEvent>builder()
                                 .setBootstrapServers(kafkaServers),
                         "cross-source-validator-suspect-sink")
                 .setRecordSerializer(new SuspectEventKafkaSerializationSchema(
@@ -130,52 +133,11 @@ public class CrossSourceValidator {
         suspectStream
                 .sinkTo(new DqSuspectEventClickHouseSink(clickhouseUrl, clickhousePassword))
                 .name("ClickHouse ads_dq_suspect_events Sink");
+        suspectStream
+                .sinkTo(new TrustDeviationRedisSink(redisHost, redisPort, deviationSignalTtlSeconds))
+                .name("Redis cross-source deviation signal Sink");
 
         env.execute("Cross Source Validator — Multi-Exchange Price Verification");
-    }
-
-    // ==================== 内部模型 ====================
-
-    /**
-     * 可疑事件实体
-     * <p>
-     * 当某交易所在指定窗口内的中位价格偏离多源共识中位价 ≥ 阈值σ 时产生。
-     * </p>
-     */
-    @Data
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class SuspectEvent implements Serializable {
-
-        private static final long serialVersionUID = 1L;
-
-        /** 事件唯一ID */
-        private String eventId;
-
-        /** 窗口结束时间戳（毫秒） */
-        private long timestamp;
-
-        /** 交易对符号 */
-        private String symbol;
-
-        /** 可疑偏离的交易所来源 */
-        private String suspectSource;
-
-        /** 该来源在窗口内的中位价格 */
-        private double sourceMedian;
-
-        /** 所有来源的共识中位价格 */
-        private double consensusMedian;
-
-        /** 绝对偏差 |sourceMedian - consensusMedian| */
-        private double deviation;
-
-        /** 窗口内所有价格的标准差 */
-        private double stddev;
-
-        /** 偏差的σ倍数 (deviation / stddev) */
-        private double deviationSigma;
     }
 
     // ==================== 窗口函数 ====================
@@ -184,85 +146,43 @@ public class CrossSourceValidator {
      * 交叉来源验证窗口函数
      * <p>
      * 在每个 5 秒窗口内，收集所有 TradeEvent 并按来源交易所分组，
-     * 计算各来源中位价、共识中位价和标准差，检测异常偏离。
+     * 计算各来源中位价及相对 peer 共识的标准化偏离。
      * </p>
      */
     static class CrossSourceWindowFunction
-            extends ProcessWindowFunction<TradeEvent, SuspectEvent, String, TimeWindow> {
+            extends ProcessWindowFunction<TradeEvent, DqSuspectEvent, String, TimeWindow> {
 
         private static final long serialVersionUID = 1L;
 
         private final double sigmaThreshold;
         private final int minSourcesRequired;
+        private final double minRelativeScale;
 
-        CrossSourceWindowFunction(double sigmaThreshold, int minSourcesRequired) {
+        CrossSourceWindowFunction(double sigmaThreshold, int minSourcesRequired, double minRelativeScale) {
             this.sigmaThreshold = sigmaThreshold;
             this.minSourcesRequired = minSourcesRequired;
+            this.minRelativeScale = minRelativeScale;
         }
 
         @Override
         public void process(String symbol,
-                            ProcessWindowFunction<TradeEvent, SuspectEvent, String, TimeWindow>.Context context,
+                            ProcessWindowFunction<TradeEvent, DqSuspectEvent, String, TimeWindow>.Context context,
                             Iterable<TradeEvent> elements,
-                            Collector<SuspectEvent> out) {
+                            Collector<DqSuspectEvent> out) {
 
             // 按来源交易所分组收集价格
             Map<String, List<Double>> pricesBySource = new HashMap<>();
-            List<Double> allPrices = new ArrayList<>();
 
             for (TradeEvent event : elements) {
                 double price = event.getPrice().doubleValue();
-                allPrices.add(price);
                 pricesBySource
                         .computeIfAbsent(event.getSourceExchange(), k -> new ArrayList<>())
                         .add(price);
             }
 
-            // 来源数不足时跳过
-            if (pricesBySource.size() < minSourcesRequired) {
-                return;
-            }
-
-            // 计算共识中位价和标准差
-            double consensusMedian = computeMedian(allPrices);
-            double stddev = computeStddev(allPrices);
-
-            // stddev 为 0 表示所有价格完全一致，无法判断偏离
-            if (stddev <= 0.0) {
-                return;
-            }
-
             long windowEnd = context.window().getEnd();
-
-            // 逐来源检测偏离
-            for (Map.Entry<String, List<Double>> entry : pricesBySource.entrySet()) {
-                String source = entry.getKey();
-                double sourceMedian = computeMedian(entry.getValue());
-                double deviation = Math.abs(sourceMedian - consensusMedian);
-                double deviationSigma = deviation / stddev;
-
-                if (deviationSigma >= sigmaThreshold) {
-                    SuspectEvent suspect = SuspectEvent.builder()
-                            .eventId(stableEventId(symbol, windowEnd, source))
-                            .timestamp(windowEnd)
-                            .symbol(symbol)
-                            .suspectSource(source)
-                            .sourceMedian(sourceMedian)
-                            .consensusMedian(consensusMedian)
-                            .deviation(deviation)
-                            .stddev(stddev)
-                            .deviationSigma(deviationSigma)
-                            .build();
-
-                    out.collect(suspect);
-                    // 修复：SLF4J 只支持 {} 占位符，原 {:.2f}（Python 风格）会导致参数错位
-                    // （deviationSigma 落到 sourceMedian 位、stddev 被丢弃）。改用 {} 并预格式化 sigma。
-                    log.warn("跨源偏离告警: symbol={}, source={}, deviationSigma={}, " +
-                                    "sourceMedian={}, consensusMedian={}, stddev={}",
-                            symbol, source, String.format("%.2f", deviationSigma),
-                            sourceMedian, consensusMedian, stddev);
-                }
-            }
+            detectSuspects(symbol, windowEnd, pricesBySource, sigmaThreshold,
+                    minSourcesRequired, minRelativeScale).forEach(out::collect);
         }
     }
 
@@ -271,6 +191,79 @@ public class CrossSourceValidator {
     static String stableEventId(String symbol, long windowEnd, String source) {
         String raw = symbol + "|" + windowEnd + "|" + source;
         return UUID.nameUUIDFromBytes(raw.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /**
+     * 逐来源对比其余来源的中位共识，返回能够明确归因的偏离事件。
+     *
+     * @param symbol 归一化交易对
+     * @param windowEnd 窗口结束时间，Unix 毫秒
+     * @param pricesBySource 按来源分组的有效价格
+     * @param sigmaThreshold 偏离倍数阈值
+     * @param minSourcesRequired 最低来源数；生产环境应不少于三源
+     * @param minRelativeScale 相对价格噪声底线，避免 peer 完全一致时除零
+     * @return 不可变的可疑事件列表
+     */
+    static List<DqSuspectEvent> detectSuspects(
+            String symbol,
+            long windowEnd,
+            Map<String, List<Double>> pricesBySource,
+            double sigmaThreshold,
+            int minSourcesRequired,
+            double minRelativeScale) {
+        if (pricesBySource == null || pricesBySource.size() < Math.max(2, minSourcesRequired)) {
+            return List.of();
+        }
+        Map<String, Double> sourceMedians = new HashMap<>();
+        pricesBySource.forEach((source, prices) -> {
+            double median = computeMedian(prices);
+            if (source != null && !source.isBlank() && Double.isFinite(median) && median > 0.0) {
+                sourceMedians.put(source, median);
+            }
+        });
+        if (sourceMedians.size() < Math.max(2, minSourcesRequired)) {
+            return List.of();
+        }
+
+        double safeSigmaThreshold = Math.max(0.0, sigmaThreshold);
+        double safeRelativeScale = Math.max(0.000001, minRelativeScale);
+        List<DqSuspectEvent> suspects = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : sourceMedians.entrySet()) {
+            List<Double> peerMedians = sourceMedians.entrySet().stream()
+                    .filter(peer -> !peer.getKey().equals(entry.getKey()))
+                    .map(Map.Entry::getValue)
+                    .toList();
+            double peerConsensus = computeMedian(peerMedians);
+            double peerStddev = computeStddev(peerMedians);
+            double deviationScale = Math.max(peerStddev, Math.abs(peerConsensus) * safeRelativeScale);
+            if (deviationScale <= 0.0) {
+                continue;
+            }
+            double sourceMedian = entry.getValue();
+            double deviation = Math.abs(sourceMedian - peerConsensus);
+            double deviationSigma = deviation / deviationScale;
+            if (deviationSigma < safeSigmaThreshold) {
+                continue;
+            }
+            DqSuspectEvent suspect = DqSuspectEvent.builder()
+                    .eventId(stableEventId(symbol, windowEnd, entry.getKey()))
+                    .timestamp(windowEnd)
+                    .symbol(symbol)
+                    .suspectSource(entry.getKey())
+                    .sourceMedian(sourceMedian)
+                    .consensusMedian(peerConsensus)
+                    // 兼容既有存储列名 stddev；此处保存实际用于标准化的 peer scale，保证 sigma 可复算。
+                    .stddev(deviationScale)
+                    .deviation(deviation)
+                    .deviationSigma(deviationSigma)
+                    .build();
+            suspects.add(suspect);
+            log.warn("跨源偏离告警: symbol={}, source={}, deviationSigma={}, sourceMedian={}, "
+                            + "peerConsensus={}, deviationScale={}",
+                    symbol, entry.getKey(), String.format("%.2f", deviationSigma),
+                    sourceMedian, peerConsensus, deviationScale);
+        }
+        return List.copyOf(suspects);
     }
 
     /**
@@ -320,14 +313,14 @@ public class CrossSourceValidator {
     // ==================== Kafka 序列化 ====================
 
     /**
-     * SuspectEvent Kafka 序列化器
+     * DqSuspectEvent Kafka 序列化器
      * <p>
-     * 使用 {@link JsonUtil#toJson(Object)} 将 SuspectEvent 序列化为 JSON 字符串，
+     * 使用 {@link JsonUtil#toJson(Object)} 将 DqSuspectEvent 序列化为 JSON 字符串，
      * 以 symbol 作为 Kafka 分区键。
      * </p>
      */
     private static class SuspectEventKafkaSerializationSchema
-            implements KafkaRecordSerializationSchema<SuspectEvent> {
+            implements KafkaRecordSerializationSchema<DqSuspectEvent> {
 
         private static final long serialVersionUID = 1L;
 
@@ -347,7 +340,7 @@ public class CrossSourceValidator {
 
         @Override
         public ProducerRecord<byte[], byte[]> serialize(
-                SuspectEvent event,
+                DqSuspectEvent event,
                 KafkaRecordSerializationSchema.KafkaSinkContext context,
                 Long timestamp) {
             byte[] key = stringSchema.serialize(event == null ? null : event.getSymbol());

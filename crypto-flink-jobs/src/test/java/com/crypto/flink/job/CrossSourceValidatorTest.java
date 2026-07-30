@@ -1,5 +1,6 @@
 package com.crypto.flink.job;
 
+import com.crypto.common.entity.DqSuspectEvent;
 import com.crypto.common.entity.TradeEvent;
 import org.junit.jupiter.api.Test;
 
@@ -117,7 +118,7 @@ class CrossSourceValidatorTest {
         events.addAll(buildEvents("BTC-USDT", "okx", 100.0, 101.0, 103.0));
         events.addAll(buildEvents("BTC-USDT", "bybit", 99.0, 100.0, 101.0));
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 3.0, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 3.0, 2);
         assertTrue(suspects.isEmpty(), "正常行情下不应产生任何可疑事件");
     }
 
@@ -137,8 +138,9 @@ class CrossSourceValidatorTest {
         // bybit 闪崩到 50
         events.addAll(buildEvents("BTC-USDT", "bybit", 50.0, 50.0, 50.0));
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 2.0, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 2.0, 2);
         assertFalse(suspects.isEmpty(), "闪崩场景应产生可疑事件");
+        assertEquals(1, suspects.size(), "peer 共识应只归因偏离来源，不处罚两个正常来源");
 
         // 验证可疑来源是 bybit
         boolean bybitSuspected = suspects.stream()
@@ -146,7 +148,7 @@ class CrossSourceValidatorTest {
         assertTrue(bybitSuspected, "偏离来源应为 bybit");
 
         // 验证 deviationSigma >= 2.0
-        for (CrossSourceValidator.SuspectEvent suspect : suspects) {
+        for (DqSuspectEvent suspect : suspects) {
             assertTrue(suspect.getDeviationSigma() >= 2.0,
                     "偏差σ倍数应 >= 2.0，实际为 " + suspect.getDeviationSigma());
         }
@@ -165,7 +167,7 @@ class CrossSourceValidatorTest {
         events.addAll(buildEvents("BTC-USDT", "okx", 100.0, 100.0, 100.0));
         events.addAll(buildEvents("BTC-USDT", "bybit", 100.0, 100.0, 100.0));
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 3.0, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 3.0, 2);
         assertTrue(suspects.isEmpty(), "价格完全一致时标准差为0，不应产生可疑事件");
     }
 
@@ -183,10 +185,10 @@ class CrossSourceValidatorTest {
         // 严重偏离
         events.addAll(buildEvents("ETH-USDT", "bybit", 1000.0, 1000.0, 1000.0));
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 2.0, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 2.0, 2);
         assertFalse(suspects.isEmpty(), "应产生至少一个可疑事件");
 
-        CrossSourceValidator.SuspectEvent suspect = suspects.get(0);
+        DqSuspectEvent suspect = suspects.get(0);
         assertNotNull(suspect.getEventId(), "eventId 不应为空");
         assertFalse(suspect.getEventId().isEmpty(), "eventId 不应为空字符串");
         assertNotNull(suspect.getSymbol(), "symbol 不应为空");
@@ -219,8 +221,18 @@ class CrossSourceValidatorTest {
     void testMinSourcesRequired_数据不足不触发() {
         List<TradeEvent> events = buildEvents("BTC-USDT", "binance", 100.0, 200.0, 300.0);
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 3.0, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 3.0, 2);
         assertTrue(suspects.isEmpty(), "仅单一来源时不应触发检测");
+    }
+
+    @Test
+    void testProductionMinSources_两个来源无法归因时不触发() {
+        List<TradeEvent> events = new ArrayList<>();
+        events.addAll(buildEvents("BTC-USDT", "binance", 100.0, 100.0));
+        events.addAll(buildEvents("BTC-USDT", "okx", 120.0, 120.0));
+
+        assertTrue(runDetection(events, 3.0, 3).isEmpty(),
+                "生产三源门槛下，两源分歧只能判不确定，不能任意归因");
     }
 
     /**
@@ -250,7 +262,7 @@ class CrossSourceValidatorTest {
         events.addAll(buildEvents("BTC-USDT", "binance", 100.0, 100.0, 100.0));
         events.addAll(buildEvents("BTC-USDT", "okx", 200.0, 200.0, 200.0));
 
-        List<CrossSourceValidator.SuspectEvent> suspects = runDetection(events, 0.5, 2);
+        List<DqSuspectEvent> suspects = runDetection(events, 0.5, 2);
         assertFalse(suspects.isEmpty(), "偏差σ倍数 >= 低阈值时应触发可疑事件");
     }
 
@@ -268,58 +280,28 @@ class CrossSourceValidatorTest {
      * @param minSourcesRequired 最低来源数要求
      * @return 可疑事件列表
      */
-    private List<CrossSourceValidator.SuspectEvent> runDetection(
+    private List<DqSuspectEvent> runDetection(
             List<TradeEvent> events,
             double sigmaThreshold,
             int minSourcesRequired) {
 
         // 按来源分组
         java.util.Map<String, List<Double>> pricesBySource = new java.util.HashMap<>();
-        List<Double> allPrices = new ArrayList<>();
 
         for (TradeEvent event : events) {
             double price = event.getPrice().doubleValue();
-            allPrices.add(price);
             pricesBySource
                     .computeIfAbsent(event.getSourceExchange(), k -> new ArrayList<>())
                     .add(price);
         }
 
-        List<CrossSourceValidator.SuspectEvent> results = new ArrayList<>();
-
-        if (pricesBySource.size() < minSourcesRequired) {
-            return results;
-        }
-
-        double consensusMedian = CrossSourceValidator.computeMedian(allPrices);
-        double stddev = CrossSourceValidator.computeStddev(allPrices);
-
-        if (stddev <= 0.0) {
-            return results;
-        }
-
-        for (java.util.Map.Entry<String, List<Double>> entry : pricesBySource.entrySet()) {
-            String source = entry.getKey();
-            double sourceMedian = CrossSourceValidator.computeMedian(entry.getValue());
-            double deviation = Math.abs(sourceMedian - consensusMedian);
-            double deviationSigma = deviation / stddev;
-
-            if (deviationSigma >= sigmaThreshold) {
-                results.add(CrossSourceValidator.SuspectEvent.builder()
-                        .eventId(java.util.UUID.randomUUID().toString())
-                        .timestamp(System.currentTimeMillis())
-                        .symbol(events.get(0).getSymbol())
-                        .suspectSource(source)
-                        .sourceMedian(sourceMedian)
-                        .consensusMedian(consensusMedian)
-                        .deviation(deviation)
-                        .stddev(stddev)
-                        .deviationSigma(deviationSigma)
-                        .build());
-            }
-        }
-
-        return results;
+        return CrossSourceValidator.detectSuspects(
+                events.isEmpty() ? "" : events.get(0).getSymbol(),
+                1_780_000_000_000L,
+                pricesBySource,
+                sigmaThreshold,
+                minSourcesRequired,
+                0.005);
     }
 
     /**

@@ -4,7 +4,7 @@
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
 > 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
 > 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 Telegram Bot 直连与部署配置、
-> B1 语义级结果指标、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
+> B1 语义级结果指标、B2 多维信任、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
 > 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
 
@@ -114,10 +114,20 @@
 
 ### B2. 信任分多维化
 
-- **现状**：`rollingTrust` = dqScore 的 1 分钟滑动均值，而 dqScore 只由"有效性+延迟"构成——单维。
-- **关键事实**：另外两个维度**系统已经在算，只是没喂进信任分**——`CrossSourceValidator` 的偏离 σ（交叉证伪）、`BinanceEndpointManager` 的断连/惩罚状态。纯算法工作，零新基础设施。
-- **做法**：`TrustScoreRollingJob` 聚合维度扩展为 `f(avgDq, deviationPenalty, disconnectPenalty)`；权重可配；`FusionPriceEngine` 消费端不变（仍读同一 Redis key）。先离线回放历史数据对比新旧信任分对融合价的影响，再切换。
-- **验收**：某源被交叉证伪标记期间，其融合权重可观测地下降；三所全正常时新旧信任分偏差 < 5%。
+- **当前状态（IMPLEMENTED_OFFLINE）**：`TrustScoreRollingJob` 继续负责 1 分钟滚动 DQ 基线；
+  `CrossSourceValidator` 将正式 `DqSuspectEvent` 同时投影为带事件时间与 TTL 的 Redis 偏离热信号；
+  `FusionPriceEngine` 计算 `currentDq × rollingDq × deviationTrust`，并在融合事实中公开逐源
+  `sourceTrust/sourceWeights`。无偏离信号时因子严格为 1，旧行为不漂移；陈旧、未来或非法信号失败开放。
+- **算法修正**：旧算法把异常源自身和不同交易频率都计入总体标准差，默认 3σ 在典型三源单点偏离下
+  基本不可达。现改为每源中位价对比其余来源共识，生产至少 3 源，标准化尺度取 peer 标准差与 0.5%
+  相对价格底线的较大者；既能归因异常源，也避免两个正常 peer 被一起处罚。
+- **审查修正**：原规划称断连惩罚可直接喂入 Flink，但 `BinanceEndpointManager` 状态仅存在 collector 内存，
+  两个运行时没有契约。更重要的是，断连源没有当前报价，本就在融合时获得零权重；覆盖率会独立降低
+  `confidence`。再把断连计入 per-quote trust 会双重扣分，因此没有制造一个名义上的第三输入。
+- **契约治理**：`DqSuspectEvent` 已从 Flink 内部类上移到 `crypto-common`，Kafka payload 不再用 `Map.class`
+  掩盖真实类型；滚动信任与偏离信号 key 统一由 `RedisKeys` 构建。
+- **剩余验收**：小范围历史回放验证偏离期权重下降和融合价变化；三所正常且无偏离信号时，静态契约已
+  保证新旧信任因子完全相同，真实连续样本仍按 B1 后置。
 
 ### B3. 决策质量：从"闭合率"到"质量分布"
 

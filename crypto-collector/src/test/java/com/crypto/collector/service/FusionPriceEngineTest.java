@@ -42,6 +42,8 @@ class FusionPriceEngineTest {
     @BeforeEach
     void setUp() {
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.get(argThat((String key) ->
+                key != null && key.startsWith("cognition:trust:deviation:")))).thenReturn(null);
         engine = new FusionPriceEngine(redisTemplate, sourceHealthService, fusedTickerClickHouseWriter);
     }
 
@@ -122,6 +124,47 @@ class FusionPriceEngineTest {
         assertEquals(2, sourceDq.size());
         assertEquals(0, new BigDecimal("1.0").compareTo(sourceDq.get("okx")));
         assertEquals(0, new BigDecimal("0.8").compareTo(sourceDq.get("binance")));
+        assertTrue(fusedPayload.get("sourceTrust") instanceof Map<?, ?>,
+                "融合事实应暴露实际参与权重计算的综合信任因子");
+    }
+
+    @Test
+    void crossSourceDeviationShouldReduceSuspectSourceWeight() {
+        Map<String, Object> okxQuote = Map.of(
+                "price", new BigDecimal("100"),
+                "dqScore", BigDecimal.ONE);
+        Map<String, Object> binanceQuote = Map.of(
+                "price", new BigDecimal("110"),
+                "dqScore", BigDecimal.ONE);
+
+        when(valueOperations.get("market:source:okx:BTC-USDT")).thenReturn(okxQuote);
+        when(valueOperations.get("market:source:binance:BTC-USDT")).thenReturn(binanceQuote);
+        when(valueOperations.get("market:source:bybit:BTC-USDT")).thenReturn(null);
+        when(valueOperations.get("cognition:trust:okx:BTC-USDT")).thenReturn("1.0");
+        when(valueOperations.get("cognition:trust:binance:BTC-USDT")).thenReturn("1.0");
+        when(valueOperations.get("cognition:trust:deviation:binance:BTC-USDT"))
+                .thenReturn(System.currentTimeMillis() + "|3.5");
+        when(sourceHealthService.expectedSourcesForSymbol("BTC-USDT")).thenReturn(2);
+        when(sourceHealthService.coverageRatio(anyInt(), eq(2))).thenCallRealMethod();
+
+        engine.updateFusedMarketState("BTC-USDT");
+
+        verify(fusedTickerClickHouseWriter).write(argThat(snapshot ->
+                new BigDecimal("100").compareTo(snapshot.fusedPrice()) == 0
+                        && snapshot.sourceWeights().get("binance")
+                        .compareTo(snapshot.sourceWeights().get("okx")) < 0));
+    }
+
+    @Test
+    void staleOrMalformedDeviationSignalShouldFailOpen() {
+        long now = 1_700_000_000_000L;
+
+        assertEquals(0, BigDecimal.ONE.compareTo(FusionPriceEngine.deviationTrustFactor(
+                (now - 121_000L) + "|9.0", now, 120_000L,
+                new BigDecimal("3"), new BigDecimal("0.25"), new BigDecimal("0.8"))));
+        assertEquals(0, BigDecimal.ONE.compareTo(FusionPriceEngine.deviationTrustFactor(
+                "invalid", now, 120_000L,
+                new BigDecimal("3"), new BigDecimal("0.25"), new BigDecimal("0.8"))));
     }
 
     @Test
