@@ -90,8 +90,14 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 | GET | `/api/market/price/{symbol}` | 单标的价格 |
 | GET | `/api/market/kline/{symbol}` | 单标的 K 线 |
 | GET | `/api/market/24h/{symbol}` | 24h 统计 |
+| GET | `/api/market/funding-rates/{symbol}` | 资金费率与基差小时历史（`?hours=720&limit=720`）|
 | GET | `/api/market/symbols` `/statistics` `/data` | 符号 / 统计 / 数据集 |
 | GET | `/api/market/mappings` | 交易所符号映射（需鉴权）|
+
+资金费率接口的 `fundingRate`、`annualizedRate` 与 `basisRate` 均为小数比例：例如
+`fundingRate=0.0001` 表示当前配置结算周期 0.01%；`annualizedRate` 是按
+`fundingIntervalHours` 线性外推、未复利的简单年化。存在事实行时 `provenance=OBSERVED`，空历史返回
+`provenance=NO_SAMPLE`，不得把无样本解释成零费率。
 
 ## 4. 业务接口（需鉴权）
 
@@ -472,7 +478,7 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 下列精确路径来自 `crypto-api-service/api-baseline/openapi-*-baseline.json`。`tests/test_api_docs_contract.py`
 要求每条 baseline 路径在本文显式出现，避免人工联调文档与 CI 契约门禁漂移。
 
-- market：`/api/market/24h/{symbol}`、`/api/market/data`、`/api/market/kline`、`/api/market/kline/{symbol}`、`/api/market/list`、`/api/market/overview`、`/api/market/price`、`/api/market/price/{symbol}`、`/api/market/refresh/{symbol}`、`/api/market/spread`、`/api/market/statistics`、`/api/market/symbols`
+- market：`/api/market/24h/{symbol}`、`/api/market/data`、`/api/market/funding-rates/{symbol}`、`/api/market/kline`、`/api/market/kline/{symbol}`、`/api/market/list`、`/api/market/overview`、`/api/market/price`、`/api/market/price/{symbol}`、`/api/market/refresh/{symbol}`、`/api/market/spread`、`/api/market/statistics`、`/api/market/symbols`
 - analysis：`/api/analysis/anomaly`、`/api/analysis/anomaly/{symbol}`、`/api/analysis/attribution/{runId}`、`/api/analysis/backtest/runs/recent`、`/api/analysis/correlation`、`/api/analysis/dq/quarantine`、`/api/analysis/drift`、`/api/analysis/factors`、`/api/analysis/indicators/{symbol}`、`/api/analysis/levels/{symbol}`、`/api/analysis/model/drift`、`/api/analysis/model/gate`、`/api/analysis/model/governance`、`/api/analysis/model/outcomes`、`/api/analysis/model/registry/approve`、`/api/analysis/model/registry/promote`、`/api/analysis/model/registry/register`、`/api/analysis/model/registry/rollback`、`/api/analysis/model/scorecard`、`/api/analysis/model/signals`、`/api/analysis/onchain/exchange-flow`、`/api/analysis/overview`、`/api/analysis/quality-report`、`/api/analysis/report/{symbol}`、`/api/analysis/risk/decision`、`/api/analysis/sentiment/{symbol}`、`/api/analysis/timeframe/confluence`、`/api/analysis/trend/{symbol}`、`/api/analysis/volatility/{symbol}`
 - backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
 - paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/feed/realtime`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`

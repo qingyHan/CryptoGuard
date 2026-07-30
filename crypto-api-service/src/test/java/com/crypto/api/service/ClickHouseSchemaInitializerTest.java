@@ -60,4 +60,16 @@ class ClickHouseSchemaInitializerTest {
         ClassPathResource resource = new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH);
         assertTrue(resource.exists());
     }
+
+    @Test
+    void sharedSchemaShouldContainOptionalDepthAndFundingFacts() {
+        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
+                jdbcTemplate,
+                new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
+
+        List<String> statements = initializer.loadBootstrapStatements();
+
+        assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_depth_liquidity_1m")));
+        assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_funding_rate_1h")));
+    }
 }

@@ -3,8 +3,8 @@
 > 制定于 2026-07-26，2026-07-30 依据全仓源码级审查更新。
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
 > 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
-> 2026-07-30 静态进度：A3 的 Telegram Bot 直连与部署配置、B1 的语义级结果指标、A4、A5、A7、B4、B6
-> 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
+> 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 Telegram Bot 直连与部署配置、
+> B1 语义级结果指标、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
 > 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
 
@@ -52,10 +52,17 @@
 
 ### A2. 资金费率 / 基差历史管道
 
-- **现状**：`query_funding_rate` 是 Agent 工具级实时拉取（Binance premiumIndex），**无历史、无告警、无图表**。
+- **当前状态（IMPLEMENTED_OFFLINE）**：api-service 已实现默认关闭的低频采集器，按 UTC 小时自然键写入
+  `dws_funding_rate_1h`；上游观测时间、交易所、交易对、结算间隔和关键数值均失败关闭。费率极值/符号
+  翻转与基差越限进入统一 `crypto-alerts`，ClickHouse schema、新鲜度、幂等与 ReleaseGate 使用同一
+  `FUNDING_HISTORY_ENABLED` 开关。`query_funding_rate` 优先读取 Java 小时历史，历史不可用时才降级到
+  Binance 公共接口。
 - **价值**：费率翻转与基差异常是加密市场特有的高信息量信号；给套利分析补上资金成本维度；给 Agent 的费率回答提供历史上下文。
-- **做法**：api-service 定时 poller（复用 `ScheduledJobCoordinator` 分布式锁）→ ClickHouse `dws_funding_rate_1h` → 告警规则（费率符号翻转、基差超阈值）→ 前端 Market 页费率子图。
-- **验收**：30 天费率历史可查；费率翻转产生告警；Agent 回答费率问题时能引用历史趋势。
+- **已落实设计**：poller 复用 `ScheduledJobCoordinator`，调度重放不重复访问当前小时已存在的外部事实；
+  `ReplacingMergeTree(processed_at)` 以 `(exchange,std_symbol,bucket_time)` 收敛故障重放。结算周期显式进入
+  事实模型，`annualizedRate` 仅表示未复利简单年化；空历史标记 `NO_SAMPLE`，不伪装为零费率。
+- **剩余验收与前端边界**：30 天历史连续性、真实费率翻转送达和 Agent 趋势引用属于后续真实数据验收；
+  Market 页费率子图属于 `frontend-design.md`，必须在独立前端分支实现，本阶段不混入后端提交。
 
 ### A3. 告警通知外送渠道（Telegram / 邮件）
 

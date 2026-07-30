@@ -57,9 +57,9 @@ public class KafkaConsumerConfig {
         return new DefaultKafkaConsumerFactory<>(props);
     }
 
-    /** 专用 DLT 生产者，避免与业务 producer factory 耦合。 */
+    /** 可靠字符串生产者，统一供业务事件与 DLT 使用。 */
     @Bean
-    public ProducerFactory<String, String> dltProducerFactory() {
+    public ProducerFactory<String, String> reliableProducerFactory() {
         Map<String, Object> props = new HashMap<>();
         props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
@@ -70,14 +70,15 @@ public class KafkaConsumerConfig {
     }
 
     @Bean
-    public KafkaTemplate<String, String> dltKafkaTemplate(ProducerFactory<String, String> dltProducerFactory) {
-        return new KafkaTemplate<>(dltProducerFactory);
+    public KafkaTemplate<String, String> reliableKafkaTemplate(
+            ProducerFactory<String, String> reliableProducerFactory) {
+        return new KafkaTemplate<>(reliableProducerFactory);
     }
 
     @Bean
-    public DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> dltKafkaTemplate) {
+    public DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> reliableKafkaTemplate) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
-                dltKafkaTemplate,
+                reliableKafkaTemplate,
                 (record, ex) -> new org.apache.kafka.common.TopicPartition(
                         record.topic() + ".DLT", record.partition()));
         // 1s 间隔重试 3 次后投递 DLT；常见可重试异常（网络抖动）能被消化

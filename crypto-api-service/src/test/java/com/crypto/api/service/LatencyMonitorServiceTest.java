@@ -28,6 +28,13 @@ class LatencyMonitorServiceTest {
     }
 
     @Test
+    void fundingHistoryFreshnessShouldAllowHourlyCollectionCadence() {
+        assertEquals("HEALTHY", LatencyMonitorService.freshnessStatus("dws_funding_rate_1h", 5_400));
+        assertEquals("DEGRADED", LatencyMonitorService.freshnessStatus("dws_funding_rate_1h", 5_401));
+        assertEquals("STALE", LatencyMonitorService.freshnessStatus("dws_funding_rate_1h", 9_001));
+    }
+
+    @Test
     void otherTablesShouldKeepTheExistingFreshnessSla() {
         assertEquals("HEALTHY", LatencyMonitorService.freshnessStatus("dws_kline_1m", 120));
         assertEquals("DEGRADED", LatencyMonitorService.freshnessStatus("dws_kline_1m", 121));
@@ -45,6 +52,7 @@ class LatencyMonitorServiceTest {
         when(repository.queryMaxTime("dws_kline_1m", "close_time")).thenReturn(now);
         when(repository.queryMaxTime("ads_feature_snapshot_1m", "ts")).thenReturn(now);
         when(repository.queryMaxTime("dws_depth_liquidity_1m", "window_end")).thenReturn(now);
+        when(repository.queryMaxTime("dws_funding_rate_1h", "bucket_time")).thenReturn(now);
 
         LatencyMonitorService service = new LatencyMonitorService(repository, new SimpleMeterRegistry());
 
@@ -57,5 +65,6 @@ class LatencyMonitorServiceTest {
         verify(repository).queryMaxTime("dws_kline_1m", "close_time");
         verify(repository).queryMaxTime("ads_feature_snapshot_1m", "ts");
         verify(repository).queryMaxTime("dws_depth_liquidity_1m", "window_end");
+        verify(repository).queryMaxTime("dws_funding_rate_1h", "bucket_time");
     }
 }

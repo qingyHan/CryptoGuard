@@ -53,6 +53,19 @@ class StorageStatsRepositoryTest {
     }
 
     @Test
+    void queryMaxTimeShouldAllowFundingBucketOnlyForItsTable() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);
+        LocalDateTime expected = LocalDateTime.of(2026, 7, 30, 8, 0);
+        when(jdbcTemplate.queryForObject(
+                "SELECT max(bucket_time) FROM dws_funding_rate_1h",
+                LocalDateTime.class)).thenReturn(expected);
+
+        assertEquals(expected, repository.queryMaxTime("dws_funding_rate_1h", "bucket_time"));
+        assertNull(repository.queryMaxTime("dws_kline_1m", "bucket_time"));
+    }
+
+    @Test
     void queryMaxTimeShouldRejectLegacyTimeColumns() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         StorageStatsRepository repository = new StorageStatsRepository(jdbcTemplate);

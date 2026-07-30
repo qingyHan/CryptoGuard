@@ -17,7 +17,6 @@ KAFKA_TOPICS = (
     ROOT / "crypto-common" / "src" / "main" / "java" / "com" / "crypto" / "common"
     / "constants" / "KafkaTopics.java"
 )
-DEPTH_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "25-depth-liquidity-schema.sql"
 COMPOSE = ROOT / "docker-compose.yml"
 FLINK_SUBMITTER = ROOT / "docker" / "flink" / "submit-jobs.sh"
 PLATFORM_ENV = ROOT / ".env.example"
@@ -107,10 +106,29 @@ def test_depth_liquidity_feature_uses_one_root_switch_across_runtime_layers():
 
 
 def test_depth_liquidity_storage_and_topic_contract_are_replay_safe_and_wired():
-    schema_text = DEPTH_SCHEMA.read_text(encoding="utf-8")
+    schema_text = LAYERED_SCHEMA.read_text(encoding="utf-8")
     topic_text = KAFKA_TOPICS.read_text(encoding="utf-8")
 
     assert "CREATE TABLE IF NOT EXISTS dws_depth_liquidity_1m" in schema_text
     assert "ReplacingMergeTree(processed_at)" in schema_text
     assert "ORDER BY (exchange, std_symbol, window_start)" in schema_text
     assert 'List.of("DepthLiquidityJob")' in topic_text
+
+
+def test_funding_history_storage_is_canonical_and_replay_safe():
+    schema_text = LAYERED_SCHEMA.read_text(encoding="utf-8")
+
+    assert "CREATE TABLE IF NOT EXISTS dws_funding_rate_1h" in schema_text
+    assert "ReplacingMergeTree(processed_at)" in schema_text
+    assert "ORDER BY (exchange, std_symbol, bucket_time)" in schema_text
+
+
+def test_funding_history_uses_one_switch_for_collection_and_release_gate():
+    env_text = PLATFORM_ENV.read_text(encoding="utf-8")
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    api_text = API_YML.read_text(encoding="utf-8")
+
+    assert "FUNDING_HISTORY_ENABLED=false" in env_text
+    assert "FUNDING_HISTORY_ENABLED: ${FUNDING_HISTORY_ENABLED:-false}" in compose_text
+    assert "funding-history-required: ${FUNDING_HISTORY_ENABLED:false}" in api_text
+    assert "RELEASE_GATE_FUNDING_HISTORY_REQUIRED" not in compose_text

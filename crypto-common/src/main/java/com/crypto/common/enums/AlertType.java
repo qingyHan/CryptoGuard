@@ -49,6 +49,16 @@ public enum AlertType {
      */
     MARKET_DEPTH_IMBALANCE("MARKET_DEPTH_IMBALANCE", "市场深度失衡"),
 
+    /**
+     * 永续合约资金费率异常（极值或符号翻转）
+     */
+    FUNDING_RATE_ANOMALY("FUNDING_RATE_ANOMALY", "资金费率异常"),
+
+    /**
+     * 永续标记价相对指数价的基差异常
+     */
+    BASIS_ANOMALY("BASIS_ANOMALY", "期现基差异常"),
+
     // ── 以下类型由 KlineAggregationJob / EnhancedAlertEngine 产生 ──────────────
 
     /**

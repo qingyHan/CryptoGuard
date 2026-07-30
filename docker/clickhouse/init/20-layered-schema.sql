@@ -80,6 +80,55 @@ TTL ts + INTERVAL 30 DAY
 -- A1: 1s 高频写入表最易在硬重启时产生 broken part，表级容错放宽到 500
 SETTINGS max_suspicious_broken_parts = 500;
 
+CREATE TABLE IF NOT EXISTS dws_depth_liquidity_1m (
+    exchange LowCardinality(String) CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    window_start DateTime CODEC(DoubleDelta, ZSTD(3)),
+    window_end DateTime CODEC(DoubleDelta, ZSTD(3)),
+    avg_relative_spread Decimal(18, 12) CODEC(ZSTD(3)),
+    max_relative_spread Decimal(18, 12) CODEC(ZSTD(3)),
+    avg_imbalance Decimal(18, 12) CODEC(ZSTD(3)),
+    max_abs_imbalance Decimal(18, 12) CODEC(ZSTD(3)),
+    avg_bid_depth_base_qty Decimal(30, 12) CODEC(ZSTD(3)),
+    avg_ask_depth_base_qty Decimal(30, 12) CODEC(ZSTD(3)),
+    min_total_depth_base_qty Decimal(30, 12) CODEC(ZSTD(3)),
+    avg_total_depth_base_qty Decimal(30, 12) CODEC(ZSTD(3)),
+    last_total_depth_base_qty Decimal(30, 12) CODEC(ZSTD(3)),
+    depth_drop_ratio Decimal(18, 12) CODEC(ZSTD(3)),
+    sample_count UInt64 CODEC(T64, ZSTD(3)),
+    latest_event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
+    latest_update_id UInt64 CODEC(T64, ZSTD(3)),
+    max_event_lag_ms UInt64 CODEC(T64, ZSTD(3)),
+    latest_mid_price Decimal(30, 12) CODEC(ZSTD(3)),
+    processed_at DateTime64(3) CODEC(DoubleDelta, ZSTD(3))
+-- Flink JDBC sink 是 at-least-once；同一交易所、标的、分钟窗口是自然键。
+) ENGINE = ReplacingMergeTree(processed_at)
+PARTITION BY toYYYYMM(window_start)
+ORDER BY (exchange, std_symbol, window_start)
+TTL window_start + INTERVAL 180 DAY;
+
+CREATE TABLE IF NOT EXISTS dws_funding_rate_1h (
+    exchange LowCardinality(String) CODEC(ZSTD(3)),
+    std_symbol String CODEC(ZSTD(3)),
+    exchange_symbol String CODEC(ZSTD(3)),
+    bucket_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    observed_at DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
+    funding_interval_hours UInt8 CODEC(T64, ZSTD(3)),
+    funding_rate Decimal(18, 12) CODEC(ZSTD(3)),
+    annualized_rate Decimal(18, 12) CODEC(ZSTD(3)),
+    mark_price Decimal(30, 12) CODEC(ZSTD(3)),
+    index_price Decimal(30, 12) CODEC(ZSTD(3)),
+    basis Decimal(30, 12) CODEC(ZSTD(3)),
+    basis_rate Decimal(18, 12) CODEC(ZSTD(3)),
+    next_funding_time Nullable(DateTime64(3)) CODEC(DoubleDelta, ZSTD(3)),
+    source LowCardinality(String) CODEC(ZSTD(3)),
+    processed_at DateTime64(3) CODEC(DoubleDelta, ZSTD(3))
+-- 多副本调度由协调器收敛；表仍以版本列和自然小时键承接故障重放。
+) ENGINE = ReplacingMergeTree(processed_at)
+PARTITION BY toYYYYMM(bucket_time)
+ORDER BY (exchange, std_symbol, bucket_time)
+TTL bucket_time + INTERVAL 730 DAY;
+
 CREATE TABLE IF NOT EXISTS dws_kline_1m (
     std_symbol String CODEC(ZSTD(3)),
     open_time DateTime CODEC(DoubleDelta, ZSTD(3)),

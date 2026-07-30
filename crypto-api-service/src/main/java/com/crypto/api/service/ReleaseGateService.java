@@ -146,6 +146,12 @@ public class ReleaseGateService {
             "sample_count", "latest_event_time", "latest_update_id", "max_event_lag_ms",
             "latest_mid_price", "processed_at");
     private static final String DEPTH_LIQUIDITY_TABLE = "dws_depth_liquidity_1m";
+    private static final List<String> FUNDING_HISTORY_SCHEMA = List.of(
+            "exchange", "std_symbol", "exchange_symbol", "bucket_time", "observed_at",
+            "funding_interval_hours", "funding_rate", "annualized_rate", "mark_price", "index_price",
+            "basis", "basis_rate",
+            "next_funding_time", "source", "processed_at");
+    private static final String FUNDING_HISTORY_TABLE = "dws_funding_rate_1h";
 
     private final StorageStatsRepository storageStatsRepository;
     private final BacktestRunSchemaSupport backtestRunSchemaSupport;
@@ -180,6 +186,9 @@ public class ReleaseGateService {
 
     @Value("${release-gate.depth-liquidity-required:false}")
     private boolean depthLiquidityRequired = false;
+
+    @Value("${release-gate.funding-history-required:false}")
+    private boolean fundingHistoryRequired = false;
 
     public ReleaseGateSnapshot evaluate() {
         Map<String, SchemaTableCheck> schemaTables = new LinkedHashMap<>();
@@ -733,29 +742,44 @@ public class ReleaseGateService {
     }
 
     private Map<String, List<String>> requiredSchema() {
-        if (!depthLiquidityRequired) {
+        if (!depthLiquidityRequired && !fundingHistoryRequired) {
             return REQUIRED_SCHEMA;
         }
         Map<String, List<String>> schema = new LinkedHashMap<>(REQUIRED_SCHEMA);
-        schema.put(DEPTH_LIQUIDITY_TABLE, DEPTH_LIQUIDITY_SCHEMA);
+        if (depthLiquidityRequired) {
+            schema.put(DEPTH_LIQUIDITY_TABLE, DEPTH_LIQUIDITY_SCHEMA);
+        }
+        if (fundingHistoryRequired) {
+            schema.put(FUNDING_HISTORY_TABLE, FUNDING_HISTORY_SCHEMA);
+        }
         return Map.copyOf(schema);
     }
 
     private List<String> requiredFreshnessTables() {
-        if (!depthLiquidityRequired) {
+        if (!depthLiquidityRequired && !fundingHistoryRequired) {
             return REQUIRED_FRESHNESS_TABLES;
         }
         List<String> tables = new ArrayList<>(REQUIRED_FRESHNESS_TABLES);
-        tables.add(DEPTH_LIQUIDITY_TABLE);
+        if (depthLiquidityRequired) {
+            tables.add(DEPTH_LIQUIDITY_TABLE);
+        }
+        if (fundingHistoryRequired) {
+            tables.add(FUNDING_HISTORY_TABLE);
+        }
         return List.copyOf(tables);
     }
 
     private List<String> requiredIdempotentTables() {
-        if (!depthLiquidityRequired) {
+        if (!depthLiquidityRequired && !fundingHistoryRequired) {
             return REQUIRED_IDEMPOTENT_TABLES;
         }
         List<String> tables = new ArrayList<>(REQUIRED_IDEMPOTENT_TABLES);
-        tables.add(DEPTH_LIQUIDITY_TABLE);
+        if (depthLiquidityRequired) {
+            tables.add(DEPTH_LIQUIDITY_TABLE);
+        }
+        if (fundingHistoryRequired) {
+            tables.add(FUNDING_HISTORY_TABLE);
+        }
         return List.copyOf(tables);
     }
 

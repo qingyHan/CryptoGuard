@@ -44,7 +44,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 | `crypto-common` | 共享 DTO、`KafkaTopics` 契约（topic 生命周期单一事实源）、`RedisKeys`、`SourceConstants` |
 | `crypto-collector` | 三所 WebSocket 采集、源健康、融合定价、Kafka 生产 |
 | `crypto-flink-jobs` | 实时 ETL / DQ 门禁 / K 线 / 特征 / 信任分 / 交叉证伪 |
-| `crypto-api-service` | REST/WebSocket 门面、业务服务、ONNX 推理、认知网关（25 个 Controller） |
+| `crypto-api-service` | REST/WebSocket 门面、业务服务、ONNX 推理、认知网关（27 个 Controller） |
 | `crypto-cognition` | Java 确定性认知能力、出站端口与迁移期降级实现 |
 | `crypto-cognition-py` | Agent/LLM/Why/CEP/诊断/报告 AI 主路径（:8090） |
 | `crypto-cognition-sdk` | Java 公共认知 API 的类型化异步客户端 |
@@ -96,7 +96,14 @@ crypto-frontend (Vue3) / nginx
 | Bybit | `BybitWebSocketClient` | `publicTrade.<SYM>` |
 | Binance（旁路） | `BinanceDepthWebSocketClient` | `@depth20@100ms`，`COLLECTOR_DEPTH_ENABLED=false` |
 
-> **K 线不是采集来的，是 Flink 由 trade 聚合的。** collector 中不存在任何交易所 REST 客户端，也没有 kline / ticker / funding rate 的直采链路。
+> **K 线不是采集来的，是 Flink 由 trade 聚合的。** collector 中不存在任何交易所 REST 客户端，也没有
+> kline / ticker / funding rate 的直采链路。资金费率是 api-service 独立的低频公共 REST 事实源，不能与
+> collector 的高频 WebSocket 数据面混为一层。
+
+**资金费率旁路（默认关闭）**：`FundingRateScheduler` 通过 `ScheduledJobCoordinator` 获取调度所有权，
+调用 Binance USDⓈ-M `premiumIndex`，严格校验观测时间与标的身份后按 UTC 小时写入
+`dws_funding_rate_1h`。同一 `FUNDING_HISTORY_ENABLED` 同时控制采集与 ReleaseGate；不存在第二套 Docker、
+Python 或部署级启停权威。
 
 **高可用**：`CollectorLeadershipCoordinator` 基于 Redis `SETNX` 租约（TTL 30s / 续约 10s），状态机 `STARTING → ACTIVE / STANDBY / STANDALONE`。关键设计是 **fencing**——非 leader 只落 Redis 与 Lakehouse，**不写 Kafka**，消息带 `x-leadership-run-id` 头。
 
@@ -125,7 +132,7 @@ confidence = avgDq × coverage
 | `crypto-trades-dq-quarantine` | 6p / 3d | DwdEtlJob | DqDiagnosticJob、API |
 | `crypto-trades-suspect` | 6p / 3d | CrossSourceValidator | 无 Kafka 消费者（下游读 ClickHouse） |
 | `crypto-kline` | 6p / 3d | KlineAggregationJob | FeatureSnapshotJob |
-| `crypto-alerts` | 3p / 7d | KlineAggregationJob、DepthLiquidityJob（可选） | API |
+| `crypto-alerts` | 3p / 7d | KlineAggregationJob、DepthLiquidityJob（可选）、FundingRateScheduler（可选） | API |
 | `crypto-arbitrage` | 3p / 7d | ArbitrageJob（默认不提交） | API |
 | `crypto-onchain-transfers` | 6p / 14d | 外部 | 外部 ETL |
 | `crypto-depth` | 6p / 1d | DepthCollector（默认关） | DepthLiquidityJob（同一开关控制） |
@@ -193,7 +200,7 @@ L4 跨源证伪   CrossSourceValidator
 |---|---|---|
 | ODS | `ods_trade_raw`(30d)、`ods_onchain_transfer_raw`(90d) | MergeTree |
 | DWD | `dwd_trade_norm`(60d)、`dwd_onchain_transfer_norm`(180d) | ReplacingMergeTree |
-| DWS | `dws_fused_ticker_1s`、`dws_kline_{1m,5m,15m,1h}`(90d→730d)、`dws_onchain_exchange_flow_1h` | ReplacingMergeTree |
+| DWS | `dws_fused_ticker_1s`、`dws_depth_liquidity_1m`、`dws_funding_rate_1h`、`dws_kline_{1m,5m,15m,1h}`(90d→730d)、`dws_onchain_exchange_flow_1h` | ReplacingMergeTree |
 | ADS | `ads_feature_snapshot_1m`、`ads_model_signal_1m` / `_active_1m`、`ads_model_drift_1h`、`ads_signal_outcome_eval_1m`、`ads_dq_{event_quarantine,metrics_1m,diagnosis,suspect_events}`、`ads_source_health_1m`、`ads_arbitrage_alerts`、`ads_onchain_exchange_flow_1h` | 混合 |
 | COG | `cog_evidence_nodes/edges`、`cog_llm_call_log`、`cog_feedback_log`、`cog_kpi_event` | MergeTree |
 | VIEW | `ads_decision_trace_event`、`ads_paper_trading_fixed_horizon_outcome_1m`、`ads_decision_quality_fact` | 决策质量读模型 |
@@ -253,7 +260,7 @@ LLM 返回越出受控 cause/action/置信度范围时不得直接成为 API 事
 > 调用失败、响应越界和确定性降级。两个指标均只接受受控低基数标签，不写用户、会话或异常消息。
 > HTTP 响应不再把“具备降级能力”错标为“本次已降级”。
 
-**Python Agent**：单循环原生 function-calling ReAct（非多智能体；`/agent/federate` 四智能体已于 2026-06-08 退役）。护栏 = 最多 4 步 + 30k token/会话 + 单工具 15s + 历史窗口 4 条。项目事实工具经 `/api/internal/**` 读取 Java 数据；`recall_similar_cases` 也通过 Java 案例库端口召回，只有 `query_funding_rate` 直接读取 Binance 公共接口。
+**Python Agent**：单循环原生 function-calling ReAct（非多智能体；`/agent/federate` 四智能体已于 2026-06-08 退役）。护栏 = 最多 4 步 + 30k token/会话 + 单工具 15s + 历史窗口 4 条。项目事实工具经 `/api/internal/**` 读取 Java 数据；`recall_similar_cases` 也通过 Java 案例库端口召回。`query_funding_rate` 先读 Java/ClickHouse 小时历史，只有历史不可用或无样本时才降级读取 Binance 公共接口，并显式返回降级原因。
 
 **Sidecar LLM 调用统一经 Python gateway**：缓存 → 预算 → primary → secondary → 模板五步降级，并写入
 `cog_llm_call_log`。Java 中已无 LLM 客户端、Prompt 或模型密钥配置；CEP dry-run、扩缩容建议等确定性计算不调用
@@ -286,6 +293,8 @@ LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时
 - 信任分只有 dqScore 单一维度（见 §4.5）。
 - `crypto-trades-suspect` 刻意没有 Kafka 消费者，下游一律从 ClickHouse 读；`crypto-depth` 已有
   `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
+- 资金费率小时链路已离线实现但默认关闭；结算周期由配置显式声明，30 天连续性、告警实际送达和
+  交易所临时调整结算周期时的运维更新仍属于真实运行验收。前端费率子图尚未实现并刻意留到独立分支。
 - `java_client.get_orderbook_snapshot` 目前无调用点——Agent 尚未消费真实盘口（`/api/internal/orderbook` 已是 canonical 实现），因此该端口需要在下一轮工具价值审查中接通或删除。
 - promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 L3 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
 - k8s HPA base 层 min=max=1（单节点模拟基线）；全量 e2e 未进 CI，CI 只跑 core 子集。

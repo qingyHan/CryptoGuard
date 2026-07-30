@@ -3,8 +3,10 @@ package com.crypto.api.openapi;
 import com.crypto.api.config.DeprecatedApiRegistry;
 import com.crypto.api.config.OpenApiConfig;
 import com.crypto.api.controller.MarketDataController;
+import com.crypto.api.controller.FundingRateController;
 import com.crypto.api.controller.MarketRealtimeController;
 import com.crypto.api.service.MarketDataService;
+import com.crypto.api.service.FundingRateHistoryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
@@ -48,6 +50,9 @@ class MarketOpenApiContractTest {
     @MockitoBean
     private MarketDataService marketDataService;
 
+    @MockitoBean
+    private FundingRateHistoryService fundingRateHistoryService;
+
     @Autowired
     MarketOpenApiContractTest(MockMvc mockMvc) {
         this.mockMvc = mockMvc;
@@ -62,6 +67,7 @@ class MarketOpenApiContractTest {
                 .andExpect(jsonPath("$.paths['/api/market/list'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/market/spread'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/market/overview'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/market/funding-rates/{symbol}'].get").exists())
                 // canonical（无版本）路径不得被弃用
                 .andExpect(jsonPath("$.paths['/api/market/price'].get.deprecated").doesNotExist())
                 .andExpect(jsonPath("$.paths['/api/market/kline'].get.deprecated").doesNotExist())
@@ -86,6 +92,7 @@ class MarketOpenApiContractTest {
     @Import({
             MarketRealtimeController.class,
             MarketDataController.class,
+            FundingRateController.class,
             OpenApiConfig.class,
             DeprecatedApiRegistry.class
     })

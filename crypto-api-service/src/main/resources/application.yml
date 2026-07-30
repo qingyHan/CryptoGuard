@@ -257,16 +257,32 @@ crypto:
     execution-guard-enabled: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_ENABLED:true}
     execution-guard-key-prefix: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_KEY_PREFIX:scheduler:guard:}
     execution-guard-default-window-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_DEFAULT_WINDOW_MS:60000}
-    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000}
+    execution-guard-windows-ms: ${SCHEDULED_JOB_COORDINATOR_EXECUTION_GUARD_WINDOWS_MS:feature-snapshot-build=60000,rule-based-signal-inference=60000,rule-based-drift-monitor=3600000,signal-outcome-evaluation=300000,dq-metrics-persist=60000,source-health-metrics-persist=60000,dq-incident-monitor=60000,storage-governance-auto-lifecycle=86400000,storage-governance-snapshot=300000,strategy-monitor=10000,funding-rate-history-collect=3600000}
     interrupt-on-ownership-lost: ${SCHEDULED_JOB_COORDINATOR_INTERRUPT_ON_OWNERSHIP_LOST:true}
     fallback-local-on-error: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_LOCAL_ON_ERROR:true}
     instance-id: ${SCHEDULED_JOB_COORDINATOR_INSTANCE_ID:${HOSTNAME:${spring.application.name:crypto-api-service}}}
     observed-jobs: ${SCHEDULED_JOB_COORDINATOR_OBSERVED_JOBS:feature-snapshot-build,rule-based-signal-inference,rule-based-drift-monitor,signal-outcome-evaluation,dq-metrics-persist,source-health-metrics-persist,dq-incident-monitor,storage-governance-auto-lifecycle,storage-governance-snapshot,strategy-monitor}
     fallback-alert-window-ms: ${SCHEDULED_JOB_COORDINATOR_FALLBACK_ALERT_WINDOW_MS:300000}
 
+  funding-history:
+    enabled: ${FUNDING_HISTORY_ENABLED:false}
+    poll-interval-ms: ${FUNDING_HISTORY_POLL_INTERVAL_MS:300000}
+    source-base-url: ${FUNDING_HISTORY_SOURCE_BASE_URL:https://fapi.binance.com}
+    timeout-ms: ${FUNDING_HISTORY_TIMEOUT_MS:5000}
+    max-observation-skew-ms: ${FUNDING_HISTORY_MAX_OBSERVATION_SKEW_MS:600000}
+    exchange: ${FUNDING_HISTORY_EXCHANGE:binance}
+    symbols: ${FUNDING_HISTORY_SYMBOLS:BTC-USDT,ETH-USDT,BNB-USDT,SOL-USDT}
+    funding-interval-hours: ${FUNDING_HISTORY_INTERVAL_HOURS:8}
+    funding-warning-rate: ${FUNDING_HISTORY_FUNDING_WARNING_RATE:0.0005}
+    funding-critical-rate: ${FUNDING_HISTORY_FUNDING_CRITICAL_RATE:0.0010}
+    sign-flip-min-abs-rate: ${FUNDING_HISTORY_SIGN_FLIP_MIN_ABS_RATE:0.0001}
+    basis-warning-rate: ${FUNDING_HISTORY_BASIS_WARNING_RATE:0.005}
+    basis-critical-rate: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:0.010}
+
 release-gate:
   collector-require-leader: ${RELEASE_GATE_COLLECTOR_REQUIRE_LEADER:false}
   depth-liquidity-required: ${RELEASE_GATE_DEPTH_LIQUIDITY_REQUIRED:false}
+  funding-history-required: ${FUNDING_HISTORY_ENABLED:false}
 
 # Actuator监控端点配置
 management:

@@ -33,6 +33,8 @@ class SymbolUtilsTest {
             "btcbusd,    BTC-BUSD",
             "BTC-USDT,   BTC-USDT",
             "btc-usdt,   BTC-USDT",
+            "btc_usdt,   BTC-USDT",
+            "btc/usdt,   BTC-USDT",
     })
     @DisplayName("normalizeSymbol: 各种格式标准化")
     void normalizeSymbol_variants(String input, String expected) {
@@ -57,6 +59,8 @@ class SymbolUtilsTest {
     @DisplayName("toRawSymbol: BTC-USDT → BTCUSDT")
     void toRawSymbol_standard() {
         assertEquals("BTCUSDT", SymbolUtils.toRawSymbol("BTC-USDT"));
+        assertEquals("BTCUSDT", SymbolUtils.toRawSymbol("BTC_USDT"));
+        assertEquals("BTCUSDT", SymbolUtils.toRawSymbol("BTC/USDT"));
     }
 
     @Test

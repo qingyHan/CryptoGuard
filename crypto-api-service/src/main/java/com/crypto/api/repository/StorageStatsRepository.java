@@ -33,6 +33,7 @@ public class StorageStatsRepository {
             "dwd_trade_norm",
             "dws_fused_ticker_1s",
             "dws_depth_liquidity_1m",
+            "dws_funding_rate_1h",
             "dws_kline_1m",
             "dws_kline_5m",
             "dws_kline_15m",
@@ -58,6 +59,7 @@ public class StorageStatsRepository {
             "dwd_trade_norm",
             "dws_fused_ticker_1s",
             "dws_depth_liquidity_1m",
+            "dws_funding_rate_1h",
             "dws_kline_1m",
             "dws_kline_5m",
             "dws_kline_15m",
@@ -238,6 +240,9 @@ public class StorageStatsRepository {
     private boolean isAllowedTimeColumn(String table, String column) {
         if ("dws_depth_liquidity_1m".equals(table)) {
             return "window_end".equals(column);
+        }
+        if ("dws_funding_rate_1h".equals(table)) {
+            return "bucket_time".equals(column);
         }
         return column != null && ALLOWED_TIME_COLUMNS.contains(column);
     }

@@ -210,6 +210,15 @@ class FundingSettings(BaseSettings):
             "FUNDING_TIMEOUT_SECONDS",
         ),
     )
+    interval_hours: int = Field(
+        default=8,
+        ge=1,
+        le=24,
+        validation_alias=AliasChoices(
+            "FUNDING_HISTORY_INTERVAL_HOURS",
+            "FUNDING_INTERVAL_HOURS",
+        ),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 

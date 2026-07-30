@@ -45,6 +45,8 @@ public class LatencyMonitorService {
     private static final long DEFAULT_STALE_LAG_SECONDS = 300L;
     private static final long FEATURE_SNAPSHOT_HEALTHY_LAG_SECONDS = 180L;
     private static final long FEATURE_SNAPSHOT_STALE_LAG_SECONDS = 360L;
+    private static final long FUNDING_HISTORY_HEALTHY_LAG_SECONDS = 5_400L;
+    private static final long FUNDING_HISTORY_STALE_LAG_SECONDS = 9_000L;
 
     private final StorageStatsRepository storageStatsRepository;
     private final MeterRegistry meterRegistry;
@@ -73,6 +75,7 @@ public class LatencyMonitorService {
         measureTableFreshness("dws_kline_1m", "close_time");
         measureTableFreshness("dws_fused_ticker_1s", "ts");
         measureTableFreshness("dws_depth_liquidity_1m", "window_end");
+        measureTableFreshness("dws_funding_rate_1h", "bucket_time");
         measureTableFreshness("ads_feature_snapshot_1m", "ts");
         measureTableFreshness("ads_model_signal_active_1m", "ts");
     }
@@ -122,6 +125,11 @@ public class LatencyMonitorService {
     }
 
     static String freshnessStatus(String table, long lagSeconds) {
+        if ("dws_funding_rate_1h".equals(table)) {
+            return lagSeconds <= FUNDING_HISTORY_HEALTHY_LAG_SECONDS
+                    ? "HEALTHY"
+                    : lagSeconds <= FUNDING_HISTORY_STALE_LAG_SECONDS ? "DEGRADED" : "STALE";
+        }
         boolean minuteDerivedTable = "ads_feature_snapshot_1m".equals(table)
                 || "dws_depth_liquidity_1m".equals(table);
         long healthyLag = minuteDerivedTable

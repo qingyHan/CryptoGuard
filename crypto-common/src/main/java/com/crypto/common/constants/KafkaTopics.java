@@ -180,7 +180,8 @@ public final class KafkaTopics {
                         "AlertRecord JSON",
                         AlertRecord.class,
                         "alerting",
-                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob", "DepthLiquidityJob"),
+                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob", "DepthLiquidityJob",
+                                "FundingRateScheduler"),
                         List.of("KafkaConsumerService"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(

@@ -232,6 +232,15 @@ class JavaApiClient:
         data = await self._get("/api/internal/ops/runtime")
         return data if isinstance(data, dict) else {}
 
+    async def get_funding_rate_history(
+        self, symbol: str, hours: int = 168, limit: int = 168
+    ) -> dict[str, Any]:
+        data = await self._get(
+            "/api/internal/funding-rate",
+            {"symbol": symbol, "hours": hours, "limit": limit},
+        )
+        return data if isinstance(data, dict) else {}
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

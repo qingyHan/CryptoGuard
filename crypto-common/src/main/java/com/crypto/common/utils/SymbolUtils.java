@@ -19,7 +19,7 @@ public final class SymbolUtils {
     /**
      * 将原始交易对符号标准化为 {@code BASE-QUOTE} 格式。
      * <ul>
-     *   <li>已含 {@code -} 的直接返回大写形式</li>
+     *   <li>{@code - / _} 分隔符统一为 {@code -}</li>
      *   <li>以 {@code USDT / USDC / BTC / ETH / BUSD / TUSD / DAI} 等知名计价币结尾的进行拆分</li>
      *   <li>无法识别的直接返回大写形式</li>
      * </ul>
@@ -31,7 +31,7 @@ public final class SymbolUtils {
         if (raw == null || raw.isBlank()) {
             return raw;
         }
-        String upper = raw.trim().toUpperCase();
+        String upper = raw.trim().toUpperCase().replace('_', '-').replace('/', '-');
 
         // 已经是标准格式
         if (upper.contains("-")) {
@@ -59,6 +59,6 @@ public final class SymbolUtils {
         if (symbol == null) {
             return "";
         }
-        return symbol.replace("-", "").toUpperCase();
+        return symbol.replace("-", "").replace("_", "").replace("/", "").toUpperCase();
     }
 }
