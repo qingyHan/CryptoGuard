@@ -5,6 +5,7 @@ import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.constants.RedisKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -58,7 +59,7 @@ public class SourceHealthMetricsScheduler {
                 log.debug("Skip source health metrics persistence because current bucket already exists: {}", bucketTs);
                 return;
             }
-            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
+            Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(RedisKeys.SOURCE_HEALTH_GLOBAL));
             if (payload.isEmpty()) {
                 return;
             }

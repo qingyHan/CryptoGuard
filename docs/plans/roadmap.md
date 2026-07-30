@@ -4,7 +4,7 @@
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
 > 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
 > 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 Telegram Bot 直连与部署配置、
-> B1 语义级结果指标、B2 多维信任、B3 horizon/统计框架、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
+> B1 语义级结果指标、B2 多维信任、B3 horizon/统计框架、B8 跨模块 Redis key 治理、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
 > 真实凭据或长期样本的观察仍按各条验收口径保留，不把静态通过冒充运行结论。
 
@@ -172,8 +172,12 @@
 
 ### B8. Redis 模板迁移收尾 + key 治理
 
-- **现状**：DQ/source-health 相关 key 已迁到 `StringRedisTemplate` + JSON 字符串契约，但 **market/fusion/model/strategy 及 collector 的 Kafka monitor stats/leadership 等 key 仍是 `RedisTemplate<String,Object>` 对象序列化**。collector 还有大量 `monitor:*`/`market:*` key 硬编码字符串，未走 `RedisKeys` 常量类——跨模块契约靠字符串对齐。
-- **做法**：逐 key 族分析读写双方和迁移成本，优先迁移跨模块 key；同步把硬编码 key 收进 `RedisKeys`。存量对象值靠 TTL 自然过期，不做读端兼容伪装。
+- **key 治理（IMPLEMENTED_OFFLINE）**：collector/API 共享的 market source/fusion、DQ 汇总、source-health 与
+  last-seen key 已收口到 `crypto-common.RedisKeys`，生产源码硬编码回潮由架构测试阻断。构建器统一校验空值并
+  规范化 source 大小写，生产者和消费者同时迁移，不改变 key 文本、TTL 或值格式。
+- **序列化迁移（剩余）**：market/fusion、model/strategy 及 collector Kafka monitor stats 仍有
+  `RedisTemplate<String,Object>`。这不是常量替换：需要逐 key 族定义 JSON 字符串 schema、双方同步切换，并让
+  存量对象值按 TTL 自然过期；禁止双读兼容长期化，也禁止一次性全局替换。
 
 ### B9. WebSocket 投递语义（按需）
 

@@ -8,6 +8,7 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
 import com.crypto.common.constants.SystemConstants;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -505,7 +506,7 @@ public class StrategyMonitorService {
 
     private BigDecimal readFusedPriceFromRedis(String symbol) {
         try {
-            Object cachedPrice = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+            Object cachedPrice = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal price = toBigDecimal(cachedPrice);
             return price != null && price.compareTo(BigDecimal.ZERO) > 0 ? price : null;
         } catch (Exception e) {

@@ -58,7 +58,7 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 |---|---|---|
 | JWT、RBAC、限流、内部鉴权、WebSocket ACL | IMPLEMENTED_OFFLINE | 安全过滤链和契约测试完整；生产 secret/可信代理/多节点 Redis 属运行验收 |
 | OKX/Binance/Bybit 成交采集 | IMPLEMENTED_OFFLINE | 连接、重连、规范化、DQ、背压、leader fencing 均有测试；真实长跑排除 |
-| 融合行情与源健康 | IMPLEMENTED_OFFLINE | Redis 源状态、加权中位数、ClickHouse 快照、推送均存在；融合定时器只允许 collector leader 执行 |
+| 融合行情与源健康 | IMPLEMENTED_OFFLINE | Redis 源状态、加权中位数、ClickHouse 快照、推送均存在；融合定时器只允许 collector leader 执行；跨模块 market/DQ/source-health key 已由 `RedisKeys` 统一，值序列化迁移仍独立后置 |
 | depth 采集/盘口 API/流动性指标 | IMPLEMENTED_OFFLINE | producer、Redis 快照、`DepthLiquidityJob`、一分钟 ClickHouse 指标、聚合告警与条件 ReleaseGate 已闭环；统一开关默认关闭，真实深度流与 checkpoint 恢复待运行验收 |
 | 资金费率/基差历史 | IMPLEMENTED_OFFLINE | 默认关闭的协调调度、严格上游校验、小时事实、历史 API、统一告警、Agent 历史优先降级和条件 ReleaseGate 已闭环；30 天连续性、真实告警送达与前端图表待后续阶段 |
 | ODS→DWD→DWS→ADS | IMPLEMENTED_OFFLINE | 部署清单恰好 7 个 core Flink 作业；topic/class 机器校验；真实 checkpoint/吞吐排除 |

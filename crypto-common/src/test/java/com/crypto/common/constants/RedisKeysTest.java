@@ -88,6 +88,28 @@ class RedisKeysTest {
                 RedisKeys.buildTrustDeviationKey("bybit", "ETH-USDT"));
     }
 
+    @Test
+    @DisplayName("跨模块行情与来源健康键由公共契约统一构建")
+    void buildCrossModuleMarketAndHealthKeys_normal() {
+        assertEquals("market:source:binance:BTC-USDT",
+                RedisKeys.buildMarketSourceStateKey(" BINANCE ", "BTC-USDT"));
+        assertEquals("market:price:binance:BTC-USDT",
+                RedisKeys.buildMarketSourcePriceKey("binance", "BTC-USDT"));
+        assertEquals("market:dq:binance:BTC-USDT",
+                RedisKeys.buildMarketSourceDqKey("binance", "BTC-USDT"));
+        assertEquals("market:fused:BTC-USDT", RedisKeys.buildMarketFusedStateKey("BTC-USDT"));
+        assertEquals("market:price:fused:BTC-USDT", RedisKeys.buildMarketFusedPriceKey("BTC-USDT"));
+        assertEquals("monitor:source:last_seen:okx", RedisKeys.buildSourceLastSeenKey("OKX"));
+        assertEquals("monitor:source:last_seen:okx:BTC-USDT",
+                RedisKeys.buildSourceLastSeenKey("okx", "BTC-USDT"));
+        assertEquals("monitor:source:health:symbol:BTC-USDT",
+                RedisKeys.buildSourceHealthSymbolKey("BTC-USDT"));
+        assertEquals("monitor:source:coverage:symbol:BTC-USDT",
+                RedisKeys.buildSourceCoverageSymbolKey("BTC-USDT"));
+        assertEquals("monitor:source:degraded:symbol:BTC-USDT",
+                RedisKeys.buildSourceDegradedSymbolKey("BTC-USDT"));
+    }
+
     // ──────────────────────────────────────────────
     // 不可实例化
     // ──────────────────────────────────────────────

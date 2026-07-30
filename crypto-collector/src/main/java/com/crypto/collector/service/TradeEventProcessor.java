@@ -1,5 +1,6 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import jakarta.annotation.PostConstruct;
@@ -668,13 +669,13 @@ public class TradeEventProcessor {
         // [M-C2] 每个 Redis SET 独立 try-catch，避免首个失败让后续 last_seen 缺失，
         // 触发监控系统误判"数据源静默"。失败的具体 key 写 debug，整体由
         // logRedisOperationFailure 限频汇总。
-        setRedisQuiet("market:source:" + source + ":" + symbol, payload, 2, TimeUnit.MINUTES);
-        setRedisQuiet("market:price:" + source + ":" + symbol, event.getPrice(), 2, TimeUnit.MINUTES);
-        setRedisQuiet("market:dq:" + source + ":" + symbol, event.getDqScore(), 2, TimeUnit.MINUTES);
-        setRedisQuiet("monitor:source:last_seen:" + source + ":" + symbol, now, 5, TimeUnit.MINUTES);
-        setRedisQuiet("monitor:source:last_seen:" + source, now, 5, TimeUnit.MINUTES);
+        setRedisQuiet(RedisKeys.buildMarketSourceStateKey(source, symbol), payload, 2, TimeUnit.MINUTES);
+        setRedisQuiet(RedisKeys.buildMarketSourcePriceKey(source, symbol), event.getPrice(), 2, TimeUnit.MINUTES);
+        setRedisQuiet(RedisKeys.buildMarketSourceDqKey(source, symbol), event.getDqScore(), 2, TimeUnit.MINUTES);
+        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, symbol), now, 5, TimeUnit.MINUTES);
+        setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source), now, 5, TimeUnit.MINUTES);
         if (event.getSourceSymbol() != null && !event.getSourceSymbol().isBlank()) {
-            setRedisQuiet("monitor:source:last_seen:" + source + ":" + event.getSourceSymbol().trim(),
+            setRedisQuiet(RedisKeys.buildSourceLastSeenKey(source, event.getSourceSymbol().trim()),
                     now, 5, TimeUnit.MINUTES);
         }
     }

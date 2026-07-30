@@ -2,6 +2,7 @@ package com.crypto.collector.service;
 
 import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.constants.SourceConstants;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -116,11 +117,11 @@ public class SourceHealthService {
             symbolPayload.put("missingSourceList", new ArrayList<>(missingSources));
             symbolPayload.put("updatedAt", now);
 
-            redisTemplate.opsForValue().set("monitor:source:health:symbol:" + symbol, toJson(symbolPayload),
+            redisTemplate.opsForValue().set(RedisKeys.buildSourceHealthSymbolKey(symbol), toJson(symbolPayload),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:coverage:symbol:" + symbol, coverage.toPlainString(),
+            redisTemplate.opsForValue().set(RedisKeys.buildSourceCoverageSymbolKey(symbol), coverage.toPlainString(),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:degraded:symbol:" + symbol, degraded ? "1" : "0",
+            redisTemplate.opsForValue().set(RedisKeys.buildSourceDegradedSymbolKey(symbol), degraded ? "1" : "0",
                     5, TimeUnit.MINUTES);
 
             symbolHealthCache.put(symbol,
@@ -188,11 +189,11 @@ public class SourceHealthService {
             payload.put("sourceActiveSymbols", sourceActiveSymbols);
             payload.put("updatedAt", now);
 
-            redisTemplate.opsForValue().set("monitor:source:health:global", toJson(payload),
+            redisTemplate.opsForValue().set(RedisKeys.SOURCE_HEALTH_GLOBAL, toJson(payload),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:coverage:global", globalCoverage.toPlainString(),
+            redisTemplate.opsForValue().set(RedisKeys.SOURCE_COVERAGE_GLOBAL, globalCoverage.toPlainString(),
                     5, TimeUnit.MINUTES);
-            redisTemplate.opsForValue().set("monitor:source:degraded_symbols", String.valueOf(degradedSymbols),
+            redisTemplate.opsForValue().set(RedisKeys.SOURCE_DEGRADED_SYMBOLS, String.valueOf(degradedSymbols),
                     5, TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Failed to update global source health: {}", e.getMessage());
@@ -284,10 +285,10 @@ public class SourceHealthService {
                 String stdSymbol = symbolMappingClient.mapStdSymbol(source, normalizedSourceSymbol);
                 if (stdSymbol != null && !stdSymbol.isBlank()) {
                     symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(redisTemplate.opsForValue()
-                            .get(String.format("monitor:source:last_seen:%s:%s", source, stdSymbol))));
+                            .get(RedisKeys.buildSourceLastSeenKey(source, stdSymbol))));
                 }
                 symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(redisTemplate.opsForValue()
-                        .get(String.format("monitor:source:last_seen:%s:%s", source, normalizedSourceSymbol))));
+                        .get(RedisKeys.buildSourceLastSeenKey(source, normalizedSourceSymbol))));
             }
 
             if (symbolLastSeen > 0L) {
@@ -295,7 +296,7 @@ public class SourceHealthService {
             }
 
             long globalLastSeen = MonitoringUtils.toLong(redisTemplate.opsForValue()
-                    .get(String.format("monitor:source:last_seen:%s", source)));
+                    .get(RedisKeys.buildSourceLastSeenKey(source)));
             if (globalLastSeen <= 0L) {
                 return false;
             }
@@ -372,7 +373,7 @@ public class SourceHealthService {
                 continue;
             }
             long lastSeen = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get(String.format("monitor:source:last_seen:%s", source)));
+                    redisTemplate.opsForValue().get(RedisKeys.buildSourceLastSeenKey(source)));
             if (lastSeen > 0 && (now - lastSeen) <= sourceHealthStaleMs) {
                 active.add(source);
             }

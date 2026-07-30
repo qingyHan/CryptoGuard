@@ -9,6 +9,7 @@ import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
 import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.api.service.support.SchedulerCoordinatorMonitorService;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.SymbolUtils;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -78,9 +79,9 @@ public class MonitorController {
     @GetMapping("/dq")
     public ApiResponse<Map<String, Object>> dq() {
         Map<String, Object> data = new HashMap<>();
-        double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
-        double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
-        double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
+        double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_AVG_SCORE));
+        double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
+        double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
         double coverage = 1.0 - missingRate;
         if (coverage < 0) {
             coverage = 0.0;

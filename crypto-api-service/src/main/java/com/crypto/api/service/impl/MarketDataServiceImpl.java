@@ -175,7 +175,8 @@ public class MarketDataServiceImpl implements MarketDataService {
             String source,
             BigDecimal preferredBasePrice) {
         if ("fused".equals(source)) {
-            Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+            Map<String, Object> map = toMap(redisTemplate.opsForValue().get(
+                    RedisKeys.buildMarketFusedStateKey(symbol)));
             if (!map.isEmpty()) {
                 BigDecimal price = toBigDecimal(map.get("fusedPrice"));
                 if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
@@ -187,7 +188,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
                 }
             }
-            Object fusedPriceObj = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+            Object fusedPriceObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fusedPrice = toBigDecimal(fusedPriceObj);
             if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
                 return MarketDataDTO.PriceData.builder()
@@ -201,7 +202,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         }
 
         Map<String, Object> map = toMap(redisTemplate.opsForValue()
-                .get(String.format("market:source:%s:%s", source, symbol)));
+                .get(RedisKeys.buildMarketSourceStateKey(source, symbol)));
         if (!map.isEmpty()) {
             BigDecimal price = toBigDecimal(map.get("price"));
             if (price != null && price.compareTo(BigDecimal.ZERO) > 0) {
@@ -213,7 +214,7 @@ public class MarketDataServiceImpl implements MarketDataService {
                         .build();
             }
         }
-        Object sourcePriceObj = redisTemplate.opsForValue().get(String.format("market:price:%s:%s", source, symbol));
+        Object sourcePriceObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketSourcePriceKey(source, symbol));
         BigDecimal sourcePrice = toBigDecimal(sourcePriceObj);
         if (sourcePrice != null && sourcePrice.compareTo(BigDecimal.ZERO) > 0) {
             return MarketDataDTO.PriceData.builder()
@@ -603,7 +604,8 @@ public class MarketDataServiceImpl implements MarketDataService {
     @Override
     public Map<String, Object> getFusedTicker(String symbol) {
         String normalizedSymbol = normalizeMarketSymbol(symbol);
-        Map<String, Object> map = toMap(redisTemplate.opsForValue().get("market:fused:" + normalizedSymbol));
+        Map<String, Object> map = toMap(redisTemplate.opsForValue().get(
+                RedisKeys.buildMarketFusedStateKey(normalizedSymbol)));
         if (!map.isEmpty()) {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("stdSymbol", normalizedSymbol);
@@ -807,7 +809,8 @@ public class MarketDataServiceImpl implements MarketDataService {
             String symbol,
             BigDecimal preferredBasePrice,
             boolean allowClickHouseFallback) {
-        Map<String, Object> fused = toMap(redisTemplate.opsForValue().get("market:fused:" + symbol));
+        Map<String, Object> fused = toMap(redisTemplate.opsForValue().get(
+                RedisKeys.buildMarketFusedStateKey(symbol)));
         if (!fused.isEmpty()) {
             BigDecimal fusedPrice = toBigDecimal(fused.get("fusedPrice"));
             if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
@@ -820,7 +823,8 @@ public class MarketDataServiceImpl implements MarketDataService {
             }
         }
 
-        BigDecimal fusedPrice = toBigDecimal(redisTemplate.opsForValue().get("market:price:fused:" + symbol));
+        BigDecimal fusedPrice = toBigDecimal(redisTemplate.opsForValue().get(
+                RedisKeys.buildMarketFusedPriceKey(symbol)));
         if (fusedPrice != null && fusedPrice.compareTo(BigDecimal.ZERO) > 0) {
             return MarketDataDTO.PriceData.builder()
                     .symbol(symbol)

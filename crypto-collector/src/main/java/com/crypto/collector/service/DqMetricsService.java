@@ -1,5 +1,6 @@
 package com.crypto.collector.service;
 
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.MonitoringUtils;
 import io.micrometer.core.instrument.Counter;
@@ -86,7 +87,7 @@ public class DqMetricsService {
         try {
             tradeEventsCounter.increment();
 
-            Long totalValue = redisTemplate.opsForValue().increment("monitor:dq:total", 1L);
+            Long totalValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_TOTAL, 1L);
             if (totalValue == null) {
                 log.debug("Redis returned no value for DQ total increment; skip derived rates");
                 return;
@@ -98,19 +99,19 @@ public class DqMetricsService {
             }
             long outliers;
             if (outlier) {
-                Long outlierValue = redisTemplate.opsForValue().increment("monitor:dq:outliers", 1L);
+                Long outlierValue = redisTemplate.opsForValue().increment(RedisKeys.DQ_OUTLIERS, 1L);
                 if (outlierValue == null) {
                     log.debug("Redis returned no value for DQ outlier increment; skip derived rates");
                     return;
                 }
                 outliers = outlierValue;
             } else {
-                outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
+                outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
             }
 
             double outlierRate = total > 0 ? (double) outliers / total : 0.0;
             gaugeOutlierRate[0] = outlierRate;
-            redisTemplate.opsForValue().set("monitor:dq:outlier_rate", String.format("%.6f", outlierRate));
+            redisTemplate.opsForValue().set(RedisKeys.DQ_OUTLIER_RATE, String.format("%.6f", outlierRate));
 
             SourceHealthService.SymbolSourceHealth health = sourceHealthService.getSymbolHealth(symbol);
             int expectedSources = health != null ? health.expectedSources()
@@ -119,7 +120,7 @@ public class DqMetricsService {
             int clampedSources  = Math.max(0, Math.min(observedSources, expectedSources));
             double missingRate  = expectedSources > 0 ? (double) (expectedSources - clampedSources) / expectedSources : 0.0;
             gaugeMissingRate[0] = missingRate;
-            redisTemplate.opsForValue().set("monitor:dq:missing_rate", String.format("%.6f", missingRate));
+            redisTemplate.opsForValue().set(RedisKeys.DQ_MISSING_RATE, String.format("%.6f", missingRate));
         } catch (Exception e) {
             log.debug("Failed to update DQ metrics: {}", e.getMessage());
         }
@@ -179,7 +180,7 @@ public class DqMetricsService {
 
     boolean isOutlier(String symbol, TradeEvent event) {
         try {
-            Object fusedObj = redisTemplate.opsForValue().get("market:price:fused:" + symbol);
+            Object fusedObj = redisTemplate.opsForValue().get(RedisKeys.buildMarketFusedPriceKey(symbol));
             BigDecimal fused = fusionPriceEngine.toBigDecimal(fusedObj);
             if (fused == null || fused.compareTo(BigDecimal.ZERO) <= 0) {
                 return false;

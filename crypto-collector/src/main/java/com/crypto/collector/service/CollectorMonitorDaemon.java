@@ -4,6 +4,7 @@ import com.crypto.collector.config.BinanceProperties;
 import com.crypto.collector.config.BybitProperties;
 import com.crypto.collector.config.OkxApiProperties;
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -308,18 +309,18 @@ public class CollectorMonitorDaemon {
                 if (std != null && !std.isBlank()) {
                     symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
                             redisTemplate.opsForValue().get(
-                                    String.format("monitor:source:last_seen:%s:%s", source, std))));
+                                    RedisKeys.buildSourceLastSeenKey(source, std))));
                 }
                 symbolLastSeen = Math.max(symbolLastSeen, MonitoringUtils.toLong(
                         redisTemplate.opsForValue().get(
-                                String.format("monitor:source:last_seen:%s:%s", source, normalized))));
+                                RedisKeys.buildSourceLastSeenKey(source, normalized))));
             }
             if (symbolLastSeen > 0L) {
                 return (now - symbolLastSeen) > staleMs;
             }
             long globalLastSeen = MonitoringUtils.toLong(
                     redisTemplate.opsForValue().get(
-                            String.format("monitor:source:last_seen:%s", source)));
+                            RedisKeys.buildSourceLastSeenKey(source)));
             return globalLastSeen > 0L && (now - globalLastSeen) > staleMs;
         } catch (Exception e) {
             return false;

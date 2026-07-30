@@ -383,6 +383,43 @@ def test_decision_quality_horizon_fact_preserves_each_outcome_window():
         assert f'"{column}"' in release_gate
 
 
+def test_cross_module_redis_market_and_health_keys_use_common_contract():
+    redis_keys = read("crypto-common/src/main/java/com/crypto/common/constants/RedisKeys.java")
+    assert "buildMarketSourceStateKey" in redis_keys
+    assert "buildMarketFusedPriceKey" in redis_keys
+    assert "buildSourceLastSeenKey" in redis_keys
+    assert 'DQ_AVG_SCORE = "monitor:dq:avg_score"' in redis_keys
+
+    forbidden_literals = [
+        '"market:source:',
+        '"market:price:fused:',
+        '"market:fused:',
+        '"market:dq:',
+        '"monitor:source:last_seen:',
+        '"monitor:source:health:global"',
+        '"monitor:source:coverage:global"',
+        '"monitor:dq:avg_score"',
+        '"monitor:dq:missing_rate"',
+        '"monitor:dq:outlier_rate"',
+        '"monitor:dq:total"',
+        '"monitor:dq:outliers"',
+    ]
+    source_roots = [
+        ROOT / "crypto-api-service" / "src" / "main" / "java",
+        ROOT / "crypto-collector" / "src" / "main" / "java",
+        ROOT / "crypto-cognition" / "src" / "main" / "java",
+        ROOT / "crypto-flink-jobs" / "src" / "main" / "java",
+    ]
+    violations = []
+    for source_root in source_roots:
+        for source_file in source_root.rglob("*.java"):
+            text = source_file.read_text(encoding="utf-8")
+            for literal in forbidden_literals:
+                if literal in text:
+                    violations.append(f"{source_file.relative_to(ROOT)}: {literal}")
+    assert not violations, "跨模块 Redis key 不得在生产代码中硬编码:\n" + "\n".join(violations)
+
+
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
     ddl = read("docker/clickhouse/init/20-layered-schema.sql")
 

@@ -4,6 +4,7 @@ import com.crypto.common.utils.MonitoringUtils;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.api.repository.StorageStatsRepository;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.constants.RedisKeys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -54,11 +55,11 @@ public class DqMetricsScheduler {
                 log.debug("Skip DQ metrics persistence because current bucket already exists: {}", bucketTs);
                 return;
             }
-            double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:avg_score"));
-            double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:missing_rate"));
-            double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:dq:outlier_rate"));
-            long totalEvents = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:total"));
-            long outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get("monitor:dq:outliers"));
+            double avgScore = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_AVG_SCORE));
+            double missingRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_MISSING_RATE));
+            double outlierRate = MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIER_RATE));
+            long totalEvents = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_TOTAL));
+            long outliers = MonitoringUtils.toLong(redisTemplate.opsForValue().get(RedisKeys.DQ_OUTLIERS));
 
             double coverage = 1.0 - missingRate;
             if (coverage < 0) {

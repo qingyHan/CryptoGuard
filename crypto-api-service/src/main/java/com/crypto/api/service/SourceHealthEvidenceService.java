@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.MonitoringUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +30,7 @@ public class SourceHealthEvidenceService {
     }
 
     public Map<String, Object> getSourceHealth(String sources) {
-        Map<String, Object> payload = toMap(redisTemplate.opsForValue().get("monitor:source:health:global"));
+        Map<String, Object> payload = toMap(redisTemplate.opsForValue().get(RedisKeys.SOURCE_HEALTH_GLOBAL));
         if (payload.isEmpty()) {
             payload = new LinkedHashMap<>();
             payload.put("trackedSymbols", 0);
@@ -39,7 +40,7 @@ public class SourceHealthEvidenceService {
             payload.put("degradedSymbols", 0);
             payload.put(
                     "globalCoverage",
-                    MonitoringUtils.toDouble(redisTemplate.opsForValue().get("monitor:source:coverage:global")));
+                    MonitoringUtils.toDouble(redisTemplate.opsForValue().get(RedisKeys.SOURCE_COVERAGE_GLOBAL)));
             payload.put("sourceActiveSymbols", Map.of("okx", 0, "binance", 0, "bybit", 0));
             payload.put("updatedAt", System.currentTimeMillis());
             payload.put("status", "STARTING");
@@ -127,7 +128,7 @@ public class SourceHealthEvidenceService {
         for (String source : selectedSources) {
             int active = toInt(activeSymbols.get(source));
             long lastSeen = MonitoringUtils.toLong(
-                    redisTemplate.opsForValue().get("monitor:source:last_seen:" + source));
+                    redisTemplate.opsForValue().get(RedisKeys.buildSourceLastSeenKey(source)));
             long ageMs = lastSeen > 0 ? Math.max(0L, now - lastSeen) : -1L;
             boolean stale = lastSeen <= 0 || ageMs > SOURCE_HEARTBEAT_STALE_MS;
             Map<String, Object> sourceConnectivity = new LinkedHashMap<>();
