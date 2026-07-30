@@ -2,11 +2,13 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.constants.RedisKeys;
+import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ListOperations;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -28,14 +30,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ModelGateMonitorService {
 
     private static final String JOB_NAME = "model-gate-monitor";
-    private static final String GATE_REDIS_KEY_PREFIX = "monitor:model:gate:current:";
-    private static final String GATE_AUDIT_REDIS_KEY = "monitor:model:gate:audit";
-
     private final AnalysisService analysisService;
     private final ModelOutcomeRecommendationService recommendationService;
     private final ModelProperties modelProperties;
     private final ModelVersionRegistry modelVersionRegistry;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     private final AtomicReference<Map<String, ModelGateSnapshot>> latestSnapshots = new AtomicReference<>(Map.of());
@@ -60,7 +59,7 @@ public class ModelGateMonitorService {
             ModelOutcomeRecommendationService recommendationService,
             ModelProperties modelProperties,
             ModelVersionRegistry modelVersionRegistry,
-            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate redisTemplate,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this.analysisService = analysisService;
         this.recommendationService = recommendationService;
@@ -73,7 +72,7 @@ public class ModelGateMonitorService {
     public ModelGateMonitorService(AnalysisService analysisService,
             ModelOutcomeRecommendationService recommendationService,
             ModelProperties modelProperties,
-            RedisTemplate<String, Object> redisTemplate,
+            StringRedisTemplate redisTemplate,
             ScheduledJobCoordinator scheduledJobCoordinator) {
         this(analysisService, recommendationService, modelProperties,
                 new ModelVersionRegistry(modelProperties), redisTemplate, scheduledJobCoordinator);
@@ -104,8 +103,8 @@ public class ModelGateMonitorService {
             ModelGateSnapshot snapshot = evaluateGate(symbol, recentHours, scorecardLimit);
             nextSnapshots.put(symbol, snapshot);
             redisTemplate.opsForValue().set(
-                    GATE_REDIS_KEY_PREFIX + symbol,
-                    snapshot.toMap(),
+                    RedisKeys.buildModelGateCurrentKey(symbol),
+                    JsonUtil.toJson(snapshot.toMap()),
                     Math.max(5L, refreshIntervalMs / 1000L * 4L),
                     TimeUnit.SECONDS);
             persistAuditIfNeeded(previousSnapshots.get(symbol), snapshot);
@@ -130,13 +129,13 @@ public class ModelGateMonitorService {
         int safeLimit = Math.max(1, Math.min(limit, Math.max(1, gateAuditLimit)));
         String safeSymbol = symbol == null ? "" : symbol.trim();
         try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            List<Object> rows = listOperations.range(GATE_AUDIT_REDIS_KEY, 0, safeLimit * 4L);
+            ListOperations<String, String> listOperations = redisTemplate.opsForList();
+            List<String> rows = listOperations.range(RedisKeys.MODEL_GATE_AUDIT, 0, safeLimit * 4L);
             if (rows == null || rows.isEmpty()) {
                 return List.of();
             }
             List<Map<String, Object>> results = new ArrayList<>();
-            for (Object row : rows) {
+            for (String row : rows) {
                 Map<String, Object> map = toMap(row);
                 if (map.isEmpty()) {
                     continue;
@@ -422,10 +421,10 @@ public class ModelGateMonitorService {
         payload.put("reasons", current.reasons());
         payload.put("updatedAt", current.updatedAt());
         try {
-            ListOperations<String, Object> listOperations = redisTemplate.opsForList();
-            listOperations.leftPush(GATE_AUDIT_REDIS_KEY, payload);
-            listOperations.trim(GATE_AUDIT_REDIS_KEY, 0, Math.max(0, gateAuditLimit - 1));
-            redisTemplate.expire(GATE_AUDIT_REDIS_KEY, 7, TimeUnit.DAYS);
+            ListOperations<String, String> listOperations = redisTemplate.opsForList();
+            listOperations.leftPush(RedisKeys.MODEL_GATE_AUDIT, JsonUtil.toJson(payload));
+            listOperations.trim(RedisKeys.MODEL_GATE_AUDIT, 0, Math.max(0, gateAuditLimit - 1));
+            redisTemplate.expire(RedisKeys.MODEL_GATE_AUDIT, 7, TimeUnit.DAYS);
         } catch (Exception ex) {
             log.warn("Persist model gate audit failed: {}", ex.getMessage());
         }
@@ -474,6 +473,9 @@ public class ModelGateMonitorService {
     }
 
     private Map<String, Object> toMap(Object value) {
+        if (value instanceof String json && !json.isBlank()) {
+            return JsonUtil.fromJsonToMap(json);
+        }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> result = new LinkedHashMap<>();
             map.forEach((key, item) -> {

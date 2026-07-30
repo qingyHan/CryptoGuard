@@ -412,6 +412,10 @@ def test_cross_module_redis_market_and_health_keys_use_common_contract():
         '"monitor:clickhouse:records_written"',
         '"monitor:clickhouse:subtask:',
         '"monitor:throughput:subtask:',
+        '"okx:ticker:',
+        '"strategy:cooldown:',
+        '"monitor:model:gate:current:',
+        '"monitor:model:gate:audit"',
     ]
     source_roots = [
         ROOT / "crypto-api-service" / "src" / "main" / "java",
@@ -472,6 +476,23 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
     assert "StringRedisTemplate" in collector_monitor
     assert "RedisScanSupport.scanValues" in flink_monitor
     assert 'FLINK_SUBTASK_MONITOR_PREFIX + "*:last_update"' in flink_monitor
+
+    source_roots = [
+        ROOT / "crypto-api-service" / "src" / "main" / "java",
+        ROOT / "crypto-collector" / "src" / "main" / "java",
+        ROOT / "crypto-cognition" / "src" / "main" / "java",
+        ROOT / "crypto-flink-jobs" / "src" / "main" / "java",
+    ]
+    object_template_violations = []
+    for source_root in source_roots:
+        for source_file in source_root.rglob("*.java"):
+            text = source_file.read_text(encoding="utf-8")
+            if "RedisTemplate<String, Object>" in text or "GenericJackson2JsonRedisSerializer" in text:
+                object_template_violations.append(str(source_file.relative_to(ROOT)))
+    assert not object_template_violations, (
+        "生产代码不得恢复带 Java 类型元数据的 Redis 对象模板:\n"
+        + "\n".join(object_template_violations)
+    )
 
 
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():

@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -49,12 +48,6 @@ class MarketDataServiceImplTest {
     private SymbolConfigMapper symbolConfigMapper;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
-
-    @Mock
-    private ValueOperations<String, Object> valueOperations;
-
-    @Mock
     private StringRedisTemplate stringRedisTemplate;
 
     @Mock
@@ -70,12 +63,10 @@ class MarketDataServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
         marketDataService = new MarketDataServiceImpl(
                 clickHouseRepository,
                 symbolConfigMapper,
-                redisTemplate,
                 stringRedisTemplate,
                 okxApiFallbackService,
                 klineAggregationService,
@@ -259,16 +250,17 @@ class MarketDataServiceImplTest {
     }
 
     @Test
-    void getRealtimePriceShouldUseLegacyRedisCacheWithoutOldFiveMinuteLookup() {
+    void getRealtimePriceShouldUseExplicitJsonRedisCacheWithoutOldFiveMinuteLookup() {
         when(clickHouseRepository.getCanonicalOpenPriceBeforeBatch(List.of("BTC-USDT"), 5)).thenReturn(Map.of(
                 "BTC-USDT", new BigDecimal("60000")));
         when(stringValueOperations.get("market:fused:BTC-USDT")).thenReturn(null);
         when(stringValueOperations.get("market:price:fused:BTC-USDT")).thenReturn(null);
-        when(valueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(MarketDataDTO.PriceData.builder()
+        when(stringValueOperations.get(RedisKeys.buildPriceKey("BTC-USDT"))).thenReturn(JsonUtil.toJson(
+                MarketDataDTO.PriceData.builder()
                 .symbol("BTC-USDT")
                 .price(new BigDecimal("62000"))
                 .changePercent(new BigDecimal("1.0"))
-                .build());
+                .build()));
 
         MarketDataDTO.PriceData priceData = marketDataService.getRealtimePrice("BTC-USDT");
 
@@ -321,9 +313,9 @@ class MarketDataServiceImplTest {
 
         verify(clickHouseRepository, times(1)).queryLatestCanonicalKline("BTC-USDT", "1m");
         verify(clickHouseRepository, never()).queryLatestCanonicalKline("btcusdt", "1m");
-        verify(valueOperations, times(1)).set(
+        verify(stringValueOperations, times(1)).set(
                 eq(RedisKeys.buildPriceKey("BTC-USDT")),
-                any(MarketDataDTO.PriceData.class),
+                anyString(),
                 eq(30L),
                 eq(TimeUnit.SECONDS));
     }
@@ -338,14 +330,14 @@ class MarketDataServiceImplTest {
 
         verify(clickHouseRepository, times(1)).queryLatestCanonicalKlinesBatch(List.of("BTC-USDT", "ETH-USDT"), "1m");
         verify(clickHouseRepository, never()).queryLatestCanonicalKline(anyString(), anyString());
-        verify(valueOperations, times(1)).set(
+        verify(stringValueOperations, times(1)).set(
                 eq(RedisKeys.buildPriceKey("BTC-USDT")),
-                any(MarketDataDTO.PriceData.class),
+                anyString(),
                 eq(30L),
                 eq(TimeUnit.SECONDS));
-        verify(valueOperations, times(1)).set(
+        verify(stringValueOperations, times(1)).set(
                 eq(RedisKeys.buildPriceKey("ETH-USDT")),
-                any(MarketDataDTO.PriceData.class),
+                anyString(),
                 eq(30L),
                 eq(TimeUnit.SECONDS));
     }

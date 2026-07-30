@@ -2,12 +2,13 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import com.crypto.common.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.ListOperations;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -31,13 +32,13 @@ class ModelGateMonitorServiceTest {
     private ModelOutcomeRecommendationService recommendationService;
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     @Mock
-    private ListOperations<String, Object> listOperations;
+    private ListOperations<String, String> listOperations;
 
     @Mock
     private ScheduledJobCoordinator scheduledJobCoordinator;
@@ -106,10 +107,29 @@ class ModelGateMonitorServiceTest {
         service.refreshInternal();
         service.refreshInternal();
 
-        verify(valueOperations, times(2)).set(eq("monitor:model:gate:current:BTC-USDT"), org.mockito.ArgumentMatchers.<Map<String, Object>>any(), eq(1200L), eq(java.util.concurrent.TimeUnit.SECONDS));
-        verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"), org.mockito.ArgumentMatchers.<Map<String, Object>>any());
+        verify(valueOperations, times(2)).set(eq("monitor:model:gate:current:BTC-USDT"),
+                org.mockito.ArgumentMatchers.anyString(), eq(1200L), eq(java.util.concurrent.TimeUnit.SECONDS));
+        verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"),
+                org.mockito.ArgumentMatchers.anyString());
         assertTrue(service.getCurrentOrEvaluateGate("BTC-USDT", 72).switchAllowed());
         assertEquals("dl-v1", service.getCurrentOrEvaluateGate("BTC-USDT", 72).selectedModel());
+    }
+
+    @Test
+    void getRecentGateAuditsShouldParseJsonListValues() {
+        ModelProperties modelProperties = new ModelProperties();
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.range("monitor:model:gate:audit", 0, 20L)).thenReturn(List.of(
+                JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE")),
+                JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"))));
+        ModelGateMonitorService service = new ModelGateMonitorService(
+                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
+        ReflectionTestUtils.setField(service, "gateAuditLimit", 50);
+
+        List<Map<String, Object>> results = service.getRecentGateAudits("BTC-USDT", 5);
+
+        assertEquals(1, results.size());
+        assertEquals("CANARY_OBSERVE", results.getFirst().get("gateStatus"));
     }
     @Test
     void governanceShouldPromoteChallengerWhenCanaryPassesOutcomeGate() {

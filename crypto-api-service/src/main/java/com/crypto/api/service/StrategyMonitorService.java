@@ -21,7 +21,6 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
@@ -82,7 +81,6 @@ public class StrategyMonitorService {
     private final StrategyService strategyService;
     private final AlertService alertService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
-    private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final MarketDataService marketDataService;
     private final SymbolConfigService symbolConfigService;
@@ -91,7 +89,6 @@ public class StrategyMonitorService {
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
     // [P1-2 FIX] 冷却期持久化到 Redis，重启不丢失
-    private static final String COOLDOWN_PREFIX = "strategy:cooldown:";
     private static final int COOLDOWN_MINUTES = 5;
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
@@ -107,14 +104,12 @@ public class StrategyMonitorService {
     public StrategyMonitorService(StrategyService strategyService,
             AlertService alertService,
             ScheduledJobCoordinator scheduledJobCoordinator,
-            RedisTemplate<String, Object> redisTemplate,
             StringRedisTemplate stringRedisTemplate,
             MarketDataService marketDataService,
             SymbolConfigService symbolConfigService) {
         this.strategyService = strategyService;
         this.alertService = alertService;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
-        this.redisTemplate = redisTemplate;
         this.stringRedisTemplate = stringRedisTemplate;
         this.marketDataService = marketDataService;
         this.symbolConfigService = symbolConfigService;
@@ -766,7 +761,7 @@ public class StrategyMonitorService {
      */
     private boolean isInCooldown(String key) {
         try {
-            return Boolean.TRUE.equals(redisTemplate.hasKey(COOLDOWN_PREFIX + key));
+            return Boolean.TRUE.equals(stringRedisTemplate.hasKey(RedisKeys.buildStrategyCooldownKey(key)));
         } catch (Exception e) {
             log.debug("Redis cooldown check failed for {}: {}", key, e.getMessage());
             return false;
@@ -778,8 +773,8 @@ public class StrategyMonitorService {
      */
     private void setCooldown(String key) {
         try {
-            redisTemplate.opsForValue().set(
-                    COOLDOWN_PREFIX + key, "1",
+            stringRedisTemplate.opsForValue().set(
+                    RedisKeys.buildStrategyCooldownKey(key), "1",
                     COOLDOWN_MINUTES, java.util.concurrent.TimeUnit.MINUTES);
         } catch (Exception e) {
             log.warn("Redis cooldown set failed for {}: {}", key, e.getMessage());

@@ -9,7 +9,6 @@ import com.crypto.common.enums.AlertType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -73,13 +72,10 @@ class StrategyMonitorServiceTest {
 
     @Test
     void fetchCurrentPricesShouldPreferRedisFusedPrice() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
-        StringRedisTemplate stringRedisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> stringValueOperations = mock();
-        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
-        when(stringValueOperations.get("market:price:fused:BTC-USDT")).thenReturn("63000.50");
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
+        when(redisTemplate.opsForValue().get("market:price:fused:BTC-USDT")).thenReturn("63000.50");
         StrategyMonitorService service = newService(
-                redisTemplate, stringRedisTemplate, mock(StrategyService.class), mock(AlertService.class));
+                redisTemplate, mock(StrategyService.class), mock(AlertService.class));
 
         Map<String, BigDecimal> prices = service.fetchCurrentPrices();
 
@@ -89,7 +85,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void fetchCurrentPricesShouldUseLocalMarketServiceWhenRedisPriceMissing() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         when(marketDataService.getRealtimePrice("ETH-USDT")).thenReturn(MarketDataDTO.PriceData.builder()
                 .symbol("ETH-USDT")
                 .price(new BigDecimal("3200.25"))
@@ -114,7 +110,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void monitorStrategiesShouldTriggerVolumeAnomalyFromKlineVolume() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         StrategyService strategyService = mock(StrategyService.class);
         AlertService alertService = mock(AlertService.class);
         StrategyConfig strategy = StrategyConfig.builder()
@@ -156,7 +152,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void monitorStrategiesShouldTriggerWhaleTradeFromMinuteQuoteVolume() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         StrategyService strategyService = mock(StrategyService.class);
         AlertService alertService = mock(AlertService.class);
         StrategyConfig strategy = StrategyConfig.builder()
@@ -194,7 +190,7 @@ class StrategyMonitorServiceTest {
 
     @Test
     void monitorStrategiesShouldSkipBlankStrategyTypeWithoutNoisyFailure() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplateWithValueOps();
+        StringRedisTemplate redisTemplate = mockRedisTemplateWithValueOps();
         StrategyService strategyService = mock(StrategyService.class);
         AlertService alertService = mock(AlertService.class);
         StrategyConfig strategy = StrategyConfig.builder()
@@ -216,39 +212,28 @@ class StrategyMonitorServiceTest {
         verify(strategyService, never()).updateTriggerInfo(12L);
     }
 
-    private RedisTemplate<String, Object> mockRedisTemplate() {
+    private StringRedisTemplate mockRedisTemplate() {
         return mock();
     }
 
-    private ValueOperations<String, Object> mockValueOperations() {
+    private ValueOperations<String, String> mockValueOperations() {
         return mock();
     }
 
-    private RedisTemplate<String, Object> mockRedisTemplateWithValueOps() {
-        RedisTemplate<String, Object> redisTemplate = mockRedisTemplate();
-        ValueOperations<String, Object> valueOperations = mockValueOperations();
+    private StringRedisTemplate mockRedisTemplateWithValueOps() {
+        StringRedisTemplate redisTemplate = mockRedisTemplate();
+        ValueOperations<String, String> valueOperations = mockValueOperations();
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
         return redisTemplate;
     }
 
-    private StrategyMonitorService newService(RedisTemplate<String, Object> redisTemplate) {
+    private StrategyMonitorService newService(StringRedisTemplate redisTemplate) {
         return newService(redisTemplate, mock(StrategyService.class), mock(AlertService.class));
     }
 
     private StrategyMonitorService newService(
-            RedisTemplate<String, Object> redisTemplate,
-            StrategyService strategyService,
-            AlertService alertService) {
-        StringRedisTemplate stringRedisTemplate = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> stringValueOperations = mock();
-        when(stringRedisTemplate.opsForValue()).thenReturn(stringValueOperations);
-        return newService(redisTemplate, stringRedisTemplate, strategyService, alertService);
-    }
-
-    private StrategyMonitorService newService(
-            RedisTemplate<String, Object> redisTemplate,
-            StringRedisTemplate stringRedisTemplate,
+            StringRedisTemplate redisTemplate,
             StrategyService strategyService,
             AlertService alertService) {
         return new StrategyMonitorService(
@@ -256,7 +241,6 @@ class StrategyMonitorServiceTest {
                 alertService,
                 scheduledJobCoordinator,
                 redisTemplate,
-                stringRedisTemplate,
                 marketDataService,
                 symbolConfigService);
     }

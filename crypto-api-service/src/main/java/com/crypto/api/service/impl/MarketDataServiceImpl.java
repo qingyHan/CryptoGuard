@@ -13,11 +13,11 @@ import com.crypto.api.service.support.OkxApiFallbackService;
 import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.JsonUtil;
 import com.crypto.common.utils.SymbolUtils;
 
 import io.micrometer.common.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
@@ -60,7 +60,6 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     private final ClickHouseRepository clickHouseRepository;
     private final SymbolConfigMapper symbolConfigMapper;
-    private final RedisTemplate<String, Object> redisTemplate;
     private final StringRedisTemplate stringRedisTemplate;
     private final OkxApiFallbackService okxApiFallbackService;
     private final KlineAggregationService klineAggregationService;
@@ -72,14 +71,12 @@ public class MarketDataServiceImpl implements MarketDataService {
 
     public MarketDataServiceImpl(ClickHouseRepository clickHouseRepository,
             SymbolConfigMapper symbolConfigMapper,
-            RedisTemplate<String, Object> redisTemplate,
             StringRedisTemplate stringRedisTemplate,
             OkxApiFallbackService okxApiFallbackService,
             KlineAggregationService klineAggregationService,
             ObjectMapper objectMapper) {
         this.clickHouseRepository = clickHouseRepository;
         this.symbolConfigMapper = symbolConfigMapper;
-        this.redisTemplate = redisTemplate;
         this.stringRedisTemplate = stringRedisTemplate;
         this.okxApiFallbackService = okxApiFallbackService;
         this.klineAggregationService = klineAggregationService;
@@ -136,11 +133,9 @@ public class MarketDataServiceImpl implements MarketDataService {
             return fromSource;
         }
 
-        Object cached = redisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
+        String cached = stringRedisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
         if (cached != null) {
-            MarketDataDTO.PriceData cachedPrice = cached instanceof MarketDataDTO.PriceData
-                    ? (MarketDataDTO.PriceData) cached
-                    : objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
+            MarketDataDTO.PriceData cachedPrice = JsonUtil.fromJson(cached, MarketDataDTO.PriceData.class);
             if (cachedPrice != null && cachedPrice.getPrice() != null) {
                 return MarketDataDTO.PriceData.builder()
                         .symbol(cachedPrice.getSymbol() != null ? cachedPrice.getSymbol() : symbol)
@@ -168,7 +163,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         MarketDataDTO.PriceData priceData = createPriceDataFromLatestKline(symbol, latestKline, preferredBasePrice);
         // 缓存30秒，提高后续查询性能
-        redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
+        cacheJson(cacheKey, priceData, 30, TimeUnit.SECONDS);
 
         return priceData;
     }
@@ -839,11 +834,9 @@ public class MarketDataServiceImpl implements MarketDataService {
                     .build();
         }
 
-        Object cached = redisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
+        String cached = stringRedisTemplate.opsForValue().get(RedisKeys.buildPriceKey(symbol));
         if (cached != null) {
-            MarketDataDTO.PriceData cachedPrice = cached instanceof MarketDataDTO.PriceData
-                    ? (MarketDataDTO.PriceData) cached
-                    : objectMapper.convertValue(cached, MarketDataDTO.PriceData.class);
+            MarketDataDTO.PriceData cachedPrice = JsonUtil.fromJson(cached, MarketDataDTO.PriceData.class);
             if (cachedPrice != null && cachedPrice.getPrice() != null) {
                 return MarketDataDTO.PriceData.builder()
                         .symbol(symbol)
@@ -991,10 +984,17 @@ public class MarketDataServiceImpl implements MarketDataService {
         if (latestKline != null) {
             MarketDataDTO.PriceData priceData = createPriceDataFromLatestKline(symbol, latestKline, null);
             String cacheKey = RedisKeys.buildPriceKey(symbol);
-            redisTemplate.opsForValue().set(cacheKey, priceData, 30, TimeUnit.SECONDS);
+            cacheJson(cacheKey, priceData, 30, TimeUnit.SECONDS);
             log.debug("刷新价格缓存：交易对={}", symbol);
         }
         invalidateRealtimePriceCache(symbol);
+    }
+
+    private void cacheJson(String key, Object value, long ttl, TimeUnit unit) {
+        String json = JsonUtil.toJson(value);
+        if (json != null) {
+            stringRedisTemplate.opsForValue().set(key, json, ttl, unit);
+        }
     }
 
     /**

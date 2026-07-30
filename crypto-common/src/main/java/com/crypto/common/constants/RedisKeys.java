@@ -127,6 +127,15 @@ public final class RedisKeys {
     /** Flink 吞吐历史前缀：monitor:throughput:subtask:{index}:{second}。 */
     public static final String THROUGHPUT_SUBTASK_PREFIX = "monitor:throughput:subtask:";
 
+    /** API 的 OKX ticker 短期回退缓存。 */
+    public static final String OKX_TICKER_PREFIX = "okx:ticker:";
+    /** 用户策略告警冷却标记。 */
+    public static final String STRATEGY_COOLDOWN_PREFIX = "strategy:cooldown:";
+    /** 当前模型门控快照。 */
+    public static final String MODEL_GATE_CURRENT_PREFIX = "monitor:model:gate:current:";
+    /** 模型门控状态变化审计列表。 */
+    public static final String MODEL_GATE_AUDIT = "monitor:model:gate:audit";
+
     /**
      * 构建实时价格键
      *
@@ -258,11 +267,24 @@ public final class RedisKeys {
         return THROUGHPUT_SUBTASK_PREFIX + validateSubtaskIndex(subtaskIndex) + ":" + epochSecond;
     }
 
-    private static String buildNamedMetricKey(String prefix, String name, String metric) {
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("name must not be blank");
+    public static String buildOkxTickerKey(String instrumentId) {
+        return OKX_TICKER_PREFIX + validatePathSegment(instrumentId, "instrumentId");
+    }
+
+    public static String buildStrategyCooldownKey(String cooldownIdentity) {
+        if (cooldownIdentity == null || cooldownIdentity.isBlank()) {
+            throw new IllegalArgumentException("cooldownIdentity must not be blank");
         }
-        return prefix + name.trim() + ":" + validateMetric(metric);
+        return STRATEGY_COOLDOWN_PREFIX + cooldownIdentity.trim();
+    }
+
+    public static String buildModelGateCurrentKey(String symbol) {
+        validateSymbol(symbol);
+        return MODEL_GATE_CURRENT_PREFIX + symbol;
+    }
+
+    private static String buildNamedMetricKey(String prefix, String name, String metric) {
+        return prefix + validatePathSegment(name, "name") + ":" + validateMetric(metric);
     }
 
     private static String buildIndexedMetricKey(String prefix, int subtaskIndex, String metric) {
@@ -281,6 +303,13 @@ public final class RedisKeys {
             throw new IllegalArgumentException("metric must be a non-blank path segment");
         }
         return metric.trim();
+    }
+
+    private static String validatePathSegment(String value, String name) {
+        if (value == null || value.isBlank() || value.indexOf(':') >= 0) {
+            throw new IllegalArgumentException(name + " must be a non-blank path segment");
+        }
+        return value.trim();
     }
 
     private static String buildSourceSymbolKey(String prefix, String source, String symbol) {

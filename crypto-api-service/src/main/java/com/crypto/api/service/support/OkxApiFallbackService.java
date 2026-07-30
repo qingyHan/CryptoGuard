@@ -3,9 +3,11 @@ package com.crypto.api.service.support;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crypto.api.dto.MarketDataDTO;
+import com.crypto.common.constants.RedisKeys;
 import com.crypto.common.utils.DateTimeUtil;
+import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -28,12 +30,12 @@ import java.util.concurrent.TimeUnit;
 @SuppressWarnings("null")
 public class OkxApiFallbackService {
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final RestTemplate restTemplate;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    public OkxApiFallbackService(RedisTemplate<String, Object> redisTemplate,
+    public OkxApiFallbackService(StringRedisTemplate redisTemplate,
                                   RestTemplate restTemplate) {
         this.redisTemplate = redisTemplate;
         this.restTemplate = restTemplate;
@@ -50,11 +52,11 @@ public class OkxApiFallbackService {
             String instId = symbol.contains("-") ? symbol : symbol.replace("USDT", "-USDT");
 
             // 优先读 Redis 缓存
-            String cacheKey = "okx:ticker:" + instId;
+            String cacheKey = RedisKeys.buildOkxTickerKey(instId);
             try {
-                Object cached = redisTemplate.opsForValue().get(cacheKey);
+                String cached = redisTemplate.opsForValue().get(cacheKey);
                 if (cached != null) {
-                    MarketDataDTO cachedData = MAPPER.convertValue(cached, MarketDataDTO.class);
+                    MarketDataDTO cachedData = JsonUtil.fromJson(cached, MarketDataDTO.class);
                     if (cachedData != null && cachedData.getPrice() != null
                             && cachedData.getPrice().compareTo(BigDecimal.ZERO) > 0) {
                         return cachedData;
@@ -111,7 +113,10 @@ public class OkxApiFallbackService {
                     .build();
 
             try {
-                redisTemplate.opsForValue().set(cacheKey, marketData, 30, TimeUnit.SECONDS);
+                String cacheJson = JsonUtil.toJson(marketData);
+                if (cacheJson != null) {
+                    redisTemplate.opsForValue().set(cacheKey, cacheJson, 30, TimeUnit.SECONDS);
+                }
             } catch (Exception e) {
                 log.warn("Redis缓存写入失败: key={}, err={}", cacheKey, e.getMessage());
             }

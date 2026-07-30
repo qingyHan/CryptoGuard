@@ -127,6 +127,12 @@ class RedisKeysTest {
                 () -> RedisKeys.buildFlinkSubtaskMetricKey(-1, "last_update"));
         assertThrows(IllegalArgumentException.class,
                 () -> RedisKeys.buildKafkaTopicMetricKey("crypto-trades", "bad:metric"));
+        assertEquals("okx:ticker:BTC-USDT", RedisKeys.buildOkxTickerKey("BTC-USDT"));
+        assertEquals("strategy:cooldown:7:BTC-USDT:PRICE_ALERT",
+                RedisKeys.buildStrategyCooldownKey("7:BTC-USDT:PRICE_ALERT"));
+        assertEquals("monitor:model:gate:current:BTC-USDT",
+                RedisKeys.buildModelGateCurrentKey("BTC-USDT"));
+        assertEquals("monitor:model:gate:audit", RedisKeys.MODEL_GATE_AUDIT);
     }
 
     // ──────────────────────────────────────────────

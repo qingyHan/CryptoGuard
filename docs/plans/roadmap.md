@@ -189,8 +189,11 @@
   collector 的对象模板及专用配置已删除；Kafka/Flink/ClickHouse/throughput 的跨模块 key 由 `RedisKeys`
   统一。API 不再读取从未有生产者的 Flink 全局速率/时间键，而是通过有界 `SCAN` + `MGET` 汇总 120 秒内
   新鲜 subtask 分桶；60 秒吞吐历史也按秒汇总各 subtask，修复长期显示 0 和可用性恒 false 的错误。
-- **序列化迁移（剩余）**：model/strategy 与 API 内部短期行情缓存仍有
-  `RedisTemplate<String,Object>`。后续继续逐 key 族定义 schema、同步迁移生产者与消费者；禁止一次性全局替换。
+- **API 内部值族（IMPLEMENTED_OFFLINE）**：价格短缓存、OKX 回退、策略冷却、模型门控当前态/审计均已改为
+  显式 JSON 或普通字符串，并由 `RedisKeys` 构建；API 的 GenericJackson 对象模板 Bean 已删除。
+- **收口结果**：生产 Java 源码已无 `RedisTemplate<String,Object>` 与
+  `GenericJackson2JsonRedisSerializer`；架构测试阻断回潮。B8 离线开发项完成，旧值均依赖短 TTL 自然退出，
+  不保留双读兼容层；真实 Redis 升级窗口只需确认 TTL 已覆盖。
 
 ### B9. WebSocket 投递语义（按需）
 
