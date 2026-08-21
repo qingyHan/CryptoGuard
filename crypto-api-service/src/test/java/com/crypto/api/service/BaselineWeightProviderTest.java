@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.ModelProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,32 @@ class BaselineWeightProviderTest {
         assertEquals(-0.33d, provider.getWeightVol());
         assertEquals(0.44d, provider.getWeightTrend());
         assertEquals(0.55d, provider.getBias());
+    }
+
+    @Test
+    void initShouldFailClosedWhenPackagedArtifactHashDoesNotMatchConfiguredIdentity() {
+        ModelProperties properties = new ModelProperties();
+        properties.setBaselineArtifactSha256("0".repeat(64));
+        BaselineWeightProvider provider = new BaselineWeightProvider(properties);
+
+        IllegalStateException error = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class, provider::init);
+
+        assertTrue(error.getMessage().contains("baseline artifact sha256 mismatch"));
+        assertFalse(provider.identity().verified());
+    }
+
+    @Test
+    void initShouldExposeVerifiedPackagedIdentity() {
+        ModelProperties properties = new ModelProperties();
+        BaselineWeightProvider provider = new BaselineWeightProvider(properties);
+
+        provider.init();
+
+        BaselineWeightProvider.BaselineIdentity identity = provider.identity();
+        assertTrue(identity.verified());
+        assertEquals(properties.getBaselineArtifactSha256(), identity.artifactSha256());
+        assertEquals("v2-xgboost", identity.weightsVersion());
     }
 
     @Test

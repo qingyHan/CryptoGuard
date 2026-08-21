@@ -1,0 +1,9 @@
+- op: replace
+  path: /spec/tls/0/hosts/0
+  value: ${CRYPTO_INGRESS_HOST}
+- op: replace
+  path: /spec/tls/0/secretName
+  value: crypto-prod-tls
+- op: replace
+  path: /spec/rules/0/host
+  value: ${CRYPTO_INGRESS_HOST}

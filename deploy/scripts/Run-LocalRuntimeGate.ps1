@@ -137,7 +137,7 @@ function Ensure-RuntimeGateAuth {
         username = $resolvedUsername
         password = $resolvedPassword
     } | ConvertTo-Json
-    $loginUri = "$ApiBaseUrl/api/v2/auth/login"
+    $loginUri = "$ApiBaseUrl/api/auth/login"
     $lastError = $null
 
     for ($attempt = 1; $attempt -le $ApiRetryCount; $attempt++) {
@@ -261,9 +261,9 @@ try {
         $attempts = $attempt
         $gateReasons.Clear()
         try {
-            $releaseGate = Invoke-ApiData -Path "/api/v2/monitor/release-gate"
-            $pipeline = Invoke-ApiData -Path "/api/v2/monitor/pipeline"
-            $freshness = Invoke-ApiData -Path "/api/v2/monitor/freshness"
+            $releaseGate = Invoke-ApiData -Path "/api/monitor/release-gate"
+            $pipeline = Invoke-ApiData -Path "/api/monitor/pipeline"
+            $freshness = Invoke-ApiData -Path "/api/monitor/freshness"
 
             $gateEvaluation = Test-ReleaseGateResult -ReleaseGate $releaseGate
             foreach ($reason in $gateEvaluation.Reasons) {

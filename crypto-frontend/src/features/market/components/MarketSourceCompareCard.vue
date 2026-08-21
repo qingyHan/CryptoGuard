@@ -9,7 +9,12 @@
           </el-tag>
         </div>
         <div class="header-right">
-          <el-select v-model="selectedSymbol" size="small" style="width: 160px">
+          <el-select
+            v-model="selectedSymbol"
+            aria-label="数据源对比交易对"
+            size="small"
+            style="width: 160px"
+          >
             <el-option v-for="s in symbolOptions" :key="s" :label="s" :value="s" />
           </el-select>
           <el-button size="small" :loading="loading" @click="$emit('refresh')"> 刷新 </el-button>
@@ -67,7 +72,7 @@
       </div>
     </div>
 
-    <el-table :data="rows" size="small" stripe style="width: 100%">
+    <el-table :data="rows" size="small" style="width: 100%">
       <el-table-column prop="source" label="来源" width="120">
         <template #default="{ row }">
           <span class="source-name">
@@ -231,8 +236,8 @@ const formatSignedPercent = (value) => {
 <style scoped>
 .compare-card {
   margin-bottom: 20px;
-  border-radius: 12px;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xs);
 }
 
 .compare-metrics {
@@ -253,7 +258,7 @@ const formatSignedPercent = (value) => {
 
 .source-coverage {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .source-name {
@@ -273,36 +278,38 @@ const formatSignedPercent = (value) => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: var(--color-text-disabled);
   display: inline-block;
 }
 
 .source-dot.connected {
-  background: #10b981;
+  background: var(--color-success);
 }
 
 .compare-metrics .metric {
-  background: #f8fafc;
-  border-radius: 10px;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
   padding: 10px 12px;
   text-align: center;
 }
 
 .compare-metrics .label {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   margin-bottom: 6px;
 }
 
 .compare-metrics .value {
   font-size: 16px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .compare-metrics .metric:last-child .value {
   font-size: 13px;
-  font-family: 'SF Mono', Monaco, monospace;
 }
 
 .card-header {

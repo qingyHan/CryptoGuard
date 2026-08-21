@@ -53,7 +53,6 @@ describe('frontend build hygiene', () => {
       'src/api/monitor.js',
       'src/composables/useWebSocket.js',
       'src/composables/useAnalysisWorkbench.js',
-      'src/composables/useSymbols.js',
       'src/features/dashboard/composables/useDashboardWorkspace.js',
       'src/features/market/composables/useMarketWorkspace.js',
       'src/utils/request.js',
@@ -85,7 +84,10 @@ describe('frontend build hygiene', () => {
   })
 
   it('routes alerts workbench logs through devLog utilities', () => {
-    const source = readFileSync(resolve(projectRoot, 'src/features/alerts/AlertsWorkspace.vue'), 'utf8')
+    const source = readFileSync(
+      resolve(projectRoot, 'src/features/alerts/AlertsWorkspace.vue'),
+      'utf8'
+    )
 
     expect(source).not.toContain('console.')
   })
@@ -108,7 +110,7 @@ describe('frontend build hygiene', () => {
   it('routes backtest workspace logs through devLog utilities', () => {
     const files = [
       'src/features/backtest/BacktestWorkspace.vue',
-      'src/components/BacktestRunHistoryPanel.vue'
+      'src/features/backtest/components/BacktestRunHistoryPanel.vue'
     ]
 
     for (const file of files) {

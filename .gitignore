@@ -28,7 +28,6 @@ buildNumber.properties
 *.iml
 *.ipr
 *.iws
-document/
 plandoc/
 interview/
 *.swp
@@ -55,8 +54,16 @@ test-results/
 # Build
 dist/
 build/
+crypto-frontend/dist-check/
 *.jar
 !**/wrapper/*.jar
+
+# Generated Maven inspection output
+crypto-api-service/deps
+crypto-collector/deps
+crypto-common/deps
+crypto-flink-jobs/deps
+
 # Python Cache and Packaging
 **/__pycache__/
 *.py[cod]
@@ -87,16 +94,16 @@ Thumbs.db
 *.temp
 *.bak
 
-# Generated storage audit reports
-deploy/reports/*.json
+# Generated deployment and storage audit reports
+deploy/reports/
 deploy/runtime/
 
 # Generated online Golden Set report
 crypto-cognition-py/promptfoo/golden_set/last_run_report.json
 
-# document
-document/
-面试/
+# 纳入已按源码复核的 00–05 技术文档体系；旧目录与 document/其他 继续忽略。
+document/*
+
 
 # AI tooling local artifacts (Claude / Cursor session caches)
 brain/
@@ -107,9 +114,6 @@ tmp/
 crypto-cognition-py/.coverage
 crypto-cognition-py/.pytest_cache/
 crypto-cognition-py/.venv/
-
-# 面试资料（与 document/ 同级，与 plandoc/ 区分）
-interview/
 
 # Maven effective-pom temporary files
 **/effective-pom.xml

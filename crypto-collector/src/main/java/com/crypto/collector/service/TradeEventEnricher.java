@@ -73,8 +73,9 @@ public class TradeEventEnricher {
             return false;
         }
 
-        // Step 3: 数据质量评分
+        // Step 3: 数据质量评分与统一契约元数据
         event.setDqScore(computeDqScore(event));
+        event.ensureCanonicalMetadata();
         return true;
     }
 

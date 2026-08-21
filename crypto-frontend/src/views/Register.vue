@@ -1,28 +1,34 @@
 <template>
   <div class="register-container">
-    <div class="background-decor">
-      <div class="circle circle-1"></div>
-      <div class="circle circle-2"></div>
-    </div>
-
-    <el-card class="auth-card register-card" shadow="always">
+    <el-card class="auth-card register-card" shadow="never">
       <div class="auth-header">
         <div class="logo-icon">
           <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor">
             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
           </svg>
         </div>
+        <p class="auth-eyebrow">ACCOUNT PROVISIONING</p>
         <h2 class="auth-title">创建新账户</h2>
-        <p class="auth-subtitle">加入 CryptoGuard，开启智能资产监控之旅</p>
+        <p class="auth-subtitle">创建 CryptoGuard 访问凭证，进入统一监控与分析工作台</p>
       </div>
 
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="auth-form">
         <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" placeholder="3-20位英文字符" size="large" />
+          <el-input
+            v-model="form.username"
+            placeholder="3-20位英文字符"
+            autocomplete="username"
+            size="large"
+          />
         </el-form-item>
 
         <el-form-item label="电子邮箱" prop="email">
-          <el-input v-model="form.email" placeholder="接收异常报警邮件" size="large" />
+          <el-input
+            v-model="form.email"
+            placeholder="接收异常报警邮件"
+            autocomplete="email"
+            size="large"
+          />
         </el-form-item>
 
         <el-form-item label="设置密码" prop="password">
@@ -30,6 +36,7 @@
             v-model="form.password"
             type="password"
             placeholder="5-20位安全密码"
+            autocomplete="new-password"
             show-password
             size="large"
           />
@@ -40,6 +47,7 @@
             v-model="form.confirmPassword"
             type="password"
             placeholder="请再次输入密码"
+            autocomplete="new-password"
             show-password
             size="large"
           />
@@ -72,7 +80,7 @@
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
-import request from '@/utils/request'
+import { registerAccount } from '@/api/auth'
 
 const router = useRouter()
 const formRef = ref(null)
@@ -117,15 +125,11 @@ const handleRegister = async () => {
 
   loading.value = true
   try {
-    await request({
-      url: '/auth/register',
-      method: 'post',
-      data: {
-        username: form.username,
-        password: form.password,
-        email: form.email,
-        displayName: form.username
-      }
+    await registerAccount({
+      username: form.username,
+      password: form.password,
+      email: form.email,
+      displayName: form.username
     })
 
     ElNotification({
@@ -134,9 +138,7 @@ const handleRegister = async () => {
       type: 'success'
     })
 
-    setTimeout(() => {
-      router.push('/login')
-    }, 1000)
+    await router.push('/login')
   } catch (error) {
     const errorMsg = error.response?.data?.message || '注册请求遭遇阻断'
     ElMessage.error({
@@ -151,50 +153,24 @@ const handleRegister = async () => {
 
 <style scoped lang="scss">
 .register-container {
-  height: 100vh;
+  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #f4f7fa;
+  padding: var(--space-6);
+  background: var(--color-bg-page);
   position: relative;
   overflow: hidden;
 }
 
-.background-decor {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  z-index: 0;
-
-  .circle {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(80px);
-  }
-
-  .circle-1 {
-    width: 450px;
-    height: 450px;
-    background: rgba(37, 99, 235, 0.12);
-    top: -150px;
-    right: -100px;
-  }
-
-  .circle-2 {
-    width: 350px;
-    height: 350px;
-    background: rgba(139, 92, 246, 0.08);
-    bottom: -100px;
-    left: -50px;
-  }
-}
-
 .auth-card {
-  width: 460px;
-  border-radius: 16px;
-  border: none;
+  width: min(100%, 460px);
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-card);
   z-index: 1;
   padding: 10px;
+  box-shadow: var(--shadow-sm);
 }
 
 .auth-header {
@@ -204,38 +180,48 @@ const handleRegister = async () => {
   .logo-icon {
     display: inline-flex;
     padding: 10px;
-    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-    color: white;
-    border-radius: 12px;
+    border: 1px solid var(--color-border-base);
+    background: var(--color-bg-elevated);
+    color: var(--color-brand-500);
+    border-radius: var(--radius-lg);
     margin-bottom: 12px;
   }
 
+  .auth-eyebrow {
+    margin: 0 0 var(--space-2);
+    color: var(--color-accent-text);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    letter-spacing: 0.12em;
+  }
+
   .auth-title {
-    font-size: 24px;
-    font-weight: 800;
-    color: #1e293b;
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-text-primary);
     margin: 0;
   }
 
   .auth-subtitle {
-    font-size: 13px;
-    color: #64748b;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
     margin-top: 6px;
   }
 }
 
 .auth-form {
   :deep(.el-form-item__label) {
-    font-weight: 600;
+    font-weight: var(--font-weight-semibold);
     padding-bottom: 4px;
-    color: #475569;
+    color: var(--color-text-primary);
   }
 
   .submit-btn {
     width: 100%;
     height: 48px;
-    font-weight: 600;
-    border-radius: 10px;
+    font-weight: var(--font-weight-semibold);
+    border-radius: var(--radius-lg);
     margin-top: 12px;
   }
 }
@@ -245,13 +231,13 @@ const handleRegister = async () => {
   text-align: center;
 
   .guide-text {
-    font-size: 14px;
-    color: #475569;
+    font-size: var(--text-base);
+    color: var(--color-text-secondary);
 
     .link-btn {
-      color: #4f46e5;
+      color: var(--color-accent-text);
       text-decoration: none;
-      font-weight: 600;
+      font-weight: var(--font-weight-semibold);
       margin-left: 4px;
 
       &:hover {

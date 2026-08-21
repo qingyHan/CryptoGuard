@@ -1,5 +1,6 @@
 package com.crypto.cognition.cep;
 
+import com.crypto.common.cep.CepRuleDefinition;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -144,6 +145,8 @@ public class CepRuleCompiler {
             log.error("Flink CEP 规则编译被拦截: 滑动窗口为 {} 分钟, 超过硬限制 1440 分钟(24小时)!", windowSizeMinutes);
             throw new IllegalArgumentException("规则滑动窗口最大不得超过 24 小时，防止 Flink 集群状态爆炸");
         }
+        // 控制面与 Flink 运行时复用同一份公共 IR 契约，避免“编译成功、提交必败”。
+        CepRuleDefinition.parse(rawJson);
     }
 
     private void recordFallback(CognitionSidecarOutcomeRecorder.Reason reason) {
@@ -239,7 +242,9 @@ public class CepRuleCompiler {
                     }
                 } else if (clause.contains("暴跌") || clause.contains("下跌")) {
                     conditionType = "PRICE_DROP";
-                    operator = "LESS_THAN";
+                    // PRICE_DROP 的观测值是正数跌幅百分比：(open-close)/open*100。
+                    // “下跌 2%”应在跌幅大于阈值时触发，而不是小于阈值时触发。
+                    operator = "GREATER_THAN";
                     Matcher m = numPattern.matcher(clause);
                     if (m.find()) {
                         value = m.group(1);
@@ -261,6 +266,10 @@ public class CepRuleCompiler {
                     stepNode.put("value", value);
                     stepsNode.add(stepNode);
                 }
+            }
+
+            if (stepsNode.size() > 2) {
+                throw new IllegalArgumentException("当前规则 dry-run 仅支持一到两个有序步骤");
             }
 
             // 保底步骤，防止空 steps

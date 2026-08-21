@@ -5,6 +5,15 @@
         <div class="card-header">
           <span class="card-title">{{ title }}</span>
           <div class="header-tags">
+            <el-button
+              v-if="currentRunId && canContinueInPaperTrading"
+              type="primary"
+              plain
+              :loading="creatingPaperAccount"
+              @click="emit('continue-paper-trading', currentRunId)"
+            >
+              在模拟盘中继续观察
+            </el-button>
             <el-tag v-if="currentRunId" size="small" type="info">
               Run {{ currentRunId.slice(0, 8) }}
             </el-tag>
@@ -117,16 +126,10 @@
           <span class="trade-count">共 {{ result.trades.length }} 笔交易</span>
         </div>
       </template>
-      <el-table
-        :data="result.trades"
-        stripe
-        height="400"
-        style="width: 100%"
-        :header-cell-style="{ background: '#f8fafc', color: '#64748b' }"
-      >
+      <el-table :data="result.trades" height="400" style="width: 100%">
         <el-table-column prop="timestamp" label="交易时间" width="180">
           <template #default="{ row }">
-            <span style="color: #475569">{{ formatTime(row.timestamp) }}</span>
+            <span class="trade-time">{{ formatTime(row.timestamp) }}</span>
           </template>
         </el-table-column>
 
@@ -140,37 +143,28 @@
 
         <el-table-column prop="price" label="成交价" width="140" align="right">
           <template #default="{ row }">
-            <span style="font-family: monospace; font-weight: 600">
-              ${{ formatPrice(row.price) }}
-            </span>
+            <span class="numeric-value is-strong"> ${{ formatPrice(row.price) }} </span>
           </template>
         </el-table-column>
 
         <el-table-column prop="quantity" label="数量" width="120" align="right">
           <template #default="{ row }">
-            <span style="font-family: monospace">{{ formatQuantity(row.quantity) }}</span>
+            <span class="numeric-value">{{ formatQuantity(row.quantity) }}</span>
           </template>
         </el-table-column>
 
         <el-table-column prop="profit" label="盈亏" width="140" align="right">
           <template #default="{ row }">
-            <span
-              v-if="row.type === 'SELL'"
-              :style="{
-                color: row.profit > 0 ? '#10b981' : row.profit < 0 ? '#ef4444' : '#94a3b8',
-                fontWeight: 'bold',
-                fontFamily: 'monospace'
-              }"
-            >
+            <span v-if="row.type === 'SELL'" class="trade-profit" :class="profitClass(row.profit)">
               {{ row.profit > 0 ? '+' : '' }}{{ formatNumber(row.profit) }}
             </span>
-            <span v-else style="color: #cbd5e1">-</span>
+            <span v-else class="trade-placeholder">-</span>
           </template>
         </el-table-column>
 
         <el-table-column prop="signal" label="交易信号">
           <template #default="{ row }">
-            <span style="font-size: 12px; color: #64748b">{{ row.signal || '策略触发' }}</span>
+            <span class="trade-signal">{{ row.signal || '策略触发' }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -179,7 +173,7 @@
     <el-card v-if="!result" shadow="hover" class="empty-state">
       <el-empty :description="emptyDescription">
         <template #image>
-          <el-icon :size="80" color="#94a3b8">
+          <el-icon :size="80" class="empty-icon">
             <TrendCharts />
           </el-icon>
         </template>
@@ -189,9 +183,9 @@
 </template>
 
 <script setup>
-import { nextTick, watch } from 'vue'
+import { nextTick, onBeforeUnmount, watch } from 'vue'
 import { TrendCharts } from '@element-plus/icons-vue'
-import { graphic, use } from 'echarts/core'
+import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
 import {
@@ -204,6 +198,8 @@ import {
 import { formatDateTime } from '@/utils/datetime'
 import { formatPrice, formatNumber } from '@/utils/formatters'
 import { useECharts } from '@/composables/useECharts'
+import { useTheme } from '@/composables/useTheme'
+import { readChartTokens } from '@/assets/styles/chartTheme'
 
 use([
   CanvasRenderer,
@@ -235,10 +231,21 @@ const props = defineProps({
   emptyDescription: {
     type: String,
     default: '配置参数后点击开始回测'
+  },
+  creatingPaperAccount: {
+    type: Boolean,
+    default: false
+  },
+  canContinueInPaperTrading: {
+    type: Boolean,
+    default: true
   }
 })
 
+const emit = defineEmits(['continue-paper-trading'])
+
 const { chartRef, setOption } = useECharts()
+const { resolvedTheme } = useTheme()
 
 const formatPercent = (val) => {
   if (val === null || val === undefined) return '-'
@@ -252,6 +259,13 @@ const formatQuantity = (val) => {
 
 const formatTime = (val) => {
   return formatDateTime(val, { showDate: true, showSeconds: true })
+}
+
+const profitClass = (value) => {
+  const profit = Number(value || 0)
+  if (profit > 0) return 'is-up'
+  if (profit < 0) return 'is-down'
+  return 'is-flat'
 }
 
 const renderEquityChart = () => {
@@ -270,24 +284,22 @@ const renderEquityChart = () => {
     }
     return Number(point || 0)
   })
+  const colors = readChartTokens(resolvedTheme.value)
 
   setOption({
     title: {
       text: '资金权益曲线',
       left: 'center',
-      textStyle: { fontSize: 14, color: '#64748b' }
+      textStyle: { fontSize: 14, color: colors['color-text-secondary'] }
     },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
-      borderColor: '#e2e8f0',
-      textStyle: { color: '#1e293b' },
       formatter: (params) => {
         const p = params[0]
         const val = Number(p.value)
         const profit = val - props.initialCapital
         const profitRate = ((profit / props.initialCapital) * 100).toFixed(2)
-        const color = profit >= 0 ? '#10b981' : '#ef4444'
+        const color = profit >= 0 ? colors['color-up'] : colors['color-down']
 
         return `
           <div style="font-weight:bold; margin-bottom:4px">${p.axisValue}</div>
@@ -303,7 +315,7 @@ const renderEquityChart = () => {
       type: 'category',
       boundaryGap: false,
       data: times,
-      axisLine: { lineStyle: { color: '#cbd5e1' } }
+      axisLine: { lineStyle: { color: colors['color-border-strong'] } }
     },
     yAxis: {
       type: 'value',
@@ -322,22 +334,18 @@ const renderEquityChart = () => {
         symbol: 'none',
         data: equityValues,
         lineStyle: {
-          color: '#3b82f6',
-          width: 3,
-          shadowColor: 'rgba(59, 130, 246, 0.5)',
-          shadowBlur: 10
+          color: colors['color-brand-500'],
+          width: 2
         },
         areaStyle: {
-          color: new graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(59, 130, 246, 0.2)' },
-            { offset: 1, color: 'rgba(59, 130, 246, 0.01)' }
-          ])
+          color: colors['color-brand-500'],
+          opacity: 0.12
         },
         markLine: {
           symbol: ['none', 'none'],
           label: { show: true, position: 'end', formatter: '初始资金' },
           data: [{ yAxis: props.initialCapital }],
-          lineStyle: { color: '#94a3b8', type: 'dashed', width: 1 }
+          lineStyle: { color: colors['color-text-tertiary'], type: 'dashed', width: 1 }
         }
       }
     ]
@@ -354,7 +362,17 @@ const throttledRender = () => {
     nextTick(renderEquityChart)
   }, 150)
 }
-watch(() => [props.result, props.initialCapital], throttledRender, { deep: true, immediate: true })
+watch(() => [props.result, props.initialCapital, resolvedTheme.value], throttledRender, {
+  deep: true,
+  immediate: true
+})
+
+onBeforeUnmount(() => {
+  if (renderTimer) {
+    clearTimeout(renderTimer)
+    renderTimer = null
+  }
+})
 </script>
 
 <style scoped>
@@ -371,41 +389,82 @@ watch(() => [props.result, props.initialCapital], throttledRender, { deep: true,
 }
 
 .card-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1e293b;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 
 .trade-count {
-  font-size: 13px;
-  color: #64748b;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 .stat-card {
   text-align: center;
   padding: 16px;
-  background: #f8fafc;
-  border-radius: 8px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
 }
 
 .stat-label {
-  font-size: 13px;
-  color: #64748b;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
   margin-bottom: 8px;
 }
 
 .stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: #1e293b;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
 }
 
 .stat-value.up {
-  color: #10b981;
+  color: var(--color-up);
 }
 
 .stat-value.down {
-  color: #ef4444;
+  color: var(--color-down);
+}
+
+.trade-time,
+.trade-signal {
+  color: var(--color-text-secondary);
+}
+
+.trade-signal {
+  font-size: var(--text-xs);
+}
+
+.numeric-value,
+.trade-profit {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.numeric-value.is-strong,
+.trade-profit {
+  font-weight: var(--font-weight-semibold);
+}
+
+.trade-profit.is-up {
+  color: var(--color-up);
+}
+
+.trade-profit.is-down {
+  color: var(--color-down);
+}
+
+.trade-profit.is-flat {
+  color: var(--color-text-tertiary);
+}
+
+.trade-placeholder {
+  color: var(--color-text-disabled);
+}
+
+.empty-icon {
+  color: var(--color-text-tertiary);
 }
 
 .empty-state {

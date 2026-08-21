@@ -110,7 +110,7 @@ function Ensure-Auth {
     } | ConvertTo-Json
     $response = Invoke-RestMethod `
         -Method Post `
-        -Uri "$ApiBaseUrl/api/v2/auth/login" `
+        -Uri "$ApiBaseUrl/api/auth/login" `
         -TimeoutSec $HttpTimeoutSec `
         -ContentType "application/json" `
         -Body $loginBody
@@ -162,7 +162,7 @@ function Wait-Autonomy {
     while (((Get-Date) - $startedAt).TotalSeconds -lt $PropagationTimeoutSec) {
         $attempts++
         try {
-            $lastSnapshot = Invoke-Api -Path "/api/v2/monitor/dq/autonomy"
+            $lastSnapshot = Invoke-Api -Path "/api/monitor/dq/autonomy"
             if (& $Predicate $lastSnapshot) {
                 return @{
                     success = $true
@@ -194,7 +194,7 @@ $ticketId = "DQ-DRILL-$timestamp"
 $released = $false
 $releaseError = $null
 
-$pre = Invoke-Api -Path "/api/v2/monitor/dq/autonomy"
+$pre = Invoke-Api -Path "/api/monitor/dq/autonomy"
 $applyPayload = @{
     operator = $operator
     note = "synthetic dq autonomy drill"
@@ -205,7 +205,7 @@ $applyPayload = @{
     pauseExchange = [bool]$PauseExchange
     holdMs = $holdMs
 }
-$override = Invoke-Api -Path "/api/v2/monitor/dq/remediation/manual" -Method "POST" -Body $applyPayload
+$override = Invoke-Api -Path "/api/monitor/dq/remediation/manual" -Method "POST" -Body $applyPayload
 
 $applyWait = Wait-Autonomy -Phase "apply" -Predicate {
     param($snapshot)
@@ -220,7 +220,7 @@ try {
         note = "dq autonomy drill release"
         ticketId = $ticketId
     }
-    $release = Invoke-Api -Path "/api/v2/monitor/dq/remediation/manual/release" -Method "POST" -Body $releasePayload
+    $release = Invoke-Api -Path "/api/monitor/dq/remediation/manual/release" -Method "POST" -Body $releasePayload
     $released = $true
 } catch {
     $release = $null

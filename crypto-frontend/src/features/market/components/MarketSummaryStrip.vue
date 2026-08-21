@@ -53,49 +53,44 @@ defineProps({
 
 .summary-item {
   flex: 1;
-  background: white;
+  background: var(--color-bg-card);
   padding: 15px 20px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   text-align: center;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-xs);
+  border: 1px solid var(--color-border-light);
   border-left: 3px solid var(--color-brand-500);
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
-}
-
-.summary-item:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 
 .summary-item.up {
-  border-left-color: #10b981;
+  border-left-color: var(--color-up);
 }
 
 .summary-item.down {
-  border-left-color: #ef4444;
+  border-left-color: var(--color-down);
 }
 
 .summary-label {
   display: block;
   font-size: 12px;
-  color: #666;
+  color: var(--color-text-secondary);
   margin-bottom: 5px;
 }
 
 .summary-value {
   font-size: 20px;
   font-weight: bold;
-  color: #333;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .summary-item.up .summary-value {
-  color: #10b981;
+  color: var(--color-up);
 }
 
 .summary-item.down .summary-value {
-  color: #ef4444;
+  color: var(--color-down);
 }
 
 @media (max-width: 768px) {

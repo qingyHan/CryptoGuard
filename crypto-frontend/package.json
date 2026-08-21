@@ -11,8 +11,9 @@
     "lint:check": "eslint . --ext .vue,.js,.jsx,.ts,.tsx --max-warnings=0",
     "format": "prettier --write \"src/**/*.{vue,js,ts,json,md,yml}\"",
     "format:check": "prettier --check \"src/**/*.{vue,js,ts,json,md,yml}\"",
-    "prepare": "command -v husky >/dev/null 2>&1 && husky install || true",
+    "prepare": "node scripts/prepare-husky.mjs",
     "test:e2e:core": "playwright test tests/e2e/dashboard.spec.js tests/e2e/market-kline.spec.js",
+    "test:e2e:journeys": "playwright test tests/e2e/backtest-run.spec.js tests/e2e/alerts-copilot-theme.spec.js",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:unit": "vitest run",
@@ -20,6 +21,10 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.0",
+    "@fontsource-variable/ibm-plex-sans": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-serif": "^5.3.0",
     "@stomp/stompjs": "^7.0.0",
     "axios": "^1.15.1",
     "dayjs": "^1.11.0",
@@ -34,6 +39,7 @@
     "vue-router": "^4.2.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.12.1",
     "@playwright/test": "^1.51.1",
     "@vitejs/plugin-vue": "^6.0.6",
     "@vue/eslint-config-prettier": "^9.0.0",

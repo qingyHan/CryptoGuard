@@ -196,4 +196,23 @@ class CepRuleDryRunServiceTest {
 
         assertTrue(error.getMessage().contains("one or two steps"));
     }
+
+    @Test
+    @DisplayName("dryRun — PRICE_DROP 使用正跌幅并在超过阈值时触发")
+    void priceDropShouldTriggerWhenPositiveDropExceedsThreshold() throws Exception {
+        String rule = "{\"ruleName\":\"跌幅告警\",\"symbol\":\"BTCUSDT\"," +
+                "\"windowSizeMinutes\":10,\"steps\":[{" +
+                "\"patternName\":\"current\",\"conditionType\":\"PRICE_DROP\"," +
+                "\"operator\":\"GREATER_THAN\",\"value\":\"2\"}]}";
+        LocalDateTime time = LocalDateTime.of(2026, 5, 21, 13, 0);
+        List<Object> klines = List.of(
+                createMockKline("BTCUSDT", time, 100, 101, 96, 97, 10));
+        when(clickHouseJdbcTemplate.query(anyString(), anyRowMapper(), any(), any(), any()))
+                .thenReturn(klines);
+
+        CepRuleDryRunService.CepDryRunResult result = dryRunService.dryRun(rule);
+
+        assertEquals(1, result.getTotalTriggers());
+        assertEquals("2026-05-21 13:00:00", result.getMatchedTimes().get(0));
+    }
 }

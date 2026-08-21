@@ -7,6 +7,7 @@ import com.crypto.api.controller.BacktestRunController;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.BacktestService;
+import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
 import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -69,6 +70,9 @@ class BacktestsOpenApiContractTest {
     private TradingStrategyRegistry strategyRegistry;
 
     @MockitoBean
+    private PaperTradingService paperTradingService;
+
+    @MockitoBean
     private ClickHouseRepository clickHouseRepository;
 
     @Autowired
@@ -85,6 +89,9 @@ class BacktestsOpenApiContractTest {
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/trades'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/equity'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/backtests/runs/{runId}/paper-trading-account'].post").exists())
+                .andExpect(jsonPath("$.components.schemas.PaperTradingSnapshot.properties.sourceBacktestRunId").exists())
+                .andExpect(jsonPath("$.components.schemas.PaperTradingSnapshot.properties.sourceDataVersion").exists())
                 .andExpect(jsonPath("$.paths['/api/backtests/strategies'].get").exists())
                 // canonical 不被弃用
                 .andExpect(jsonPath("$.paths['/api/backtests/runs'].post.deprecated").doesNotExist())

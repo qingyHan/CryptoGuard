@@ -19,7 +19,7 @@ USE crypto_data;
 
 -- ── 1. dwd_trade_norm ──────────────────────────────────────
 -- 新排序键追加 (exchange, trade_id) 作为唯一性尾缀，版本列 ingest_time。
-CREATE TABLE IF NOT EXISTS dwd_trade_norm_v2 (
+CREATE TABLE IF NOT EXISTS dwd_trade_norm_deduplicated (
     exchange String CODEC(ZSTD(3)),
     source_symbol String CODEC(ZSTD(3)),
     std_symbol String CODEC(ZSTD(3)),
@@ -38,7 +38,7 @@ ORDER BY (std_symbol, event_time, exchange, trade_id)
 TTL event_time + INTERVAL 60 DAY;
 
 -- 搬数即去重：argMax 按 ingest_time 取每个自然键的最新一行
-INSERT INTO dwd_trade_norm_v2
+INSERT INTO dwd_trade_norm_deduplicated
 SELECT
     argMax(exchange, ingest_time)      AS exchange,
     argMax(source_symbol, ingest_time) AS source_symbol,
@@ -56,7 +56,7 @@ FROM dwd_trade_norm
 GROUP BY std_symbol, event_time, exchange, trade_id;
 
 RENAME TABLE dwd_trade_norm TO dwd_trade_norm_legacy,
-             dwd_trade_norm_v2 TO dwd_trade_norm;
+             dwd_trade_norm_deduplicated TO dwd_trade_norm;
 
 -- ── 2. dws_fused_ticker_1s ─────────────────────────────────
 -- (std_symbol, ts) 即自然键；无版本列，任意保留一行（融合计算确定性）。

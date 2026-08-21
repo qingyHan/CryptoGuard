@@ -1,32 +1,16 @@
 import { ref, reactive, onMounted, onUnmounted, watch, computed } from 'vue'
-// ECharts tree-shaken imports — only needed for klineChartOption construction
-import { use } from 'echarts/core'
-import { CanvasRenderer } from 'echarts/renderers'
-import { CandlestickChart, BarChart } from 'echarts/charts'
-import {
-  TitleComponent,
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  AxisPointerComponent,
-  LegendComponent
-} from 'echarts/components'
-
-use([
-  CanvasRenderer,
-  CandlestickChart,
-  BarChart,
-  TitleComponent,
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  AxisPointerComponent,
-  LegendComponent
-])
 import { ElMessage } from 'element-plus'
 import { useRoute } from 'vue-router'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { useTheme } from '@/composables/useTheme'
 import { useAppStore, useMarketStore } from '@/stores'
-import { getMarketList, getMarketKline, getMarketPrice, getMarketSpread } from '@/api/market'
+import {
+  getFundingRateHistory,
+  getMarketList,
+  getMarketKline,
+  getMarketPrice,
+  getMarketSpread
+} from '@/api/market'
 import { getSourceHealth } from '@/api/monitor'
 import { formatDateTime, formatTimeOnly, parseDateTime } from '@/utils/datetime'
 import { devError, devLog, devWarn } from '@/utils/devLog'
@@ -46,12 +30,24 @@ import {
   getUserSupportedQuoteCurrencies
 } from '@/api/userPreference'
 import { useKlineOverlays } from './useKlineOverlays'
+import { createKlineChartOption } from './klineChartOption'
+
+export function createLatestRequestGate() {
+  let generation = 0
+  return {
+    begin: () => ++generation,
+    isCurrent: (requestGeneration) => requestGeneration === generation,
+    invalidate: () => ++generation
+  }
+}
 
 export function useMarketWorkspace() {
   const appStore = useAppStore()
   const marketStore = useMarketStore()
   const route = useRoute()
+  const { resolvedTheme } = useTheme()
   const PRICE_FLASH_RESET_MS = 1000
+  const currentChartColors = () => readChartTokens(resolvedTheme.value)
 
   const marketData = ref([])
   const fallbackSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
@@ -86,6 +82,12 @@ export function useMarketWorkspace() {
   const sortBy = ref('default')
   const visibleCardCount = ref(20) // virtual windowing: initial visible limit
   const klineLoading = ref(false)
+  const fundingLoading = ref(false)
+  const fundingLatest = ref(null)
+  const fundingHistory = ref([])
+  const fundingCount = ref(0)
+  const fundingProvenance = ref('NO_SAMPLE')
+  const fundingError = ref('')
   const compareSymbol = ref(fallbackSymbols[0])
   const compareLoading = ref(false)
   const compareRows = ref([])
@@ -122,6 +124,7 @@ export function useMarketWorkspace() {
   let countdownTimer = null
   let flashResetTimer = null
   let previousPrices = {}
+  const fundingRequestGate = createLatestRequestGate()
   const subscribedSymbols = new Set()
   const realtimeSubscriptionCount = ref(0)
 
@@ -232,203 +235,7 @@ export function useMarketWorkspace() {
     })
   )
 
-  const klineChartOption = ref({
-    title: {
-      text: 'K线图',
-      left: 'center'
-    },
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: {
-        type: 'cross'
-      },
-      backgroundColor: 'rgba(50, 50, 50, 0.9)',
-      textStyle: { color: '#fff' },
-      formatter: function (params) {
-        let result = '<strong>' + params[0].axisValue + '</strong><br/>'
-        params.forEach((param) => {
-          if (param.seriesName === 'K线' && param.data) {
-            // 格式化价格函数：根据价格大小决定小数位数（仅 tooltip 使用）
-            const fmtPrice = (price) => {
-              if (price === null || price === undefined || isNaN(price)) return '-'
-              const num = parseFloat(price)
-              if (num >= 10000)
-                return num.toLocaleString('en-US', {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1
-                })
-              if (num >= 100)
-                return num.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2
-                })
-              if (num >= 1)
-                return num.toLocaleString('en-US', {
-                  minimumFractionDigits: 4,
-                  maximumFractionDigits: 4
-                })
-              return num.toLocaleString('en-US', {
-                minimumFractionDigits: 6,
-                maximumFractionDigits: 6
-              })
-            }
-
-            // ECharts candlestick tooltip的param.data格式: [index, open, close, low, high]
-            // 第一个元素是数据索引，需要跳过
-            const data = param.data
-            const open = data[1]
-            const close = data[2]
-            const low = data[3]
-            const high = data[4]
-            result += `开: $${fmtPrice(open)}<br/>`
-            result += `收: $${fmtPrice(close)}<br/>`
-            result += `低: $${fmtPrice(low)}<br/>`
-            result += `高: $${fmtPrice(high)}<br/>`
-          } else if (param.seriesName === '成交量') {
-            const vol = param.data?.value || param.data || 0
-            // 格式化成交量，添加单位说明
-            let volStr
-            if (vol >= 1e9) {
-              volStr = (vol / 1e9).toFixed(2) + ' B' // 十亿
-            } else if (vol >= 1e6) {
-              volStr = (vol / 1e6).toFixed(2) + ' M' // 百万
-            } else if (vol >= 1e3) {
-              volStr = (vol / 1e3).toFixed(2) + ' K' // 千
-            } else {
-              volStr = vol.toFixed(4) // 小数保留4位（加密货币交易量通常较小）
-            }
-            result += `成交量: ${volStr} 个<br/>`
-          }
-        })
-        return result
-      }
-    },
-    legend: {
-      data: ['K线', '成交量'],
-      top: 30
-    },
-    grid: [
-      {
-        left: '10%',
-        right: '8%',
-        top: '12%',
-        height: '48%'
-      },
-      {
-        left: '10%',
-        right: '8%',
-        top: '68%',
-        height: '15%'
-      }
-    ],
-    xAxis: [
-      {
-        type: 'category',
-        data: [],
-        scale: true,
-        boundaryGap: true,
-        axisLine: { onZero: false },
-        splitLine: { show: false },
-        axisLabel: {
-          show: true, // 显示K线图的x轴标签
-          fontSize: 10,
-          interval: 'auto'
-        }
-      },
-      {
-        type: 'category',
-        gridIndex: 1,
-        data: [],
-        scale: true,
-        boundaryGap: true,
-        axisLine: { onZero: false },
-        axisLabel: {
-          show: false // 隐藏成交量图的x轴标签，避免重复
-        },
-        splitLine: { show: false }
-      }
-    ],
-    yAxis: [
-      {
-        scale: true,
-        splitArea: { show: true }
-      },
-      {
-        scale: true,
-        gridIndex: 1,
-        splitNumber: 3,
-        name: '', // 移除成交量名称，避免与x轴重叠
-        nameLocation: 'end',
-        nameTextStyle: {
-          color: '#666',
-          fontSize: 12
-        },
-        axisLabel: {
-          show: true,
-          fontSize: 10,
-          color: '#666',
-          formatter: (value) => {
-            if (value >= 1e9) return (value / 1e9).toFixed(1) + 'B'
-            if (value >= 1e6) return (value / 1e6).toFixed(1) + 'M'
-            if (value >= 1e3) return (value / 1e3).toFixed(1) + 'K'
-            return value.toFixed(0)
-          }
-        },
-        axisLine: {
-          show: true,
-          lineStyle: { color: '#e0e0e0' }
-        },
-        axisTick: {
-          show: true,
-          lineStyle: { color: '#e0e0e0' }
-        },
-        splitLine: {
-          show: true,
-          lineStyle: {
-            type: 'dashed',
-            color: '#f0f0f0'
-          }
-        }
-      }
-    ],
-    dataZoom: [
-      {
-        type: 'inside',
-        xAxisIndex: [0, 1],
-        start: 60,
-        end: 100
-      },
-      {
-        show: true,
-        xAxisIndex: [0, 1],
-        type: 'slider',
-        top: '88%',
-        height: 20,
-        start: 60,
-        end: 100
-      }
-    ],
-    series: [
-      {
-        name: 'K线',
-        type: 'candlestick',
-        data: [],
-        itemStyle: {
-          color: '#ef4444',
-          color0: '#10b981',
-          borderColor: '#ef4444',
-          borderColor0: '#10b981'
-        }
-      },
-      {
-        name: '成交量',
-        type: 'bar',
-        xAxisIndex: 1,
-        yAxisIndex: 1,
-        data: []
-      }
-    ]
-  })
+  const klineChartOption = ref(createKlineChartOption(currentChartColors()))
 
   const updateLastUpdateTime = () => {
     lastUpdateTime.value = formatTimeOnly(new Date(), { showSeconds: true })
@@ -909,6 +716,44 @@ export function useMarketWorkspace() {
     }
   }
 
+  const loadFundingRateHistory = async () => {
+    const requestGeneration = fundingRequestGate.begin()
+    const requestedSymbol = currentSymbol.value
+    fundingLoading.value = true
+    fundingError.value = ''
+    try {
+      const response = await getFundingRateHistory(requestedSymbol)
+      if (!fundingRequestGate.isCurrent(requestGeneration)) return
+      const payload = response?.data ?? response
+      if (!payload || typeof payload !== 'object') {
+        throw new Error('资金费率响应格式无效')
+      }
+      const rows = Array.isArray(payload.history) ? payload.history : []
+      fundingLatest.value =
+        payload.latest && typeof payload.latest === 'object' ? payload.latest : null
+      fundingHistory.value = rows
+      fundingCount.value = Number.isFinite(Number(payload.count))
+        ? Number(payload.count)
+        : rows.length
+      fundingProvenance.value = payload.provenance === 'OBSERVED' ? 'OBSERVED' : 'NO_SAMPLE'
+      if (fundingProvenance.value !== 'OBSERVED') {
+        fundingLatest.value = null
+      }
+    } catch (error) {
+      if (!fundingRequestGate.isCurrent(requestGeneration)) return
+      fundingLatest.value = null
+      fundingHistory.value = []
+      fundingCount.value = 0
+      fundingProvenance.value = 'NO_SAMPLE'
+      fundingError.value = error?.message || '资金费率数据暂不可用'
+      devWarn(`Failed to load funding history for ${requestedSymbol}:`, error)
+    } finally {
+      if (fundingRequestGate.isCurrent(requestGeneration)) {
+        fundingLoading.value = false
+      }
+    }
+  }
+
   const fetchKlineData = async () => {
     klineLoading.value = true
     try {
@@ -980,10 +825,14 @@ export function useMarketWorkspace() {
         ])
 
         // 成交量数据，根据涨跌设置颜色
+        const chartColors = currentChartColors()
         const volumeData = sortedData.map((item) => ({
           value: parseFloat(item.volume),
           itemStyle: {
-            color: parseFloat(item.close) >= parseFloat(item.open) ? '#10b981' : '#ef4444'
+            color:
+              parseFloat(item.close) >= parseFloat(item.open)
+                ? chartColors['color-up']
+                : chartColors['color-down']
           }
         }))
 
@@ -1040,6 +889,7 @@ export function useMarketWorkspace() {
     symbol: currentSymbol,
     timeframe: klineInterval,
     getKlineSnapshot: () => klineSnapshot.value,
+    getChartColors: currentChartColors,
     applyOverlays: (overlay) => {
       // 把 overlay 注入 candlestick series 的 markPoint / markLine
       const series = klineChartOption.value?.series
@@ -1056,8 +906,44 @@ export function useMarketWorkspace() {
     }
   })
 
-  watch([currentSymbol, klineInterval], () => {
+  // canvas 无法解析 CSS var；主题变化时重新读取语义 token，并刷新业务数据色。
+  watch(resolvedTheme, () => {
+    const colors = currentChartColors()
+    const sourceSeries = klineChartOption.value?.series
+    if (!Array.isArray(sourceSeries) || sourceSeries.length < 2) return
+    const candles = klineSnapshot.value.candlesticks
+    const candlestickSeries = {
+      ...sourceSeries[0],
+      itemStyle: {
+        color: colors['color-up'],
+        color0: colors['color-down'],
+        borderColor: colors['color-up'],
+        borderColor0: colors['color-down']
+      }
+    }
+    const volumeSeries = {
+      ...sourceSeries[1],
+      data: sourceSeries[1].data.map((item, index) => {
+        const candle = candles[index]
+        const isUp = Array.isArray(candle) && candle[1] >= candle[0]
+        return {
+          ...item,
+          itemStyle: { color: isUp ? colors['color-up'] : colors['color-down'] }
+        }
+      })
+    }
+    klineChartOption.value = {
+      ...klineChartOption.value,
+      series: [candlestickSeries, volumeSeries]
+    }
+    klineOverlays.applyAndForward()
+  })
+
+  watch([currentSymbol, klineInterval], ([symbol], [previousSymbol]) => {
     fetchKlineData()
+    if (symbol !== previousSymbol) {
+      loadFundingRateHistory()
+    }
     // [F-K1] 切换 symbol/周期时也重新拉信号 + 支撑压力位
     klineOverlays.fetchOverlays()
   })
@@ -1120,6 +1006,7 @@ export function useMarketWorkspace() {
       await loadSourceHealth()
       await refreshData()
       fetchKlineData()
+      loadFundingRateHistory()
       loadCompareData()
       // [F-K1] 初始挂载时同步拉一次 overlay 数据
       klineOverlays.fetchOverlays()
@@ -1134,6 +1021,7 @@ export function useMarketWorkspace() {
   })
 
   onUnmounted(() => {
+    fundingRequestGate.invalidate()
     offWebSocketEvent('connect', handleWebSocketConnect)
     offWebSocketEvent('disconnect', handleWebSocketDisconnect)
     unsubscribeRealtimePrices()
@@ -1179,6 +1067,13 @@ export function useMarketWorkspace() {
     klineInterval,
     klineLoading,
     klineChartOption,
+    fundingLoading,
+    fundingLatest,
+    fundingHistory,
+    fundingCount,
+    fundingProvenance,
+    fundingError,
+    loadFundingRateHistory,
     preferenceDialogVisible,
     maxSelectable,
     customSymbolQuote,

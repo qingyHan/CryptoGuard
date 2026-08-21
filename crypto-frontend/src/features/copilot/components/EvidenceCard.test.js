@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import EvidenceCard from './EvidenceCard.vue'
+import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
 
 const Passthrough = {
   props: ['content'],
@@ -29,28 +30,26 @@ const mountCard = (node) =>
   })
 
 describe('EvidenceCard provenance display', () => {
-  it('de-emphasizes SYNTHETIC evidence with a warning badge and tooltip', () => {
+  it('de-emphasizes SYNTHETIC evidence and forwards its provenance contract', () => {
     const wrapper = mountCard({ provenance: 'SYNTHETIC' })
 
     expect(wrapper.classes()).toContain('is-synthetic')
-    const badge = wrapper.find('.provenance-badge')
+    const badge = wrapper.findComponent(ProvenanceBadge)
     expect(badge.exists()).toBe(true)
-    expect(badge.text()).toContain('SYNTHETIC')
-    expect(badge.attributes('title')).toBe('系统合成模拟数据，非真实观测')
-    expect(wrapper.find('.stub[data-content="系统合成模拟数据，非真实观测"]').exists()).toBe(true)
+    expect(badge.props('value')).toBe('SYNTHETIC')
   })
 
-  it('keeps OBSERVED evidence visually normal', () => {
+  it('shows OBSERVED provenance explicitly', () => {
     const wrapper = mountCard({ provenance: 'OBSERVED' })
 
     expect(wrapper.classes()).not.toContain('is-synthetic')
-    expect(wrapper.find('.provenance-badge').exists()).toBe(false)
+    expect(wrapper.findComponent(ProvenanceBadge).props('value')).toBe('OBSERVED')
   })
 
   it('treats missing provenance as OBSERVED for backward compatibility', () => {
     const wrapper = mountCard({})
 
     expect(wrapper.classes()).not.toContain('is-synthetic')
-    expect(wrapper.find('.provenance-badge').exists()).toBe(false)
+    expect(wrapper.findComponent(ProvenanceBadge).props('value')).toBe('OBSERVED')
   })
 })

@@ -2,10 +2,21 @@ package com.crypto.api.cognition.outbound;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CognitionPyClientTest {
@@ -67,5 +78,294 @@ class CognitionPyClientTest {
                         "method", "GET",
                         "route", "/api/cognition/agent/sessions/{sessionId}/messages",
                         "outcome", "disabled").count());
+    }
+
+    @Test
+    void postStreamSendsSseHeadersAndRecordsSuccess() throws Exception {
+        AtomicReference<String> accept = new AtomicReference<>();
+        AtomicReference<String> caller = new AtomicReference<>();
+        AtomicReference<String> token = new AtomicReference<>();
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat/stream", exchange -> {
+            accept.set(exchange.getRequestHeaders().getFirst("Accept"));
+            caller.set(exchange.getRequestHeaders().getFirst("X-Internal-Caller"));
+            token.set(exchange.getRequestHeaders().getFirst("X-Internal-Token"));
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] payload = "event: done\\ndata: {\\\"version\\\":1}\\n\\n".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+        try {
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "internal-test-token",
+                    registry);
+
+            String response;
+            try (var stream = client.postStream(
+                    "/api/cognition/agent/chat/stream", Map.of("requestId", "request-0001")).body()) {
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                client.transferStream(stream, output);
+                response = output.toString(StandardCharsets.UTF_8);
+            }
+
+            assertEquals("text/event-stream", accept.get());
+            assertEquals("crypto-api/1.0", caller.get());
+            assertEquals("internal-test-token", token.get());
+            assertEquals("{\"requestId\":\"request-0001\"}", requestBody.get());
+            assertEquals("event: done\\ndata: {\\\"version\\\":1}\\n\\n", response);
+            assertEquals(
+                    1.0d,
+                    registry.counter(
+                            "cognition.sidecar.http.requests",
+                            "method", "POST_STREAM",
+                            "route", "/api/cognition/agent/chat/stream",
+                            "outcome", "accepted").count());
+            assertEquals(
+                    1L,
+                    registry.timer(
+                            "cognition.sidecar.stream.lifecycle",
+                            "outcome", "completed").count());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void postStreamPreservesStableReasonAndRetryAfterOnClientConflict() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat/stream", exchange -> {
+            byte[] payload = "{\"detail\":\"chat_turn_in_progress\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Retry-After", "17");
+            exchange.sendResponseHeaders(409, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+        try {
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "",
+                    new SimpleMeterRegistry());
+
+            CognitionPyClient.CognitionPyException error = assertThrows(
+                    CognitionPyClient.CognitionPyException.class,
+                    () -> client.postStream("/api/cognition/agent/chat/stream", Map.of()));
+
+            assertEquals(409, error.getStatusCode());
+            assertEquals("chat_turn_in_progress", error.getReason());
+            assertEquals("17", error.getRetryAfter());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void postStreamDoesNotExposeArbitraryUpstreamBodyAsReason() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat/stream", exchange -> {
+            byte[] payload = "upstream stack trace".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(503, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+        try {
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "",
+                    new SimpleMeterRegistry());
+
+            CognitionPyClient.CognitionPyException error = assertThrows(
+                    CognitionPyClient.CognitionPyException.class,
+                    () -> client.postStream("/api/cognition/agent/chat/stream", Map.of()));
+
+            assertNull(error.getReason());
+            assertNull(error.getRetryAfter());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void transferStreamFailsWhenUpstreamBodyStalls() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        CognitionPyClient client = new CognitionPyClient(
+                new ObjectMapper(),
+                "http://127.0.0.1:8090",
+                true,
+                1_000,
+                50,
+                "",
+                registry);
+        InputStream stalled = new InputStream() {
+            @Override
+            public int read() throws java.io.IOException {
+                try {
+                    Thread.sleep(10_000);
+                    return -1;
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.IOException("interrupted", exception);
+                }
+            }
+        };
+
+        assertThrows(
+                SocketTimeoutException.class,
+                () -> client.transferStream(stalled, new ByteArrayOutputStream()));
+        assertEquals(
+                1L,
+                registry.timer(
+                        "cognition.sidecar.stream.lifecycle",
+                        "outcome", "timeout").count());
+    }
+
+    @Test
+    void transferStreamRecordsDownstreamCancellationSeparately() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        CognitionPyClient client = new CognitionPyClient(
+                new ObjectMapper(),
+                "http://127.0.0.1:8090",
+                true,
+                1_000,
+                "",
+                registry);
+        InputStream input = new java.io.ByteArrayInputStream("event: delta\n\n".getBytes(StandardCharsets.UTF_8));
+        java.io.OutputStream output = new java.io.OutputStream() {
+            @Override
+            public void write(int value) throws java.io.IOException {
+                throw new java.io.IOException("browser disconnected");
+            }
+
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws java.io.IOException {
+                throw new java.io.IOException("browser disconnected");
+            }
+        };
+
+        assertThrows(java.io.IOException.class, () -> client.transferStream(input, output));
+
+        assertEquals(
+                1L,
+                registry.timer(
+                        "cognition.sidecar.stream.lifecycle",
+                        "outcome", "downstream_cancelled").count());
+    }
+
+    @Test
+    void transferStreamRecordsCloseFailureInsteadOfCompletion() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        CognitionPyClient client = new CognitionPyClient(
+                new ObjectMapper(), "http://127.0.0.1:8090", true, 1_000, "", registry);
+        InputStream input = new java.io.ByteArrayInputStream(new byte[0]) {
+            @Override
+            public void close() throws java.io.IOException {
+                throw new java.io.IOException("upstream close failed");
+            }
+        };
+
+        assertThrows(java.io.IOException.class,
+                () -> client.transferStream(input, new ByteArrayOutputStream()));
+
+        assertEquals(0L, registry.timer(
+                "cognition.sidecar.stream.lifecycle", "outcome", "completed").count());
+        assertEquals(1L, registry.timer(
+                "cognition.sidecar.stream.lifecycle", "outcome", "close_failure").count());
+    }
+
+    @Test
+    void postStreamEnforcesTotalDeadlineForDrippingErrorBody() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat/stream", exchange -> {
+            exchange.sendResponseHeaders(503, 0);
+            try (var body = exchange.getResponseBody()) {
+                for (int index = 0; index < 20; index++) {
+                    body.write('x');
+                    body.flush();
+                    Thread.sleep(150L);
+                }
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } catch (java.io.IOException ignored) {
+                // The client closes the body when its total deadline expires.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "",
+                    new SimpleMeterRegistry());
+
+            long startedNanos = System.nanoTime();
+            CognitionPyClient.CognitionPyException error = assertThrows(
+                    CognitionPyClient.CognitionPyException.class,
+                    () -> client.postStream("/api/cognition/agent/chat/stream", Map.of()));
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
+
+            assertEquals(-1, error.getStatusCode());
+            org.junit.jupiter.api.Assertions.assertTrue(elapsedMillis < 2_500L,
+                    "dripping error body exceeded the total timeout: " + elapsedMillis + "ms");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void postStreamClosesNonSuccessBodyAndRecordsFailure() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat/stream", exchange -> {
+            byte[] payload = "sidecar unavailable".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(503, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+        try {
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "",
+                    registry);
+
+            CognitionPyClient.CognitionPyException error = assertThrows(
+                    CognitionPyClient.CognitionPyException.class,
+                    () -> client.postStream("/api/cognition/agent/chat/stream", Map.of()));
+
+            assertEquals(503, error.getStatusCode());
+            assertEquals(
+                    1.0d,
+                    registry.counter(
+                            "cognition.sidecar.http.requests",
+                            "method", "POST_STREAM",
+                            "route", "/api/cognition/agent/chat/stream",
+                            "outcome", "failure").count());
+        } finally {
+            server.stop(0);
+        }
     }
 }

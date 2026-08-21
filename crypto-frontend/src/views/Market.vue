@@ -1,7 +1,7 @@
 <template>
-  <MarketPage />
+  <MarketWorkspace />
 </template>
 
 <script setup>
-import MarketPage from '@/features/market/MarketPage.vue'
+import MarketWorkspace from '@/features/market/MarketWorkspace.vue'
 </script>

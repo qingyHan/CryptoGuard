@@ -30,7 +30,13 @@
       </el-form-item>
 
       <el-form-item label="预警类型">
-        <el-select v-model="queryForm.alertType" placeholder="全部" clearable style="width: 130px">
+        <el-select
+          v-model="queryForm.alertType"
+          aria-label="预警类型"
+          placeholder="全部"
+          clearable
+          style="width: 130px"
+        >
           <el-option label="价格暴涨" value="PRICE_SPIKE" />
           <el-option label="价格暴跌" value="PRICE_DROP" />
           <el-option label="交易量异常" value="VOLUME_ANOMALY" />
@@ -40,7 +46,13 @@
       </el-form-item>
 
       <el-form-item label="严重程度">
-        <el-select v-model="queryForm.severity" placeholder="全部" clearable style="width: 100px">
+        <el-select
+          v-model="queryForm.severity"
+          aria-label="严重程度"
+          placeholder="全部"
+          clearable
+          style="width: 100px"
+        >
           <el-option label="严重" value="CRITICAL" />
           <el-option label="高" value="HIGH" />
           <el-option label="中" value="MEDIUM" />
@@ -49,7 +61,13 @@
       </el-form-item>
 
       <el-form-item label="阅读状态">
-        <el-select v-model="queryForm.isRead" placeholder="全部" clearable style="width: 100px">
+        <el-select
+          v-model="queryForm.isRead"
+          aria-label="阅读状态"
+          placeholder="全部"
+          clearable
+          style="width: 100px"
+        >
           <el-option label="未读" :value="false" />
           <el-option label="已读" :value="true" />
         </el-select>
@@ -58,6 +76,7 @@
       <el-form-item label="生命周期">
         <el-select
           v-model="queryForm.lifecycleStatus"
+          aria-label="生命周期"
           placeholder="全部"
           clearable
           style="width: 110px"
@@ -101,143 +120,168 @@
       >
         生命周期: {{ getLifecycleName(queryForm.lifecycleStatus) }}
       </el-tag>
-      <el-button size="small" type="text" @click="$emit('reset-query')">清空所有筛选</el-button>
+      <el-button size="small" link @click="$emit('reset-query')">清空所有筛选</el-button>
     </div>
 
-    <!-- [L-W3] 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
-    <el-table
-      :data="alertList"
-      stripe
-      style="width: 100%"
-      v-loading="loading"
-      :row-class-name="getRowClassName"
-      aria-label="预警记录列表"
-      role="table"
-      @selection-change="$emit('selection-change', $event)"
+    <LoadErrorPlaceholder
+      :loading="loading"
+      :error="loadError"
+      :empty="!loading && !loadError && alertList.length === 0"
+      :empty-text="
+        hasActiveFilters
+          ? '当前筛选条件没有匹配的预警，可清空筛选后重试'
+          : '尚未收到预警，异常规则命中后会在此展示记录'
+      "
+      :empty-action-text="hasActiveFilters ? '清空筛选' : '重新加载'"
+      @retry="$emit('load-alerts')"
+      @empty-action="hasActiveFilters ? $emit('reset-query') : $emit('load-alerts')"
     >
-      <el-table-column type="selection" width="55" />
-      <el-table-column prop="symbol" label="交易对" width="120">
-        <template #default="{ row }">
-          <el-tag>{{ row.symbol }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="alertType" label="预警类型" width="140">
-        <template #default="{ row }">
-          <el-tag :type="getAlertTypeTag(row.alertType)" size="small">
-            {{ getAlertTypeName(row.alertType) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="message" label="预警信息" show-overflow-tooltip />
-      <el-table-column prop="severity" label="严重程度" width="100">
-        <template #default="{ row }">
-          <el-tag :type="getSeverityType(row.severity)" effect="dark">
-            {{ getSeverityName(row.severity) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="lifecycleStatus" label="状态" width="100">
-        <template #default="{ row }">
-          <el-tag :type="getLifecycleTag(row.lifecycleStatus)" size="small">
-            {{ getLifecycleName(row.lifecycleStatus || 'OPEN') }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="dedupCount" label="聚合" width="90">
-        <template #default="{ row }">
-          <el-tag v-if="(row.dedupCount || 1) > 1" type="warning" size="small">
-            x{{ row.dedupCount }}
-          </el-tag>
-          <span v-else class="no-data">-</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="currentPrice" label="当前价格" width="120">
-        <template #default="{ row }"> ${{ formatPrice(row.currentPrice) }} </template>
-      </el-table-column>
-      <el-table-column prop="changePercent" label="涨跌幅" width="100">
-        <template #default="{ row }">
-          <span
-            v-if="row.changePercent != null"
-            :class="row.changePercent >= 0 ? 'price-up' : 'price-down'"
-          >
-            {{ row.changePercent >= 0 ? '+' : '' }}{{ row.changePercent }}%
-          </span>
-          <span v-else class="no-data">-</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="triggerTime" label="触发时间" width="180">
-        <template #default="{ row }">
-          {{ formatTime(row.triggerTime) }}
-        </template>
-      </el-table-column>
-      <!--
+      <!-- [L-W3] 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
+      <el-table
+        :data="alertList"
+        style="width: 100%"
+        :row-class-name="getRowClassName"
+        aria-label="预警记录列表"
+        @selection-change="$emit('selection-change', $event)"
+      >
+        <el-table-column type="selection" width="55" />
+        <el-table-column prop="symbol" label="交易对" width="120">
+          <template #default="{ row }">
+            <el-tag>{{ row.symbol }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="alertType" label="预警类型" width="140">
+          <template #default="{ row }">
+            <el-tag :type="getAlertTypeTag(row.alertType)" size="small">
+              {{ getAlertTypeName(row.alertType) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="message" label="预警信息" show-overflow-tooltip />
+        <el-table-column prop="severity" label="严重程度" width="100">
+          <template #default="{ row }">
+            <el-tag :type="getSeverityType(row.severity)" effect="dark">
+              {{ getSeverityName(row.severity) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="lifecycleStatus" label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="getLifecycleTag(row.lifecycleStatus)" size="small">
+              {{ getLifecycleName(row.lifecycleStatus || 'OPEN') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="dedupCount" label="聚合" width="90" align="right">
+          <template #default="{ row }">
+            <el-tag v-if="(row.dedupCount || 1) > 1" type="warning" size="small">
+              x{{ row.dedupCount }}
+            </el-tag>
+            <span v-else class="no-data">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="currentPrice" label="当前价格" width="120" align="right">
+          <template #default="{ row }"> ${{ formatPrice(row.currentPrice) }} </template>
+        </el-table-column>
+        <el-table-column prop="changePercent" label="涨跌幅" width="100" align="right">
+          <template #default="{ row }">
+            <span
+              v-if="row.changePercent != null"
+              :class="row.changePercent >= 0 ? 'price-up' : 'price-down'"
+            >
+              {{ row.changePercent >= 0 ? '+' : '' }}{{ row.changePercent }}%
+            </span>
+            <span v-else class="no-data">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="triggerTime" label="触发时间" width="180">
+          <template #default="{ row }">
+            {{ formatTime(row.triggerTime) }}
+          </template>
+        </el-table-column>
+        <!--
         操作列改造：原 6 按钮平铺 width=340 必然遮挡或挤出 fixed 列，重构为：
           • 主操作（2 个，高频）：详情 / 智能追因 —— 直接显示
           • 次级动作收进 dropdown："已读 / 协作对话 / 解除 / 删除"
         每个按钮的回调事件签名保持不变，父组件零改动。
       -->
-      <el-table-column label="操作" width="220" fixed="right" align="center">
-        <template #default="{ row }">
-          <div class="action-buttons">
-            <el-button
-              type="primary"
-              size="small"
-              link
-              @click="$emit('view-detail', row)"
-              class="action-link"
-            >
-              详情
-            </el-button>
-            <el-button
-              type="info"
-              size="small"
-              link
-              @click="$emit('view-why', row)"
-              class="action-link"
-            >
-              智能追因
-            </el-button>
-            <el-dropdown trigger="click" @command="handleRowCommand($event, row)">
-              <el-button size="small" link class="action-link more-link">
-                更多
-                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+        <el-table-column label="操作" width="220" fixed="right" align="center">
+          <template #default="{ row }">
+            <div class="action-buttons">
+              <el-button
+                type="primary"
+                size="small"
+                link
+                @click="$emit('view-detail', row)"
+                class="action-link"
+              >
+                详情
               </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="mark-read" v-if="!row.isRead">
-                    <el-icon><Check /></el-icon> 标为已读
-                  </el-dropdown-item>
-                  <el-dropdown-item command="view-chart">
-                    <el-icon><TrendCharts /></el-icon> 在K线看这一刻
-                  </el-dropdown-item>
-                  <el-dropdown-item command="start-chat">
-                    <el-icon><ChatDotRound /></el-icon> 让 Copilot 解释
-                  </el-dropdown-item>
-                  <el-dropdown-item command="resolve" v-if="row.lifecycleStatus !== 'RESOLVED'">
-                    <el-icon><CircleCheck /></el-icon> 解除告警
-                  </el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>
-                    <el-icon style="color: #ef4444"><Delete /></el-icon>
-                    <span style="color: #ef4444">删除</span>
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </div>
-        </template>
-      </el-table-column>
-    </el-table>
+              <el-button
+                type="info"
+                size="small"
+                link
+                @click="$emit('view-why', row)"
+                class="action-link"
+              >
+                智能追因
+              </el-button>
+              <el-dropdown trigger="click" @command="handleRowCommand($event, row)">
+                <el-button size="small" link class="action-link more-link">
+                  更多
+                  <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="mark-read" v-if="!row.isRead">
+                      <el-icon><Check /></el-icon> 标为已读
+                    </el-dropdown-item>
+                    <el-dropdown-item command="view-chart">
+                      <el-icon><TrendCharts /></el-icon> 在K线看这一刻
+                    </el-dropdown-item>
+                    <el-dropdown-item command="start-chat">
+                      <el-icon><ChatDotRound /></el-icon> 让 Copilot 解释
+                    </el-dropdown-item>
+                    <el-dropdown-item command="resolve" v-if="row.lifecycleStatus !== 'RESOLVED'">
+                      <el-icon><CircleCheck /></el-icon> 解除告警
+                    </el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>
+                      <el-icon class="delete-action"><Delete /></el-icon>
+                      <span class="delete-action">删除</span>
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
 
-    <el-pagination
-      v-model:current-page="pagination.page"
-      v-model:page-size="pagination.size"
-      :page-sizes="[20, 50, 100, 200]"
-      :total="pagination.total"
-      layout="total, sizes, prev, pager, next, jumper"
-      @size-change="$emit('size-change', $event)"
-      @current-change="$emit('page-change', $event)"
-      style="margin-top: 20px; justify-content: flex-end"
-    />
+      <div class="alerts-pagination-row">
+        <el-select
+          v-model="pagination.size"
+          aria-label="每页预警条数"
+          class="page-size-select"
+          @change="$emit('size-change', $event)"
+        >
+          <el-option
+            v-for="size in [20, 50, 100, 200]"
+            :key="size"
+            :label="`${size} 条/页`"
+            :value="size"
+          />
+        </el-select>
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.size"
+          :total="pagination.total"
+          aria-label="预警列表分页"
+          layout="total, prev, pager, next, jumper"
+          @current-change="$emit('page-change', $event)"
+          class="alerts-pagination"
+        />
+      </div>
+    </LoadErrorPlaceholder>
   </el-card>
 </template>
 
@@ -252,6 +296,7 @@ import {
   TrendCharts
 } from '@element-plus/icons-vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
+import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
 
 const props = defineProps({
@@ -266,6 +311,10 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  loadError: {
+    type: [String, Boolean],
+    default: ''
   },
   alertList: {
     type: Array,
@@ -361,15 +410,17 @@ const getRowClassName = ({ row }) => {
 .filter-form {
   margin-bottom: 20px;
   padding: 15px;
-  background: #fafafa;
-  border-radius: 4px;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
 }
 
 .active-filters {
   margin-bottom: 20px;
   padding: 12px;
-  background: var(--color-brand-50);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-brand-500) 9%, var(--color-bg-card));
+  border: 1px solid color-mix(in srgb, var(--color-brand-500) 25%, var(--color-border-base));
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -378,7 +429,7 @@ const getRowClassName = ({ row }) => {
 
 .filter-label {
   font-weight: 500;
-  color: var(--color-brand-600);
+  color: var(--color-brand-500);
 }
 
 .price-up {
@@ -392,12 +443,12 @@ const getRowClassName = ({ row }) => {
 }
 
 .no-data {
-  color: #999;
+  color: var(--color-text-tertiary);
   font-weight: 400;
 }
 
-:deep(.unread-row) {
-  background-color: var(--color-brand-50) !important;
+:deep(.el-table .el-table__body tr.unread-row > td.el-table__cell) {
+  background-color: color-mix(in srgb, var(--color-brand-500) 7%, var(--color-bg-card));
   font-weight: 500;
 }
 
@@ -410,15 +461,35 @@ const getRowClassName = ({ row }) => {
   flex-wrap: nowrap;
 }
 
-.action-link {
-  font-size: 13px !important;
-  padding: 2px 4px !important;
+.action-link.el-button {
+  padding: 2px 4px;
+  font-size: 13px;
 }
 
-.more-link {
-  color: #64748b !important;
+.more-link.el-button {
+  color: var(--color-text-secondary);
 }
-.more-link:hover {
-  color: var(--color-brand-500) !important;
+
+.delete-action {
+  color: var(--color-danger);
+}
+
+.alerts-pagination {
+  justify-content: flex-end;
+}
+
+.alerts-pagination-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.page-size-select {
+  width: 112px;
+}
+.more-link.el-button:hover {
+  color: var(--color-brand-500);
 }
 </style>

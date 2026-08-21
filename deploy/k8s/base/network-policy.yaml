@@ -9,6 +9,41 @@ spec:
     - Ingress
     - Egress
 ---
+# Schema migrator: DDL access is restricted to the MySQL service plus DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mysql-migrator
+  namespace: crypto
+spec:
+  podSelector:
+    matchLabels:
+      app: crypto-mysql-migrator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mysql
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
 # API Service: allow ingress from frontend/ingress, egress to MySQL/Redis/ClickHouse/Kafka
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -74,6 +109,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9092
+    # PostgreSQL case library
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
     # Python cognition sidecar
     - to:
         - podSelector:
@@ -83,7 +126,13 @@ spec:
         - protocol: TCP
           port: 8090
     # DNS resolution
-    - to: []
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
@@ -151,7 +200,13 @@ spec:
       ports:
         - protocol: TCP
           port: 443
-    - to: []
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
@@ -189,6 +244,22 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+    # ClickHouse HTTP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: clickhouse
+      ports:
+        - protocol: TCP
+          port: 8123
+    # Internal symbol-mapping API
+    - to:
+        - podSelector:
+            matchLabels:
+              app: crypto-api
+      ports:
+        - protocol: TCP
+          port: 8080
     # External HTTPS (exchange APIs + WebSocket)
     - to:
         - ipBlock:
@@ -202,8 +273,16 @@ spec:
           port: 443
         - protocol: TCP
           port: 8443
+        - protocol: TCP
+          port: 9443
     # DNS
-    - to: []
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
@@ -233,7 +312,7 @@ spec:
               app.kubernetes.io/name: ingress-nginx
       ports:
         - protocol: TCP
-          port: 80
+          port: 8080
   egress:
     - to:
         - podSelector:
@@ -243,7 +322,13 @@ spec:
         - protocol: TCP
           port: 8080
     # DNS
-    - to: []
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53

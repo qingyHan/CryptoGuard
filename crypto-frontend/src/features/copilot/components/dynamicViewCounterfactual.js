@@ -1,19 +1,14 @@
 import dayjs from 'dayjs'
+import { renderMarkdown } from '@/utils/markdown'
 
 export const extractSandboxNarrative = (payload) => payload?.narrative || ''
 
 export const renderSandboxNarrative = (content) => {
   if (!content) return ''
-
-  return content
-    .replace(/### (.*)/g, '<h4 class="cf-narrative-title">$1</h4>')
-    .replace(/\n\n/g, '<br/>')
-    .replace(/- \*\*(.*?)\*\*：/g, '<li><strong>$1</strong>: ')
-    .replace(/`([^`]+)`/g, '<code class="cf-code font-mono">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-glow">$1</strong>')
+  return renderMarkdown(String(content))
 }
 
-export const buildDoubleTrackOption = (payload) => {
+export const buildDoubleTrackOption = (payload, colors = {}) => {
   const result = payload || {}
   const timestamps = Array.isArray(result.timestamps) ? result.timestamps : []
   const realPrices = Array.isArray(result.realPrices) ? result.realPrices : []
@@ -24,7 +19,9 @@ export const buildDoubleTrackOption = (payload) => {
   const counterfactualRsi = Array.isArray(result.counterfactualRsi) ? result.counterfactualRsi : []
 
   if (timestamps.length === 0) {
-    return { title: { text: '反事实模拟轨迹为空', textStyle: { color: '#64748b' } } }
+    return {
+      title: { text: '反事实模拟轨迹为空', textStyle: { color: colors['color-text-secondary'] } }
+    }
   }
 
   const formattedTimestamps = timestamps.map((timestamp) => dayjs(timestamp).format('HH:mm'))
@@ -38,47 +35,42 @@ export const buildDoubleTrackOption = (payload) => {
     ],
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', lineStyle: { color: 'rgba(255,255,255,0.1)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' }
+      axisPointer: { type: 'cross' }
     },
     legend: {
       data: ['真实价格 (Real)', '反事实价格 (Counterfactual)', '真实 RSI', '反事实 RSI'],
-      textStyle: { color: '#94a3b8', fontSize: 10 },
+      textStyle: { fontSize: 10 },
       top: '0%'
     },
     xAxis: [
       {
         type: 'category',
         data: formattedTimestamps,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
+        axisLine: { show: true },
+        axisLabel: { fontSize: 9 },
         splitLine: { show: false }
       },
       {
         type: 'category',
         gridIndex: 1,
         data: formattedTimestamps,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
+        axisLine: { show: true },
+        axisLabel: { fontSize: 9 },
         splitLine: { show: false }
       }
     ],
     yAxis: [
       {
         scale: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9, formatter: '${value}' },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
+        axisLine: { show: true },
+        axisLabel: { fontSize: 9, formatter: '${value}' }
       },
       {
         gridIndex: 1,
         min: 0,
         max: 100,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 9 },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
+        axisLine: { show: true },
+        axisLabel: { fontSize: 9 }
       }
     ],
     series: [
@@ -87,19 +79,19 @@ export const buildDoubleTrackOption = (payload) => {
         type: 'line',
         data: realPrices,
         symbol: 'none',
-        lineStyle: { color: '#8b5cf6', width: 2 },
+        lineStyle: { color: colors['color-cognition'], width: 2 },
         markLine: targetLabel
           ? {
               symbol: ['none', 'none'],
               data: [
                 {
                   xAxis: targetLabel,
-                  lineStyle: { color: '#eab308', type: 'dotted', width: 1.5 },
+                  lineStyle: { color: colors['color-warning'], type: 'dotted', width: 1.5 },
                   label: {
                     show: true,
                     position: 'end',
                     formatter: '事件剔除点',
-                    color: '#eab308',
+                    color: colors['color-warning'],
                     fontSize: 9
                   }
                 }
@@ -112,7 +104,7 @@ export const buildDoubleTrackOption = (payload) => {
         type: 'line',
         data: counterfactualPrices,
         symbol: 'none',
-        lineStyle: { color: '#f59e0b', width: 1.5, type: 'dashed' }
+        lineStyle: { color: colors['color-warning'], width: 1.5, type: 'dashed' }
       },
       {
         name: '真实 RSI',
@@ -121,18 +113,18 @@ export const buildDoubleTrackOption = (payload) => {
         yAxisIndex: 1,
         data: realRsi,
         symbol: 'none',
-        lineStyle: { color: '#8b5cf6', width: 1.5 },
+        lineStyle: { color: colors['color-cognition'], width: 1.5 },
         markLine: {
           symbol: ['none', 'none'],
           data: [
             {
               yAxis: 70,
-              lineStyle: { color: 'rgba(239, 68, 68, 0.4)', type: 'dashed' },
+              lineStyle: { color: colors['color-down'], type: 'dashed', opacity: 0.4 },
               label: { show: false }
             },
             {
               yAxis: 30,
-              lineStyle: { color: 'rgba(16, 185, 129, 0.4)', type: 'dashed' },
+              lineStyle: { color: colors['color-up'], type: 'dashed', opacity: 0.4 },
               label: { show: false }
             }
           ]
@@ -145,7 +137,7 @@ export const buildDoubleTrackOption = (payload) => {
         yAxisIndex: 1,
         data: counterfactualRsi,
         symbol: 'none',
-        lineStyle: { color: '#f59e0b', width: 1.2, type: 'dashed' }
+        lineStyle: { color: colors['color-warning'], width: 1.2, type: 'dashed' }
       }
     ]
   }

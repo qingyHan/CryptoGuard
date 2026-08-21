@@ -15,7 +15,7 @@
       <el-collapse-item name="react-steps">
         <template #title>
           <div class="collapse-header">
-            <span class="gear-icon spinning">⚙️</span>
+            <span class="gear-icon spinning">⟳</span>
             <span>展开智能体 ReAct 推理逻辑链 (共 {{ steps.length }} 步)</span>
           </div>
         </template>
@@ -25,15 +25,15 @@
               第 {{ step.stepNumber }} 步推理 (耗时: {{ step.durationMs }}ms)
             </div>
             <div class="step-field">
-              <span class="label">🧠 思考 (Thought):</span>
+              <span class="label">思考 (Thought):</span>
               <p class="content-text thought-text">{{ step.thought }}</p>
             </div>
             <div class="step-field" v-if="step.action">
-              <span class="label">🛠️ 调用工具 (Action):</span>
+              <span class="label">调用工具 (Action):</span>
               <code class="code-box">{{ step.action }}({{ step.actionInput }})</code>
             </div>
             <div class="step-field" v-if="step.observation">
-              <span class="label">🔍 观测结果 (Observation):</span>
+              <span class="label">观测结果 (Observation):</span>
               <el-scrollbar max-height="120px" class="observation-scroll">
                 <pre
                   class="observation-pre font-mono"
@@ -105,52 +105,52 @@ const formatJsonString = (value) => {
   .evidence-pill {
     font-size: 11px;
     line-height: 1;
-    color: #cbd5e1;
+    color: var(--color-text-secondary);
     padding: 6px 8px;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.12);
-    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: var(--radius-full);
+    background: var(--color-bg-hover);
+    border: 1px solid var(--color-border-base);
 
     &.fallback {
-      color: #fbbf24;
-      background: rgba(251, 191, 36, 0.1);
-      border-color: rgba(251, 191, 36, 0.22);
+      color: var(--color-warning);
+      background: var(--color-warning-bg);
+      border-color: color-mix(in srgb, var(--color-warning) 32%, var(--color-border-base));
     }
 
     &.grounded {
-      color: #34d399;
-      background: rgba(52, 211, 153, 0.1);
-      border-color: rgba(52, 211, 153, 0.22);
+      color: var(--color-success);
+      background: var(--color-success-bg);
+      border-color: color-mix(in srgb, var(--color-success) 32%, var(--color-border-base));
     }
 
     &.missing {
-      color: #fb7185;
-      background: rgba(251, 113, 133, 0.1);
-      border-color: rgba(251, 113, 133, 0.22);
+      color: var(--color-danger);
+      background: var(--color-danger-bg);
+      border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-border-base));
     }
   }
 
-  .react-collapse {
-    border: none !important;
-    background: transparent !important;
+  .react-collapse.el-collapse {
+    border: none;
+    background: transparent;
 
     :deep(.el-collapse-item__header) {
-      background: rgba(15, 23, 42, 0.4) !important;
-      border: 1px solid rgba(255, 255, 255, 0.05) !important;
-      border-radius: 8px;
+      background: var(--color-bg-card);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-lg);
       height: 32px;
       padding: 0 12px;
-      color: #a78bfa;
+      color: var(--color-cognition);
       font-size: 11px;
     }
 
     :deep(.el-collapse-item__wrap) {
-      background: transparent !important;
-      border: none !important;
+      background: transparent;
+      border: none;
     }
 
     :deep(.el-collapse-item__content) {
-      padding: 8px 0 0 0 !important;
+      padding: 8px 0 0;
     }
   }
 
@@ -160,7 +160,7 @@ const formatJsonString = (value) => {
     gap: 6px;
 
     .spinning {
-      animation: spin 3s infinite linear;
+      animation: spin var(--duration-spin) var(--ease-linear) infinite;
     }
 
     .gear-icon {
@@ -173,38 +173,50 @@ const formatJsonString = (value) => {
     flex-direction: column;
     gap: 8px;
     padding-left: 8px;
-    border-left: 1px dashed rgba(167, 139, 250, 0.2);
+    border-left: 1px dashed var(--color-cognition-border);
   }
 
   .step-card {
-    background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.04);
-    border-radius: 8px;
+    background: var(--color-bg-card);
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-lg);
     padding: 10px;
-    animation: stepReveal 0.32s ease both;
+    animation: stepReveal var(--duration-slow) var(--ease-out) both;
 
     &:nth-child(1) {
-      animation-delay: 0.02s;
+      animation-delay: var(--duration-stagger-offset);
     }
     &:nth-child(2) {
-      animation-delay: 0.1s;
+      animation-delay: calc(var(--duration-stagger-offset) + var(--duration-stagger-step));
     }
     &:nth-child(3) {
-      animation-delay: 0.18s;
+      animation-delay: calc(
+        var(--duration-stagger-offset) + var(--duration-stagger-step) + var(--duration-stagger-step)
+      );
     }
     &:nth-child(4) {
-      animation-delay: 0.26s;
+      animation-delay: calc(
+        var(--duration-stagger-offset) + var(--duration-stagger-step) +
+          var(--duration-stagger-step) + var(--duration-stagger-step)
+      );
     }
     &:nth-child(5) {
-      animation-delay: 0.34s;
+      animation-delay: calc(
+        var(--duration-stagger-offset) + var(--duration-stagger-step) +
+          var(--duration-stagger-step) + var(--duration-stagger-step) + var(--duration-stagger-step)
+      );
     }
     &:nth-child(n + 6) {
-      animation-delay: 0.42s;
+      animation-delay: calc(
+        var(--duration-stagger-offset) + var(--duration-stagger-step) +
+          var(--duration-stagger-step) + var(--duration-stagger-step) +
+          var(--duration-stagger-step) + var(--duration-stagger-step)
+      );
     }
 
     .step-card-header {
       font-size: 11px;
-      color: #c084fc;
+      color: var(--color-cognition);
       margin-bottom: 6px;
     }
 
@@ -217,7 +229,7 @@ const formatJsonString = (value) => {
 
       .label {
         font-size: 10px;
-        color: #64748b;
+        color: var(--color-text-secondary);
         display: block;
         margin-bottom: 2px;
       }
@@ -229,28 +241,28 @@ const formatJsonString = (value) => {
       }
 
       .thought-text {
-        color: #94a3b8;
+        color: var(--color-text-tertiary);
       }
 
       .code-box {
-        font-family: monospace;
-        color: #f472b6;
-        background: rgba(15, 23, 42, 0.4);
+        font-family: var(--font-code);
+        color: var(--color-cognition);
+        background: var(--color-bg-hover);
         padding: 1px 4px;
         border-radius: 4px;
         font-size: 10px;
       }
 
       .observation-scroll {
-        background: rgba(15, 23, 42, 0.8);
-        border: 1px solid rgba(255, 255, 255, 0.03);
+        background: var(--color-bg-hover);
+        border: 1px solid var(--color-border-light);
         border-radius: 4px;
         padding: 6px;
 
         .observation-pre {
           margin: 0;
           font-size: 9px;
-          color: #10b981;
+          color: var(--color-success);
           line-height: 1.3;
         }
       }
@@ -270,11 +282,9 @@ const formatJsonString = (value) => {
 @keyframes stepReveal {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 </style>

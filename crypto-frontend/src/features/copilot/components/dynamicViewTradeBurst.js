@@ -39,7 +39,7 @@ export const buildTradeSummary = (payload) => {
   }
 }
 
-export const buildTradeRatioOption = (summary) => ({
+export const buildTradeRatioOption = (summary, colors = {}) => ({
   backgroundColor: 'transparent',
   tooltip: { trigger: 'item' },
   series: [
@@ -52,8 +52,16 @@ export const buildTradeRatioOption = (summary) => ({
       emphasis: { label: { show: false } },
       labelLine: { show: false },
       data: [
-        { value: summary?.buyVolume || 0, name: 'BUY 主动买入', itemStyle: { color: '#10b981' } },
-        { value: summary?.sellVolume || 0, name: 'SELL 主动卖出', itemStyle: { color: '#ef4444' } }
+        {
+          value: summary?.buyVolume || 0,
+          name: 'BUY 主动买入',
+          itemStyle: { color: colors['color-up'] }
+        },
+        {
+          value: summary?.sellVolume || 0,
+          name: 'SELL 主动卖出',
+          itemStyle: { color: colors['color-down'] }
+        }
       ]
     }
   ]

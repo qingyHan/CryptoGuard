@@ -5,6 +5,7 @@ import com.crypto.api.dto.FundingRateHistoryResponse;
 import com.crypto.api.dto.FundingRateSnapshot;
 import com.crypto.api.repository.FundingRateRepository;
 import com.crypto.common.utils.SymbolUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -24,6 +25,7 @@ public class FundingRateHistoryService {
     private final FundingRateAlertPublisher alertPublisher;
     private final Clock clock;
 
+    @Autowired
     public FundingRateHistoryService(
             FundingRateProperties properties,
             FundingRateSource source,

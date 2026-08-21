@@ -1,7 +1,7 @@
 <template>
-  <DqQuarantineWorkbenchPage />
+  <DqQuarantineWorkbenchWorkspace />
 </template>
 
 <script setup>
-import DqQuarantineWorkbenchPage from '@/features/dq/DqQuarantineWorkbenchPage.vue'
+import DqQuarantineWorkbenchWorkspace from '@/features/dq/DqQuarantineWorkbenchWorkspace.vue'
 </script>

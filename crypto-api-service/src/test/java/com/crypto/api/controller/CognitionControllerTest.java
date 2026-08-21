@@ -24,10 +24,14 @@ import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import com.crypto.api.security.AuthContext;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.cognition.cep.CepRuleCompiler;
 import com.crypto.cognition.cep.CepRuleDryRunService;
@@ -37,20 +41,21 @@ import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 
 import com.crypto.cognition.ops.OpsCopilotService;
-import com.crypto.api.service.UserDashboardService;
-import com.crypto.api.entity.UserDashboardEntity;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.report.MonthlyReviewService;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.slf4j.LoggerFactory;
-import java.util.Optional;
-import java.util.List;
 
+import java.io.ByteArrayInputStream;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -65,7 +70,6 @@ import static org.mockito.Mockito.*;
  * @author Qingyang Han
  * @since 1.0.0
  */
-@SuppressWarnings("deprecation") // 单元测试仍覆盖待退役的 Java 降级实现。
 class CognitionControllerTest {
 
     private WhyEngineService whyEngineService;
@@ -83,7 +87,6 @@ class CognitionControllerTest {
     private CognitionSidecarGateway cognitionSidecarGateway;
 
     private OpsCopilotService opsCopilotService;
-    private UserDashboardService userDashboardService;
     private FlinkScalingAdvisor flinkScalingAdvisor;
     private MonthlyReviewService monthlyReviewService;
 
@@ -105,9 +108,19 @@ class CognitionControllerTest {
         cognitionSidecarGateway = mock(CognitionSidecarGateway.class);
 
         opsCopilotService = mock(OpsCopilotService.class);
-        userDashboardService = mock(UserDashboardService.class);
         flinkScalingAdvisor = mock(FlinkScalingAdvisor.class);
         monthlyReviewService = mock(MonthlyReviewService.class);
+
+        AuthContext authContext = AuthContext.builder()
+                .userId(1001L)
+                .tenantId(1L)
+                .username("cognition-test-user")
+                .roles(List.of("ROLE_USER"))
+                .build();
+        var authentication = new UsernamePasswordAuthenticationToken(
+                authContext.getUsername(), null, List.of());
+        authentication.setDetails(authContext);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
 
         objectMapper = new ObjectMapper();
         objectMapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
@@ -132,10 +145,233 @@ class CognitionControllerTest {
                         cognitionSidecarGateway,
                         mock(CognitionSidecarOutcomeRecorder.class)),
                 opsCopilotService,
-                userDashboardService,
                 flinkScalingAdvisor,
-                monthlyReviewService
+                monthlyReviewService,
+                new com.crypto.api.service.CognitionStreamAdmissionGuard(2)
         );
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void chatShouldForwardStableRequestIdToPythonSidecar() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-request-1");
+        request.setSymbol("ETH-USDT");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-0001");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenReturn(objectMapper.readTree("{\"sessionId\":\"session-request-1\",\"answer\":\"ok\"}"));
+
+        var response = controller.runChatSession(request);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertNotNull(response.getBody());
+        assertEquals(200, response.getBody().getCode());
+        ArgumentCaptor<Object> payloadCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(cognitionPyClient).post(eq("/api/cognition/agent/chat"), payloadCaptor.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) payloadCaptor.getValue();
+        assertEquals("request-0001", payload.get("requestId"));
+        assertEquals(1001L, payload.get("userId"));
+        assertEquals("ETH-USDT", payload.get("symbol"));
+    }
+
+    @Test
+    void persistedChatShouldRejectMissingRequestIdBeforeCallingSidecar() {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+
+        var chatResponse = controller.runChatSession(request);
+        var streamResponse = controller.streamChatSession(request);
+
+        assertEquals(400, chatResponse.getStatusCode().value());
+        assertNotNull(chatResponse.getBody());
+        assertEquals(400, chatResponse.getBody().getCode());
+        assertEquals(400, streamResponse.getStatusCode().value());
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    @Test
+    void chatShouldPreserveSidecarRunningTurnConflict() {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-running");
+        request.setMessage("重复请求");
+        request.setRequestId("request-running");
+        when(cognitionPyClient.post(eq("/api/cognition/agent/chat"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "chat", 409, "chat_turn_in_progress", null));
+
+        var response = controller.runChatSession(request);
+
+        assertEquals(409, response.getStatusCode().value());
+        assertNotNull(response.getBody());
+        assertEquals(409, response.getBody().getCode());
+        assertEquals("chat_turn_in_progress", response.getBody().getMessage());
+        assertNull(response.getBody().getData());
+    }
+
+    @Test
+    void deleteSessionShouldPreserveSidecarRunningTurnConflict() {
+        when(cognitionPyClient.delete(anyString()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "delete", 409, "chat_session_has_running_turn", null));
+
+        var response = controller.deleteSession("session-running");
+
+        assertEquals(409, response.getStatusCode().value());
+        assertNotNull(response.getBody());
+        assertEquals(409, response.getBody().getCode());
+        assertNull(response.getBody().getData());
+    }
+
+    @Test
+    void sessionHistoryAndDeleteMustRejectIdsOutsideChatContract() {
+        assertThrows(com.crypto.api.exception.BusinessException.class,
+                () -> controller.getSessionMessages("short"));
+        assertThrows(com.crypto.api.exception.BusinessException.class,
+                () -> controller.deleteSession("x".repeat(65)));
+
+        verifyNoInteractions(cognitionPyClient);
+    }
+
+    @Test
+    void streamChatShouldProxySidecarBytesAndForwardRequestId() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-stream-1");
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-1");
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        var upstreamBytes = "event: done\\ndata: {\\\"sequence\\\":1}\\n\\n".getBytes(StandardCharsets.UTF_8);
+        when(upstream.body()).thenReturn(new ByteArrayInputStream(upstreamBytes));
+        doAnswer(invocation -> {
+            java.io.InputStream input = invocation.getArgument(0);
+            java.io.OutputStream output = invocation.getArgument(1);
+            input.transferTo(output);
+            output.flush();
+            return null;
+        }).when(cognitionPyClient).transferStream(any(), any());
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+
+        org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody>
+                response = controller.streamChatSession(request);
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        assertNotNull(response.getBody());
+        response.getBody().writeTo(output);
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals("text/event-stream", response.getHeaders().getContentType().toString());
+        assertEquals("event: done\\ndata: {\\\"sequence\\\":1}\\n\\n", output.toString(StandardCharsets.UTF_8));
+        ArgumentCaptor<Object> payloadCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(cognitionPyClient).postStream(eq("/api/cognition/agent/chat/stream"), payloadCaptor.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) payloadCaptor.getValue();
+        assertEquals("request-stream-1", payload.get("requestId"));
+        assertEquals("BTC-USDT", payload.get("symbol"));
+    }
+
+    @Test
+    void streamChatShouldFailBeforeHeadersWhenSidecarCannotOpenStream() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-open-failure");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException("stream", 503, "unavailable", null));
+
+        var response = controller.streamChatSession(request);
+
+        assertEquals(503, response.getStatusCode().value());
+        assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldPreserveSafeSidecarValidationStatus() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-validation");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException("stream", 422, "invalid request", null));
+
+        var response = controller.streamChatSession(request);
+
+        assertEquals(422, response.getStatusCode().value());
+        assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldMapInternalSidecarAuthFailureToUnavailable() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-stream-internal-auth");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 401, "invalid_internal_token", null));
+
+        var response = controller.streamChatSession(request);
+
+        assertEquals(503, response.getStatusCode().value());
+        assertEquals("invalid_internal_token", response.getHeaders().getFirst("X-Cognition-Error"));
+        assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldPreserveConflictReasonAndRetryAfterHeader() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-stream-conflict");
+        request.setMessage("重复请求");
+        request.setRequestId("request-stream-conflict");
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any()))
+                .thenThrow(new CognitionPyClient.CognitionPyException(
+                        "stream", 409, "chat_turn_in_progress", "17", null));
+
+        var response = controller.streamChatSession(request);
+
+        assertEquals(409, response.getStatusCode().value());
+        assertEquals("chat_turn_in_progress", response.getHeaders().getFirst("X-Cognition-Error"));
+        assertEquals("17", response.getHeaders().getFirst("Retry-After"));
+        assertNull(response.getBody());
+    }
+
+    @Test
+    void streamChatShouldRejectExcessActiveStreamsAndReleaseAfterCompletion() throws Exception {
+        var guard = new com.crypto.api.service.CognitionStreamAdmissionGuard(1);
+        controller = new CognitionController(whyEngineService, alertService, alertRecordMapper, objectMapper,
+                feedbackLogger, new CognitionKpiQueryService(
+                        new FeedbackKpiQuery(clickHouseJdbcTemplate),
+                        new AgentExperienceKpiQuery(clickHouseJdbcTemplate),
+                        new DecisionQualityKpiQuery(clickHouseJdbcTemplate),
+                        new PaperTradingKpiQuery(clickHouseJdbcTemplate)),
+                kpiEventService, cognitionPyClient, cepRuleCompiler, cepRuleDryRunService,
+                counterfactualReplayService, replayShareService,
+                new DqDiagnosisService(cognitionSidecarGateway, mock(CognitionSidecarOutcomeRecorder.class)),
+                opsCopilotService, flinkScalingAdvisor, monthlyReviewService, guard);
+        @SuppressWarnings("unchecked")
+        HttpResponse<java.io.InputStream> upstream = mock(HttpResponse.class);
+        when(upstream.body()).thenReturn(new ByteArrayInputStream("event: done\n\n".getBytes(StandardCharsets.UTF_8)));
+        doAnswer(invocation -> {
+            java.io.InputStream input = invocation.getArgument(0);
+            java.io.OutputStream output = invocation.getArgument(1);
+            input.transferTo(output);
+            output.flush();
+            return null;
+        }).when(cognitionPyClient).transferStream(any(), any());
+        when(cognitionPyClient.postStream(eq("/api/cognition/agent/chat/stream"), any())).thenReturn(upstream);
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setMessage("请诊断当前行情");
+        request.setRequestId("request-admission-0001");
+
+        var first = controller.streamChatSession(request);
+        var rejected = controller.streamChatSession(request);
+        assertEquals(429, rejected.getStatusCode().value());
+
+        first.getBody().writeTo(new java.io.ByteArrayOutputStream());
+        var admittedAfterRelease = controller.streamChatSession(request);
+        assertEquals(200, admittedAfterRelease.getStatusCode().value());
+        admittedAfterRelease.getBody().writeTo(new java.io.ByteArrayOutputStream());
     }
 
     @Test
@@ -1461,132 +1697,6 @@ class CognitionControllerTest {
     }
 
     @Test
-    void saveDashboard_保存自定义看板测试() {
-        // Given
-        CognitionController.DashboardSaveRequest request = new CognitionController.DashboardSaveRequest();
-        request.setId("dash-123");
-        request.setUserId(1001L);
-        request.setTitle("BTC Performance Dashboard");
-        request.setViewSpec("{\"layout\":\"grid\",\"widgets\":[]}");
-
-        UserDashboardEntity savedEntity = UserDashboardEntity.builder()
-                .id("dash-123")
-                .userId(1001L)
-                .title("BTC Performance Dashboard")
-                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
-                .isShared(false)
-                .createdAt(LocalDateTime.now())
-                .build();
-
-        when(userDashboardService.save(anyString(), anyLong(), anyString(), anyString())).thenReturn(savedEntity);
-
-        // When
-        ApiResponse<UserDashboardEntity> response = controller.saveDashboard(request);
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals("dash-123", response.getData().getId());
-        assertEquals(1001L, response.getData().getUserId());
-        assertEquals("BTC Performance Dashboard", response.getData().getTitle());
-    }
-
-    @Test
-    void loadDashboard_读取自定义看板测试() {
-        // Given
-        UserDashboardEntity entity = UserDashboardEntity.builder()
-                .id("dash-123")
-                .userId(1001L)
-                .title("BTC Performance Dashboard")
-                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
-                .isShared(false)
-                .build();
-
-        when(userDashboardService.load("dash-123")).thenReturn(Optional.of(entity));
-
-        // When
-        ApiResponse<UserDashboardEntity> response = controller.loadDashboard("dash-123");
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals("dash-123", response.getData().getId());
-    }
-
-    @Test
-    void shareDashboard_授权生成看板提取码测试() {
-        // Given
-        CognitionController.DashboardShareRequest request = new CognitionController.DashboardShareRequest();
-        request.setId("dash-123");
-        request.setUserId(1001L);
-
-        String shareCode = "sha256-hash-code-123";
-        when(userDashboardService.share("dash-123", 1001L)).thenReturn(shareCode);
-
-        // When
-        ApiResponse<String> response = controller.shareDashboard(request);
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertEquals(shareCode, response.getData());
-    }
-
-    @Test
-    void loadDashboardByShareCode_根据提取码加载看板测试() {
-        // Given
-        String shareCode = "sha256-hash-code-123";
-        UserDashboardEntity entity = UserDashboardEntity.builder()
-                .id("dash-123")
-                .userId(1001L)
-                .title("BTC Performance Dashboard")
-                .viewSpec("{\"layout\":\"grid\",\"widgets\":[]}")
-                .isShared(true)
-                .shareCode(shareCode)
-                .build();
-
-        when(userDashboardService.loadByShareCode(shareCode)).thenReturn(Optional.of(entity));
-
-        // When
-        ApiResponse<UserDashboardEntity> response = controller.loadDashboardByShareCode(shareCode);
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals("dash-123", response.getData().getId());
-        assertTrue(response.getData().getIsShared());
-        assertEquals(shareCode, response.getData().getShareCode());
-    }
-
-    @Test
-    void getPublicGallery_加载公开看板广场广场测试() {
-        // Given
-        UserDashboardEntity entity1 = UserDashboardEntity.builder()
-                .id("dash-123")
-                .userId(1001L)
-                .title("BTC Dashboard")
-                .isShared(true)
-                .build();
-        UserDashboardEntity entity2 = UserDashboardEntity.builder()
-                .id("dash-456")
-                .userId(1002L)
-                .title("ETH Dashboard")
-                .isShared(true)
-                .build();
-
-        when(userDashboardService.getPublicGallery()).thenReturn(List.of(entity1, entity2));
-
-        // When
-        ApiResponse<List<UserDashboardEntity>> response = controller.getPublicGallery();
-
-        // Then
-        assertEquals(200, response.getCode());
-        assertNotNull(response.getData());
-        assertEquals(2, response.getData().size());
-        assertEquals("dash-123", response.getData().get(0).getId());
-        assertEquals("dash-456", response.getData().get(1).getId());
-    }
-
-    @Test
     void generateMonthlyReport_手动触发生成月度报告测试() {
         // Given
         Long userId = 1001L;
@@ -1597,7 +1707,7 @@ class CognitionControllerTest {
         when(monthlyReviewService.generateMonthlyReport(userId, year, month)).thenReturn(mockReport);
 
         // When
-        ApiResponse<String> response = controller.generateMonthlyReport(userId, year, month);
+        ApiResponse<String> response = controller.generateMonthlyReport(year, month);
 
         // Then
         assertEquals(200, response.getCode());

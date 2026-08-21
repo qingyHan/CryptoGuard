@@ -10,6 +10,8 @@ import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
+import com.crypto.api.service.ModelTrainingGovernanceService;
+import com.crypto.api.service.ModelTrainingPersistenceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -29,8 +31,11 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -69,6 +74,9 @@ class ModelRegistrySecurityIntegrationTest {
     private ModelGateMonitorService modelGateMonitorService;
 
     @MockitoBean
+    private ModelTrainingGovernanceService modelTrainingGovernanceService;
+
+    @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @MockitoBean
@@ -93,6 +101,123 @@ class ModelRegistrySecurityIntegrationTest {
 
     @Test
     @WithMockUser(roles = "USER")
+    void controlledTrainingShouldRejectRegularUser() throws Exception {
+        mockMvc.perform(post("/api/analysis/model/training/runs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-1",
+                                  "timeframe":"1m",
+                                  "symbols":["BTC-USDT"],
+                                  "lookbackDays":30,
+                                  "horizonMinutes":15,
+                                  "sampleLimit":5000
+                                }
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void controlledShadowComparisonShouldRejectRegularUser() throws Exception {
+        mockMvc.perform(post("/api/analysis/model/training/shadow-comparisons")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "trainingRunId":"train-1",
+                                  "baselineModelName":"baseline-v1",
+                                  "baselineModelVersion":"baseline-v1.real-1",
+                                  "symbols":["BTC-USDT"],
+                                  "timeframe":"1m",
+                                  "start":"2026-08-01T00:00:00",
+                                  "end":"2026-08-01T01:00:00",
+                                  "snapshotLimit":100
+                                }
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    @Test
+    @WithMockUser(username = "ops-reviewer", roles = "OPS")
+    void controlledTrainingShouldDeriveOperatorFromAuthenticatedPrincipal() throws Exception {
+        when(modelTrainingGovernanceService.startTraining(any(), any())).thenReturn(
+                new ModelTrainingGovernanceService.TrainingRunSnapshot(
+                        "train-1", "FAILED", "dl-v1", "dl-v1.real-1", null, null, null, null,
+                        null, null, null, "TRAINING_PROCESS_FAILED", "controlled exit", "ops-reviewer",
+                        null, null, null));
+
+        mockMvc.perform(post("/api/analysis/model/training/runs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-1",
+                                  "timeframe":"1m",
+                                  "symbols":["BTC-USDT"],
+                                  "lookbackDays":30,
+                                  "horizonMinutes":15,
+                                  "sampleLimit":5000
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.operator").value("ops-reviewer"));
+
+        var requestCaptor = forClass(ModelTrainingGovernanceService.TrainingRequest.class);
+        verify(modelTrainingGovernanceService).startTraining(requestCaptor.capture(), org.mockito.ArgumentMatchers.eq("ops-reviewer"));
+        assertEquals("dl-v1", requestCaptor.getValue().modelName());
+    }
+
+    @Test
+    @WithMockUser(username = "ops-reviewer", roles = "OPS")
+    void concurrentControlledTrainingShouldReturnRetryableConflict() throws Exception {
+        when(modelTrainingGovernanceService.startTraining(any(), any())).thenThrow(
+                new IllegalStateException(ModelTrainingPersistenceService.ACTIVE_RUN_CONFLICT));
+
+        mockMvc.perform(post("/api/analysis/model/training/runs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-1",
+                                  "timeframe":"1m",
+                                  "symbols":["BTC-USDT"],
+                                  "lookbackDays":30,
+                                  "horizonMinutes":15,
+                                  "sampleLimit":5000
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(10003));
+    }
+
+    @Test
+    @WithMockUser(username = "ops-reviewer", roles = "OPS")
+    void lostControlledTrainingLeaseShouldReturnConflict() throws Exception {
+        when(modelTrainingGovernanceService.startTraining(any(), any())).thenThrow(
+                new ModelTrainingGovernanceService.TrainingLeaseLostException("controlled training lease was lost"));
+
+        mockMvc.perform(post("/api/analysis/model/training/runs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "modelName":"dl-v1",
+                                  "modelVersion":"dl-v1.real-1",
+                                  "timeframe":"1m",
+                                  "symbols":["BTC-USDT"],
+                                  "lookbackDays":30,
+                                  "horizonMinutes":15,
+                                  "sampleLimit":5000
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(10003));
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
     void modelRegistryMutationShouldRejectRegularUser() throws Exception {
         mockMvc.perform(post("/api/analysis/model/registry/promote")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -108,23 +233,7 @@ class ModelRegistrySecurityIntegrationTest {
     }
 
     @Test
-    @WithMockUser(roles = "USER")
-    void unversionedModelRegistryMutationShouldRejectRegularUser() throws Exception {
-        mockMvc.perform(post("/api/analysis/model/registry/promote")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "role":"canary",
-                                  "modelName":"dl-v1",
-                                  "modelVersion":"dl-v1.real-20260430"
-                                }
-                                """))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(403));
-    }
-
-    @Test
-    @WithMockUser(roles = "OPS")
+    @WithMockUser(username = "ops-reviewer", roles = "OPS")
     void modelRegistryMutationShouldAllowOps() throws Exception {
         mockSuccessfulPromotion();
 
@@ -143,28 +252,10 @@ class ModelRegistrySecurityIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.action").value("PROMOTE"))
                 .andExpect(jsonPath("$.data.target.status").value("ACTIVE"));
-    }
 
-    @Test
-    @WithMockUser(roles = "OPS")
-    void unversionedModelRegistryMutationShouldAllowOps() throws Exception {
-        mockSuccessfulPromotion();
-
-        mockMvc.perform(post("/api/analysis/model/registry/promote")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "role":"canary",
-                                  "modelName":"dl-v1",
-                                  "modelVersion":"dl-v1.real-20260430",
-                                  "operator":"mlops",
-                                  "reason":"outcome gate passed"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.action").value("PROMOTE"))
-                .andExpect(jsonPath("$.data.target.status").value("ACTIVE"));
+        var requestCaptor = forClass(ModelVersionRegistry.ModelRegistryTransitionRequest.class);
+        verify(modelGateMonitorService).promoteModelArtifact(requestCaptor.capture());
+        assertEquals("ops-reviewer", requestCaptor.getValue().operator());
     }
 
     private void mockSuccessfulPromotion() {

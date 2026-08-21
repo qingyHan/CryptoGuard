@@ -42,7 +42,21 @@ describe('RealtimeStatusCard', () => {
       }
     })
 
-    expect(wrapper.text()).toContain('RECONNECTING')
+    expect(wrapper.text()).toContain('RECONNECT')
     expect(wrapper.classes()).toContain('reconnecting')
+  })
+
+  it('renders disconnected state as offline rather than live', () => {
+    const wrapper = mount(RealtimeStatusCard, {
+      props: {
+        active: false,
+        connected: false
+      }
+    })
+
+    expect(wrapper.text()).toContain('OFFLINE')
+    expect(wrapper.classes()).toContain('offline')
+    expect(wrapper.classes()).not.toContain('live')
+    expect(wrapper.attributes('aria-label')).toBe('实时链路: OFFLINE')
   })
 })

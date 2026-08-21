@@ -26,16 +26,20 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LOG_DIRS: "/tmp/kraft-combined-logs"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       # Prevent local dev disk blow-up (especially WSL VHDX growth)
       KAFKA_LOG_RETENTION_HOURS: 24
       KAFKA_LOG_RETENTION_BYTES: 2147483648
       KAFKA_LOG_SEGMENT_BYTES: 268435456
       KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 300000
+      # Docker Desktop constrained mode: the broker only carries local single-node topics.
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}
       CLUSTER_ID: "MkQkSjI5ZjBN"
     networks:
       - crypto-network
+    volumes:
+      - kafka-data:/var/lib/kafka/data
     healthcheck:
       test:
         [
@@ -76,14 +80,16 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-crypto_analysis}
+      MYSQL_DATABASE: crypto_analysis
       TZ: Asia/Shanghai
       LANG: C.UTF-8
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:23307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./docker/mysql/init:/docker-entrypoint-initdb.d
+      # Database/schema DDL is owned by Flyway. MySQL entrypoint only provisions
+      # the least-privilege application principal on a brand-new volume.
+      - ./docker/mysql/init/99-init-app-user.sh:/docker-entrypoint-initdb.d/99-init-app-user.sh:ro
     command: >
       --default-authentication-plugin=mysql_native_password 
       --character-set-server=utf8mb4 
@@ -105,6 +111,29 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    logging: *default-logging
+
+  mysql-principal-init:
+    image: mysql:8.0
+    container_name: crypto-mysql-principal-init
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: crypto_analysis
+      MYSQL_ADMIN_USER: root
+      MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
+      MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
+      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "/usr/local/bin/reconcile-app-principal.sh"]
+    volumes:
+      - ./docker/mysql/init/99-init-app-user.sh:/usr/local/bin/reconcile-app-principal.sh:ro
+    networks:
+      - crypto-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
     logging: *default-logging
 
   # ========================================
@@ -134,32 +163,25 @@ services:
     logging: *default-logging
 
   # ========================================
-  # MySQL Schema Migrator（幂等DDL补齐）
+  # MySQL Schema Migrator（Flyway；有序版本迁移，禁止自动 baseline/repair）
   # ========================================
   mysql-migrator:
-    image: mysql:8.0
+    build:
+      context: .
+      dockerfile: docker/mysql/Dockerfile.migrator
+    image: crypto-mysql-migrator:1.0.0
     container_name: crypto-mysql-migrator
     environment:
-      MYSQL_HOST: mysql
-      MYSQL_PORT: 3306
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
-    command: >
-      sh -c "
-        echo '[mysql-migrator] waiting for mysql...' &&
-        until mysql -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} -e 'SELECT 1' >/dev/null 2>&1; do sleep 2; done &&
-        echo '[mysql-migrator] applying schema init.sql' &&
-        mysql -h mysql -uroot -p$${MYSQL_ROOT_PASSWORD} < /migrations/init.sql &&
-        /bin/sh /migrations/99-init-app-user.sh &&
-        echo '[mysql-migrator] schema applied successfully'
-      "
-    volumes:
-      - ./docker/mysql/init:/migrations:ro
+      FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
+      FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}
+      FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}
     networks:
       - crypto-network
     depends_on:
       mysql:
         condition: service_healthy
+      mysql-principal-init:
+        condition: service_completed_successfully
     restart: "no"
     logging: *default-logging
 
@@ -248,18 +270,15 @@ services:
       dockerfile: Dockerfile
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-volume-init
-    profiles:
-      - dontrun
-    user: "root"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
     command:
       [
-        "sh",
-        "-c",
-        "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && touch /opt/flink/checkpoints/.write-test /opt/flink/savepoints/.write-test && rm -f /opt/flink/checkpoints/.write-test /opt/flink/savepoints/.write-test",
+        "mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && chown -R flink-user:flink-user /opt/flink/checkpoints /opt/flink/savepoints",
       ]
     volumes:
-      - flink-checkpoints:/opt/flink/checkpoints:U
-      - flink-savepoints:/opt/flink/savepoints:U
+      - flink-checkpoints:/opt/flink/checkpoints
+      - flink-savepoints:/opt/flink/savepoints
     networks:
       - crypto-network
     restart: "no"
@@ -288,12 +307,14 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 1024M
+          memory: 896M
         reservations:
-          memory: 512M
+          memory: 384M
     networks:
       - crypto-network
     depends_on:
+      flink-volume-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       kafka-topic-init:
@@ -324,10 +345,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "3.0"
-          memory: 3072M
+          cpus: "2.0"
+          memory: 1280M
         reservations:
-          memory: 2048M
+          memory: 768M
     networks:
       - crypto-network
     depends_on:
@@ -343,6 +364,9 @@ services:
   flink-taskmanager-2:
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-taskmanager-2
+    # The second worker is an explicit scale-out option. Keeping it outside the
+    # default profile prevents a low-memory workstation from starting two JVMs.
+    profiles: ["scale"]
     restart: unless-stopped
     command: taskmanager
     environment:
@@ -355,10 +379,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "3.0"
-          memory: 3072M
+          cpus: "2.0"
+          memory: 1280M
         reservations:
-          memory: 2048M
+          memory: 768M
     networks:
       - crypto-network
     depends_on:
@@ -389,14 +413,20 @@ services:
       FEATURE_LOOKBACK_BARS: ${FEATURE_LOOKBACK_BARS:-120}
       FEATURE_VERSION: ${FEATURE_VERSION:-technical-1m-v1}
       FEATURE_SNAPSHOT_PARALLELISM: ${FEATURE_SNAPSHOT_PARALLELISM:-2}
+      KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}
       CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       KAFKA_STARTING_OFFSETS: latest
       DEBUG_PRINT_ENABLED: "false"
+      # Migration switch: disable only after canonical reconciliation and strict-read validation.
+      LEGACY_KLINE_SINK_ENABLED: ${LEGACY_KLINE_SINK_ENABLED:-true}
       # 复用采集端根级开关，保证 producer/consumer/门禁同步启停。
       FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB: ${COLLECTOR_DEPTH_ENABLED:-false}
+      FLINK_INCLUDE_CEP_JOB: ${FLINK_INCLUDE_CEP_JOB:-false}
+      CEP_RULE_FILE: ${CEP_RULE_FILE:-/opt/flink/rules/active-rule.json}
+      CEP_PARALLELISM: ${CEP_PARALLELISM:-2}
       DEPTH_SOURCE_TOPIC: crypto-depth
       DEPTH_LIQUIDITY_PARALLELISM: ${DEPTH_LIQUIDITY_PARALLELISM:-2}
       DEPTH_BAND_RATIO: ${DEPTH_BAND_RATIO:-0.01}
@@ -417,14 +447,13 @@ services:
     volumes:
       - ./crypto-flink-jobs/target:/opt/flink/usrlib
       - ./docker/flink:/opt/flink/scripts:ro
+      - ./docker/flink/rules:/opt/flink/rules:ro
     networks:
       - crypto-network
     depends_on:
       flink-jobmanager:
         condition: service_started
       flink-taskmanager:
-        condition: service_started
-      flink-taskmanager-2:
         condition: service_started
       kafka-topic-init:
         condition: service_completed_successfully
@@ -511,8 +540,9 @@ services:
   # ========================================
   crypto-api:
     build:
-      context: ./crypto-api-service
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: crypto-api-service/Dockerfile
+      target: ${CRYPTO_API_IMAGE_TARGET:-api-runtime}
     container_name: crypto-api
     restart: unless-stopped
     ports:
@@ -522,22 +552,31 @@ services:
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
       MYSQL_USER: crypto_app
+      CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}@%
       MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
       # ClickHouse配置
       CLICKHOUSE_HOST: clickhouse
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-      # Redis配置
+      CLICKHOUSE_HTTP_URL: http://clickhouse:8123
+      CLICKHOUSE_DATABASE: crypto_data
+      # 人工受控训练默认关闭；启用仍只能注册 CANDIDATE，不会自动审批或晋升。
+      CRYPTO_MODEL_TRAINING_ENABLED: ${CRYPTO_MODEL_TRAINING_ENABLED:-false}
+      CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE: ${CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE:-/usr/local/bin/python3}
+      CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT: var/model-training
+      CRYPTO_MODEL_TRAINING_TIMEOUT_MS: ${CRYPTO_MODEL_TRAINING_TIMEOUT_MS:-300000}
+      SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS: ${SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS:-240000}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       # Kafka配置
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       # JVM配置
-      JAVA_OPTS: -Xms512m -Xmx2048m -XX:+UseG1GC
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1280m -XX:+UseG1GC}
       # 安全配置（生产环境请通过 .env / 密钥管理系统覆盖）
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_SECRET_ROTATION: ${JWT_SECRET_ROTATION:-}
       # CORS 允许来源（含 nginx 前端代理端口）
       CORS_ALLOWED_ORIGINS: "http://localhost:38000,http://127.0.0.1:38000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:80,http://127.0.0.1:80"
       # 管理员账号自动初始化
@@ -555,8 +594,10 @@ services:
       COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
       COGNITION_PY_ENABLED: ${COGNITION_PY_ENABLED:-true}
       COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
+      COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:-180000}
       COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
+      JAVA_API_INTERNAL_TOKEN_ROTATION: ${JAVA_API_INTERNAL_TOKEN_ROTATION:-}
       # 告警外送渠道（默认关闭，启用时从根目录 .env 注入）
       ALERT_NOTIFICATION_RETRY_ENABLED: ${ALERT_NOTIFICATION_RETRY_ENABLED:-false}
       ALERT_NOTIFICATION_RETRY_INTERVAL_MS: ${ALERT_NOTIFICATION_RETRY_INTERVAL_MS:-300000}
@@ -602,6 +643,7 @@ services:
       FUNDING_HISTORY_BASIS_CRITICAL_RATE: ${FUNDING_HISTORY_BASIS_CRITICAL_RATE:-0.010}
     volumes:
       - ./deploy/reports:/app/reports:U
+      - model-training-artifacts:/app/var/model-training:U
     networks:
       - crypto-network
     depends_on:
@@ -623,13 +665,11 @@ services:
         condition: service_healthy
     healthcheck:
       test:
-        [
-          "CMD",
-          "wget",
-          "-q",
-          "--spider",
-          "http://localhost:8080/actuator/health",
-        ]
+        - CMD-SHELL
+        - >-
+          bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf "GET /actuator/health/readiness HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3;
+          IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
       interval: 30s
       timeout: 3s
       retries: 5
@@ -639,7 +679,7 @@ services:
   # ========================================
   # Crypto Cognition Python AI Sidecar
   # Why-Engine / Agent ReAct / LLM Gateway / Case Library / Narrative Reports
-  # 不持久化状态；状态由 Java/Postgres/Redis/CH 持有
+  # AI 会话由 Sidecar 独占写入 PostgreSQL；其他业务状态仍由 Java 拥有
   # ========================================
   crypto-cognition-py:
     build:
@@ -679,6 +719,7 @@ services:
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       # Java→Python 与 Python→Java 使用不同令牌，缩小单个凭据泄露的影响面。
       COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
+      COGNITION_PY_INTERNAL_TOKEN_ROTATION: ${COGNITION_PY_INTERNAL_TOKEN_ROTATION:-}
       # Java 历史无样本时的公共源降级与主链使用同一来源和结算周期开关。
       COGNITION_FUNDING_BASE_URL: ${FUNDING_HISTORY_SOURCE_BASE_URL:-https://fapi.binance.com}
       FUNDING_HISTORY_INTERVAL_HOURS: ${FUNDING_HISTORY_INTERVAL_HOURS:-8}
@@ -730,7 +771,7 @@ services:
       - crypto-api
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -785,6 +826,8 @@ services:
 # 数据卷
 # ========================================
 volumes:
+  kafka-data:
+    driver: local
   mysql-data:
     driver: local
   clickhouse-data:
@@ -800,6 +843,8 @@ volumes:
   flink-checkpoints:
     driver: local
   flink-savepoints:
+    driver: local
+  model-training-artifacts:
     driver: local
 
 # ========================================

@@ -7,6 +7,7 @@ import {
 } from './dynamicViewTradeBurst'
 
 describe('dynamic view trade burst helpers', () => {
+  const colors = { 'color-up': 'theme-up', 'color-down': 'theme-down' }
   const payload = {
     trades: [
       { price: 100, qty: 2, maker: false, eventTime: '2026-06-18T00:00:00Z' },
@@ -44,7 +45,7 @@ describe('dynamic view trade burst helpers', () => {
   })
 
   it('builds active trade ratio pie option from a summary', () => {
-    const option = buildTradeRatioOption({ buyVolume: 503, sellVolume: 99 })
+    const option = buildTradeRatioOption({ buyVolume: 503, sellVolume: 99 }, colors)
 
     expect(option.backgroundColor).toBe('transparent')
     expect(option.tooltip).toEqual({ trigger: 'item' })
@@ -53,8 +54,8 @@ describe('dynamic view trade burst helpers', () => {
       type: 'pie',
       radius: ['55%', '80%'],
       data: [
-        { value: 503, name: 'BUY 主动买入', itemStyle: { color: '#10b981' } },
-        { value: 99, name: 'SELL 主动卖出', itemStyle: { color: '#ef4444' } }
+        { value: 503, name: 'BUY 主动买入', itemStyle: { color: 'theme-up' } },
+        { value: 99, name: 'SELL 主动卖出', itemStyle: { color: 'theme-down' } }
       ]
     })
   })

@@ -11,15 +11,16 @@
     <el-card>
       <div v-if="loadError" class="load-error">
         <el-alert :title="loadError" type="error" :closable="false" show-icon />
-        <el-button style="margin-top: 10px" @click="fetchLineage"> 重试 </el-button>
+        <el-button class="retry-button" @click="fetchLineage"> 重试 </el-button>
       </div>
       <div
         v-else-if="loading && nodes.length === 0"
         class="loading-placeholder"
         v-loading="true"
         element-loading-text="加载血缘数据…"
-        style="height: 500px"
       />
+
+      <div v-if="loadWarning" class="load-warning" role="status">{{ loadWarning }}</div>
 
       <div v-if="!loadError && nodes.length > 0" class="runtime-summary">
         <div class="summary-card">
@@ -40,11 +41,18 @@
         </div>
       </div>
 
-      <v-chart
-        v-if="!loadError && !(loading && nodes.length === 0)"
+      <VChart
+        v-if="!loadError && nodes.length > 0"
+        :key="layoutMode"
         class="lineage-chart"
         :option="chartOption"
+        :not-merge="true"
         autoresize
+      />
+
+      <el-empty
+        v-if="!loadError && !loading && nodes.length === 0"
+        description="当前没有可展示的数据血缘节点"
       />
 
       <div v-if="!loadError && nodes.length > 0" class="node-index" aria-label="数据血缘节点清单">
@@ -60,7 +68,7 @@
           v-for="node in riskyNodes"
           :key="node.name"
           class="risk-chip"
-          :style="{ borderColor: statusColor(node.status), color: statusColor(node.status) }"
+          :style="{ '--status-color': statusColor(node.status) }"
         >
           {{ node.name }} · {{ formatStatus(node.status) }}
         </span>
@@ -92,52 +100,51 @@ import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { GraphChart, SankeyChart } from 'echarts/charts'
 import { TooltipComponent, LegendComponent } from 'echarts/components'
-import request from '@/utils/request'
 import { PageShell } from '@/components/layout'
+import { getLineageLinks, getLineageNodes } from '@/api/dataLineage'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { useTheme } from '@/composables/useTheme'
+import { formatDateTime } from '@/utils/datetime'
+import { devError } from '@/utils/devLog'
 
 use([CanvasRenderer, GraphChart, SankeyChart, TooltipComponent, LegendComponent])
 
 const layoutMode = ref('graph')
 const loading = ref(false)
 const loadError = ref('')
+const loadWarning = ref('')
 const nodes = ref([])
 const links = ref([])
 
-// ── Layer colors ──
-const LAYER_COLORS = {
-  source: '#67C23A',
-  ods: '#409EFF',
-  dwd: '#E6A23C',
-  dws: '#F56C6C',
-  ads: '#9B59B6',
-  api: '#1ABC9C'
-}
+const { resolvedTheme } = useTheme()
+const chartColors = computed(() => readChartTokens(resolvedTheme.value))
+const layerColors = computed(() => ({
+  source: chartColors.value['color-info'],
+  ods: chartColors.value['color-brand-500'],
+  dwd: chartColors.value['color-warning'],
+  dws: chartColors.value['color-down'],
+  ads: chartColors.value['color-cognition'],
+  api: chartColors.value['color-up']
+}))
+const statusColors = computed(() => ({
+  RUNNING: chartColors.value['color-up'],
+  INFERRED: chartColors.value['color-up'],
+  IDLE: chartColors.value['color-text-tertiary'],
+  UNOBSERVED: chartColors.value['color-text-tertiary'],
+  DEGRADED: chartColors.value['color-warning'],
+  STARTING: chartColors.value['color-info'],
+  STALE: chartColors.value['color-down'],
+  FAILED: chartColors.value['color-down'],
+  MISSING: chartColors.value['color-down'],
+  STOPPED: chartColors.value['color-text-secondary'],
+  ERROR: chartColors.value['color-down'],
+  DISCONNECTED: chartColors.value['color-down'],
+  UNKNOWN: chartColors.value['color-text-secondary']
+}))
 
-const STATUS_COLORS = {
-  RUNNING: '#16A34A',
-  INFERRED: '#16A34A',
-  IDLE: '#94A3B8',
-  UNOBSERVED: '#94A3B8',
-  DEGRADED: '#F59E0B',
-  STARTING: '#38BDF8',
-  STALE: '#EF4444',
-  FAILED: '#DC2626',
-  MISSING: '#DC2626',
-  STOPPED: '#64748B',
-  ERROR: '#B91C1C',
-  DISCONNECTED: '#B91C1C',
-  UNKNOWN: '#64748B'
-}
-
-const RISK_STATUSES = new Set([
-  'DEGRADED',
-  'STALE',
-  'FAILED',
-  'MISSING',
-  'STOPPED',
-  'ERROR',
-  'DISCONNECTED'
-])
+const RISK_STATUSES = new Set(['STALE', 'FAILED', 'MISSING', 'STOPPED', 'ERROR', 'DISCONNECTED'])
+const ATTENTION_STATUSES = new Set(['DEGRADED', 'STARTING'])
+const ACTIONABLE_STATUSES = new Set([...ATTENTION_STATUSES, ...RISK_STATUSES])
 
 function unwrapList(response) {
   if (Array.isArray(response)) {
@@ -149,24 +156,38 @@ function unwrapList(response) {
 async function fetchLineage() {
   loading.value = true
   loadError.value = ''
-  try {
-    const [nodesRes, linksRes] = await Promise.all([
-      request.get('/lineage/nodes'),
-      request.get('/lineage/links')
-    ])
-    nodes.value = unwrapList(nodesRes)
-    links.value = unwrapList(linksRes)
-  } catch (err) {
-    loadError.value = err?.message ?? '加载血缘数据失败'
-  } finally {
-    loading.value = false
+  loadWarning.value = ''
+  const [nodesResult, linksResult] = await Promise.allSettled([
+    getLineageNodes(),
+    getLineageLinks()
+  ])
+
+  if (nodesResult.status === 'rejected') {
+    nodes.value = []
+    links.value = []
+    loadError.value = nodesResult.reason?.message || '加载血缘节点失败'
+    devError('加载数据血缘节点失败:', nodesResult.reason)
+  } else {
+    nodes.value = unwrapList(nodesResult.value)
+    if (linksResult.status === 'fulfilled') {
+      links.value = unwrapList(linksResult.value)
+    } else {
+      links.value = []
+      loadWarning.value = '血缘链路暂不可用，当前仅展示节点运行状态。'
+      devError('加载数据血缘链路失败:', linksResult.reason)
+    }
   }
+  if (linksResult.status === 'rejected' && nodesResult.status === 'rejected') {
+    devError('加载数据血缘链路失败:', linksResult.reason)
+  }
+  loading.value = false
 }
 
 onMounted(fetchLineage)
 
 function statusColor(status) {
-  return STATUS_COLORS[String(status || 'UNKNOWN').toUpperCase()] || STATUS_COLORS.UNKNOWN
+  const normalized = String(status || 'UNKNOWN').toUpperCase()
+  return statusColors.value[normalized] || statusColors.value.UNKNOWN
 }
 
 function formatStatus(status) {
@@ -197,7 +218,15 @@ function formatTime(timestamp) {
   if (!timestamp || Number(timestamp) <= 0) {
     return 'N/A'
   }
-  return new Date(Number(timestamp)).toLocaleString()
+  return formatDateTime(Number(timestamp), { showDate: true, showSeconds: true, fallback: 'N/A' })
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(
+    /[&<>'"]/g,
+    (character) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]
+  )
 }
 
 function riskRank(status) {
@@ -230,11 +259,9 @@ const lineageSummary = computed(() => {
       acc.total += 1
       if (status === 'RUNNING' || status === 'INFERRED' || status === 'IDLE') {
         acc.healthy += 1
-      }
-      if (status === 'DEGRADED') {
+      } else if (ATTENTION_STATUSES.has(status)) {
         acc.degraded += 1
-      }
-      if (RISK_STATUSES.has(status)) {
+      } else if (RISK_STATUSES.has(status)) {
         acc.risky += 1
       }
       return acc
@@ -246,13 +273,37 @@ const lineageSummary = computed(() => {
 
 const riskyNodes = computed(() =>
   nodes.value
-    .filter((node) => RISK_STATUSES.has(String(node.status || 'UNKNOWN').toUpperCase()))
+    .filter((node) => ACTIONABLE_STATUSES.has(String(node.status || 'UNKNOWN').toUpperCase()))
     .sort((left, right) => riskRank(right.status) - riskRank(left.status))
     .slice(0, 8)
 )
 
+const nodeReferences = computed(() => {
+  const graphIds = new Map()
+  const sankeyNames = new Map()
+  nodes.value.forEach((node) => {
+    const name = String(node.name || node.id || '')
+    const id = String(node.id || name)
+    if (id) {
+      graphIds.set(id, id)
+      sankeyNames.set(id, name)
+    }
+    if (name) {
+      graphIds.set(name, id)
+      sankeyNames.set(name, name)
+    }
+  })
+  return { graphIds, sankeyNames }
+})
+
+function normalizeLinkReference(reference, referenceMap) {
+  const value = String(reference ?? '')
+  return referenceMap.get(value) || value
+}
+
 // ── Graph layout ──
 const graphData = computed(() => {
+  const categoryNames = Object.keys(layerColors.value)
   const layerGroups = nodes.value.reduce((acc, node) => {
     const layer = Number(node.layer ?? 0)
     if (!acc[layer]) {
@@ -268,15 +319,18 @@ const graphData = computed(() => {
     const indexInLayer = nodesInLayer.indexOf(node)
     return {
       ...node,
+      id: String(node.id || node.name),
+      category: Math.max(0, categoryNames.indexOf(node.category)),
       x: 80 + layer * 160,
       y: 60 + indexInLayer * 80,
-      symbolSize: 35,
+      symbol: 'roundRect',
+      symbolSize: [124, 44],
       itemStyle: {
-        color: LAYER_COLORS[node.category] || '#64748b',
+        color: layerColors.value[node.category] || chartColors.value['color-text-secondary'],
         borderColor: statusColor(node.status),
-        borderWidth: 3,
-        shadowBlur: RISK_STATUSES.has(String(node.status || '').toUpperCase()) ? 10 : 4,
-        shadowColor: statusColor(node.status),
+        borderWidth: 2,
+        shadowBlur: 8,
+        shadowColor: chartColors.value['color-border-base'],
         opacity: String(node.status || '').toUpperCase() === 'IDLE' ? 0.65 : 1
       }
     }
@@ -284,30 +338,33 @@ const graphData = computed(() => {
 })
 
 const graphOption = computed(() => ({
+  // Runtime lineage is an operational view: render immediately and avoid a long default fade
+  // that can temporarily hide status colors after switching layouts.
+  animation: false,
   tooltip: {
     trigger: 'item',
     formatter: (params) => {
       if (params.dataType === 'edge') {
         return [
-          `<b>${params.data.source} → ${params.data.target}</b>`,
-          `状态: ${formatStatus(params.data.status)}`,
-          params.data.protocol ? `链路: ${params.data.protocol}` : '',
-          params.data.description ? `说明: ${params.data.description}` : ''
+          `<b>${escapeHtml(params.data.source)} → ${escapeHtml(params.data.target)}</b>`,
+          `状态: ${escapeHtml(formatStatus(params.data.status))}`,
+          params.data.protocol ? `链路: ${escapeHtml(params.data.protocol)}` : '',
+          params.data.description ? `说明: ${escapeHtml(params.data.description)}` : ''
         ]
           .filter(Boolean)
           .join('<br/>')
       }
       return [
-        `<b>${params.data.name}</b>`,
-        `层级: ${params.data.category}`,
-        `状态: ${formatStatus(params.data.status)}`,
+        `<b>${escapeHtml(params.data.name)}</b>`,
+        `层级: ${escapeHtml(params.data.category)}`,
+        `状态: ${escapeHtml(formatStatus(params.data.status))}`,
         params.data.required ? '必需节点: 是' : '必需节点: 否',
         params.data.lastSeenTime ? `最近活动: ${formatTime(params.data.lastSeenTime)}` : '',
         typeof params.data.lagSeconds === 'number' ? `滞后: ${params.data.lagSeconds}s` : '',
         params.data.throughputPerSecond
           ? `吞吐: ${Number(params.data.throughputPerSecond).toFixed(2)}/s`
           : '',
-        params.data.reason ? `说明: ${params.data.reason}` : ''
+        params.data.reason ? `说明: ${escapeHtml(params.data.reason)}` : ''
       ]
         .filter(Boolean)
         .join('<br/>')
@@ -318,21 +375,34 @@ const graphOption = computed(() => ({
       type: 'graph',
       layout: 'none',
       roam: true,
-      label: { show: true, fontSize: 11, formatter: '{b}' },
+      label: {
+        show: true,
+        fontSize: 11,
+        fontWeight: 600,
+        color: chartColors.value['color-text-inverse'],
+        formatter: '{b}'
+      },
       edgeSymbol: ['none', 'arrow'],
       edgeSymbolSize: [0, 8],
-      lineStyle: { color: '#aaa', width: 1.5, curveness: 0.2, opacity: 0.7 },
+      lineStyle: {
+        color: chartColors.value['color-border-strong'],
+        width: 1.5,
+        curveness: 0.2,
+        opacity: 0.7
+      },
       emphasis: {
         focus: 'adjacency',
         lineStyle: { width: 3, opacity: 1 }
       },
-      categories: Object.entries(LAYER_COLORS).map(([name, color]) => ({
+      categories: Object.entries(layerColors.value).map(([name, color]) => ({
         name,
         itemStyle: { color }
       })),
       data: graphData.value,
       links: links.value.map((l) => ({
         ...l,
+        source: normalizeLinkReference(l.source, nodeReferences.value.graphIds),
+        target: normalizeLinkReference(l.target, nodeReferences.value.graphIds),
         lineStyle: {
           color: statusColor(l.status),
           width: String(l.status || '').toUpperCase() === 'RUNNING' ? 2.5 : 1.8,
@@ -345,13 +415,14 @@ const graphOption = computed(() => ({
 
 // ── Sankey layout ──
 const sankeyOption = computed(() => ({
+  animation: false,
   tooltip: {
     trigger: 'item',
     formatter: (params) => {
       if (params.dataType === 'edge') {
-        return `${params.data.source} → ${params.data.target}<br/>数据流`
+        return `${escapeHtml(params.data.source)} → ${escapeHtml(params.data.target)}<br/>数据流`
       }
-      return `<b>${params.name}</b>`
+      return `<b>${escapeHtml(params.name)}</b>`
     }
   },
   series: [
@@ -365,21 +436,21 @@ const sankeyOption = computed(() => ({
         name: n.name,
         depth: Number(n.layer ?? 0),
         itemStyle: {
-          color: LAYER_COLORS[n.category] || '#64748b',
+          color: layerColors.value[n.category] || chartColors.value['color-text-secondary'],
           borderColor: statusColor(n.status),
           borderWidth: 2
         }
       })),
       links: links.value.map((l) => ({
-        source: l.source,
-        target: l.target,
+        source: normalizeLinkReference(l.source, nodeReferences.value.sankeyNames),
+        target: normalizeLinkReference(l.target, nodeReferences.value.sankeyNames),
         value: 1,
         lineStyle: {
           color: statusColor(l.status),
           opacity: String(l.status || '').toUpperCase() === 'IDLE' ? 0.25 : 0.45
         }
       })),
-      label: { fontSize: 10, color: '#333' }
+      label: { fontSize: 10, color: chartColors.value['color-text-primary'] }
     }
   ]
 }))
@@ -397,6 +468,24 @@ const chartOption = computed(() =>
   height: 500px;
 }
 
+.loading-placeholder {
+  height: 500px;
+}
+
+.retry-button {
+  margin-top: var(--space-3);
+}
+
+.load-warning {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border-base));
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-hover);
+  font-size: var(--text-sm);
+}
+
 .node-index {
   display: flex;
   flex-wrap: wrap;
@@ -406,18 +495,18 @@ const chartOption = computed(() =>
 }
 
 .node-index-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: #475569;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
 }
 
 .node-chip {
   padding: 4px 8px;
-  border: 1px solid #dbeafe;
-  border-radius: 6px;
-  background: #f8fafc;
-  color: #334155;
-  font-size: 12px;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
   line-height: 1.2;
 }
 
@@ -430,32 +519,32 @@ const chartOption = computed(() =>
 
 .summary-card {
   padding: 12px 14px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f8fafc, #eef2ff);
-  border: 1px solid #dbeafe;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-base);
   display: flex;
   justify-content: space-between;
   align-items: baseline;
 }
 
 .summary-card.healthy {
-  border-color: #bbf7d0;
-  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+  border-color: var(--color-up-border);
+  background: var(--color-up-bg);
 }
 
 .summary-card.warning {
-  border-color: #fde68a;
-  background: linear-gradient(135deg, #fff7ed, #fef3c7);
+  border-color: color-mix(in srgb, var(--color-warning) 42%, var(--color-border-base));
+  background: var(--color-warning-bg);
 }
 
 .summary-card.risk {
-  border-color: #fecaca;
-  background: linear-gradient(135deg, #fff1f2, #fee2e2);
+  border-color: var(--color-down-border);
+  background: var(--color-down-bg);
 }
 
 .summary-label {
-  font-size: 12px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .risk-strip {
@@ -467,17 +556,19 @@ const chartOption = computed(() =>
 }
 
 .risk-strip-title {
-  font-size: 12px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   margin-right: 4px;
 }
 
 .risk-chip {
-  font-size: 12px;
+  font-size: var(--text-xs);
   border: 1px solid;
   border-radius: 999px;
   padding: 4px 10px;
-  background: rgba(255, 255, 255, 0.9);
+  border-color: var(--status-color);
+  background: var(--color-bg-elevated);
+  color: var(--status-color);
 }
 
 .legend {
@@ -492,8 +583,8 @@ const chartOption = computed(() =>
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-  color: #666;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 .dot {
@@ -504,22 +595,22 @@ const chartOption = computed(() =>
 }
 
 .dot.source {
-  background: #67c23a;
+  background: var(--color-info);
 }
 .dot.ods {
-  background: #409eff;
+  background: var(--color-brand-500);
 }
 .dot.dwd {
-  background: #e6a23c;
+  background: var(--color-warning);
 }
 .dot.dws {
-  background: #f56c6c;
+  background: var(--color-down);
 }
 .dot.ads {
-  background: #9b59b6;
+  background: var(--color-cognition);
 }
 .dot.api {
-  background: #1abc9c;
+  background: var(--color-up);
 }
 
 .status-dot {
@@ -530,16 +621,16 @@ const chartOption = computed(() =>
 }
 
 .status-dot.running {
-  background: #16a34a;
+  background: var(--color-up);
 }
 .status-dot.degraded {
-  background: #f59e0b;
+  background: var(--color-warning);
 }
 .status-dot.risk {
-  background: #dc2626;
+  background: var(--color-down);
 }
 .status-dot.idle {
-  background: #94a3b8;
+  background: var(--color-text-tertiary);
 }
 
 .load-error {

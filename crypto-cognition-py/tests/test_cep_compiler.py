@@ -15,3 +15,59 @@ async def test_cep_compiler():
     data = json.loads(res)
     assert "windowSizeMinutes" in data
     assert data["windowSizeMinutes"] <= 1440
+
+
+@pytest.mark.asyncio
+async def test_cep_compiler_rejects_inverted_price_drop_operator(monkeypatch):
+    async def invalid_rule(**_kwargs):
+        class Response:
+            content = (
+                '{"ruleName":"跌幅告警","symbol":"BTCUSDT",'
+                '"windowSizeMinutes":5,"steps":[{"patternName":"current",'
+                '"conditionType":"PRICE_DROP","operator":"LESS_THAN","value":"2"}]}'
+            )
+
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.cep.compiler.complete_llm",
+        invalid_rule,
+    )
+
+    with pytest.raises(ValueError, match="PRICE_DROP"):
+        await CepRuleCompiler().compile("BTC 下跌 2%", "BTCUSDT")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_fragment, expected",
+    [
+        ('"patternName":"../bad"', "patternName"),
+        ('"value":"1e100000"', "1e18"),
+    ],
+)
+async def test_cep_compiler_rejects_runtime_incompatible_rule(
+    monkeypatch, invalid_fragment, expected
+):
+    valid = (
+        '{"ruleName":"价格告警","symbol":"BTCUSDT","windowSizeMinutes":5,'
+        '"steps":[{"patternName":"current","conditionType":"PRICE_ABOVE",'
+        '"operator":"GREATER_THAN","value":"2"}]}'
+    )
+
+    async def invalid_rule(**_kwargs):
+        class Response:
+            content = valid.replace(
+                '"patternName":"current"' if "patternName" in invalid_fragment else '"value":"2"',
+                invalid_fragment,
+            )
+
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.cep.compiler.complete_llm",
+        invalid_rule,
+    )
+
+    with pytest.raises(ValueError, match=expected):
+        await CepRuleCompiler().compile("BTC 高于 2", "BTCUSDT")

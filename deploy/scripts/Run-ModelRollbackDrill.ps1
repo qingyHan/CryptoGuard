@@ -25,7 +25,7 @@ $startedAt = (Get-Date).ToUniversalTime()
 function Resolve-ApiBaseUrl {
     param([string]$Value)
     if ([string]::IsNullOrWhiteSpace($Value)) {
-        return "http://localhost:8080/api/v2/analysis"
+        return "http://localhost:8080/api/analysis"
     }
     return $Value.Trim().TrimEnd("/")
 }
@@ -55,7 +55,6 @@ function New-RegistrationPayload {
             symbol = $Symbol
         }
         status = $Status
-        operator = $operator
         reason = $Reason
     }
 }
@@ -69,7 +68,6 @@ function New-TransitionPayload {
         role = "canary"
         modelName = $ModelName
         modelVersion = $Version
-        operator = $operator
         reason = $Reason
     }
 }
@@ -111,8 +109,10 @@ $governance = $null
 
 try {
     $plannedRequests = @(
-        [ordered]@{ name = "register champion"; path = "/model/registry/register"; payload = New-RegistrationPayload -Version $ChampionVersion -Status "ACTIVE" -Reason "rollback drill seed champion" },
-        [ordered]@{ name = "register challenger"; path = "/model/registry/register"; payload = New-RegistrationPayload -Version $ChallengerVersion -Status "REGISTERED" -Reason "rollback drill register challenger" },
+        [ordered]@{ name = "register champion"; path = "/model/registry/register"; payload = New-RegistrationPayload -Version $ChampionVersion -Status "TRAINED" -Reason "rollback drill register champion" },
+        [ordered]@{ name = "approve champion"; path = "/model/registry/approve"; payload = New-TransitionPayload -Version $ChampionVersion -Reason "rollback drill approve champion" },
+        [ordered]@{ name = "promote champion"; path = "/model/registry/promote"; payload = New-TransitionPayload -Version $ChampionVersion -Reason "rollback drill promote champion" },
+        [ordered]@{ name = "register challenger"; path = "/model/registry/register"; payload = New-RegistrationPayload -Version $ChallengerVersion -Status "TRAINED" -Reason "rollback drill register challenger" },
         [ordered]@{ name = "approve challenger"; path = "/model/registry/approve"; payload = New-TransitionPayload -Version $ChallengerVersion -Reason "rollback drill approve challenger" },
         [ordered]@{ name = "promote challenger"; path = "/model/registry/promote"; payload = New-TransitionPayload -Version $ChallengerVersion -Reason "rollback drill promote challenger" },
         [ordered]@{ name = "rollback champion"; path = "/model/registry/rollback"; payload = New-TransitionPayload -Version $ChampionVersion -Reason "rollback drill restore champion" }

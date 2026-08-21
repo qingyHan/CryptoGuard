@@ -1,5 +1,5 @@
 <template>
-  <el-row :gutter="20">
+  <el-row :gutter="16">
     <el-col :span="24">
       <el-card>
         <template #header>
@@ -31,7 +31,10 @@
             </div>
           </div>
         </template>
-        <v-chart :option="chartOption" style="height: 400px" autoresize />
+        <VChart v-if="hasData" :option="chartOption" style="height: 400px" autoresize />
+        <el-empty v-else description="当前交易对暂无 K 线数据，可切换周期或重新加载">
+          <el-button type="primary" plain @click="$emit('reload')">重新加载</el-button>
+        </el-empty>
       </el-card>
     </el-col>
   </el-row>
@@ -66,6 +69,10 @@ defineProps({
   chartOption: {
     type: Object,
     required: true
+  },
+  hasData: {
+    type: Boolean,
+    default: true
   }
 })
 
@@ -90,7 +97,7 @@ const intervals = [
     border-radius: 50%;
     background: var(--color-success);
     margin-right: 8px;
-    animation: blink 2s infinite;
+    animation: blink var(--duration-pulse-slow) var(--ease-in-out) infinite;
   }
 }
 

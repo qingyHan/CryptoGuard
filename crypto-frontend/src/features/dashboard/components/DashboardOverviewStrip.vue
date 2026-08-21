@@ -1,7 +1,7 @@
 <template>
   <el-row :gutter="16" class="top-section">
     <el-col :xs="24" :lg="16">
-      <el-row :gutter="12">
+      <el-row :gutter="16">
         <el-col :xs="12" :sm="6">
           <DashboardAssetMetricCard
             variant="btc"
@@ -21,19 +21,24 @@
           />
         </el-col>
         <el-col :xs="12" :sm="6">
-          <div class="mini-card alert-card clickable" @click="$emit('open-alerts')">
+          <button
+            type="button"
+            class="mini-card alert-card clickable"
+            aria-label="打开预警管理"
+            @click="$emit('open-alerts')"
+          >
             <div class="mini-header">
               <el-icon><BellFilled /></el-icon>
               <span>预警</span>
             </div>
             <div class="mini-price">
-              {{ coreData.activeAlerts }}
+              <AnimatedNumber :value="coreData.activeAlerts" :formatter="formatNumber" />
             </div>
             <div class="mini-detail">
               <span class="critical">严重:{{ coreData.criticalAlerts }}</span>
               <span class="high">高:{{ coreData.highAlerts }}</span>
             </div>
-          </div>
+          </button>
         </el-col>
         <el-col :xs="12" :sm="6">
           <div class="mini-card system-card">
@@ -77,21 +82,24 @@
         <div class="stats-row">
           <div class="stat-item">
             <span class="stat-label">吞吐量</span>
-            <span class="stat-value highlight"
-              >{{ formatNumber(dataFlow.throughput) }}<small>条/秒</small></span
-            >
+            <span class="stat-value highlight">
+              <AnimatedNumber :value="dataFlow.throughput" :formatter="formatNumber" />
+              <small>条/秒</small>
+            </span>
           </div>
           <div class="stat-item">
             <span class="stat-label">总处理</span>
-            <span class="stat-value"
-              >{{ formatNumber(dataFlow.totalProcessed) }}<small>条</small></span
-            >
+            <span class="stat-value">
+              <AnimatedNumber :value="dataFlow.totalProcessed" :formatter="formatNumber" />
+              <small>条</small>
+            </span>
           </div>
           <div class="stat-item">
             <span class="stat-label">延迟</span>
-            <span class="stat-value" :class="coreData.dataLatency > 100 ? 'warning' : ''"
-              >{{ coreData.dataLatency }}<small>ms</small></span
-            >
+            <span class="stat-value" :class="coreData.dataLatency > 100 ? 'warning' : ''">
+              <AnimatedNumber :value="coreData.dataLatency" :formatter="formatNumber" />
+              <small>ms</small>
+            </span>
           </div>
         </div>
       </div>
@@ -101,6 +109,7 @@
 
 <script setup>
 import { BellFilled, Connection } from '@element-plus/icons-vue'
+import AnimatedNumber from '@/features/dashboard/components/AnimatedNumber.vue'
 import { formatInteger as formatNumber } from '@/utils/formatters'
 import DashboardAssetMetricCard from './DashboardAssetMetricCard.vue'
 defineEmits(['open-alerts'])
@@ -130,16 +139,20 @@ const getStatusText = (status) => {
 }
 
 .mini-card {
+  width: 100%;
   padding: 16px 18px;
-  border-radius: 12px;
-  background: white;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: all 0.2s;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow var(--duration-base) var(--ease-out);
   height: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 
   &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-sm);
   }
 
   &.alert-card {
@@ -159,14 +172,15 @@ const getStatusText = (status) => {
     gap: 8px;
     margin-bottom: 8px;
     font-size: 13px;
-    color: #64748b;
+    color: var(--color-text-secondary);
     font-weight: 500;
   }
 
   .mini-price {
     font-size: 26px;
     font-weight: 700;
-    color: #1e293b;
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
     margin-bottom: 6px;
   }
 
@@ -175,10 +189,10 @@ const getStatusText = (status) => {
     display: flex;
     gap: 8px;
     .critical {
-      color: #ef4444;
+      color: var(--color-severity-critical);
     }
     .high {
-      color: #f97316;
+      color: var(--color-severity-high-text);
     }
   }
 
@@ -194,30 +208,31 @@ const getStatusText = (status) => {
       cursor: pointer;
 
       &.dot-healthy {
-        background: #10b981;
+        background: var(--color-success);
       }
       &.dot-warning {
-        background: #f59e0b;
+        background: var(--color-warning);
       }
       &.dot-error {
-        background: #ef4444;
+        background: var(--color-danger);
       }
     }
   }
 
   .error-info {
     font-size: 10px;
-    color: #ef4444;
+    color: var(--color-danger-text);
     margin-top: 4px;
     font-weight: 500;
   }
 }
 
 .realtime-stats {
-  background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-  border-radius: 12px;
+  background: var(--color-nav-surface);
+  border: 1px solid var(--color-nav-border);
+  border-radius: var(--radius-xl);
   padding: 14px 18px;
-  color: white;
+  color: var(--color-nav-text-strong);
   height: 100%;
 
   .stats-header {
@@ -231,8 +246,8 @@ const getStatusText = (status) => {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #10b981;
-      animation: pulse 1.5s infinite;
+      background: var(--color-success);
+      animation: pulse var(--duration-pulse) var(--ease-in-out) infinite;
     }
 
     .update-time {
@@ -261,10 +276,10 @@ const getStatusText = (status) => {
         font-weight: 700;
 
         &.highlight {
-          color: #60a5fa;
+          color: var(--color-brand-300);
         }
         &.warning {
-          color: #f59e0b;
+          color: var(--color-warning);
         }
 
         small {
@@ -283,6 +298,12 @@ const getStatusText = (status) => {
   }
   50% {
     opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .realtime-stats .stats-header .live-dot {
+    animation: none;
   }
 }
 </style>

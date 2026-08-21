@@ -63,11 +63,18 @@ async def test_chat_round_trip_uses_java_contract_and_bearer_token():
             return_value=httpx.Response(200, json=envelope(payload))
         )
         async with CognitionClient(base_url=BASE, access_token="jwt-token") as client:
-            response = await client.chat.send("解释风险", symbol="BTC-USDT")
+            response = await client.chat.send(
+                "解释风险",
+                request_id="sdk-request-0001",
+                symbol="BTC-USDT",
+            )
 
     request = route.calls.last.request
     assert request.headers["Authorization"] == "Bearer jwt-token"
     assert "X-Internal-Token" not in request.headers
+    assert request.read().decode() == (
+        '{"message":"解释风险","symbol":"BTC-USDT","sessionId":null,"requestId":"sdk-request-0001"}'
+    )
     assert response.answer == "风险来自盘口变薄。"
     assert response.grounded is True
 
@@ -110,7 +117,7 @@ async def test_cep_diagnostics_sandbox_and_report_routes_match_java_api():
                 avgDqScore=0.8,
             )
             replay = await client.sandbox.replay("BTC-USDT", "2026-07-01T00:00:00Z")
-            report = await client.reports.generate_monthly(1, 2026, 7)
+            report = await client.reports.generate_monthly(2026, 7)
 
     assert "ruleName" in rule
     assert diagnosis.cause == "clock_skew"
@@ -128,7 +135,7 @@ async def test_business_error_in_http_200_is_not_treated_as_success():
         )
         async with CognitionClient(base_url=BASE) as client:
             with pytest.raises(CognitionAPIError) as exc_info:
-                await client.chat.send("hello")
+                await client.chat.send("hello", request_id="sdk-request-0002")
 
     assert exc_info.value.status == 503
 
@@ -141,6 +148,39 @@ async def test_non_idempotent_post_is_not_retried():
         )
         async with CognitionClient(base_url=BASE, max_retries=3) as client:
             with pytest.raises(CognitionAPIError):
-                await client.chat.send("hello")
+                await client.chat.send("hello", request_id="sdk-request-0002")
 
     assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_invalid_json_response_is_translated_to_sdk_error():
+    with respx.mock(base_url=BASE) as router:
+        router.get("/api/cognition/chat/sessions").mock(
+            return_value=httpx.Response(
+                200,
+                content=b"not-json",
+                headers={"content-type": "application/json"},
+            )
+        )
+        async with CognitionClient(base_url=BASE) as client:
+            with pytest.raises(CognitionAPIError) as exc_info:
+                await client.chat.list_sessions()
+
+    assert exc_info.value.status == 502
+
+
+@pytest.mark.asyncio
+async def test_invalid_business_code_is_translated_to_sdk_error():
+    with respx.mock(base_url=BASE) as router:
+        router.get("/api/cognition/chat/sessions").mock(
+            return_value=httpx.Response(
+                200,
+                json={"code": "not-a-number", "message": "bad envelope", "data": []},
+            )
+        )
+        async with CognitionClient(base_url=BASE) as client:
+            with pytest.raises(CognitionAPIError) as exc_info:
+                await client.chat.list_sessions()
+
+    assert exc_info.value.status == 502

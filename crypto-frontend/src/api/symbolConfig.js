@@ -1,5 +1,7 @@
 import request from '@/utils/request'
 
+const requestData = (config) => request(config).then((response) => response?.data ?? response)
+
 /**
  * 交易对配置管理API
  */
@@ -8,7 +10,7 @@ import request from '@/utils/request'
  * 获取所有启用的交易对
  */
 export const getActiveSymbols = () => {
-  return request({
+  return requestData({
     url: '/symbol-config/active',
     method: 'get'
   })
@@ -18,7 +20,7 @@ export const getActiveSymbols = () => {
  * 分页查询交易对配置
  */
 export const querySymbolConfigs = (params) => {
-  return request({
+  return requestData({
     url: '/symbol-config/page',
     method: 'get',
     params
@@ -29,7 +31,7 @@ export const querySymbolConfigs = (params) => {
  * 根据ID获取交易对配置
  */
 export const getSymbolConfigById = (id) => {
-  return request({
+  return requestData({
     url: `/symbol-config/${id}`,
     method: 'get'
   })
@@ -93,7 +95,7 @@ export const batchDeleteSymbols = (ids) => {
  * 获取所有可采集的交易对
  */
 export const getCollectableSymbols = () => {
-  return request({
+  return requestData({
     url: '/symbol-config/collectable',
     method: 'get'
   })
@@ -112,7 +114,7 @@ export const getSymbolCandidates = (params = {}) => {
     enabledOnly: true,
     ...params
   }
-  return request({
+  return requestData({
     url: '/symbol-config/candidates',
     method: 'get',
     params: finalParams
@@ -123,7 +125,7 @@ export const getSymbolCandidates = (params = {}) => {
  * 获取候选池可用计价货币
  */
 export const getSupportedQuoteCurrencies = (enabledOnly = true) => {
-  return request({
+  return requestData({
     url: '/symbol-config/quote-currencies',
     method: 'get',
     params: { enabledOnly }
@@ -134,7 +136,7 @@ export const getSupportedQuoteCurrencies = (enabledOnly = true) => {
  * 校验候选交易对是否可添加
  */
 export const validateSymbolCandidate = (symbol, quoteCurrency) => {
-  return request({
+  return requestData({
     url: '/symbol-config/validate',
     method: 'post',
     data: { symbol, quoteCurrency }
@@ -145,7 +147,7 @@ export const validateSymbolCandidate = (symbol, quoteCurrency) => {
  * 批量导入候选交易对
  */
 export const batchImportSymbolCandidates = (symbols, options = {}) => {
-  return request({
+  return requestData({
     url: '/symbol-config/batch-import',
     method: 'post',
     data: {
@@ -172,7 +174,7 @@ export const updateCandidateSymbolStatus = (symbol, enabled) => {
  * 管理员目录：全量交易对目录
  */
 export const getAdminSymbolCatalog = (params = {}) => {
-  return request({
+  return requestData({
     url: '/admin/symbols/catalog',
     method: 'get',
     params
@@ -183,7 +185,7 @@ export const getAdminSymbolCatalog = (params = {}) => {
  * 管理员目录：交易对校验
  */
 export const validateAdminSymbol = (symbol, quoteCurrency) => {
-  return request({
+  return requestData({
     url: '/admin/symbols/validate',
     method: 'post',
     data: { symbol, quoteCurrency }
@@ -194,7 +196,7 @@ export const validateAdminSymbol = (symbol, quoteCurrency) => {
  * 管理员目录：交易所交易对同步
  */
 export const syncAdminSymbols = (payload = {}) => {
-  return request({
+  return requestData({
     url: '/admin/symbols/sync',
     method: 'post',
     data: payload

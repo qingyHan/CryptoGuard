@@ -3,10 +3,8 @@ package com.crypto.api.service;
 import ai.onnxruntime.OrtSession;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OnnxInferenceServiceTest {
@@ -71,20 +69,24 @@ class OnnxInferenceServiceTest {
      * 当前 fixture 不可用时简化为：调用 validateModelContract 传入 null 应当不抛 NPE。
      */
     @Test
-    void validateModelContractHandlesNullSessionGracefully() {
+    void validateModelContractRejectsNullSession() {
         OnnxInferenceService service = new OnnxInferenceService();
-        // null session 应当返回 null（理论上不会被生产路径调用，但作为防御性测试）
         OrtSession nullSession = null;
-        try {
-            String error = service.validateModelContract(nullSession);
-            // 实际实现里 session.getMetadata() 会 NPE，被 catch 吞到 debug；
-            // 然后 schemaVersion=""，进入 "missing metadata" 分支返回 null
-            assertNull(error, "missing metadata should not be a hard failure");
-            assertEquals("", service.getLoadedSchemaVersion(),
-                    "loadedSchemaVersion should be reset to empty after null session");
-        } catch (NullPointerException npe) {
-            // 当前实现 try/catch 兜底，不应抛出 NPE；若抛了则测试失败
-            assertFalse(true, "validateModelContract should not throw NPE on null session: " + npe);
-        }
+        assertTrue(service.validateModelContract(nullSession).contains("session is null"));
+    }
+
+    @Test
+    void inferShouldRejectNonFiniteFeaturesBeforeCallingRuntime() {
+        OnnxInferenceService service = new OnnxInferenceService();
+        assertThrows(SignalInferencePort.InferenceException.class,
+                () -> service.infer(new float[] {Float.NaN, 0.0f, 0.0f, 0.0f}));
+    }
+
+    @Test
+    void reloadShouldFailClosedWithoutPhysicalRegistryApproval() {
+        OnnxInferenceService service = new OnnxInferenceService();
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> service.reloadModel("classpath:models/signal_model.onnx"));
+        assertTrue(error.getCause().getMessage().contains("physical model registry"));
     }
 }

@@ -1,4 +1,4 @@
-import request from '@/utils/request'
+import request, { ensureAccessToken, getAccessToken } from '@/utils/request'
 import { devWarn } from '@/utils/devLog'
 
 /*
@@ -275,6 +275,184 @@ export const sendChatMessage = async (data, signal) => {
   return normalizeAgentResponse(_unwrap(res))
 }
 
+const streamBaseUrl = () => import.meta.env.VITE_API_BASE_URL || '/api'
+
+const STREAM_EVENT_TYPES = new Set(['session', 'step', 'delta', 'final', 'error', 'done'])
+
+const streamProtocolError = (reason) => {
+  const error = new Error(`chat_stream_protocol_error:${reason}`)
+  error.streamFallbackAllowed = false
+  return error
+}
+
+const markTransportFallback = (error) => {
+  if (error && typeof error === 'object') {
+    error.streamFallbackAllowed = true
+  }
+  return error
+}
+
+const parseSseFrame = (rawFrame) => {
+  const frame = rawFrame.replace(/\r/g, '')
+  const lines = frame.split('\n')
+  const meaningfulLines = lines.filter((line) => line.trim() && !line.startsWith(':'))
+  if (meaningfulLines.length === 0) return null
+  const event = frame.match(/^event:\s*(.+)$/m)?.[1]?.trim()
+  const dataLines = lines
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).trimStart())
+  if (!event || dataLines.length === 0) {
+    throw streamProtocolError('invalid_frame')
+  }
+  if (!STREAM_EVENT_TYPES.has(event)) {
+    throw streamProtocolError('unsupported_event')
+  }
+  const envelope = JSON.parse(dataLines.join('\n'))
+  if (
+    envelope?.version !== 1 ||
+    envelope?.event !== event ||
+    !Number.isInteger(envelope?.sequence) ||
+    envelope.sequence < 1
+  ) {
+    throw streamProtocolError('invalid_envelope')
+  }
+  return { event, envelope }
+}
+
+/**
+ * Authenticated fetch-based SSE consumer. Browser EventSource is intentionally not used
+ * because it cannot attach the in-memory Authorization header safely.
+ */
+export const streamChatMessage = async (data, { signal, onEvent } = {}) => {
+  const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
+  await ensureAccessToken()
+  const token = getAccessToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  let response
+  try {
+    response = await fetch(`${streamBaseUrl()}/cognition/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(data),
+      signal
+    })
+  } catch (error) {
+    throw markTransportFallback(error)
+  }
+  if (!response.ok || !response.body) {
+    const error = new Error(`chat_stream_failed:${response.status}`)
+    error.streamFallbackAllowed = response.status >= 500
+    error.retryAfter = response.headers?.get?.('Retry-After') ?? null
+    throw error
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let finalResponse = null
+  let streamedAnswer = ''
+  let streamError = null
+  let lastSequence = 0
+  let doneReceived = false
+  const consumeFrame = (rawFrame) => {
+    const parsed = parseSseFrame(rawFrame)
+    if (!parsed) return
+    const { event, envelope } = parsed
+    if (envelope.sequence <= lastSequence) return
+    if (envelope.sequence !== lastSequence + 1) {
+      throw streamProtocolError('sequence_gap')
+    }
+    if (doneReceived) {
+      throw streamProtocolError('event_after_done')
+    }
+    if (finalResponse && event !== 'done') {
+      throw streamProtocolError('event_after_final')
+    }
+    lastSequence = envelope.sequence
+    if (event === 'delta') {
+      const text = envelope?.payload?.text
+      if (typeof text !== 'string') {
+        throw streamProtocolError('invalid_delta')
+      }
+      streamedAnswer += text
+    }
+    if (event === 'final' && envelope?.payload) {
+      finalResponse = normalizeAgentResponse({
+        ...envelope.payload,
+        answer: envelope.payload.answer ?? streamedAnswer
+      })
+    }
+    if (event === 'error') {
+      streamError = envelope?.payload || { reason: 'agent_stream_unavailable' }
+    }
+    if (event === 'done') {
+      doneReceived = true
+    }
+    onEvent?.(event, envelope)
+  }
+  let completedNormally = false
+  let cancellationReason = 'chat_stream_protocol_or_transport_failure'
+  try {
+    let streamDone = false
+    while (!streamDone) {
+      const { done, value } = await reader.read()
+      if (done) {
+        streamDone = true
+        continue
+      }
+      buffer += decoder.decode(value, { stream: true }).replace(/\r/g, '')
+      let boundary
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        consumeFrame(frame)
+      }
+    }
+    buffer += decoder.decode().replace(/\r/g, '')
+    if (buffer.trim()) {
+      consumeFrame(buffer)
+    }
+    if (!doneReceived) {
+      throw streamProtocolError('missing_done')
+    }
+    if (streamError) {
+      const error = new Error(`chat_stream_error:${streamError.reason || 'unknown'}`)
+      error.streamError = streamError
+      error.streamFallbackAllowed = false
+      throw error
+    }
+    if (!finalResponse) {
+      throw streamProtocolError('missing_final')
+    }
+    completedNormally = true
+    return finalResponse
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      lastSequence === 0 &&
+      (error?.message === 'chat_stream_protocol_error:missing_done' ||
+        (error?.streamFallbackAllowed === undefined && error?.name !== 'AbortError'))
+    ) {
+      error.streamFallbackAllowed = true
+    } else if (error && typeof error === 'object' && error.streamFallbackAllowed === undefined) {
+      error.streamFallbackAllowed = false
+    }
+    cancellationReason = error?.message || cancellationReason
+    throw error
+  } finally {
+    if (!completedNormally) {
+      try {
+        await reader.cancel(signal?.aborted ? 'chat_stream_aborted' : cancellationReason)
+      } catch {
+        // 保留原始流错误；取消失败只影响资源回收诊断。
+      }
+    }
+    reader.releaseLock()
+  }
+}
+
 /**
  * 获取用户多轮历史会话列表。
  * Python ChatSession: { sessionId, symbol, title, createdAt, updatedAt, messageCount }
@@ -297,7 +475,7 @@ export const listChatSessions = async () => {
  */
 export const getChatSessionMessages = async (sessionId) => {
   const res = await request({
-    url: `/cognition/chat/sessions/${sessionId}/messages`,
+    url: `/cognition/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
     method: 'get'
   })
   return (_unwrap(res) ?? []).map(normalizeStoredMessage)
@@ -311,7 +489,7 @@ export const getChatSessionMessages = async (sessionId) => {
  */
 export const deleteChatSession = (sessionId) => {
   return request({
-    url: `/cognition/chat/sessions/${sessionId}`,
+    url: `/cognition/chat/sessions/${encodeURIComponent(sessionId)}`,
     method: 'delete'
   })
 }

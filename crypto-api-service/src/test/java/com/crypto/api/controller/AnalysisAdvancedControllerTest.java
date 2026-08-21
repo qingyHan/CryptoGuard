@@ -9,11 +9,13 @@ import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
+import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 
@@ -29,6 +31,41 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AnalysisAdvancedControllerTest {
+
+    @Test
+    void inconclusiveTrainingLeaseShouldRemainServiceUnavailable() throws Exception {
+        ModelTrainingGovernanceService governance = mock(ModelTrainingGovernanceService.class);
+        when(governance.startTraining(any(), any())).thenThrow(
+                new ModelTrainingGovernanceService.TrainingRenewalInconclusiveException(
+                        "controlled training lease renewal could not be confirmed",
+                        new IllegalStateException("database unavailable")));
+        AnalysisAdvancedController controller = controllerWithTrainingGovernance(governance);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> controller.startControlledModelTraining(Map.of(
+                        "modelName", "dl-v1",
+                        "modelVersion", "dl-v1.real-1",
+                        "timeframe", "1m",
+                        "symbols", List.of("BTC-USDT"),
+                        "lookbackDays", 30,
+                        "horizonMinutes", 15,
+                        "sampleLimit", 5_000)));
+
+        assertEquals(10004, failure.getBizCode());
+    }
+
+    private AnalysisAdvancedController controllerWithTrainingGovernance(
+            ModelTrainingGovernanceService governance) throws Exception {
+        AnalysisAdvancedController controller = new AnalysisAdvancedController(
+                mock(AnalysisService.class), mock(BacktestRunStore.class),
+                mock(BacktestRunPersistenceService.class), mock(ClickHouseRepository.class),
+                mock(DqIncidentMonitorService.class), mock(ModelOutcomeRecommendationService.class),
+                mock(ModelGateMonitorService.class));
+        Field field = AnalysisAdvancedController.class.getDeclaredField("modelTrainingGovernanceService");
+        field.setAccessible(true);
+        field.set(controller, governance);
+        return controller;
+    }
 
     @Test
     void attributionShouldThrowNotFoundWhenRunIsMissing() {
@@ -622,7 +659,7 @@ class AnalysisAdvancedControllerTest {
         assertEquals("ACTIVE", response.getData().target().status());
         assertEquals("dl-v1", requestCaptor.getValue().modelName());
         assertEquals("dl-v1.real-20260430", requestCaptor.getValue().modelVersion());
-        assertEquals("mlops-lead", requestCaptor.getValue().operator());
+        assertEquals("system", requestCaptor.getValue().operator());
     }
 
     @Test

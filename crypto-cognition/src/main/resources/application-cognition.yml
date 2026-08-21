@@ -4,6 +4,7 @@
 cognition:
   enabled: true
   internal-api-token: ${JAVA_API_INTERNAL_TOKEN:}
+  internal-api-rotation-token: ${JAVA_API_INTERNAL_TOKEN_ROTATION:}
   py:
     base-url: ${COGNITION_PY_BASE_URL:http://crypto-cognition-py:8090}
     enabled: ${COGNITION_PY_ENABLED:true}

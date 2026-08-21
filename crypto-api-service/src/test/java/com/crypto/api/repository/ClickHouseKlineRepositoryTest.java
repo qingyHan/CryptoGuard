@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -34,6 +35,23 @@ class ClickHouseKlineRepositoryTest {
 
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
+
+    @Test
+    void strictCanonicalModeShouldRejectLegacyFallback() {
+        ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate, true);
+        when(clickHouseJdbcTemplate.query(
+                contains("FROM dws_kline_1m"),
+                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
+                eq("BTC-USDT")))
+                .thenThrow(new IllegalStateException("canonical unavailable"));
+
+        assertThrows(com.crypto.api.exception.ClickHouseQueryException.class,
+                () -> repository.queryLatestCanonicalKlinesBatch(List.of("BTCUSDT"), "1m"));
+        verify(clickHouseJdbcTemplate).query(
+                contains("FROM dws_kline_1m"),
+                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
+                eq("BTC-USDT"));
+    }
 
     @Test
     void queryLatestCanonicalKlinesBatchShouldUseCanonicalTableAndPreserveRequestedOrder() {
@@ -53,7 +71,10 @@ class ClickHouseKlineRepositoryTest {
 
         assertEquals(List.of("BTC-USDT", "ETH-USDT"), new ArrayList<>(rows.keySet()));
         verify(clickHouseJdbcTemplate).query(
-                contains("FROM dws_kline_1m"),
+                org.mockito.ArgumentMatchers.argThat(sql ->
+                        sql.contains("FROM dws_kline_1m") &&
+                                sql.contains("argMax(close, updated_at)") &&
+                                sql.contains("GROUP BY std_symbol, open_time")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, KlineData>>>any(),
                 eq("BTC-USDT"),
                 eq("ETH-USDT"));
@@ -226,6 +247,29 @@ class ClickHouseKlineRepositoryTest {
         assertEquals(legacyRows, rows);
         verify(clickHouseJdbcTemplate).query(
                 contains("FROM kline_data"),
+                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
+                eq("BTC-USDT"),
+                anyString());
+    }
+
+    @Test
+    void queryCanonical24hStatisticsBatchShouldAggregateOnlyLatestKlineVersions() {
+        ClickHouseKlineRepository repository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
+        when(clickHouseJdbcTemplate.query(
+                anyString(),
+                org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
+                eq("BTC-USDT"),
+                anyString()))
+                .thenReturn(Map.of());
+
+        repository.queryCanonical24hStatisticsBatch(List.of("BTCUSDT"));
+
+        verify(clickHouseJdbcTemplate).query(
+                org.mockito.ArgumentMatchers.argThat(sql ->
+                        sql.contains("FROM dws_kline_1m") &&
+                                sql.contains("argMax(volume, updated_at)") &&
+                                sql.contains("GROUP BY std_symbol, open_time") &&
+                                sql.contains("sum(volume) as volume_24h")),
                 org.mockito.ArgumentMatchers.<ResultSetExtractor<Map<String, Map<String, Object>>>>any(),
                 eq("BTC-USDT"),
                 anyString());

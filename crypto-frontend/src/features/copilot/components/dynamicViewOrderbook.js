@@ -27,7 +27,7 @@ export const buildDepthSummary = (payload) => {
   }
 }
 
-export const buildDepthOption = (payload) => {
+export const buildDepthOption = (payload, colors = {}) => {
   const { bids, asks } = extractOrderbookSides(payload)
   const bidLevels = [...bids].sort((a, b) => priceOf(a) - priceOf(b))
   const askLevels = [...asks].sort((a, b) => priceOf(a) - priceOf(b))
@@ -52,10 +52,7 @@ export const buildDepthOption = (payload) => {
     grid: { left: '8%', right: '5%', top: '10%', bottom: '15%' },
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'line', lineStyle: { color: 'rgba(255,255,255,0.1)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' },
+      axisPointer: { type: 'line' },
       formatter: (params) => {
         let result = ''
         params.forEach((p) => {
@@ -68,15 +65,11 @@ export const buildDepthOption = (payload) => {
     xAxis: {
       type: 'value',
       scale: true,
-      axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-      axisLabel: { color: '#64748b', fontSize: 10 },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
+      axisLabel: { fontSize: 10 }
     },
     yAxis: {
       type: 'value',
-      axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-      axisLabel: { color: '#64748b', fontSize: 10 },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
+      axisLabel: { fontSize: 10 }
     },
     series: [
       {
@@ -85,20 +78,8 @@ export const buildDepthOption = (payload) => {
         data: bidPoints,
         step: 'end',
         symbol: 'none',
-        lineStyle: { color: '#10b981', width: 2 },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(16, 185, 129, 0.25)' },
-              { offset: 1, color: 'rgba(16, 185, 129, 0.01)' }
-            ]
-          }
-        }
+        lineStyle: { color: colors['color-up'], width: 2 },
+        areaStyle: { color: colors['color-up'], opacity: 0.12 }
       },
       {
         name: '卖单深度 (Asks)',
@@ -106,20 +87,8 @@ export const buildDepthOption = (payload) => {
         data: askPoints,
         step: 'start',
         symbol: 'none',
-        lineStyle: { color: '#ef4444', width: 2 },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(239, 68, 68, 0.25)' },
-              { offset: 1, color: 'rgba(239, 68, 68, 0.01)' }
-            ]
-          }
-        }
+        lineStyle: { color: colors['color-down'], width: 2 },
+        areaStyle: { color: colors['color-down'], opacity: 0.12 }
       }
     ]
   }

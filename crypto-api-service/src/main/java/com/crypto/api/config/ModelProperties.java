@@ -77,7 +77,7 @@ public class ModelProperties {
     /**
      * 基线模型产物校验指纹。
      */
-    private String baselineArtifactSha256 = "772bc5962c72ae39b982c23687b4d44fedb675f719812ba5071408ba24f261ca";
+    private String baselineArtifactSha256 = "529d671090abd42e14ab5bb9e5c1cef08b9b2a54892142edbc763aed7d1f012e";
 
     /**
      * 基线模型训练数据集描述。
@@ -107,7 +107,7 @@ public class ModelProperties {
     /**
      * Canary模型产物校验指纹。
      */
-    private String canaryArtifactSha256 = "d74f6ef700f883f4c75718d1d9a74e8de960eeed556a00a0fa73e79c3ae5fa97";
+    private String canaryArtifactSha256 = "453313ffe44d04d19b745d44098277def3a3e033503ce0d038f69136838f1f9d";
 
     /**
      * Canary模型训练数据集描述。
@@ -129,9 +129,40 @@ public class ModelProperties {
      */
     private List<String> symbols = List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT");
 
+    /**
+     * 受控训练与影子验证配置。
+     */
+    private Training training = new Training();
+
     private SignalThreshold signal = new SignalThreshold();
     private DriftThreshold drift = new DriftThreshold();
     private OutcomeThreshold outcome = new OutcomeThreshold();
+
+    @Data
+    public static class Training {
+        /** 是否允许管理员人工发起受控离线训练。 */
+        private boolean enabled = false;
+        /** 固定训练 Python 解释器。 */
+        private String pythonExecutable = "python3";
+        /** 受控训练产物根目录，相对仓库根目录。 */
+        private String artifactRoot = "var/model-training";
+        /** 单次训练的最长执行时间。 */
+        private long timeoutMs = 300000;
+        /** 分布式训练所有权租约；由 MySQL DB time 判定。 */
+        private long leaseDurationMs = 120000;
+        /** 捕获训练输出的最大字节数。 */
+        private int maxOutputBytes = 65536;
+        /** 真实标签快照最低样本量。 */
+        private int minSamples = 5000;
+        /** 单次训练读取的最大样本量。 */
+        private int maxSamples = 50000;
+        /** 允许的回看天数下限。 */
+        private int minLookbackDays = 7;
+        /** 允许的回看天数上限。 */
+        private int maxLookbackDays = 180;
+        /** 候选注册的最低测试准确率。 */
+        private double minAccuracy = 0.50d;
+    }
 
     @Data
     public static class SignalThreshold {

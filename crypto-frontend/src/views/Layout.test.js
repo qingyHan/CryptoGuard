@@ -6,13 +6,36 @@ import { useAppStore } from '@/stores'
 
 const routerMocks = vi.hoisted(() => ({
   push: vi.fn(),
-  replace: vi.fn()
+  replace: vi.fn(),
+  // 菜单改为从 router meta 单源派生后，测试需提供一个最小路由表，
+  // 结构对齐 router/index.js 的 Layout children（path 相对、meta.title/roles）。
+  options: {
+    routes: [
+      {
+        name: 'Layout',
+        children: [
+          { path: 'dashboard', meta: { title: '运行总览', icon: 'DataAnalysis' } },
+          { path: 'copilot', meta: { title: '智能研判', icon: 'Cpu' } },
+          { path: 'data-lineage', meta: { title: '数据血缘', icon: 'Share' } },
+          {
+            path: 'symbol-management',
+            meta: { title: '交易对管理', icon: 'Coin', roles: ['ROLE_ADMIN'] }
+          },
+          {
+            path: 'storage-governance',
+            meta: { title: '存储治理', icon: 'DataLine', roles: ['ROLE_ADMIN', 'ROLE_OPS'] }
+          }
+        ]
+      }
+    ]
+  }
 }))
 
 const authApi = vi.hoisted(() => ({
   logout: vi.fn(),
   fetchMe: vi.fn(),
-  getUserProfile: vi.fn()
+  getUserProfile: vi.fn(),
+  isDevelopmentDemoSession: vi.fn()
 }))
 
 const alertApi = vi.hoisted(() => ({
@@ -82,8 +105,10 @@ const stubs = {
   'el-avatar': makeComponent('ElAvatar'),
   'router-view': makeStaticComponent('RouterView'),
   BellFilled: makeStaticComponent('BellFilledIcon'),
+  CloseBold: makeStaticComponent('CloseBoldIcon'),
   Clock: makeStaticComponent('ClockIcon'),
   Coin: makeStaticComponent('CoinIcon'),
+  Cpu: makeStaticComponent('CpuIcon'),
   DataAnalysis: makeStaticComponent('DataAnalysisIcon'),
   DataLine: makeStaticComponent('DataLineIcon'),
   Expand: makeStaticComponent('ExpandIcon'),
@@ -114,16 +139,24 @@ async function mountLayout() {
 }
 
 describe('Layout view', () => {
+  const originalMatchMedia = window.matchMedia
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     authApi.logout.mockResolvedValue({})
+    authApi.isDevelopmentDemoSession.mockReturnValue(false)
     alertApi.getUnreadCount.mockResolvedValue(0)
     websocketApi.connect.mockResolvedValue(true)
     devLog.devError.mockReset()
   })
 
   afterEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia
+    })
     vi.useRealTimers()
   })
 
@@ -140,6 +173,7 @@ describe('Layout view', () => {
     const wrapper = await mountLayout()
 
     expect(wrapper.text()).toContain('数据血缘')
+    expect(wrapper.text()).toContain('智能研判')
     expect(wrapper.text()).not.toContain('交易对管理')
     expect(wrapper.text()).not.toContain('存储治理')
 
@@ -159,6 +193,24 @@ describe('Layout view', () => {
     const wrapper = await mountLayout()
 
     expect(wrapper.text()).toContain('数据血缘')
+    expect(wrapper.text()).toContain('交易对管理')
+    expect(wrapper.text()).toContain('存储治理')
+
+    wrapper.unmount()
+  })
+
+  it('keeps cached roles when the profile endpoint is unavailable', async () => {
+    authApi.getUserProfile.mockReturnValue({
+      displayName: '本地演示',
+      roles: ['ROLE_ADMIN', 'ROLE_OPS']
+    })
+    authApi.fetchMe.mockRejectedValue(new Error('backend unavailable'))
+    authApi.isDevelopmentDemoSession.mockReturnValue(true)
+
+    const wrapper = await mountLayout()
+
+    expect(wrapper.text()).toContain('本地演示')
+    expect(wrapper.text()).toContain('LOCAL DEMO')
     expect(wrapper.text()).toContain('交易对管理')
     expect(wrapper.text()).toContain('存储治理')
 
@@ -200,6 +252,36 @@ describe('Layout view', () => {
     expect(appStore.unreadAlertCount).toBe(0)
     expect(appStore.systemHealth).toBe('warning')
     expect(devLog.devError).toHaveBeenCalledWith('Failed to fetch unread count:', error)
+
+    wrapper.unmount()
+  })
+
+  it('uses a dismissible off-canvas navigation on mobile viewports', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValue({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      })
+    })
+    authApi.getUserProfile.mockReturnValue({ username: 'mobile-user', roles: ['ROLE_USER'] })
+    authApi.fetchMe.mockResolvedValue({ username: 'mobile-user', roles: ['ROLE_USER'] })
+
+    const wrapper = await mountLayout()
+    const aside = wrapper.find('.layout-aside')
+
+    expect(aside.classes()).toContain('is-mobile')
+    expect(aside.classes()).not.toContain('is-mobile-open')
+    expect(wrapper.find('.mobile-nav-backdrop').exists()).toBe(false)
+
+    await wrapper.find('.collapse-btn').trigger('click')
+    expect(aside.classes()).toContain('is-mobile-open')
+    expect(wrapper.find('.mobile-nav-backdrop').exists()).toBe(true)
+
+    await wrapper.find('.mobile-nav-backdrop').trigger('click')
+    expect(aside.classes()).not.toContain('is-mobile-open')
 
     wrapper.unmount()
   })

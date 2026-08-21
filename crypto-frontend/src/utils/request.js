@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { devError } from './devLog'
+import { createRefreshBackoff } from './refreshBackoff'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
 // [C-08 修复] accessToken 不再写入 localStorage，改为模块内存变量持有，
@@ -60,15 +61,19 @@ const SILENT_BUSINESS_CODES = new Set([401, 403])
 
 // [H-W1] 401 单飞刷新：并发请求只触发一次 refresh，其他请求挂起等待
 let refreshInFlight = null
+const refreshBackoff = createRefreshBackoff()
 
 async function attemptRefreshOnce() {
   if (refreshInFlight) return refreshInFlight
+  if (!refreshBackoff.canAttempt()) return false
   refreshInFlight = (async () => {
     try {
       const mod = await import('@/api/auth')
       await mod.refreshToken()
+      refreshBackoff.recordSuccess()
       return true
     } catch (err) {
+      refreshBackoff.recordFailure()
       return false
     } finally {
       refreshInFlight = null
@@ -160,6 +165,9 @@ request.interceptors.response.use(
 
 export const setAuthTokens = (accessToken, refreshToken) => {
   accessTokenInMemory = accessToken || null
+  if (accessTokenInMemory) {
+    refreshBackoff.recordSuccess()
+  }
   if (refreshToken) {
     try {
       localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
@@ -171,6 +179,7 @@ export const setAuthTokens = (accessToken, refreshToken) => {
 
 export const clearAuthTokens = () => {
   accessTokenInMemory = null
+  refreshBackoff.recordSuccess()
   try {
     localStorage.removeItem(REFRESH_TOKEN_KEY)
     // 兼容历史：清理旧版残留的 access_token / token 键

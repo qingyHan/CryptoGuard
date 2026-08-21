@@ -2,6 +2,65 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+patches:
+  - path: configmap-patch.yaml
+  - path: secret-delete-patch.yaml
+  - path: api-hpa-patch.yaml
+  - path: collector-hpa-patch.yaml
+  - path: frontend-hpa-patch.yaml
+  - path: model-artifacts-pvc-patch.yaml
+  - path: ingress-patch.yaml
+    target:
+      kind: Ingress
+      name: crypto-ingress
+  - path: external-mysql-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-api-service
+  - path: external-mysql-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-mysql-migrator
+  - path: external-clickhouse-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-api-service
+  - path: external-clickhouse-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-collector
+  - path: external-clickhouse-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-cognition-py
+  - path: external-redis-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-api-service
+  - path: external-redis-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-collector
+  - path: external-redis-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-cognition-py
+  - path: external-kafka-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-api-service
+  - path: external-kafka-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-collector
+  - path: external-postgres-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-api-service
+  - path: external-postgres-egress-patch.yaml
+    target:
+      kind: NetworkPolicy
+      name: allow-cognition-py
 replicas:
   - name: crypto-api
     count: 2
@@ -13,14 +72,17 @@ replicas:
     count: 1
 images:
   - name: crypto-api
-    newName: registry.example.com/crypto-api
-    newTag: stage
+    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-api
+    digest: ${CRYPTO_STAGE_API_IMAGE_DIGEST}
   - name: crypto-collector
-    newName: registry.example.com/crypto-collector
-    newTag: stage
+    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-collector
+    digest: ${CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST}
   - name: crypto-frontend
-    newName: registry.example.com/crypto-frontend
-    newTag: stage
+    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-frontend
+    digest: ${CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST}
   - name: crypto-cognition-py
-    newName: registry.example.com/crypto-cognition-py
-    newTag: stage
+    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-cognition-py
+    digest: ${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}
+  - name: crypto-mysql-migrator
+    newName: ${CRYPTO_STAGE_IMAGE_REGISTRY}/crypto-mysql-migrator
+    digest: ${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}

@@ -1,11 +1,24 @@
 <template>
   <PageShell>
+    <template #actions>
+      <CopilotLaunchButton
+        :context="{
+          kind: 'DATA_QUALITY',
+          symbol: queryForm.symbol || 'BTC-USDT',
+          sourceRoute: '/dq-quarantine',
+          label: `来自质量隔离台 · ${queryForm.symbol || queryForm.exchange || '全局'}`,
+          initialMessage:
+            '请结合项目运行态、DQ 可疑事件、相关预警与数据新鲜度，复核当前质量风险并给出只读处置建议。'
+        }"
+      />
+    </template>
+
     <template #meta>
       <div class="stats-bar">
         <RealtimeStatusCard
-          class="stat-card live"
+          class="stat-card realtime-link-card"
           :active="wsConnected"
-          :connected="wsConnected"
+          :connected="fallbackAvailable"
           variant="card"
           compact
         />
@@ -105,6 +118,11 @@
         </div>
       </div>
     </template>
+
+    <div v-if="loadError" class="workspace-load-error" role="alert">
+      <el-alert :title="loadError" type="error" :closable="false" show-icon />
+      <el-button type="primary" plain @click="loadData">重新加载</el-button>
+    </div>
 
     <el-row :gutter="16" class="top-panels">
       <el-col :xs="24" :lg="24">
@@ -220,13 +238,19 @@
           <div class="control-grid">
             <el-input v-model="manualForm.operator" placeholder="操作人，例如 ops-li" />
             <el-input v-model="manualForm.ticketId" placeholder="工单号，可选" />
-            <el-select v-model="manualForm.exchange" placeholder="交易所" clearable>
+            <el-select
+              v-model="manualForm.exchange"
+              aria-label="人工处置交易所"
+              placeholder="交易所"
+              clearable
+            >
               <el-option label="Binance" value="BINANCE" />
               <el-option label="OKX" value="OKX" />
               <el-option label="Bybit" value="BYBIT" />
             </el-select>
             <el-input-number
               v-model="manualForm.holdMinutes"
+              aria-label="人工接管保持分钟数"
               :min="1"
               :max="360"
               controls-position="right"
@@ -246,11 +270,11 @@
           <div class="switch-row">
             <div class="switch-item">
               <span>强制降载</span>
-              <el-switch v-model="manualForm.forceLoadShedding" />
+              <el-switch v-model="manualForm.forceLoadShedding" aria-label="强制降载" />
             </div>
             <div class="switch-item">
               <span>整所暂停</span>
-              <el-switch v-model="manualForm.pauseExchange" />
+              <el-switch v-model="manualForm.pauseExchange" aria-label="整所暂停" />
             </div>
           </div>
 
@@ -299,6 +323,7 @@
             <el-input v-model="ackForm.ticketId" placeholder="工单号，可选" />
             <el-input-number
               v-model="ackForm.holdMinutes"
+              aria-label="事件确认保持分钟数"
               :min="1"
               :max="360"
               controls-position="right"
@@ -518,7 +543,13 @@
           <SymbolSelector v-model="queryForm.symbol" width="150px" clearable placeholder="全部" />
         </el-form-item>
         <el-form-item label="交易所">
-          <el-select v-model="queryForm.exchange" clearable placeholder="全部" style="width: 130px">
+          <el-select
+            v-model="queryForm.exchange"
+            aria-label="交易所筛选"
+            clearable
+            placeholder="全部"
+            style="width: 130px"
+          >
             <el-option label="Binance" value="Binance" />
             <el-option label="OKX" value="OKX" />
             <el-option label="Bybit" value="Bybit" />
@@ -527,6 +558,7 @@
         <el-form-item label="原因码">
           <el-select
             v-model="queryForm.reasonCode"
+            aria-label="原因码筛选"
             clearable
             placeholder="全部"
             style="width: 180px"
@@ -563,7 +595,12 @@
         </el-tag>
       </div>
 
-      <el-table :data="items" stripe v-loading="loading" style="width: 100%">
+      <el-table
+        :data="items"
+        v-loading="loading"
+        :empty-text="hasFilters ? '当前筛选条件没有匹配的隔离事件' : '最近窗口内暂无隔离事件'"
+        style="width: 100%"
+      >
         <el-table-column prop="std_symbol" label="交易对" width="130">
           <template #default="{ row }">
             <el-tag>{{ row.std_symbol }}</el-tag>
@@ -571,12 +608,12 @@
         </el-table-column>
         <el-table-column prop="exchange" label="交易所" width="110" />
         <el-table-column prop="reason_code" label="原因码" min-width="170" />
-        <el-table-column prop="dq_score" label="DQ 分" width="100">
+        <el-table-column prop="dq_score" label="DQ 分" width="100" align="right">
           <template #default="{ row }">
             <span class="score-value">{{ formatScore(row.dq_score) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="latency_ms" label="延迟" width="100">
+        <el-table-column prop="latency_ms" label="延迟" width="100" align="right">
           <template #default="{ row }">
             {{ formatLatency(row.latency_ms) }}
           </template>
@@ -604,6 +641,7 @@ import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
+import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import { formatDateTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
 import {
@@ -618,6 +656,7 @@ import { getDqSuspectEvents } from '@/api/monitor'
 import { devWarn } from '@/utils/devLog'
 
 const loading = ref(false)
+const loadError = ref('')
 const actionLoading = ref(false)
 const items = ref([])
 const topReasons = ref([])
@@ -738,6 +777,7 @@ const acknowledgement = ref({
 const acknowledgementHistory = ref([])
 const liveEventAt = ref(0)
 const wsConnected = ref(getConnectionStatus())
+const fallbackAvailable = ref(false)
 
 const queryForm = reactive({
   symbol: '',
@@ -877,6 +917,7 @@ const sigmaClass = (value) => {
 
 const loadData = async () => {
   loading.value = true
+  loadError.value = ''
   void loadSuspect()
   try {
     const [res, autonomyRes] = await Promise.all([
@@ -915,8 +956,11 @@ const loadData = async () => {
       ...autonomy.value,
       ...(autonomyRes?.data || {})
     }
+    fallbackAvailable.value = true
   } catch (error) {
+    fallbackAvailable.value = false
     devError('加载 DQ 隔离工作台失败:', error)
+    loadError.value = error?.message || 'DQ 隔离工作台加载失败，请检查服务状态后重试'
     ElMessage.error('加载 DQ 隔离工作台失败')
   } finally {
     loading.value = false
@@ -1189,319 +1233,4 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
-/* 顶部由 PageShell 统一；stats-bar 用克制白底卡片 */
-.stats-bar {
-  display: grid;
-  /* 14 个运行指标在桌面端稳定排成 7×2，避免 auto-fit 形成 6+6+2 的孤行。 */
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.stat-card {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
-  box-shadow: var(--shadow-xs);
-}
-
-.stat-card.live {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.stat-card.warning {
-  background: var(--color-warning-bg);
-  border-color: color-mix(in srgb, var(--color-warning) 35%, var(--color-border-light));
-}
-
-.stat-card.highlight {
-  background: var(--color-brand-50);
-  border-color: var(--color-brand-200);
-}
-
-.stat-card.subtle {
-  background: var(--color-bg-hover);
-}
-
-.stat-card.danger {
-  background: var(--color-danger-bg);
-  border-color: color-mix(in srgb, var(--color-danger) 30%, var(--color-border-light));
-}
-
-.stat-label {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-
-.stat-value {
-  margin-top: 6px;
-  font-size: 26px;
-  line-height: 1.1;
-  font-weight: 700;
-  color: var(--color-text-primary);
-}
-
-.stat-value.compact {
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-
-.incident-meta {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--color-warning);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.panel-card,
-.table-card {
-  border-radius: var(--radius-xl);
-}
-
-.panel-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-
-.panel-hint {
-  color: var(--color-text-secondary);
-  font-size: 12px;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.reason-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-
-.reason-chip {
-  appearance: none;
-  border: 1px solid var(--color-border-base);
-  background: var(--color-bg-hover);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  align-items: flex-start;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-/* [P5-A7] 跨源可疑：源芯片激活态与 σ 分级着色（token 语义色，遵守色彩预算） */
-.reason-chip.active {
-  border-color: var(--color-brand-500);
-  background: var(--color-brand-50);
-}
-
-.sigma-mid {
-  color: var(--color-warning);
-  font-weight: 600;
-}
-
-.sigma-high {
-  color: var(--color-danger);
-  font-weight: 600;
-}
-
-.suspect-table {
-  margin-top: var(--space-3);
-}
-
-.reason-chip:hover {
-  border-color: var(--color-brand-500);
-  box-shadow: var(--shadow-sm);
-}
-
-.reason-name {
-  font-weight: 700;
-  color: var(--color-text-primary);
-}
-
-.reason-meta {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-
-.reason-meta.subtle {
-  color: var(--color-text-secondary);
-}
-
-.audit-card {
-  border: 1px solid var(--color-border-base);
-  background: var(--color-warning-bg);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.audit-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-}
-
-.audit-title {
-  font-weight: 700;
-  color: var(--color-warning);
-}
-
-.audit-time,
-.audit-meta {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.audit-main {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.control-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.summary-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: center;
-}
-
-.summary-label {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.summary-value {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
-.summary-value.small {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.autonomy-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.symbol-row,
-.autonomy-reasons {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.empty-state.inline {
-  padding: 0;
-}
-
-.control-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.switch-row {
-  margin-top: 14px;
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.switch-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-
-.action-row {
-  margin-top: 14px;
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.filter-form {
-  margin-bottom: 12px;
-}
-
-.active-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-
-.filter-label {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-
-.empty-state {
-  color: var(--color-text-tertiary);
-  padding: 18px 0;
-}
-
-.score-value {
-  font-weight: 600;
-  color: var(--color-warning);
-}
-
-@media (max-width: 1320px) {
-  .stats-bar {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 900px) {
-  .stats-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .control-grid,
-  .autonomy-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 560px) {
-  .stats-bar {
-    grid-template-columns: 1fr;
-  }
-}
-</style>
+<style scoped src="./DqQuarantineWorkbenchWorkspace.css"></style>

@@ -41,7 +41,9 @@ JAVA_COMMENT_ROOTS = (
 
 
 def _relative(path: Path) -> str:
-    return str(path.relative_to(ROOT))
+    # 基线文件使用仓库级 POSIX 路径；Windows 的 Path 字符串默认使用反斜杠，
+    # 会令相同文件无法命中基线并被误判为“英文注释从 0 增长”。
+    return path.relative_to(ROOT).as_posix()
 
 
 def _python_files(roots: tuple[Path, ...]) -> list[Path]:
@@ -158,6 +160,31 @@ def _check_architecture() -> list[str]:
     java_llm = ROOT / "crypto-cognition" / "src" / "main" / "java" / "com" / "crypto" / "cognition" / "llm"
     if java_llm.exists() and any(java_llm.rglob("*.java")):
         errors.append(f"{_relative(java_llm)}: Java 认知层不得恢复直连 LLM 实现")
+
+    retired_suffix = "V" + str(2)
+    forbidden_trade_contract_tokens = (
+        "TradeEvent" + retired_suffix,
+        "TradeEvent" + retired_suffix + "Mapper",
+        "trade-event-" + retired_suffix.lower(),
+        "com.crypto.common.entity." + retired_suffix.lower(),
+    )
+    for path in _java_files():
+        source = path.read_text(encoding="utf-8")
+        if any(token in source for token in forbidden_trade_contract_tokens):
+            errors.append(f"{_relative(path)}: 成交链只能使用唯一 TradeEvent，禁止恢复版本化事件类型")
+
+    retired_trade_directory = (
+        ROOT / "crypto-common" / "src" / "main" / "java" / "com" / "crypto"
+        / "common" / "entity" / retired_suffix.lower()
+    )
+    if retired_trade_directory.exists() and any(retired_trade_directory.rglob("*.java")):
+        errors.append(f"{_relative(retired_trade_directory)}: 禁止恢复成交事件版本化子包")
+
+    trade_migration = ROOT / "docker" / "clickhouse" / "migrations" / "20260611-dedup-trade-tables.sql"
+    if trade_migration.exists():
+        migration_source = trade_migration.read_text(encoding="utf-8")
+        if "dwd_trade_norm_" + retired_suffix.lower() in migration_source:
+            errors.append(f"{_relative(trade_migration)}: 成交表迁移必须使用语义化临时表名")
 
     sdk_root = ROOT / "crypto-cognition-sdk" / "src" / "crypto_cognition_sdk"
     for path in sorted(sdk_root.rglob("*.py")):

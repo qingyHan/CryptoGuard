@@ -19,6 +19,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from crypto_cognition_sidecar.agent.contracts import (
@@ -91,6 +92,7 @@ class AgentOrchestrator:
             "query_ops_runtime",
             "query_dq_suspect_events",
             "query_funding_rate",
+            "query_orderbook_snapshot",
             "fetch_onchain_near",
             "recall_similar_cases",
             "build_evidence_graph",
@@ -115,8 +117,19 @@ class AgentOrchestrator:
         symbol: str,
         query: str,
         chat_history: list[ChatMessage] | None = None,
+        on_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> AgentResponse:
+        """执行一次带证据门禁的 Agent turn，并按需发布有界进度事件。
+
+        事件回调只承担观测职责，不改变工具选择、证据门禁、持久化或降级行为，
+        因而流式和 JSON 调用方始终共享同一条编排路径。
+        """
         correlation_id = f"agent-{session_id}-{uuid.uuid4().hex[:8]}"
+
+        async def emit(event_type: str, payload: dict[str, Any]) -> None:
+            if on_event is not None:
+                await on_event(event_type, payload)
+
         steps: list[ChatStep] = []
         used_tokens = 0
         start_ts = time.perf_counter()
@@ -132,26 +145,38 @@ class AgentOrchestrator:
                 role = "user"
             messages.append({"role": role, "content": m.content})
         messages.append({"role": "user", "content": f"(symbol: {symbol})\n{query}"})
+        await emit(
+            "session",
+            {
+                "sessionId": session_id,
+                "correlationId": correlation_id,
+                "symbol": symbol,
+            },
+        )
 
         for step_idx in range(self._max_steps):
             step_start = time.perf_counter()
+            await emit("step", {"stepIndex": step_idx, "status": "reasoning"})
 
             # Token 预算护栏，防止单次会话无限扩张。
-            if used_tokens > self._token_budget:
+            remaining_tokens = self._token_budget - used_tokens
+            if remaining_tokens <= 0:
                 truncated = True
                 fallback_reason = "token_budget_exhausted"
                 break
+
+            request_token_budget = min(1500, remaining_tokens)
 
             llm_req = LlmRequest(
                 purpose=LlmPurpose.AGENT_REASONER,
                 messages=messages,
                 tools=tools,
                 tool_choice="auto",
-                max_tokens=1500,
+                max_tokens=request_token_budget,
                 temperature=0.2,
                 correlation_id=correlation_id,
                 fallback_strategy=FallbackStrategy.PRIMARY_THEN_SECONDARY,
-                budget_tokens=1500,
+                budget_tokens=request_token_budget,
             )
             try:
                 resp = await self._gateway.complete(llm_req)
@@ -208,7 +233,8 @@ class AgentOrchestrator:
                     steps.append(
                         ChatStep(
                             step_index=step_idx,
-                            thought=resp.text or None,
+                            # 不持久化模型自由文本推理，只保存可审计的 action/evidence。
+                            thought=None,
                             action_name="final_answer",
                             action_input=tc.arguments,
                             observation={"answer": answer},
@@ -232,7 +258,7 @@ class AgentOrchestrator:
                 steps.append(
                     ChatStep(
                         step_index=step_idx,
-                        thought=resp.text or None,
+                        thought=None,
                         action_name=tc.name,
                         action_input=args,
                         observation=obs_payload,
@@ -246,7 +272,7 @@ class AgentOrchestrator:
                         "role": "tool",
                         "tool_call_id": tc.id,
                         "name": tc.name,
-                        "content": json.dumps(obs_payload, default=str)[:2000],
+                        "content": self._observation_message(obs_payload),
                     }
                 )
             if fallback_reason in {"final_answer_without_project_evidence", "empty_final_answer"}:
@@ -399,6 +425,53 @@ class AgentOrchestrator:
         if observation.success:
             return observation.result
         return {"error": sanitize_tool_error(observation.error)}
+
+    @staticmethod
+    def _observation_message(payload: Any, max_chars: int = 2000) -> str:
+        """生成始终有效的 JSON observation；超限时按结构摘要而不是截断字符串。"""
+
+        def compact(value: Any) -> Any:
+            if isinstance(value, str):
+                return value[:96]
+            if isinstance(value, (int, float, bool)) or value is None:
+                return value
+            if isinstance(value, list):
+                return [compact(item) for item in value[:2]]
+            if isinstance(value, dict):
+                return {key: compact(item) for key, item in list(value.items())[:8]}
+            return str(value)[:96]
+
+        serialized = json.dumps(payload, default=str, ensure_ascii=False)
+        if len(serialized) <= max_chars:
+            return serialized
+
+        summary: dict[str, Any] = {
+            "truncated": True,
+            "originalChars": len(serialized),
+        }
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                if isinstance(value, (str, int, float, bool)) or value is None:
+                    summary[key] = compact(value)
+                elif isinstance(value, list):
+                    summary[key] = compact(value)
+                    summary[f"{key}Total"] = len(value)
+                elif isinstance(value, dict):
+                    summary[key] = compact(value)
+        else:
+            summary["type"] = type(payload).__name__
+
+        reduced = json.dumps(summary, default=str, ensure_ascii=False)
+        if len(reduced) <= max_chars:
+            return reduced
+        return json.dumps(
+            {
+                "truncated": True,
+                "originalChars": len(serialized),
+                "keys": list(payload.keys())[:32] if isinstance(payload, dict) else [],
+            },
+            ensure_ascii=False,
+        )
 
     @staticmethod
     def _template_fallback(query: str, symbol: str, steps: list[ChatStep], reason: str) -> str:

@@ -1,7 +1,7 @@
 <template>
-  <ArbitrageWorkbenchPage />
+  <ArbitrageWorkbenchWorkspace />
 </template>
 
 <script setup>
-import ArbitrageWorkbenchPage from '@/features/arbitrage/ArbitrageWorkbenchPage.vue'
+import ArbitrageWorkbenchWorkspace from '@/features/arbitrage/ArbitrageWorkbenchWorkspace.vue'
 </script>

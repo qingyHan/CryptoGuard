@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import DashboardAssetMetricCard from './DashboardAssetMetricCard.vue'
 
 describe('DashboardAssetMetricCard', () => {
   it('renders positive asset metrics', () => {
-    const wrapper = shallowMount(DashboardAssetMetricCard, {
+    const wrapper = mount(DashboardAssetMetricCard, {
       props: {
         variant: 'btc',
         icon: 'B',
@@ -21,7 +21,7 @@ describe('DashboardAssetMetricCard', () => {
   })
 
   it('renders negative change state', () => {
-    const wrapper = shallowMount(DashboardAssetMetricCard, {
+    const wrapper = mount(DashboardAssetMetricCard, {
       props: {
         variant: 'eth',
         icon: 'E',

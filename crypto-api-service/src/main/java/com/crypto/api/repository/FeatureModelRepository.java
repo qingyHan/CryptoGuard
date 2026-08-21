@@ -101,6 +101,14 @@ public class FeatureModelRepository {
 
     public List<Map<String, Object>> queryFeatureSnapshots(List<String> symbols, LocalDateTime start,
             LocalDateTime end, String timeframe) {
+        return queryFeatureSnapshots(symbols, start, end, timeframe, 100_000);
+    }
+
+    /**
+     * 查询受限数量的特征快照区间，供只读审计场景使用。
+     */
+    public List<Map<String, Object>> queryFeatureSnapshots(List<String> symbols, LocalDateTime start,
+            LocalDateTime end, String timeframe, int limit) {
         if (symbols == null || symbols.isEmpty() || start == null || end == null) {
             return List.of();
         }
@@ -110,13 +118,15 @@ public class FeatureModelRepository {
         }
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
         String safeTimeframe = sanitizeTimeframe(timeframe);
-        String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, feature_version " +
+        int safeLimit = Math.max(1, Math.min(limit, 100_000));
+        String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, feature_set_hash " +
                 "FROM ads_feature_snapshot_1m " +
                 "WHERE ts >= toDateTime(?) " +
                 "AND ts < toDateTime(?) " +
                 "AND timeframe = ? " +
                 "AND std_symbol IN (" + placeholders + ") " +
-                "ORDER BY std_symbol, timeframe, ts";
+                "ORDER BY std_symbol, timeframe, ts " +
+                "LIMIT " + safeLimit;
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(start));
         params.add(toClickHouseDateTime(end));

@@ -16,6 +16,10 @@
       </el-button>
     </template>
 
+    <div v-if="loadWarning" class="load-warning" role="status">
+      {{ loadWarning }}
+    </div>
+
     <el-row :gutter="16" class="metrics-row">
       <el-col v-for="item in metricCards" :key="item.label" :xs="12" :sm="8" :md="6">
         <el-card shadow="hover" class="metric-card">
@@ -105,7 +109,7 @@
           <template #header>
             <div class="panel-title">分层存储用量趋势</div>
           </template>
-          <v-chart v-if="trendHasData" class="trend-chart" :option="trendChartOption" autoresize />
+          <VChart v-if="trendHasData" class="trend-chart" :option="trendChartOption" autoresize />
           <div v-else class="trend-empty">
             数据采集中……趋势按 5 分钟采样持久化，运行一段时间后回看本图。
           </div>
@@ -153,7 +157,12 @@
           <el-input v-model="editorForm.layer" disabled />
         </el-form-item>
         <el-form-item label="TTL(天)">
-          <el-input-number v-model="editorForm.ttlDays" :min="1" :max="3650" />
+          <el-input-number
+            v-model="editorForm.ttlDays"
+            aria-label="生命周期保留天数"
+            :min="1"
+            :max="3650"
+          />
         </el-form-item>
         <el-form-item label="压缩编码">
           <el-input v-model="editorForm.compressCodec" />
@@ -162,10 +171,10 @@
           <el-input v-model="editorForm.activeWindow" placeholder="02:00-04:00" />
         </el-form-item>
         <el-form-item label="归档">
-          <el-switch v-model="editorForm.archiveEnabled" />
+          <el-switch v-model="editorForm.archiveEnabled" aria-label="启用归档" />
         </el-form-item>
         <el-form-item label="启用">
-          <el-switch v-model="editorForm.enabled" />
+          <el-switch v-model="editorForm.enabled" aria-label="启用生命周期策略" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -193,6 +202,16 @@ import {
 import { PageShell } from '@/components/layout'
 import { formatDateTime } from '@/utils/datetime'
 import { normalizeStorageRisk } from '@/utils/storageRisk'
+import { useTheme } from '@/composables/useTheme'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { devError } from '@/utils/devLog'
+import {
+  getLifecyclePolicies,
+  getStorageOverview,
+  getStorageUsageTrend,
+  runLifecycleJob,
+  updateLifecyclePolicy
+} from '@/api/storageAdmin'
 
 use([
   CanvasRenderer,
@@ -204,23 +223,26 @@ use([
 ])
 
 // 趋势图分层（不含「数据卷磁盘」——整盘容量与表级用量量级悬殊且语义不同，归属风险卡而非分层趋势）。
-const TREND_LAYERS = [
-  { name: 'MySQL', key: 'mysqlBytes', color: '#3b82f6' },
-  { name: 'ClickHouse', key: 'clickhouseBytes', color: '#10b981' },
-  { name: 'Kafka', key: 'kafkaBytes', color: '#f59e0b' },
-  { name: 'Lakehouse', key: 'lakehouseBytes', color: '#8b5cf6' }
+const TREND_LAYER_DEFINITIONS = [
+  { name: 'MySQL', key: 'mysqlBytes', colorToken: 'color-brand-500' },
+  { name: 'ClickHouse', key: 'clickhouseBytes', colorToken: 'color-up' },
+  { name: 'Kafka', key: 'kafkaBytes', colorToken: 'color-warning' },
+  { name: 'Lakehouse', key: 'lakehouseBytes', colorToken: 'color-cognition' }
 ]
-import {
-  getLifecyclePolicies,
-  getStorageOverview,
-  getStorageUsageTrend,
-  runLifecycleJob,
-  updateLifecyclePolicy
-} from '@/api/storageAdmin'
+
+const { resolvedTheme } = useTheme()
+const trendLayers = computed(() => {
+  const colors = readChartTokens(resolvedTheme.value)
+  return TREND_LAYER_DEFINITIONS.map((layer) => ({
+    ...layer,
+    color: colors[layer.colorToken]
+  }))
+})
 
 const loading = ref(false)
 const runningJob = ref(false)
 const savingPolicy = ref(false)
+const loadWarning = ref('')
 
 const overview = ref({})
 const policies = ref([])
@@ -264,7 +286,7 @@ const trendChartOption = computed(() => {
         return [header, ...lines].join('<br/>')
       }
     },
-    legend: { data: TREND_LAYERS.map((l) => l.name), top: 0 },
+    legend: { data: trendLayers.value.map((layer) => layer.name), top: 0 },
     grid: { left: 64, right: 16, top: 36, bottom: 52 },
     xAxis: {
       type: 'category',
@@ -277,13 +299,11 @@ const trendChartOption = computed(() => {
       axisLabel: { formatter: (value) => formatBytes(value) }
     },
     dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 8 }],
-    series: TREND_LAYERS.map((layer) => ({
+    series: trendLayers.value.map((layer) => ({
       name: layer.name,
       type: 'line',
-      stack: 'usage',
       smooth: true,
       showSymbol: false,
-      areaStyle: { opacity: 0.25 },
       lineStyle: { width: 1.5 },
       itemStyle: { color: layer.color },
       data: rows.map((row) => Number(row[layer.key] || 0))
@@ -325,22 +345,47 @@ const jobStatusType = (status) => {
 
 const refreshAll = async () => {
   loading.value = true
-  try {
-    const [overviewRes, policyRes, trendRes] = await Promise.all([
-      getStorageOverview(),
-      getLifecyclePolicies(),
-      getStorageUsageTrend(7)
-    ])
-    overview.value = overviewRes || {}
-    policies.value = Array.isArray(policyRes) ? policyRes : []
-    // 保持时间升序（折线图按时间从左到右），取最近 60 个采样点。
-    trendRows.value = Array.isArray(trendRes) ? trendRes.slice(-60) : []
+  loadWarning.value = ''
+  const results = await Promise.allSettled([
+    getStorageOverview(),
+    getLifecyclePolicies(),
+    getStorageUsageTrend(7)
+  ])
+  const failures = []
+  const [overviewResult, policyResult, trendResult] = results
+
+  if (overviewResult.status === 'fulfilled') {
+    overview.value = overviewResult.value || {}
     latestJob.value = overview.value.latestJob || {}
-  } catch (error) {
-    ElMessage.error(error?.message || '加载存储治理数据失败')
-  } finally {
-    loading.value = false
+  } else {
+    failures.push('容量概览')
+    devError('加载存储容量概览失败:', overviewResult.reason)
   }
+  if (policyResult.status === 'fulfilled') {
+    policies.value = Array.isArray(policyResult.value) ? policyResult.value : []
+  } else {
+    failures.push('生命周期策略')
+    devError('加载生命周期策略失败:', policyResult.reason)
+  }
+  if (trendResult.status === 'fulfilled') {
+    // 后端顺序不作为契约；显式按时间升序后再保留最近 60 个点。
+    trendRows.value = Array.isArray(trendResult.value)
+      ? [...trendResult.value]
+          .sort((left, right) => new Date(left.ts).getTime() - new Date(right.ts).getTime())
+          .slice(-60)
+      : []
+  } else {
+    failures.push('用量趋势')
+    devError('加载存储用量趋势失败:', trendResult.reason)
+  }
+
+  if (failures.length > 0) {
+    loadWarning.value = `部分数据加载失败：${failures.join('、')}。已保留其余可用数据。`
+    if (failures.length === results.length) {
+      ElMessage.error('加载存储治理数据失败')
+    }
+  }
+  loading.value = false
 }
 
 const runCleanup = async (dryRun) => {
@@ -416,6 +461,16 @@ onMounted(() => {
   width: 100%;
 }
 
+.load-warning {
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border-base));
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-hover);
+  font-size: var(--text-sm);
+}
+
 .trend-chart {
   width: 100%;
   height: 280px;
@@ -428,8 +483,8 @@ onMounted(() => {
   justify-content: center;
   text-align: center;
   padding: 0 24px;
-  color: #94a3b8;
-  font-size: 13px;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
   line-height: 1.6;
 }
 
@@ -438,7 +493,7 @@ onMounted(() => {
 }
 
 .risk-card {
-  border: 1px solid #dbe3ec;
+  border: 1px solid var(--color-border-base);
 }
 
 .risk-header {
@@ -456,7 +511,7 @@ onMounted(() => {
 
 .risk-description {
   margin: 0;
-  color: #4b5563;
+  color: var(--color-text-secondary);
   line-height: 1.6;
 }
 
@@ -469,33 +524,34 @@ onMounted(() => {
 
 .risk-metric {
   padding: 14px 16px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f8fafc, #eef2ff);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .risk-metric span {
-  font-size: 12px;
-  color: #6b7280;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .risk-metric strong {
-  font-size: 15px;
-  color: #111827;
+  font-size: var(--text-md);
+  color: var(--color-text-primary);
 }
 
 .metric-label {
-  color: #6b7280;
-  font-size: 13px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   margin-bottom: 10px;
 }
 
 .metric-value {
-  font-size: 20px;
-  color: #111827;
-  font-weight: 600;
+  font-size: var(--text-xl);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 
 .panel-row {
@@ -503,16 +559,16 @@ onMounted(() => {
 }
 
 .panel-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #374151;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 
 .job-card {
   width: 100%;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1280px) {
   .risk-header {
     flex-direction: column;
   }

@@ -43,9 +43,12 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
     compose_text = COMPOSE.read_text(encoding="utf-8")
     configmap_text = (ROOT / "deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8")
     secret_text = (ROOT / "deploy/k8s/base/secret.yaml").read_text(encoding="utf-8")
-    prod_secret_text = (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").read_text(
+    materializer_text = (ROOT / "deploy/scripts/Set-K8sProductionSecrets.ps1").read_text(
         encoding="utf-8"
     )
+    prod_secret_deletions = (
+        ROOT / "deploy/k8s/overlays/prod/secret-delete-patch.yaml"
+    ).read_text(encoding="utf-8")
 
     non_secret_keys = {
         "ALERT_NOTIFICATION_RETRY_ENABLED",
@@ -74,7 +77,11 @@ def test_alert_notification_configuration_is_mapped_to_compose_and_kubernetes():
         assert f"{key}:" in configmap_text, f"Kubernetes ConfigMap 缺少 {key}"
     for key in secret_keys:
         assert f"{key}:" in secret_text, f"Kubernetes Secret 模板缺少 {key}"
-        assert f"{key}: ${{{key}}}" in prod_secret_text, f"生产 Secret patch 缺少 {key}"
+        assert key in materializer_text, f"生产 Secret materializer 缺少 {key}"
+
+    assert prod_secret_deletions.count("$patch: delete") == 2
+    assert "name: crypto-secrets" in prod_secret_deletions
+    assert not (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").exists()
 
     assert "ALERT_NOTIFICATION_DIGEST_CRON=" in platform_text
     assert 'ALERT_NOTIFICATION_DIGEST_CRON: "${ALERT_NOTIFICATION_DIGEST_CRON' in compose_text

@@ -6,16 +6,29 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Python Sidecar 的唯一 Java 出站适配器。
@@ -41,35 +54,46 @@ public class CognitionPyClient implements CognitionSidecarGateway {
 
     private static final TypeReference<Map<String, Object>> STRING_OBJECT_MAP_TYPE = new TypeReference<>() {
     };
+    private static final String STREAM_LIFECYCLE_METRIC =
+            "cognition.sidecar.stream.lifecycle";
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final String baseUrl;
     private final boolean enabled;
     private final Duration timeout;
+    private final Duration streamIdleTimeout;
     private final String internalToken;
     private final MeterRegistry meterRegistry;
 
     @SuppressFBWarnings(
             value = "EI_EXPOSE_REP2",
             justification = "ObjectMapper 与 MeterRegistry 是由 Spring 管理并按设计共享的线程安全基础设施")
+    @Autowired
     public CognitionPyClient(
             ObjectMapper objectMapper,
             @Value("${cognition.py.base-url:http://crypto-cognition-py:8090}") String baseUrl,
             @Value("${cognition.py.enabled:true}") boolean enabled,
             @Value("${cognition.py.timeout-ms:30000}") long timeoutMs,
+            @Value("${cognition.py.stream-idle-timeout-ms:180000}") long streamIdleTimeoutMs,
             @Value("${cognition.py.outbound-token:}") String internalToken,
             MeterRegistry meterRegistry) {
         this.objectMapper = objectMapper;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         this.enabled = enabled;
         this.timeout = Duration.ofMillis(Math.max(1000, timeoutMs));
+        this.streamIdleTimeout = Duration.ofMillis(Math.max(1, streamIdleTimeoutMs));
         this.internalToken = internalToken == null ? "" : internalToken;
         this.meterRegistry = meterRegistry;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3))
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
+    }
+
+    CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
+            String internalToken, MeterRegistry meterRegistry) {
+        this(objectMapper, baseUrl, enabled, timeoutMs, 180_000L, internalToken, meterRegistry);
     }
 
     public boolean isEnabled() {
@@ -138,7 +162,159 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         }
     }
 
-    /** 把 Python 响应反序列化为指定 DTO。 */
+    /**
+     * 打开 Sidecar SSE 流。调用方必须把返回流交给 {@link #transferStream};
+     * transferStream 在终态统一关闭上游并记录完整生命周期。
+     */
+    public HttpResponse<InputStream> postStream(String path, Object body) throws CognitionPyException {
+        ensureEnabled(path, "POST_STREAM");
+        try {
+            String json = body == null ? "{}" : objectMapper.writeValueAsString(body);
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .header("X-Internal-Caller", "crypto-api/1.0")
+                    .timeout(timeout)
+                    .POST(HttpRequest.BodyPublishers.ofString(json));
+            if (!internalToken.isEmpty()) {
+                reqBuilder.header("X-Internal-Token", internalToken);
+            }
+            HttpResponse<InputStream> response = httpClient.send(
+                    reqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                try (InputStream bodyStream = response.body()) {
+                    String responseBody = readErrorBodyBounded(bodyStream, 65_536);
+                    throw upstreamException(path, response.statusCode(), responseBody,
+                            response.headers().firstValue("Retry-After").orElse(null));
+                }
+            }
+            record(path, "POST_STREAM", "accepted");
+            return response;
+        } catch (CognitionPyException e) {
+            record(path, "POST_STREAM", "failure");
+            throw e;
+        } catch (Exception e) {
+            record(path, "POST_STREAM", "failure");
+            throw new CognitionPyException(path, -1, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 透明复制 Sidecar SSE 字节，并对每次上游读取施加空闲超时。
+     * HttpRequest.timeout 只覆盖响应建立，不能约束已经返回的 InputStream。
+     */
+    public void transferStream(InputStream inputStream, OutputStream outputStream) throws IOException {
+        long startedNanos = System.nanoTime();
+        String lifecycleOutcome = "failure";
+        byte[] buffer = new byte[8192];
+        ExecutorService reads = Executors.newVirtualThreadPerTaskExecutor();
+        try (inputStream) {
+            while (true) {
+                Future<Integer> read = reads.submit(() -> inputStream.read(buffer));
+                final int count;
+                try {
+                    count = read.get(streamIdleTimeout.toMillis(), TimeUnit.MILLISECONDS);
+                } catch (TimeoutException exception) {
+                    lifecycleOutcome = "timeout";
+                    read.cancel(true);
+                    closeAfterStreamFailure(inputStream, exception);
+                    SocketTimeoutException timeoutException =
+                            new SocketTimeoutException("Python Sidecar stream idle timeout");
+                    timeoutException.initCause(exception);
+                    throw timeoutException;
+                } catch (InterruptedException exception) {
+                    lifecycleOutcome = "interrupted";
+                    read.cancel(true);
+                    closeAfterStreamFailure(inputStream, exception);
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Python Sidecar stream interrupted", exception);
+                } catch (ExecutionException exception) {
+                    lifecycleOutcome = "read_failure";
+                    Throwable cause = exception.getCause();
+                    if (cause instanceof IOException ioException) {
+                        throw ioException;
+                    }
+                    throw new IOException("Python Sidecar stream read failed", cause);
+                }
+                if (count < 0) {
+                    lifecycleOutcome = "completed";
+                    return;
+                }
+                if (count > 0) {
+                    try {
+                        outputStream.write(buffer, 0, count);
+                        outputStream.flush();
+                    } catch (IOException exception) {
+                        lifecycleOutcome = "downstream_cancelled";
+                        closeAfterStreamFailure(inputStream, exception);
+                        throw exception;
+                    }
+                }
+            }
+        } catch (IOException exception) {
+            if ("completed".equals(lifecycleOutcome)) {
+                lifecycleOutcome = "close_failure";
+            }
+            throw exception;
+        } finally {
+            reads.shutdownNow();
+            recordStreamLifecycle(lifecycleOutcome, startedNanos);
+        }
+    }
+
+    private String readErrorBodyBounded(InputStream inputStream, int maximumBytes) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(maximumBytes, 8192));
+        byte[] buffer = new byte[4096];
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        try (ExecutorService reads = Executors.newVirtualThreadPerTaskExecutor()) {
+            while (output.size() < maximumBytes) {
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    SocketTimeoutException timeoutException =
+                            new SocketTimeoutException("Python Sidecar error body total timeout");
+                    closeAfterStreamFailure(inputStream, timeoutException);
+                    throw timeoutException;
+                }
+                Future<Integer> read = reads.submit(() -> inputStream.read(buffer));
+                final int count;
+                try {
+                    count = read.get(remainingNanos, TimeUnit.NANOSECONDS);
+                } catch (TimeoutException exception) {
+                    read.cancel(true);
+                    closeAfterStreamFailure(inputStream, exception);
+                    SocketTimeoutException timeoutException =
+                            new SocketTimeoutException("Python Sidecar error body total timeout");
+                    timeoutException.initCause(exception);
+                    throw timeoutException;
+                } catch (InterruptedException exception) {
+                    read.cancel(true);
+                    closeAfterStreamFailure(inputStream, exception);
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Python Sidecar error body interrupted", exception);
+                } catch (ExecutionException exception) {
+                    Throwable cause = exception.getCause();
+                    if (cause instanceof IOException ioException) {
+                        throw ioException;
+                    }
+                    throw new IOException("Python Sidecar error body read failed", cause);
+                }
+                if (count < 0) {
+                    break;
+                }
+                output.write(buffer, 0, Math.min(count, maximumBytes - output.size()));
+            }
+        }
+        return output.toString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static void closeAfterStreamFailure(InputStream inputStream, Exception original) {
+        try {
+            inputStream.close();
+        } catch (IOException closeFailure) {
+            original.addSuppressed(closeFailure);
+        }
+    }
+
     public <T> T post(String path, Object body, Class<T> responseType) throws CognitionPyException {
         JsonNode node = post(path, body);
         try {
@@ -193,6 +369,18 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         throw new CognitionPyException(path, -1, "Python Sidecar 已禁用", null);
     }
 
+    private void recordStreamLifecycle(String outcome, long startedNanos) {
+        try {
+            Timer.builder(STREAM_LIFECYCLE_METRIC)
+                    .tag("outcome", outcome)
+                    .register(meterRegistry)
+                    .record(System.nanoTime() - startedNanos, TimeUnit.NANOSECONDS);
+        } catch (RuntimeException exception) {
+            log.warn("Sidecar 流生命周期指标记录失败: outcome={}, failureType={}",
+                    outcome, exception.getClass().getSimpleName());
+        }
+    }
+
     private void record(String path, String method, String outcome) {
         meterRegistry.counter(
                 "cognition.sidecar.http.requests",
@@ -225,21 +413,61 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         return httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private static void assertOk(String path, HttpResponse<String> resp) throws CognitionPyException {
+    private CognitionPyException upstreamException(
+            String path,
+            int statusCode,
+            String responseBody,
+            String retryAfter) {
+        String reason = null;
+        if (responseBody != null && !responseBody.isBlank()) {
+            try {
+                JsonNode detail = objectMapper.readTree(responseBody).path("detail");
+                if (detail.isTextual() && detail.textValue().matches("[a-z0-9_]{1,64}")) {
+                    reason = detail.textValue();
+                }
+            } catch (Exception ignored) {
+                // 任意上游文本不得穿透公共网关边界。
+            }
+        }
+        String safeRetryAfter = retryAfter != null && retryAfter.matches("[0-9]{1,6}")
+                ? retryAfter
+                : null;
+        return new CognitionPyException(path, statusCode, reason, safeRetryAfter, null);
+    }
+
+    private void assertOk(String path, HttpResponse<String> resp) throws CognitionPyException {
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            String body = resp.body();
-            throw new CognitionPyException(
-                    path,
-                    resp.statusCode(),
-                    body != null && body.length() > 500 ? body.substring(0, 500) : body,
-                    null);
+            throw upstreamException(path, resp.statusCode(), resp.body(),
+                    resp.headers().firstValue("Retry-After").orElse(null));
         }
     }
 
     /** Sidecar 调用异常 */
     public static class CognitionPyException extends CognitionSidecarGateway.SidecarCallException {
+        private final String reason;
+        private final String retryAfter;
+
         public CognitionPyException(String path, int statusCode, String message, Throwable cause) {
-            super(path, statusCode, message, cause);
+            this(path, statusCode, message, null, cause);
+        }
+
+        public CognitionPyException(
+                String path,
+                int statusCode,
+                String reason,
+                String retryAfter,
+                Throwable cause) {
+            super(path, statusCode, reason, cause);
+            this.reason = reason;
+            this.retryAfter = retryAfter;
+        }
+
+        public String getReason() {
+            return reason;
+        }
+
+        public String getRetryAfter() {
+            return retryAfter;
         }
     }
 }

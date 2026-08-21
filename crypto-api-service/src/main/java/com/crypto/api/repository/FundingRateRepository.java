@@ -2,6 +2,7 @@ package com.crypto.api.repository;
 
 import com.crypto.api.dto.FundingRateSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -26,6 +27,9 @@ public class FundingRateRepository {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
 
+    @SuppressFBWarnings(
+            value = "EI_EXPOSE_REP2",
+            justification = "JdbcTemplate 是由 Spring 管理并按设计共享的线程安全查询依赖")
     public FundingRateRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
     }

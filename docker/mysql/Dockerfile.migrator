@@ -1,0 +1,14 @@
+FROM flyway/flyway:13.2.0-alpine@sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0
+
+COPY docker/mysql/migrations /flyway/sql
+
+ENV FLYWAY_LOCATIONS=filesystem:/flyway/sql \
+    FLYWAY_VALIDATE_MIGRATION_NAMING=true \
+    FLYWAY_VALIDATE_ON_MIGRATE=true \
+    FLYWAY_OUT_OF_ORDER=false \
+    FLYWAY_BASELINE_ON_MIGRATE=false \
+    FLYWAY_CLEAN_DISABLED=true \
+    FLYWAY_CONNECT_RETRIES=12 \
+    FLYWAY_CONNECT_RETRIES_INTERVAL=10
+
+CMD ["migrate"]

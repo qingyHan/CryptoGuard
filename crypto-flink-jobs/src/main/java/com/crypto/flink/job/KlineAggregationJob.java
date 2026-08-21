@@ -12,8 +12,6 @@ import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
-import com.crypto.flink.function.ArbitrageAnalysisFunction;
-import com.crypto.flink.function.ArbitrageCostModel;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.ClickHouseSink;
@@ -40,6 +38,7 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
 import org.apache.flink.util.Collector;
+import org.apache.flink.util.OutputTag;
 import org.apache.flink.util.ParameterTool;
 
 import java.time.Duration;
@@ -50,17 +49,17 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * K线聚合与实时智能分析作业 (Flink 2.0 Production Ready)
+ * K线聚合与实时分析作业（Flink 2.0）
  *
  * <h3>数据流</h3>
  * <pre>
  *   crypto-trades-dwd (default，可通过 --trade.source.topic 回退到原始 topic)
- *     → ArbitrageAnalysisFunction（跨交易所价差检测，SideOutput: arbitrage-alerts）
+ *     → 输入校验
  *     → TumblingEventTimeWindows(1m) → TradeToKlineAggregateFunction → KlineData
  *     → RealTimeAnalyzer（技术指标：趋势/RSI/支撑压力）→ AnalysisResult
  *     → EnhancedAlertEngine（多维度预警生成）→ AlertRecord
- *     → union(arbitrageAlerts) → crypto-alerts（Kafka）
- *     → ClickHouse ODS / DWS / Redis（多周期）
+ *     → crypto-alerts（Kafka）
+ *     → ClickHouse 迁移期旧表 / DWS / Redis（多周期）
  * </pre>
  *
  * @author Qingyang Han
@@ -86,6 +85,7 @@ public class KlineAggregationJob {
         String redisHost             = params.get("redis.host",  "redis");
         int    redisPort             = params.getInt("redis.port", 6379);
         boolean debugPrintEnabled    = params.getBoolean("debug.print.enabled", false);
+        boolean legacyKlineSinkEnabled = params.getBoolean("legacy.kline.sink.enabled", true);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -109,27 +109,24 @@ public class KlineAggregationJob {
                         event.getEventTime() != null ? event.getEventTime() : System.currentTimeMillis())
                 .withIdleness(Duration.ofSeconds(30)), "Kafka Source");
 
-        // ── 1. 套利分析 + 原始流过滤 ─────────────────────────────────────────
+        // ── 1. 原始流过滤 ────────────────────────────────────────────────────
         SingleOutputStreamOperator<TradeEvent> processedStream = rawTradeStream
                 .filter(Objects::nonNull)
                 .filter(TradeEvent::isValid)
-                .keyBy(TradeEvent::getSymbol)
-                .process(new ArbitrageAnalysisFunction(ArbitrageCostModel.fromParameters(params)))
-                .uid("arbitrage-logic")
-                .name("Arbitrage & Filtering");
-
-        // 套利预警（SideOutput，类型已统一为 AlertRecord）
-        DataStream<AlertRecord> arbitrageAlerts =
-                processedStream.getSideOutput(ArbitrageAnalysisFunction.ARBITRAGE_ALERTS);
+                .name("Validated DWD Trades");
 
         // ── 2. 基础 1m K线生成 ────────────────────────────────────────────────
-        DataStream<KlineData> klineStream = processedStream
+        OutputTag<TradeEvent> lateTradeTag = new OutputTag<>(
+                "late-trades-after-kline-watermark", TypeInformation.of(TradeEvent.class));
+        SingleOutputStreamOperator<KlineData> klineStream = processedStream
                 .keyBy(TradeEvent::getSymbol)
                 .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
                 .allowedLateness(Duration.ofSeconds(30))
+                .sideOutputLateData(lateTradeTag)
                 .aggregate(new TradeToKlineAggregateFunction())
                 .returns(TypeInformation.of(KlineData.class))
                 .name("1m Aggregate");
+        DataStream<TradeEvent> lateTrades = klineStream.getSideOutput(lateTradeTag);
 
         SingleOutputStreamOperator<KlineData> enrichedKlineStream = klineStream
                 .map(kline -> {
@@ -224,7 +221,7 @@ public class KlineAggregationJob {
                 .name("Normal Alert Gen");
 
         // ── 5. 预警合流输出（统一格式 AlertRecord → Kafka crypto-alerts）─────────
-        DataStream<AlertRecord> totalAlertStream = normalAlerts.union(arbitrageAlerts);
+        DataStream<AlertRecord> totalAlertStream = normalAlerts;
 
         KafkaSink<String> alertSink = KafkaSinkUtils.withExactlyOnce(
                         KafkaSink.<String>builder()
@@ -271,11 +268,25 @@ public class KlineAggregationJob {
                         redisHost,
                         redisPort))
                 .name("Kline Topic Monitor Sink");
+        lateTrades
+                .map(JsonUtil::toJson)
+                .returns(Types.STRING)
+                .sinkTo(stringKafkaSink(kafkaServers, KafkaTopics.CRYPTO_TRADES_LATE,
+                        "kline-aggregation-late-trades"))
+                .name("Late Trade Replay Kafka Sink");
+        lateTrades.sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        KafkaTopics.CRYPTO_TRADES_LATE, "KlineAggregationJob", redisHost, redisPort))
+                .name("Late Trade Topic Monitor");
 
-        // ── 6. 持久化 Sinks（ClickHouse & Redis）────────────────────────────────
-        enrichedKlineStream
-                .sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword, redisHost, redisPort))
-                .name("ODS Sink");
+        // 分层汇总表是 K 线主存储。旧表写入保留独立迁移开关，只有目标环境
+        // 完成主表对账并通过严格读验证后才能停止双写。
+        if (legacyKlineSinkEnabled) {
+            enrichedKlineStream
+                    .sinkTo(new ClickHouseSink(clickhouseUrl, clickhousePassword, redisHost, redisPort))
+                    .name("Legacy kline_data Sink");
+        } else {
+            log.warn("Legacy kline_data sink is disabled; canonical DWS is the only ClickHouse K-line target");
+        }
         enrichedKlineStream
                 .sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword))
                 .name("DWS 1m Sink");
@@ -291,12 +302,16 @@ public class KlineAggregationJob {
         DataStream<KlineData> sourceKlineForCascade = enrichedKlineStream
                 .filter(k -> k != null && k.isValid());
         for (TimeframeSpec tf : TimeframeSpec.EXTRA_TIMEFRAMES) {
-            sourceKlineForCascade
+            OutputTag<KlineData> lateCascadeTag = new OutputTag<>(
+                    "late-kline-" + tf.label, TypeInformation.of(KlineData.class));
+            SingleOutputStreamOperator<KlineData> aggregated = sourceKlineForCascade
                     .keyBy(KlineData::getSymbol)
                     .window(TumblingEventTimeWindows.of(tf.duration))
                     .allowedLateness(Duration.ofSeconds(30))
+                    .sideOutputLateData(lateCascadeTag)
                     .aggregate(new com.crypto.flink.function.KlineToKlineAggregateFunction())
-                    .returns(TypeInformation.of(KlineData.class))
+                    .returns(TypeInformation.of(KlineData.class));
+            aggregated
                     .map(kline -> {
                         kline.setInterval(tf.label);
                         kline.setInsertTime(DateTimeUtil.nowUtc());
@@ -305,6 +320,19 @@ public class KlineAggregationJob {
                     .returns(TypeInformation.of(KlineData.class))
                     .sinkTo(new DwsKlineClickHouseSink(clickhouseUrl, clickhousePassword, tf.dwsTable))
                     .name("DWS " + tf.label + " Sink (cascaded from 1m)");
+            aggregated.getSideOutput(lateCascadeTag)
+                    .map(JsonUtil::toJson)
+                    .returns(Types.STRING)
+                    .sinkTo(stringKafkaSink(kafkaServers, KafkaTopics.CRYPTO_KLINE_LATE,
+                            "kline-cascade-late-" + tf.label))
+                    .name("Late " + tf.label + " Kline Replay Kafka Sink");
+            aggregated.getSideOutput(lateCascadeTag)
+                    .sinkTo(new KafkaTopicMonitorRedisSink<>(
+                            KafkaTopics.CRYPTO_KLINE_LATE,
+                            "KlineAggregationJob-" + tf.label,
+                            redisHost,
+                            redisPort))
+                    .name("Late " + tf.label + " Kline Topic Monitor");
         }
 
         if (debugPrintEnabled) {
@@ -312,6 +340,17 @@ public class KlineAggregationJob {
         }
 
         env.execute("Kline Aggregation Job");
+    }
+
+    private static KafkaSink<String> stringKafkaSink(
+            String kafkaServers, String topic, String transactionPrefix) {
+        return KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder().setBootstrapServers(kafkaServers), transactionPrefix)
+                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                        .setTopic(topic)
+                        .setValueSerializationSchema(new SimpleStringSchema())
+                        .build())
+                .build();
     }
 
     // ── 多周期时间框定义 ──────────────────────────────────────────────────────────

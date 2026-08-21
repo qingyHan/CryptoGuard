@@ -48,6 +48,9 @@ public final class KafkaTopics {
      */
     public static final String CRYPTO_TRADES_DWD = "crypto-trades-dwd";
 
+    /** 超过流式窗口 watermark 的标准成交，保留原 {@link TradeEvent} JSON 供补偿重放。 */
+    public static final String CRYPTO_TRADES_LATE = "crypto-trades-late";
+
     /**
      * DQ 隔离交易事件主题
      * <p>
@@ -79,6 +82,12 @@ public final class KafkaTopics {
      * </p>
      */
     public static final String CRYPTO_KLINE = "crypto-kline";
+
+    /**
+     * 超过 K 线级联窗口或 CEP watermark 的 K 线回放主题。
+     * Payload 保持 {@link KlineData} JSON，不参与实时告警；由补偿作业按规则版本重放。
+     */
+    public static final String CRYPTO_KLINE_LATE = "crypto-kline-late";
 
     /**
      * 预警消息主题
@@ -125,7 +134,7 @@ public final class KafkaTopics {
         return List.of(
                 new TopicContract(
                         CRYPTO_TRADES,
-                        "v1.trade-event",
+                        TradeEvent.SCHEMA_ID,
                         "TradeEvent JSON",
                         TradeEvent.class,
                         "collector",
@@ -134,7 +143,7 @@ public final class KafkaTopics {
                         TopicLifecycle.ACTIVE),
                 new TopicContract(
                         CRYPTO_TRADES_DWD,
-                        "v1.trade-event.dwd",
+                        TradeEvent.SCHEMA_ID,
                         "TradeEvent JSON",
                         TradeEvent.class,
                         "realtime",
@@ -145,6 +154,15 @@ public final class KafkaTopics {
                                 "CrossSourceValidator",
                                 "TrustScoreRollingJob"),
                         TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_TRADES_LATE,
+                        TradeEvent.SCHEMA_ID,
+                        "TradeEvent JSON",
+                        TradeEvent.class,
+                        "replay",
+                        List.of("KlineAggregationJob", "CrossSourceValidator"),
+                        List.of(),
+                        TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(
                         CRYPTO_TRADES_DQ_QUARANTINE,
                         "v1.dq-rejected-trade",
@@ -171,16 +189,25 @@ public final class KafkaTopics {
                         KlineData.class,
                         "realtime",
                         List.of("KlineAggregationJob"),
-                        List.of("FeatureSnapshotJob"),
+                        List.of("FeatureSnapshotJob", "CepRuleRuntimeJob"),
                         TopicLifecycle.ACTIVE),
+                new TopicContract(
+                        CRYPTO_KLINE_LATE,
+                        "v1.kline-data",
+                        "KlineData JSON",
+                        KlineData.class,
+                        "replay",
+                        List.of("KlineAggregationJob", "CepRuleRuntimeJob"),
+                        List.of(),
+                        TopicLifecycle.PRODUCER_ONLY),
                 new TopicContract(
                         CRYPTO_ALERTS,
                         "v1.alert-record",
                         "AlertRecord JSON",
                         AlertRecord.class,
                         "alerting",
-                        List.of("KlineAggregationJob", "CrossExchangeArbitrageJob", "DepthLiquidityJob",
-                                "FundingRateScheduler"),
+                        List.of("KlineAggregationJob", "DepthLiquidityJob",
+                                "FundingRateAlertPublisher", "CepRuleRuntimeJob"),
                         List.of("KafkaConsumerService"),
                         TopicLifecycle.ACTIVE),
                 new TopicContract(

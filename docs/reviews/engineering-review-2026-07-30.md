@@ -16,13 +16,13 @@
 
 | 维度 | 2026-07-30 事实 |
 |---|---|
-| Java 生产 | 5 个 Maven 模块，451 个文件，71,723 行 |
-| Java 测试 | 212 个文件，38,452 行；reactor 共 1,203 个测试 |
-| 前端 | `src` 下 Vue/JS/TS 共约 41.4k 行；66 个 Vitest 文件、305 个测试 |
-| Python sidecar | `src/crypto_cognition_sidecar` 5,178 行；131 passed、1 个 live golden-set 显式跳过；line 76% |
-| Python SDK | `src/crypto_cognition_sdk` 13 个文件、546 行；6 passed |
-| 仓库治理契约 | 78 passed（架构方向、命名/中文注释、路由 owner、topic/job、CI、模型与静态分析 ratchet） |
-| HTTP/存储 | Java method mapping 187；MySQL 初始化 26 表；ClickHouse 分层/认知表；pgvector case library |
+| Java 生产 | 5 个 Maven 模块，478 个文件，75,095 行 |
+| Java 测试 | 228 个文件，40,061 行；reactor 共 1,264 个测试 |
+| 前端 | `src` 下 Vue/JS/TS 共 43,086 行；76 个 Vitest 文件、360 个测试；Playwright 10 个 spec、38 个测试 |
+| Python sidecar | `src/crypto_cognition_sidecar` 5,344 行；145 passed、1 个 live golden-set 显式跳过；line 79% |
+| Python SDK | `src/crypto_cognition_sdk` 13 个文件、552 行；8 passed |
+| 仓库治理契约 | 90 passed（架构方向、命名/中文注释、路由 owner、topic/job、CI、schema 与静态分析 ratchet） |
+| HTTP/存储 | Java method mapping 184；MySQL 初始化 26 表；ClickHouse 分层/认知表；pgvector case/chat store |
 | 生产重复度 | jscpd 总体约 1.32%（Java 1.67%、JS 1.78%、Python 0.25%） |
 | 静态分析 | SpotBugs 590 项、priority-1 为 0；558 项为可变引用暴露，其余为装箱/格式/序列化/构造器告警；已按模块+pattern 设只降不升 ratchet |
 | 异常处理 | Java 生产 420 个 `catch (Exception/Throwable)`；已清除静态分析确认的不必要 broad catch，边界级降级仍需继续收敛 |
@@ -32,13 +32,13 @@ JaCoCo 现在由 Maven verify 生命周期（CI 执行 `mvn clean install`）真
 
 | 模块 | line | branch | 强制下限（line / branch） |
 |---|---:|---:|---:|
-| common | 68.0% | 52.6% | 65% / 50% |
-| collector | 60.2% | 42.5% | 55% / 40% |
-| flink-jobs | 30.0% | 33.6% | 30% / 30% |
-| cognition Java | 76.3% | 62.4% | 70% / 55% |
-| API | 65.2% | 46.1% | 60% / 40% |
+| common | 69.3% | 52.9% | 65% / 50% |
+| collector | 60.7% | 42.8% | 55% / 40% |
+| flink-jobs | 33.2% | 36.5% | 30% / 30% |
+| cognition Java | 79.4% | 63.1% | 70% / 55% |
+| API | 66.8% | 47.6% | 60% / 40% |
 
-五个 Java 模块按指令数加权后的整体 line/branch 为 61.6% / 45.9%。
+五个 Java 模块按指令数加权后的整体 line/branch 为 62.8% / 47.1%。
 
 说明：门槛是防倒退 ratchet，不代表覆盖充分。Flink 仍是最薄弱模块；SpotBugs 总量也不能被“priority-1=0”
 解释成无债务。当前 ratchet 禁止任何模块/pattern 增量和任何 priority-1；没有用全局 suppress 或无意义
@@ -73,8 +73,8 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 | 模拟盘 | IMPLEMENTED_OFFLINE | 与回测共享撮合内核，支持手工/自动喂价和决策轨迹；连续真实行情验收排除 |
 | DQ 隔离、incident、自治处置 | IMPLEMENTED_OFFLINE | quarantine、诊断、审计、人工覆盖、处置指令/状态均存在；多节点故障注入排除 |
 | collector 负载档位恢复 | IMPLEMENTED_OFFLINE | 目标切换/提交与回滚切换/提交失败均有 characterization；指标已强制注入生产构造链，最近结果进入状态接口，回滚失败以运行态不一致阻断 ReleaseGate；真实连接故障注入排除 |
-| 模型信号、后验评估、注册表、闸门 | CONDITIONAL | 评分/评估/生命周期代码真实，但内置 baseline/ONNX 明确为 synthetic/bootstrap；没有自动重训/影子晋升 |
-| cognition chat/Why/CEP/诊断/report | CONDITIONAL | Python 主路径、Java 确定性降级和跨运行时双向独立 token/路由契约真实；Java 已无 LLM 客户端与密钥；真实 LLM 质量和 pgvector 数据排除 |
+| 模型信号、后验评估、注册表、闸门 | CONDITIONAL | 评分/评估/受限生命周期代码真实，操作者由认证上下文派生；内置 baseline/ONNX 明确为 synthetic/bootstrap，仍没有自动重训/影子晋升 |
+| cognition chat/Why/CEP/诊断/report | CONDITIONAL | Python 主路径、Java 确定性降级和跨运行时双向独立 token/路由契约真实；对话会话由 Sidecar 独占并按 Java 身份校验；真实 LLM 质量和 pgvector 数据排除 |
 | 认知案例回标、日报/周报 | CONDITIONAL | 算法/邮件编排真实，已通过 cognition 出站端口复用 Redis 分布式调度；外部数据/SMTP 排除 |
 | Ops Copilot | CONDITIONAL | 仅使用部署版本、构建时间、实例/JVM 运行证据；LLM 质量和 ClickHouse 实际写入另验 |
 | 反事实回放 | CONDITIONAL | Java 读取观测转账/K 线后生成显式 synthetic sensitivity scenario；证据缺失 fail-closed，输出禁止因果声明 |
@@ -143,13 +143,12 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 
 | 优先级 | 问题与证据 | 失败方式 | 最低可接受演进 |
 |---|---|---|---|
-| P1 | cognition 仍保留五类 Java 确定性降级，尚无真实流量窗口证明可删除 | 长期保留会增加包体、测试与语义漂移风险 | 按 ADR-0002 采集真实 fallback/结构失败率，达到阈值后逐路由另立删除 ADR |
+| P3 / RUNTIME | cognition 仍保留五类 Java 确定性降级，尚无真实流量窗口证明可删除 | 长期保留会增加包体、测试与语义漂移风险 | 按 ADR-0002 采集真实 fallback/结构失败率，达到阈值后逐路由另立删除 ADR |
 | P2 | 巨型状态类：`DqIncidentMonitorService` 约 1,342 行、`DataCollectorService` 约 1,270 行 | incident/collector 的状态机、生命周期和副作用高度集中 | 按状态机、连接生命周期和副作用端口拆分，不再新增同类职责 |
-| P2 | 420 个 broad catch | item/batch/system 失败语义混杂，可能误报成功 | 先治理写副作用、鉴权、模型晋升边界；异常需携带原因码和可观测结果 |
+| P2 | 425 个 broad catch | item/batch/system 失败语义混杂，可能误报成功 | 先治理写副作用、鉴权、模型晋升边界；异常需携带原因码和可观测结果 |
 | P2 | Maven used-undeclared transitives | starter/上游变更导致隐式编译破坏 | 逐模块显式声明真实直接依赖，并为 starter 误报建立窄白名单 |
 | P2 | SpotBugs 590 项存量，其中 558 项是 `EI_EXPOSE_REP*` | 框架 DTO 与真正所有权泄漏仍混在一起 | ratchet 已禁止新增；逐公共边界改 immutable DTO，依赖注入对象只允许有依据的窄 suppress |
 | P2 | 122 个 Java 生产文件仍有 339 个英文说明注释块 | 搜索语义和接手体验不一致，批量机翻又可能破坏业务含义 | 已建立逐文件只降不升 ratchet，新文件上限为 0；后续按业务模块审查迁移 |
-| P2 | depth 没有流式消费者 | 采集成本没有形成指标/告警价值 | 只有完成 job、表、告警、ReleaseGate 和真实验收后才把它升为 active |
 
 这些不是“已完成”的包装项。它们已被限定了边界、失败方式和退出条件，后续不得通过新增 helper、空接口或
 硬编码成功状态关闭问题。
@@ -214,3 +213,32 @@ pgvector 召回质量、多副本 24h 与全栈部署必须在对应运行环境
 - 环境模板明确平台 Compose 与 Sidecar 独立进程的责任，删除重复变量，并新增唯一性与映射契约测试。
 - 文档按 architecture/development/plans/reviews/adr 语义目录治理；阶段规格和巨型实施流水账移出仓库，
   唯一有独立证据价值的 2026-06-12 运行记录保留为带日期历史快照。空包目录同步清理。
+
+## 9. 全仓连续复核后的第三批落地
+
+本批次从规划追踪矩阵继续向控制器、持久化、跨运行时、部署和浏览器边界下钻，采用“证据—失败方式—
+影响—可靠修复”口径。以下结论均已落地代码与离线回归，不把真实运行排除项包装成完成：
+
+- **模型治理**：注册接口不再接受 `ACTIVE/APPROVED/RETIRED` 等越级状态；审批、晋升和回滚分别限定合法
+  前置状态，终态不能由注册覆盖；操作者、审批人和晋升人由认证上下文派生，客户端字段不再进入审计。
+- **用户资源边界**：月报、反事实分享、看板（退役前审查）不再信任请求体或 query 中的 `userId`；私有资源
+  读取必须匹配当前用户。共享回放不再公开稳定用户指纹，mutation JSON 递归删除敏感字段。
+- **Sidecar 会话边界**：继续对话对现有 `sessionId` 执行原子所有权校验，历史读取再次带 owner 条件；Java
+  路由模板拒绝 `../`、查询串和片段注入，避免外部用户借带内部令牌的网关访问其他 Sidecar 路由。
+- **数据安全**：Sidecar 发现 legacy chat schema 时不再 `DROP` 会话/消息表，改为原位补列、角色回填和
+  非空约束；回归测试明确禁止迁移 SQL 出现 `DROP TABLE`。
+- **空壳退役**：`dashboard/save|load|share|gallery` 没有前端/SDK 消费者，对应 `user_dashboards` 又不在
+  MySQL 初始化事实源，真实环境必然失败。该路由组、服务、实体、Mapper 和 mock-only 测试已一并删除；
+  新增治理测试，任何 MyBatis `@TableName` 都必须在 MySQL schema 事实源中有建表定义。
+- **运维与部署**：五个演练脚本从已退役 `/api/v2` 切到真实无版本路径；Kafka 压测必须携带 bearer token，
+  监控读取失败立即停止，不能生成伪成功报告；该脚本进入 Windows PowerShell 语法门禁。stage API/前端
+  HPA 范围已覆盖声明的 2 副本目标。
+- **边界错误语义**：Sidecar 全局 500 不再回显内部异常文本；Python→Java 客户端对 alert path segment
+  编码并把无效 JSON 转成稳定 502；公共 SDK 同样把无效 JSON/响应 envelope 映射为类型化 502。
+- **生产可观测**：生产 Logback 改用 Spring Boot 结构化 Logstash encoder，避免手写 pattern 产生伪 JSON
+  多行日志；SpotBugs 已清理死方法、Flink 构造器异常和部分真实可变引用，并同步下调 ratchet 上限。
+- **E2E 真实性**：公开入口与受保护工作台分开治理；四个主题 spec 共享无后端 SockJS/STOMP 隔离。当前
+  全量为 10 个 spec、38 个 Playwright 测试，CI core 仍只含 Dashboard/Market，不能误写成 47 个。
+
+仍未声称完成：真实交易所/LLM/外送、完整栈、多副本 24h、30 天统计、自动训练编排、B11 legacy 停写、
+SSE、P4 视觉门面与固定截图基线。这些项的缺失不会再由空路由、配置项、mock 测试或静态部署清单代替。

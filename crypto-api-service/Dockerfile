@@ -1,10 +1,19 @@
-# 使用预构建的 JAR 文件
-FROM eclipse-temurin:21-jre
+# Build from the repository root after the API FAT JAR has been produced.
+# The default/final target is intentionally Java-only. Model training is an
+# explicit opt-in target so the online API does not download Python/NVIDIA
+# packages when CRYPTO_MODEL_TRAINING_ENABLED=false.
+FROM eclipse-temurin:21-jre AS java-runtime
 
-# 设置时区
+FROM python:3.12.11-slim-bookworm AS model-training-runtime
+
+COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
+COPY tools/model/requirements-runtime.lock /tmp/model-requirements.lock
+RUN pip install --no-cache-dir --requirement /tmp/model-requirements.lock
+
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates \
+        libgomp1 \
         libstdc++6 \
         tzdata \
         wget && \
@@ -12,30 +21,59 @@ RUN apt-get update && \
     echo "Asia/Shanghai" > /etc/timezone && \
     rm -rf /var/lib/apt/lists/*
 
-# 创建应用目录
 WORKDIR /app
 
-# 创建非root用户
-RUN groupadd --system appgroup && \
-    useradd --system --gid appgroup --home-dir /app --shell /usr/sbin/nologin appuser && \
-    mkdir -p /app/logs && \
+RUN groupadd --system --gid 1000 appgroup && \
+    useradd --system --uid 1000 --gid appgroup --home-dir /app --shell /usr/sbin/nologin appuser && \
+    mkdir -p /app/logs /app/tools/model /app/var/model-training && \
     chown -R appuser:appgroup /app
 
-# 复制已构建的 FAT JAR 包（使用通配符避免版本硬编码）
-# 注意: 排除 *-original.jar，仅复制 Spring Boot repackaged JAR
-COPY --chown=appuser:appgroup target/crypto-api-service-*.jar app.jar
+ENV JAVA_HOME=/opt/java/openjdk \
+    PATH="/opt/java/openjdk/bin:${PATH}" \
+    CRYPTO_MODEL_TRAINING_ENABLED=false \
+    CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE=/usr/local/bin/python3 \
+    CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT=var/model-training \
+    JAVA_OPTS="-Xms512m -Xmx1280m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+
+COPY --chown=appuser:appgroup crypto-api-service/target/crypto-api-service-*.jar app.jar
+COPY --chown=appuser:appgroup tools/model/train_signal_model.py tools/model/generate_signal_model.py /app/tools/model/
+COPY --chown=appuser:appgroup tools/model/requirements-runtime.lock /app/tools/model/
+
+RUN java -version >/dev/null 2>&1 && \
+    python3 /app/tools/model/train_signal_model.py --help >/dev/null
 
 USER appuser
 
-# 暴露端口
 EXPOSE 8080
 
-# 设置JVM参数
-ENV JAVA_OPTS="-Xms512m -Xmx2048m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
-
-# 健康检查
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
     CMD wget -q --spider http://localhost:8080/actuator/health || exit 1
 
-# 启动应用
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+
+
+FROM java-runtime AS api-runtime
+
+WORKDIR /app
+
+# The Temurin runtime already reserves uid/gid 1000. Use that numeric identity
+# directly so the image and Kubernetes runAsUser contract stay aligned.
+RUN mkdir -p /app/logs /app/var/model-training && \
+    chown -R 1000:1000 /app
+
+ENV TZ=Asia/Shanghai \
+    CRYPTO_MODEL_TRAINING_ENABLED=false \
+    CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT=var/model-training \
+    JAVA_OPTS="-Xms512m -Xmx1280m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+
+COPY --chown=1000:1000 crypto-api-service/target/crypto-api-service-*.jar app.jar
+RUN java -version >/dev/null 2>&1
+
+USER 1000:1000
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 \
+    CMD bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; IFS= read -r status <&3; [[ "$status" == *" 200 "* ]]'
+
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]

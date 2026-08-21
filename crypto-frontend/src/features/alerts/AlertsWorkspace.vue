@@ -3,7 +3,7 @@
     迁移到 PageShell：
       - title/eyebrow/description 来自 router meta
       - AlertsStatsBar 作为 #meta 槽出现在标题下方
-      - 通知路由面板、表格、3 个抽屉都在主体内
+      - 通知路由面板、表格、详情与 Why 抽屉都在主体内
   -->
   <PageShell>
     <template #actions>
@@ -21,6 +21,7 @@
       <AlertsStatsBar
         :ws-connected="wsConnected"
         :ws-reconnecting="wsReconnecting"
+        :fallback-available="!loadError"
         :pagination="pagination"
         :unread-count="unreadCount"
         :today-alerts="todayAlerts"
@@ -40,6 +41,7 @@
       :query-form="queryForm"
       :selected-alerts="selectedAlerts"
       :loading="loading"
+      :load-error="loadError"
       :alert-list="alertList"
       :pagination="pagination"
       :has-active-filters="hasActiveFilters"
@@ -63,12 +65,11 @@
 
     <AlertsDetailDialog v-model="detailDialogVisible" :alert="currentAlert" />
 
-    <WhyDrawer v-model="whyDrawerVisible" :alert-record="currentWhyAlert" />
-
-    <ChatPanel
-      v-model="chatPanelVisible"
-      :preseeded-symbol="currentChatSymbol"
-      :preseeded-message="currentChatMessage"
+    <WhyDrawer
+      v-model="whyDrawerVisible"
+      :alert-record="currentWhyAlert"
+      @focus-market-event="handleWhyDrilldown"
+      @continue-chat="handleContinueFromWhy"
     />
   </PageShell>
 </template>
@@ -94,15 +95,17 @@ import { useAppStore } from '@/stores'
 import { onWebSocketEvent, offWebSocketEvent } from '@/utils/websocket'
 import { devError, devWarn } from '@/utils/devLog'
 import { PageShell } from '@/components/layout'
-import AlertNotificationRoutingPanel from '@/components/AlertNotificationRoutingPanel.vue'
+import AlertNotificationRoutingPanel from '@/features/alerts/components/AlertNotificationRoutingPanel.vue'
 import AlertsDetailDialog from './components/AlertsDetailDialog.vue'
 import AlertsManagementCard from './components/AlertsManagementCard.vue'
 import AlertsStatsBar from './components/AlertsStatsBar.vue'
-// Cognitive Co-pilot 组件迁出至 @/features/copilot（与 § 9 模块边界一致）
-import { WhyDrawer, ChatPanel } from '@/features/copilot'
+import { WhyDrawer } from '@/features/copilot'
+import { COPILOT_CONTEXT_KIND, copilotContextToQuery } from '@/features/copilot/copilotContext'
+import { useCopilotLaunchStore } from '@/features/copilot/stores/copilotLaunch'
 
 const appStore = useAppStore()
 const router = useRouter()
+const copilotLaunchStore = useCopilotLaunchStore()
 const wsConnected = computed(() => appStore.wsConnected)
 const wsReconnecting = computed(() => appStore.wsReconnecting)
 
@@ -117,6 +120,7 @@ const queryForm = reactive({
 const alertList = ref([])
 const selectedAlerts = ref([])
 const loading = ref(false)
+const loadError = ref('')
 
 const pagination = reactive({
   page: 1,
@@ -151,25 +155,66 @@ const currentAlert = ref(null)
 const whyDrawerVisible = ref(false)
 const currentWhyAlert = ref(null)
 
-const chatPanelVisible = ref(false)
-const currentChatSymbol = ref('BTCUSDT')
-const currentChatMessage = ref('')
-
 const handleViewWhy = (alert) => {
   currentWhyAlert.value = alert
   whyDrawerVisible.value = true
 }
 
+const openCopilot = (context) => {
+  const preparedContext = copilotLaunchStore.prepare(context)
+  return router.push({
+    name: 'Copilot',
+    query: copilotContextToQuery(preparedContext)
+  })
+}
+
 const handleOpenChat = () => {
-  currentChatSymbol.value = 'BTCUSDT'
-  currentChatMessage.value = ''
-  chatPanelVisible.value = true
+  return openCopilot({
+    kind: COPILOT_CONTEXT_KIND.GENERAL,
+    symbol: queryForm.symbol || 'BTC-USDT',
+    sourceRoute: '/alerts',
+    label: '从预警管理进入全局研判'
+  })
 }
 
 const handleStartChat = (alert) => {
-  currentChatSymbol.value = alert.symbol || 'BTCUSDT'
-  currentChatMessage.value = `我想对预警 [${alert.ruleName || alert.alertType || '未命名预警'}] (${alert.symbol}) 进行深入的诊断。触发时的当前价格是 ${alert.currentPrice || '未知'}，指标异常涨跌幅是 ${alert.changePercent || '未知'}%。请帮我查询相关指标并提出应对策略。`
-  chatPanelVisible.value = true
+  return openCopilot({
+    kind: COPILOT_CONTEXT_KIND.ALERT,
+    symbol: alert.symbol || 'BTC-USDT',
+    alertId: alert.alertId || alert.id || '',
+    timestamp: alert.triggerTime,
+    sourceRoute: '/alerts',
+    label: `来自预警列表 · ${alert.symbol || '未知交易对'}`,
+    initialMessage: `我想对预警 [${alert.ruleName || alert.alertType || '未命名预警'}] (${alert.symbol || '未知交易对'}) 进行深入诊断。触发价格是 ${alert.currentPrice || '未知'}，异常涨跌幅是 ${alert.changePercent || '未知'}%。请先查询项目内证据，再给出只读判断和后续验证建议。`
+  })
+}
+
+const handleContinueFromWhy = (context) => {
+  whyDrawerVisible.value = false
+  return openCopilot({
+    kind: COPILOT_CONTEXT_KIND.ALERT,
+    symbol: context.symbol || 'BTC-USDT',
+    alertId: context.alertId || '',
+    evidenceNodeIds: context.evidenceNodeIds || [],
+    sourceRoute: '/alerts',
+    label: context.contextLabel || '来自智能追因',
+    initialMessage: context.message || ''
+  })
+}
+
+const handleWhyDrilldown = (context) => {
+  if (!context?.symbol) {
+    ElMessage.warning('该证据缺少交易对，无法定位行情')
+    return
+  }
+
+  const query = { symbol: context.symbol }
+  const timestamp = context.timestamp ? new Date(context.timestamp).getTime() : Number.NaN
+  if (!Number.isNaN(timestamp)) query.at = String(timestamp)
+  if (context.alertId) query.alertId = String(context.alertId)
+  if (context.nodeId) query.evidenceNodeId = context.nodeId
+  if (context.nodeType) query.evidenceNodeType = context.nodeType
+  router.push({ name: 'Market', query })
 }
 
 // [P1-6] 跳转到行情中心、定位告警触发时刻的 K 线
@@ -194,7 +239,7 @@ const handleViewChart = (alert) => {
 }
 
 const hasActiveFilters = computed(() => {
-  return (
+  return Boolean(
     queryForm.symbol ||
     queryForm.alertType ||
     queryForm.severity ||
@@ -205,6 +250,7 @@ const hasActiveFilters = computed(() => {
 
 const loadAlerts = async () => {
   loading.value = true
+  loadError.value = ''
   try {
     const params = {
       current: pagination.page,
@@ -228,6 +274,7 @@ const loadAlerts = async () => {
     }
   } catch (error) {
     devError('加载预警失败:', error)
+    loadError.value = error?.message || '预警数据加载失败，请检查服务状态后重试'
     ElMessage.error('加载预警数据失败')
   } finally {
     loading.value = false
@@ -465,24 +512,24 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* PageShell 已统一处理 padding / 背景 / 间距 */
-.alerts-copilot-action {
+.alerts-copilot-action.el-button {
   margin-top: 34px;
-  background: var(--color-cognition) !important;
-  border-color: var(--color-cognition) !important;
-  color: var(--color-text-inverse) !important;
-  font-weight: var(--font-weight-semibold) !important;
-  box-shadow: 0 4px 10px rgba(139, 92, 246, 0.26) !important;
+  background: var(--color-cognition-solid);
+  border-color: var(--color-cognition-solid);
+  color: var(--color-text-inverse);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: var(--shadow-sm);
 }
 
-.alerts-copilot-action:hover,
-.alerts-copilot-action:focus {
-  background: #7c3aed !important;
-  border-color: #7c3aed !important;
-  box-shadow: 0 6px 14px rgba(139, 92, 246, 0.34) !important;
+.alerts-copilot-action.el-button:hover,
+.alerts-copilot-action.el-button:focus-visible {
+  background: color-mix(in srgb, var(--color-cognition) 86%, var(--color-text-primary));
+  border-color: var(--color-cognition-solid);
+  box-shadow: var(--shadow-md);
 }
 
 @media (max-width: 768px) {
-  .alerts-copilot-action {
+  .alerts-copilot-action.el-button {
     margin-top: 0;
   }
 }

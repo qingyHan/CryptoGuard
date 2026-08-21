@@ -6,11 +6,13 @@ import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
 import com.crypto.api.dto.PaperTradingStartRequest;
 import com.crypto.api.dto.Trade;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.PaperTradingEngine;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingRealtimeFeedSource;
 import com.crypto.api.service.support.PaperTradingSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -22,11 +24,14 @@ public class PaperTradingService {
 
     private final PaperTradingPersistenceService persistenceService;
     private final PaperTradingRealtimeFeedSource realtimeFeedSource;
+    private final BacktestRunPersistenceService backtestRunPersistenceService;
 
     public PaperTradingService(PaperTradingPersistenceService persistenceService,
-            PaperTradingRealtimeFeedSource realtimeFeedSource) {
+            PaperTradingRealtimeFeedSource realtimeFeedSource,
+            BacktestRunPersistenceService backtestRunPersistenceService) {
         this.persistenceService = persistenceService;
         this.realtimeFeedSource = realtimeFeedSource;
+        this.backtestRunPersistenceService = backtestRunPersistenceService;
     }
 
     public PaperTradingSnapshot start(PaperTradingStartRequest request) {
@@ -36,6 +41,45 @@ public class PaperTradingService {
                 accountId, params.getSymbol(), params.getStrategyType(), params);
         PaperTradingSnapshot snapshot = engine.snapshot();
         persistenceService.saveSnapshot(snapshot);
+        return snapshot;
+    }
+
+    public PaperTradingSnapshot startFromBacktestRun(String runId) {
+        PaperTradingSnapshot existing = persistenceService.findAccessibleSnapshotBySourceRun(runId);
+        if (existing != null) {
+            return existing;
+        }
+        BacktestRunPersistenceService.BacktestRunSource source =
+                backtestRunPersistenceService.loadAccessibleSuccessfulSource(runId);
+        if (source == null) {
+            throw new com.crypto.api.exception.BusinessException(
+                    com.crypto.api.exception.BizCode.BACKTEST_RUN_NOT_FOUND,
+                    "persisted backtest run not found or inaccessible");
+        }
+        PaperTradingSnapshot snapshot = startRealtimeAccountFromSource(source);
+        try {
+            persistenceService.saveSnapshot(snapshot);
+            return snapshot;
+        } catch (DataIntegrityViolationException ex) {
+            PaperTradingSnapshot concurrentlyCreated = persistenceService.findAccessibleSnapshotBySourceRun(runId);
+            if (concurrentlyCreated != null) {
+                return concurrentlyCreated;
+            }
+            throw ex;
+        }
+    }
+
+    private PaperTradingSnapshot startRealtimeAccountFromSource(
+            BacktestRunPersistenceService.BacktestRunSource source) {
+        BacktestParams params = copyRealtimeParams(source.params());
+        String accountId = UUID.randomUUID().toString().replace("-", "");
+        PaperTradingEngine engine = PaperTradingEngine.start(
+                accountId, params.getSymbol(), params.getStrategyType(), params);
+        PaperTradingSnapshot snapshot = engine.snapshot();
+        snapshot.setFeedMode("REALTIME");
+        snapshot.setSourceBacktestRunId(source.runId());
+        snapshot.setSourceDataVersion(source.dataVersion());
+        snapshot.setSourceCodeVersion(source.codeVersion());
         return snapshot;
     }
 
@@ -66,6 +110,22 @@ public class PaperTradingService {
 
     public List<Trade> trades(String accountId) {
         return persistenceService.listTrades(accountId);
+    }
+
+    private BacktestParams copyRealtimeParams(BacktestParams source) {
+        long now = DateTimeUtil.nowUtcInstant().toEpochMilli();
+        return BacktestParams.builder()
+                .symbol(source.getSymbol())
+                .strategyType(source.getStrategyType())
+                .interval(normalizeInterval(source.getInterval()))
+                .startTime(now)
+                .endTime(now)
+                .initialCash(source.getInitialCash() == null ? BigDecimal.valueOf(10000) : source.getInitialCash())
+                .feeRate(source.getFeeRate())
+                .slippageBps(source.getSlippageBps())
+                .positionSize(source.getPositionSize())
+                .strategyParams(source.getStrategyParams() == null ? java.util.Map.of() : java.util.Map.copyOf(source.getStrategyParams()))
+                .build();
     }
 
     private BacktestParams toParams(PaperTradingStartRequest request) {

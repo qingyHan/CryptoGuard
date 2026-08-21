@@ -503,6 +503,15 @@ def test_model_signal_outcome_is_documented_in_decision_quality_fact_scope():
     assert "不写回 KPI 事件" in api_doc
 
 
+def test_agent_chat_request_id_is_required_in_cognition_baseline():
+    api_doc = API_DOC.read_text(encoding="utf-8")
+    baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
+    chat_request = baseline["components"]["schemas"]["ChatRequest"]
+
+    assert "requestId" in chat_request.get("required", [])
+    assert "`requestId` 必填" in api_doc
+
+
 def test_paper_trading_traceability_fields_are_documented_in_cognition_baseline():
     api_doc = API_DOC.read_text(encoding="utf-8")
     baseline = json.loads((BASELINE_DIR / "openapi-cognition-baseline.json").read_text(encoding="utf-8"))
@@ -621,3 +630,13 @@ def test_frontend_sources_and_tests_do_not_use_versioned_api_paths():
                 offenders.append(str(path.relative_to(ROOT)))
 
     assert not offenders, "Frontend files must use unversioned /api paths:\n" + "\n".join(offenders)
+
+
+def test_deployment_scripts_do_not_call_retired_versioned_api_paths():
+    """运行演练必须调用当前真实路由，不能只约束应用源码和前端。"""
+    offenders = []
+    for path in sorted((ROOT / "deploy" / "scripts").glob("*")):
+        if path.is_file() and "/api/v" in path.read_text(encoding="utf-8-sig"):
+            offenders.append(path.name)
+
+    assert not offenders, "Deployment scripts must use unversioned /api paths:\n" + "\n".join(offenders)

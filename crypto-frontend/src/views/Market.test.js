@@ -35,6 +35,16 @@ vi.mock('@/api/market', () => marketApi)
 vi.mock('@/api/monitor', () => monitorApi)
 vi.mock('@/api/userPreference', () => preferenceApi)
 vi.mock('@/utils/websocket', () => websocketApi)
+vi.mock('@/assets/styles/chartTheme', () => ({
+  readChartTokens: () => ({
+    'color-up': 'theme-up',
+    'color-down': 'theme-down',
+    'color-success-hover': 'theme-support',
+    'color-warning': 'theme-warning',
+    'color-cognition': 'theme-pivot',
+    'color-bg-elevated': 'theme-surface'
+  })
+}))
 vi.mock('@/utils/devLog', () => ({
   devError: vi.fn(),
   devLog: vi.fn(),
@@ -279,6 +289,19 @@ describe('Market view', () => {
     expect(marketApi.getMarketList).toHaveBeenCalledTimes(2)
     expect(websocketApi.subscribeToPriceUpdate).toHaveBeenCalledTimes(2)
     expect(websocketApi.unsubscribeFromPriceUpdate).not.toHaveBeenCalled()
+  })
+
+  it('should keep candlesticks and volume on the same up/down color semantics', async () => {
+    const { wrapper } = await mountMarket()
+    const [candlestickSeries, volumeSeries] = wrapper.vm.klineChartOption.series
+
+    expect(candlestickSeries.itemStyle).toEqual({
+      color: 'theme-up',
+      color0: 'theme-down',
+      borderColor: 'theme-up',
+      borderColor0: 'theme-down'
+    })
+    expect(volumeSeries.data[0].itemStyle.color).toBe('theme-up')
   })
 
   it('should keep 10-second fallback polling when websocket subscriptions are unavailable', async () => {

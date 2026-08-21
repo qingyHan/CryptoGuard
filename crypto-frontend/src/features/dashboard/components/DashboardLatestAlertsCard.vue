@@ -1,5 +1,5 @@
 <template>
-  <el-row :gutter="20">
+  <el-row :gutter="16">
     <el-col :span="24">
       <el-card>
         <template #header>
@@ -14,13 +14,18 @@
             </el-button>
           </div>
         </template>
+        <el-empty
+          v-if="alerts.length === 0"
+          description="当前没有待展示的市场事件；异常规则命中后会在此出现"
+        >
+          <el-button type="primary" plain @click="$emit('open-alerts')">前往预警中心</el-button>
+        </el-empty>
         <!-- [L-W3] aria-label 帮助屏幕阅读器识别表格用途 -->
         <el-table
+          v-else
           :data="alerts"
-          stripe
           :row-class-name="getAlertRowClass"
           aria-label="最新预警列表"
-          role="table"
         >
           <el-table-column prop="symbol" label="交易对" width="120">
             <template #default="{ row }">
@@ -42,7 +47,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="currentPrice" label="当前价格" width="120">
+          <el-table-column prop="currentPrice" label="当前价格" width="120" align="right">
             <template #default="{ row }"> ${{ formatPrice(row.currentPrice) }} </template>
           </el-table-column>
           <el-table-column prop="triggerTime" label="触发时间" width="180">
@@ -147,7 +152,7 @@ const getSeverityType = (severity) => {
     border-radius: 50%;
     background: var(--color-success);
     margin-right: 8px;
-    animation: blink 2s infinite;
+    animation: blink var(--duration-pulse-slow) var(--ease-in-out) infinite;
   }
 }
 
@@ -161,8 +166,8 @@ const getSeverityType = (severity) => {
   }
 }
 
-:deep(.unread-row) {
-  background-color: var(--color-brand-50) !important;
+:deep(.el-table .el-table__body tr.unread-row > td.el-table__cell) {
+  background-color: var(--color-brand-50);
   font-weight: 500;
 }
 </style>

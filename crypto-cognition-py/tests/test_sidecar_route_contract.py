@@ -8,6 +8,7 @@ from crypto_cognition_sidecar.main import app
 
 JAVA_REQUIRED_SIDECAR_PATHS = {
     "/api/cognition/agent/chat",
+    "/api/cognition/agent/chat/stream",
     "/api/cognition/agent/sessions",
     "/api/cognition/agent/sessions/{session_id}/messages",
     "/api/cognition/agent/sessions/{session_id}",
@@ -22,7 +23,7 @@ JAVA_REQUIRED_SIDECAR_PATHS = {
 
 
 def test_every_java_consumed_sidecar_path_is_registered() -> None:
-    registered_paths = {route.path for route in app.routes}
+    registered_paths = set(app.openapi()["paths"])
 
     assert JAVA_REQUIRED_SIDECAR_PATHS <= registered_paths
     assert not any(path.startswith("/api/cognition/caselib") for path in registered_paths)

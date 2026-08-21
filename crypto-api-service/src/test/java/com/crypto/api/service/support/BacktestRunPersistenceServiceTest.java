@@ -160,13 +160,12 @@ class BacktestRunPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("persistRun: mapper 抛出异常 → 被吞掉，不对外传播")
-    void persistRun_mapperThrows_exceptionSwallowed() {
+    @DisplayName("persistRun: mapper 抛出异常 → 向上传播，调用方不得返回伪完成状态")
+    void persistRun_mapperThrows_exceptionPropagates() {
         when(backtestRunMapper.insert(any())).thenThrow(new RuntimeException("DB error"));
 
-        assertThatCode(() ->
-                service.persistRun("run-006", minimalParams(), minimalResult(), null))
-                .doesNotThrowAnyException();
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () ->
+                service.persistRun("run-006", minimalParams(), minimalResult(), null));
     }
 
     @Test
@@ -268,6 +267,44 @@ class BacktestRunPersistenceServiceTest {
         assertThat(actual.getTotalReturn()).isEqualTo(9.9);
         assertThat(actual.getTrades()).isEmpty();
         assertThat(actual.getEquityCurve()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("loadAccessibleSuccessfulSource: 只接受当前用户可访问且成功持久化的参数快照")
+    void loadAccessibleSuccessfulSource_shouldReturnTrustedPersistedParams() throws Exception {
+        BacktestParams params = minimalParams();
+        params.setStrategyParams(Map.of("fastPeriod", 12));
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("a".repeat(32))
+                .status("SUCCESS")
+                .paramsJson(objectMapper.writeValueAsString(params))
+                .dataSnapshot("{\"dataVersion\":\"canonical-v1\"}")
+                .codeVersion("build-123")
+                .build());
+
+        BacktestRunPersistenceService.BacktestRunSource source =
+                service.loadAccessibleSuccessfulSource("a".repeat(32));
+
+        assertThat(source).isNotNull();
+        assertThat(source.runId()).isEqualTo("a".repeat(32));
+        assertThat(source.params().getStrategyParams()).containsEntry("fastPeriod", 12);
+        assertThat(source.dataVersion()).isEqualTo("canonical-v1");
+        assertThat(source.codeVersion()).isEqualTo("build-123");
+    }
+
+    @Test
+    @DisplayName("loadAccessibleSuccessfulSource: 非成功、缺参数或无访问权限的运行不可作为模拟盘来源")
+    void loadAccessibleSuccessfulSource_shouldRejectUntrustedRuns() throws Exception {
+        when(backtestRunMapper.selectOne(any())).thenReturn(BacktestRun.builder()
+                .runId("b".repeat(32))
+                .status("RUNNING")
+                .paramsJson(objectMapper.writeValueAsString(minimalParams()))
+                .build());
+
+        assertThat(service.loadAccessibleSuccessfulSource("b".repeat(32))).isNull();
+
+        when(backtestRunMapper.selectOne(any())).thenReturn(null);
+        assertThat(service.loadAccessibleSuccessfulSource("c".repeat(32))).isNull();
     }
 
     // ─── helpers ────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ async def test_registry_has_all_default_tools():
         "query_ops_runtime",
         "query_dq_suspect_events",
         "query_funding_rate",
+        "query_orderbook_snapshot",
         "fetch_onchain_near",
         "recall_similar_cases",
         "build_evidence_graph",

@@ -194,9 +194,7 @@
             >
               <div class="brief-evidence-main">
                 <span class="brief-evidence-node">{{ ref.nodeId }}</span>
-                <el-tag :type="getEvidenceTagType(ref.provenance)" size="small">
-                  {{ ref.provenance }}
-                </el-tag>
+                <ProvenanceBadge :value="ref.provenance" />
               </div>
               <div class="brief-evidence-meta">{{ ref.toolName }} · {{ ref.source }}</div>
               <div class="brief-evidence-time" v-if="ref.observedAt">
@@ -219,7 +217,7 @@
       <el-descriptions-item label="智能归因" :span="2" v-if="alert.metadata?.explanation">
         <div class="explanation-card">
           <div class="explanation-badge">
-            <span class="badge-icon">🤖</span>
+            <span class="badge-icon">AI</span>
             <span class="badge-text">AI 归因分析</span>
           </div>
           <div class="explanation-content" v-html="formatExplanation(alert.metadata.explanation)" />
@@ -232,6 +230,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
+import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
 
 const props = defineProps({
   modelValue: {
@@ -291,12 +290,6 @@ const briefEvidenceRefs = computed(() => {
     .filter((ref) => ref.nodeId)
 })
 
-const getEvidenceTagType = (provenance) => {
-  if (provenance === 'OBSERVED') return 'success'
-  if (provenance === 'SYNTHETIC') return 'warning'
-  return 'info'
-}
-
 const formatRatioPercent = (value) => {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return '-'
@@ -335,15 +328,15 @@ const {
 }
 
 .no-data {
-  color: #999;
+  color: var(--color-text-tertiary);
   font-weight: 400;
 }
 
 .meta-card {
   padding: 12px;
-  background: #fafbfc;
-  border-radius: 8px;
-  border: 1px solid #e8ecf1;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-light);
 }
 
 .meta-row {
@@ -351,7 +344,7 @@ const {
   justify-content: space-between;
   align-items: center;
   padding: 6px 0;
-  border-bottom: 1px dashed #eef0f4;
+  border-bottom: 1px dashed var(--color-border-light);
 }
 
 .meta-row:last-child {
@@ -360,26 +353,26 @@ const {
 
 .meta-label {
   font-size: 13px;
-  color: #8a94a6;
+  color: var(--color-text-secondary);
   font-weight: 500;
 }
 
 .meta-value {
   font-size: 14px;
   font-weight: 600;
-  color: #2d3a4a;
-  font-family: 'Menlo', 'Consolas', monospace;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
 }
 
 .meta-value.highlight {
-  color: #3182ce;
+  color: var(--color-brand-500);
 }
 
 .brief-card {
   padding: 14px;
-  background: #f8fbff;
-  border: 1px solid #dbeafe;
-  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-brand-500) 7%, var(--color-bg-card));
+  border: 1px solid color-mix(in srgb, var(--color-brand-500) 24%, var(--color-border-base));
+  border-radius: var(--radius-lg);
 }
 
 .brief-header {
@@ -393,11 +386,11 @@ const {
 .brief-title {
   font-size: 14px;
   font-weight: 700;
-  color: #1f2a44;
+  color: var(--color-text-primary);
 }
 
 .brief-summary {
-  color: #2d3a4a;
+  color: var(--color-text-primary);
   line-height: 1.6;
   margin-bottom: 12px;
 }
@@ -408,10 +401,10 @@ const {
   gap: 4px;
   margin-bottom: 12px;
   padding: 8px 10px;
-  color: #9a3412;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  border-radius: 6px;
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 34%, var(--color-border-base));
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 600;
 }
@@ -425,26 +418,27 @@ const {
 
 .brief-metric {
   padding: 8px;
-  background: #fff;
-  border: 1px solid #e6eef8;
-  border-radius: 6px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
 }
 
 .brief-label {
   display: block;
   font-size: 12px;
-  color: #8a94a6;
+  color: var(--color-text-secondary);
   margin-bottom: 4px;
 }
 
 .brief-value {
   font-size: 14px;
   font-weight: 700;
-  color: #1f2a44;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
 }
 
 .brief-recommendation {
-  color: #52627a;
+  color: var(--color-text-secondary);
   line-height: 1.6;
 }
 
@@ -458,19 +452,19 @@ const {
 .brief-evidence-title {
   font-size: 12px;
   font-weight: 700;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .brief-evidence-row {
   padding: 8px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md);
 }
 
 .brief-evidence-row.synthetic {
-  border-color: #facc15;
-  background: #fefce8;
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
 }
 
 .brief-evidence-main {
@@ -482,9 +476,9 @@ const {
 }
 
 .brief-evidence-node {
-  font-family: 'Menlo', 'Consolas', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
-  color: #1e293b;
+  color: var(--color-text-primary);
   word-break: break-all;
 }
 
@@ -492,20 +486,20 @@ const {
 .brief-evidence-time,
 .brief-evidence-warning {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   line-height: 1.4;
 }
 
 .brief-evidence-warning {
-  color: #92400e;
+  color: var(--color-warning);
   font-weight: 600;
 }
 
 .meta-json {
   margin: 0;
-  background: #f5f5f5;
+  background: var(--color-bg-hover);
   padding: 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   max-height: 200px;
   overflow: auto;
@@ -518,7 +512,7 @@ const {
   gap: 12px;
   padding: 8px 0 12px;
   margin-bottom: 8px;
-  border-bottom: 1px dashed #eef0f4;
+  border-bottom: 1px dashed var(--color-border-light);
 }
 
 .arb-exchange {
@@ -531,7 +525,7 @@ const {
 
 .arb-label {
   font-size: 11px;
-  color: #8a94a6;
+  color: var(--color-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -539,13 +533,13 @@ const {
 .arb-name {
   font-size: 15px;
   font-weight: 700;
-  color: #2d3a4a;
+  color: var(--color-text-primary);
 }
 
 .arb-price {
   font-size: 13px;
-  font-family: 'Menlo', 'Consolas', monospace;
-  color: #4a5568;
+  font-family: var(--font-mono);
+  color: var(--color-text-secondary);
 }
 
 .arb-arrow {
@@ -554,24 +548,24 @@ const {
   align-items: center;
   gap: 4px;
   font-size: 20px;
-  color: #cbd5e1;
+  color: var(--color-text-disabled);
 }
 
 .arb-spread {
   font-size: 14px;
   font-weight: 700;
-  color: #10b981;
+  color: var(--color-up);
 }
 
 .arb-spread.high-spread {
-  color: #f59e0b;
+  color: var(--color-warning);
 }
 
 .explanation-card {
   padding: 12px;
-  background: linear-gradient(135deg, #eef2ff, #f0f9ff);
-  border-radius: 10px;
-  border: 1px solid #c7d2fe;
+  background: var(--color-cognition-bg);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-cognition-border);
 }
 
 .explanation-badge {
@@ -588,17 +582,17 @@ const {
 .badge-text {
   font-size: 12px;
   font-weight: 600;
-  color: #6366f1;
+  color: var(--color-cognition);
 }
 
 .explanation-content {
   font-size: 13px;
   line-height: 1.7;
-  color: #334155;
+  color: var(--color-text-primary);
 }
 
 :deep(.explanation-heading) {
-  color: #4338ca;
+  color: var(--color-cognition);
   font-weight: 700;
 }
 </style>

@@ -31,6 +31,9 @@ public class PaperTradingSnapshot {
     private String signalSource;
     private String dataSource;
     private Long dataFreshnessMs;
+    private String sourceBacktestRunId;
+    private String sourceDataVersion;
+    private String sourceCodeVersion;
 
     @JsonIgnore
     private BacktestTradingEngine.State engineState;

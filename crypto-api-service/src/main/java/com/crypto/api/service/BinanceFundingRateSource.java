@@ -4,6 +4,7 @@ import com.crypto.api.config.FundingRateProperties;
 import com.crypto.api.dto.FundingRateSnapshot;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.SymbolUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
@@ -31,6 +32,7 @@ public class BinanceFundingRateSource implements FundingRateSource {
     private final FundingRateProperties properties;
     private final RestTemplate restTemplate;
 
+    @Autowired
     public BinanceFundingRateSource(FundingRateProperties properties, RestTemplateBuilder builder) {
         this(properties, builder
                 .connectTimeout(Duration.ofMillis(Math.max(100, properties.getTimeoutMs())))

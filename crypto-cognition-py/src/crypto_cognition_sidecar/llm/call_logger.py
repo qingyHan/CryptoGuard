@@ -46,6 +46,7 @@ class LlmCallLogger:
                 username=s.clickhouse_user,
                 password=s.clickhouse_password,
                 database=s.clickhouse_database,
+                secure=s.clickhouse_secure,
             )
         return self._client
 

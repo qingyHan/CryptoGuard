@@ -1,7 +1,7 @@
 <template>
-  <AppLayout />
+  <AppLayoutWorkspace />
 </template>
 
 <script setup>
-import AppLayout from '@/features/layout/AppLayout.vue'
+import AppLayoutWorkspace from '@/features/layout/AppLayoutWorkspace.vue'
 </script>

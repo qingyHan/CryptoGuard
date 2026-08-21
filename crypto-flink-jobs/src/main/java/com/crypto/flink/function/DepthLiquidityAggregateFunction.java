@@ -18,11 +18,16 @@ public class DepthLiquidityAggregateFunction implements AggregateFunction<
 
     private final BigDecimal depthBandRatio;
 
-    public DepthLiquidityAggregateFunction(BigDecimal depthBandRatio) {
+    private DepthLiquidityAggregateFunction(BigDecimal depthBandRatio) {
+        this.depthBandRatio = depthBandRatio;
+    }
+
+    /** 在创建 Flink 函数前完成配置校验，避免无效函数进入作业图。 */
+    public static DepthLiquidityAggregateFunction create(BigDecimal depthBandRatio) {
         if (depthBandRatio == null || depthBandRatio.signum() <= 0) {
             throw new IllegalArgumentException("盘口统计带宽必须大于 0");
         }
-        this.depthBandRatio = depthBandRatio;
+        return new DepthLiquidityAggregateFunction(depthBandRatio);
     }
 
     @Override

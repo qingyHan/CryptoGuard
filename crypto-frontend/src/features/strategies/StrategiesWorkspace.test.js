@@ -22,6 +22,7 @@ const elementPlus = vi.hoisted(() => {
     template: '<section><slot name="footer" /><slot /></section>'
   })
   return {
+    ElAlert: makeElement('ElAlert'),
     ElButton: makeElement('ElButton'),
     ElCard: makeElement('ElCard'),
     ElDialog: makeElement('ElDialog'),
@@ -30,6 +31,7 @@ const elementPlus = vi.hoisted(() => {
     ElIcon: makeElement('ElIcon'),
     ElInput: makeElement('ElInput'),
     ElInputNumber: makeElement('ElInputNumber'),
+    ElLoadingDirective: {},
     ElMessage: {
       error: vi.fn(),
       success: vi.fn(),
@@ -59,6 +61,7 @@ const makeComponent = (name) => ({
 const stubs = {
   PageShell: makeComponent('PageShell'),
   SymbolSelector: makeComponent('SymbolSelector'),
+  'el-alert': makeComponent('ElAlert'),
   'el-button': makeComponent('ElButton'),
   'el-card': makeComponent('ElCard'),
   'el-dialog': makeComponent('ElDialog'),
@@ -141,7 +144,25 @@ describe('StrategiesWorkspace', () => {
     await flushPromises()
 
     expect(wrapper.vm.strategies).toEqual([])
+    expect(wrapper.vm.loadError).toBe('strategy service unavailable')
     expect(devLog.devError).toHaveBeenCalledWith('加载策略列表失败:', error)
     expect(elementPlus.ElMessage.warning).toHaveBeenCalledWith('加载策略列表失败，请检查网络连接')
+  })
+
+  it('restores the previous boolean state when toggling a strategy fails', async () => {
+    strategyApi.getStrategies.mockResolvedValue({ data: [] })
+    strategyApi.toggleStrategy.mockRejectedValue(new Error('toggle unavailable'))
+
+    const wrapper = shallowMount(StrategiesWorkspace, {
+      global: { stubs }
+    })
+    await flushPromises()
+
+    const strategy = { id: 7, enabled: false }
+    await wrapper.vm.toggleStrategy(strategy, false)
+
+    expect(strategyApi.toggleStrategy).toHaveBeenCalledWith(7, false)
+    expect(strategy.enabled).toBe(true)
+    expect(elementPlus.ElMessage.error).toHaveBeenCalledWith('toggle unavailable')
   })
 })

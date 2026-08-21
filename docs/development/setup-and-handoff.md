@@ -1,7 +1,8 @@
 # CryptoGuard 工程开发与接手指南
 
 本文面向新增开发者和维护者，描述代码应放在哪里、怎样证明变更完整，以及哪些事实源不可重复定义。
-系统全貌见 `../architecture/system-overview.md`，当前规划见 `../plans/roadmap.md`，
+AI 或代码代理首次接手时还必须阅读 [`ai-codebase-handoff.md`](ai-codebase-handoff.md)，按其中的工作树保护、
+代码漂移检查和全景重建协议从最新源码恢复上下文。系统全貌见 `../architecture/system-overview.md`，当前规划见 `../plans/roadmap.md`，
 带日期的审查和度量见 `../reviews/`。
 
 ## 1. 模块职责与依赖方向
@@ -36,7 +37,7 @@ Java 模块依赖只允许指向 `crypto-common`；API 额外允许依赖迁移�
 | 概念 | 权威来源 |
 |---|---|
 | Kafka topic、payload、producer/consumer 生命周期 | `KafkaTopics.contracts()` |
-| MySQL 初始化表 | `docker/mysql/init/init.sql` |
+| MySQL schema 与升级顺序 | `docker/mysql/migrations/`（不可变 `B*` 基线 + 有序 `V*` 迁移；采用既有库必须显式 baseline） |
 | ClickHouse 分层表 | `docker/clickhouse/init/*.sql` |
 | 公共 HTTP 契约 | 按域 OpenAPI baseline + `crypto-api-service/API.md` |
 | Java↔Python cognition 路由 | `CognitionRouteOwnership` + `test_sidecar_route_contract.py` |
@@ -72,12 +73,16 @@ python3 -m pytest -q
 
 # Python sidecar
 cd crypto-cognition-py
+python -m pip install -e ".[dev]"
 python -m ruff check src tests promptfoo
+python -m ruff format --check src tests promptfoo
 python -m pytest
 
 # SDK
 cd ../crypto-cognition-sdk
+python -m pip install -e ".[dev]"
 python -m ruff check src tests examples
+python -m ruff format --check src tests examples
 python -m pytest tests/ -q
 
 # Frontend
@@ -89,8 +94,13 @@ npm run build
 npm run test:e2e:core
 ```
 
-JaCoCo 下限是当前真实覆盖率的 ratchet，不是质量目标终点。Flink 当前约 30.0% line coverage，
-属于明确薄弱项；新增或重构作业必须提高门槛，禁止通过降低阈值合并。
+JaCoCo 下限是 ratchet，不是质量目标终点。`crypto-flink-jobs/pom.xml` 当前强制 line 和 branch coverage
+下限均为 30%；这只是门槛，不是当前实测覆盖率。需要引用实际覆盖率时必须在当前代码上重新生成 JaCoCo 报告。
+新增或重构作业应提高覆盖并禁止通过降低阈值合并。
+
+需要运行门禁、故障注入、Kafka 压测或模型产物演练时，先查
+[`deploy/INDEX.md`](../../deploy/INDEX.md)。该索引区分离线门禁、真实环境副作用与报告证据边界；
+不要从过期命令猜测参数。
 
 ## 5. 评审规则
 
@@ -110,9 +120,11 @@ JaCoCo 下限是当前真实覆盖率的 ratchet，不是质量目标终点。Fl
 
 ## 7. 接手顺序
 
-1. 阅读 `docs/README.md`、架构说明、本指南、最近一次工程审查和有效 ADR；
+1. 阅读 `docs/README.md`、架构说明、本指南、`docs/plans/roadmap.md`、实施证据台账和有效 ADR；
+   带日期 review 只在核对当前源码/契约后作为历史证据阅读；
 2. 执行离线门禁，确认本机 JDK 21、Python 3.12、Node 22；
-3. 从 `docs/plans/roadmap.md` 选择一个具有验收口径的能力，不直接从历史报告复制任务；
+3. 从 `docs/plans/roadmap.md` 选择一个具有验收口径的能力，并用
+   `docs/plans/implementation-evidence-ledger.md` 核对状态和运行时边界，不直接从历史报告复制任务；
 4. 先画完整变更面，再修改；运行态无法验证时明确标记，不伪造完成；
 5. 提交前更新公共契约、ADR/架构或运行手册中真正受影响的部分。
 

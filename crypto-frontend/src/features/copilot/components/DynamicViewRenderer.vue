@@ -21,12 +21,17 @@
             区间幅度: {{ klineSummary.change >= 0 ? '+' : '' }}{{ klineSummary.change.toFixed(2) }}%
           </span>
           <span class="price-bounds"
-            >最高: ${{ klineSummary.high.toFixed(2) }} 最低: ${{
-              klineSummary.low.toFixed(2)
-            }}</span
+            >最高: {{ formatQuotePrice(klineSummary.high) }} 最低:
+            {{ formatQuotePrice(klineSummary.low) }}</span
           >
         </div>
-        <v-chart :option="klineOption" style="height: 320px; width: 100%" autoresize />
+        <VChart
+          :option="klineOption"
+          style="height: 320px; width: 100%"
+          autoresize
+          role="img"
+          :aria-label="klineAriaLabel"
+        />
       </div>
 
       <!-- 2. 盘口深度图 (ORDERBOOK_SNAPSHOT / ORDERBOOK_AREA) -->
@@ -37,7 +42,7 @@
         <div class="depth-summary" v-if="depthSummary">
           <span class="summary-item"
             >中间价:
-            <strong class="text-glow">${{ depthSummary.midPrice.toFixed(2) }}</strong></span
+            <strong class="text-glow">{{ formatQuotePrice(depthSummary.midPrice) }}</strong></span
           >
           <span class="summary-item text-up">买盘总量: {{ depthSummary.bidTotal.toFixed(2) }}</span>
           <span class="summary-item text-down"
@@ -47,7 +52,13 @@
             盘口倾斜度: {{ (depthSummary.imbalance * 100).toFixed(1) }}%
           </span>
         </div>
-        <v-chart :option="depthOption" style="height: 280px; width: 100%" autoresize />
+        <VChart
+          :option="depthOption"
+          style="height: 280px; width: 100%"
+          autoresize
+          role="img"
+          :aria-label="depthAriaLabel"
+        />
       </div>
 
       <!-- 3. 成交脉冲图表 (TRADE_BURST) -->
@@ -64,38 +75,37 @@
               <span class="value text-down">{{ tradeSummary.sellVolume.toFixed(2) }}</span>
               <span class="pct font-mono">占比: {{ tradeSummary.sellPct.toFixed(1) }}%</span>
             </div>
-            <v-chart :option="tradeRatioOption" style="height: 140px; width: 100%" autoresize />
+            <VChart :option="tradeRatioOption" style="height: 140px; width: 100%" autoresize />
           </div>
 
           <div class="burst-table-side">
             <div class="table-header">高频大单成交明细</div>
             <el-scrollbar max-height="240px">
               <table class="burst-table">
+                <caption class="sr-only">
+                  高频大单成交明细，买卖方向同时以文字和颜色表示
+                </caption>
                 <thead>
                   <tr>
-                    <th>价格</th>
-                    <th>数量</th>
-                    <th>成交额(USD)</th>
-                    <th>性质</th>
-                    <th>时间</th>
+                    <th scope="col">价格</th>
+                    <th scope="col">数量</th>
+                    <th scope="col">成交额({{ quoteCurrency }})</th>
+                    <th scope="col">性质</th>
+                    <th scope="col">时间</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr
-                    v-for="(t, idx) in sortedTrades"
-                    :key="idx"
+                    v-for="t in sortedTrades"
+                    :key="tradeRowKey(t)"
                     :class="t.maker ? 'row-sell' : 'row-buy'"
                   >
                     <td class="font-mono">
-                      ${{ Number(t.price).toLocaleString(undefined, { minimumFractionDigits: 2 }) }}
+                      {{ formatQuotePrice(t.price) }}
                     </td>
                     <td class="font-mono">{{ Number(t.qty).toFixed(4) }}</td>
                     <td class="font-mono">
-                      ${{
-                        Number(t.price * t.qty).toLocaleString(undefined, {
-                          maximumFractionDigits: 0
-                        })
-                      }}
+                      {{ formatQuotePrice(Number(t.price) * Number(t.qty), 0) }}
                     </td>
                     <td>
                       <span class="badge" :class="t.maker ? 'sell' : 'buy'">{{
@@ -116,13 +126,13 @@
         <!-- 巨鲸转移拓扑关系流 -->
         <div class="flow-layout">
           <div class="flow-chart-container">
-            <v-chart :option="onChainGraphOption" style="height: 280px; width: 100%" autoresize />
+            <VChart :option="onChainGraphOption" style="height: 280px; width: 100%" autoresize />
           </div>
 
           <div class="flow-list">
             <div class="flow-header">大额转账详情</div>
             <el-scrollbar max-height="240px">
-              <div class="flow-item" v-for="(tx, idx) in onChainTransfers" :key="idx">
+              <div class="flow-item" v-for="tx in onChainTransfers" :key="transferRowKey(tx)">
                 <div class="flow-meta">
                   <span class="amount-tag font-bold text-glow"
                     >{{ tx.amount.toLocaleString() }} {{ tx.asset }}</span
@@ -171,7 +181,7 @@
         <div class="cf-alert-summary" v-if="sandboxNarrative">
           <div class="cf-narrative-box" v-html="parsedSandboxNarrative"></div>
         </div>
-        <v-chart :option="doubleTrackOption" style="height: 380px; width: 100%" autoresize />
+        <VChart :option="doubleTrackOption" style="height: 380px; width: 100%" autoresize />
       </div>
 
       <!-- 6. 通用 JSON 数据展现 -->
@@ -196,11 +206,14 @@ import {
   LegendComponent,
   MarkLineComponent,
   MarkPointComponent,
-  TitleComponent
+  TitleComponent,
+  AriaComponent
 } from 'echarts/components'
 import { Right } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { devWarn } from '@/utils/devLog'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { useTheme } from '@/composables/useTheme'
 import { getDynamicViewMeta } from './dynamicViewRegistry'
 import { buildKlineOption, buildKlineSummary } from './dynamicViewKline'
 import { buildDepthOption, buildDepthSummary } from './dynamicViewOrderbook'
@@ -229,7 +242,8 @@ use([
   LegendComponent,
   MarkLineComponent,
   MarkPointComponent,
-  TitleComponent
+  TitleComponent,
+  AriaComponent
 ])
 
 const props = defineProps({
@@ -250,6 +264,9 @@ const props = defineProps({
     required: true
   }
 })
+
+const { resolvedTheme } = useTheme()
+const chartColors = computed(() => readChartTokens(resolvedTheme.value))
 
 // 解析底层 JSON 数据源
 const parsedData = computed(() => {
@@ -294,7 +311,12 @@ const klineSummary = computed(() => {
 })
 
 const klineOption = computed(() => {
-  return buildKlineOption(parsedData.value)
+  return withAccessibleAria(buildKlineOption(parsedData.value, chartColors.value))
+})
+
+const klineAriaLabel = computed(() => {
+  if (!klineSummary.value) return `${props.symbol} K 线图，暂无有效数据`
+  return `${props.symbol} K 线图，区间涨跌 ${klineSummary.value.change.toFixed(2)}%，最高 ${formatQuotePrice(klineSummary.value.high)}，最低 ${formatQuotePrice(klineSummary.value.low)}`
 })
 
 // ══════════════════════════════════════════════════════════
@@ -305,7 +327,12 @@ const depthSummary = computed(() => {
 })
 
 const depthOption = computed(() => {
-  return buildDepthOption(parsedData.value)
+  return withAccessibleAria(buildDepthOption(parsedData.value, chartColors.value))
+})
+
+const depthAriaLabel = computed(() => {
+  if (!depthSummary.value) return `${props.symbol} 盘口深度图，暂无有效数据`
+  return `${props.symbol} 盘口深度图，中间价 ${formatQuotePrice(depthSummary.value.midPrice)}，买盘总量 ${depthSummary.value.bidTotal.toFixed(2)}，卖盘总量 ${depthSummary.value.askTotal.toFixed(2)}`
 })
 
 // ══════════════════════════════════════════════════════════
@@ -320,7 +347,7 @@ const tradeSummary = computed(() => {
 })
 
 const tradeRatioOption = computed(() => {
-  return buildTradeRatioOption(tradeSummary.value)
+  return buildTradeRatioOption(tradeSummary.value, chartColors.value)
 })
 
 // ══════════════════════════════════════════════════════════
@@ -331,7 +358,7 @@ const onChainTransfers = computed(() => {
 })
 
 const onChainGraphOption = computed(() => {
-  return buildOnChainGraphOption(parsedData.value)
+  return buildOnChainGraphOption(parsedData.value, chartColors.value)
 })
 
 // ══════════════════════════════════════════════════════════
@@ -343,7 +370,7 @@ const parsedSandboxNarrative = computed(() => {
 })
 
 const doubleTrackOption = computed(() => {
-  return buildDoubleTrackOption(parsedData.value)
+  return buildDoubleTrackOption(parsedData.value, chartColors.value)
 })
 
 // ══════════════════════════════════════════════════════════
@@ -364,21 +391,67 @@ const formatAddress = (addr) => {
   if (addr.length <= 10) return addr
   return `${addr.substring(0, 6)}...${addr.substring(addr.length - 4)}`
 }
+
+const quoteCurrency = computed(() => {
+  const normalized = String(props.symbol || '')
+    .toUpperCase()
+    .replace('/', '-')
+    .replace('_', '-')
+  if (normalized.includes('-')) return normalized.split('-').filter(Boolean).at(-1) || 'QUOTE'
+  return (
+    ['USDT', 'USDC', 'USD', 'BTC', 'ETH'].find((quote) => normalized.endsWith(quote)) || 'QUOTE'
+  )
+})
+
+const formatQuotePrice = (value, maximumFractionDigits = 2) => {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return `- ${quoteCurrency.value}`
+  return `${number.toLocaleString(undefined, {
+    minimumFractionDigits: Math.min(2, maximumFractionDigits),
+    maximumFractionDigits
+  })} ${quoteCurrency.value}`
+}
+
+const tradeRowKey = (trade) =>
+  trade?.tradeId ??
+  trade?.id ??
+  `${trade?.time ?? 'unknown'}:${trade?.price ?? 'na'}:${trade?.qty ?? 'na'}:${Boolean(trade?.maker)}`
+
+const transferRowKey = (transfer) =>
+  transfer?.txHash ??
+  transfer?.id ??
+  `${transfer?.blockTime ?? 'unknown'}:${transfer?.fromAddress ?? ''}:${transfer?.toAddress ?? ''}:${transfer?.amount ?? ''}`
+
+const withAccessibleAria = (option) => ({
+  ...(option || {}),
+  aria: { enabled: true, decal: { show: true } }
+})
 </script>
 
 <style scoped lang="scss">
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .dynamic-view-container {
-  background: rgba(30, 41, 59, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 12px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
   overflow: hidden;
   margin: 12px 0;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: var(--shadow-xs);
+  transition: all var(--duration-slow) cubic-bezier(0.4, 0, 0.2, 1);
 
   &:hover {
-    border-color: rgba(255, 255, 255, 0.1);
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    border-color: var(--color-border-strong);
   }
 }
 
@@ -386,8 +459,8 @@ const formatAddress = (addr) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: rgba(15, 23, 42, 0.45);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--color-bg-hover);
+  border-bottom: 1px solid var(--color-border-light);
   padding: 8px 16px;
 
   .title-wrapper {
@@ -399,34 +472,29 @@ const formatAddress = (addr) => {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #94a3b8;
+      background: var(--color-text-tertiary);
 
       &.kline-trend {
-        background: #10b981;
-        box-shadow: 0 0 8px #10b981;
+        background: var(--color-up);
       }
       &.orderbook-area {
-        background: #f59e0b;
-        box-shadow: 0 0 8px #f59e0b;
+        background: var(--color-warning);
       }
       &.trade-burst {
-        background: #ef4444;
-        box-shadow: 0 0 8px #ef4444;
+        background: var(--color-down);
       }
       &.onchain-flow {
-        background: #3b82f6;
-        box-shadow: 0 0 8px #3b82f6;
+        background: var(--color-brand-500);
       }
       &.counterfactual-double-track {
-        background: #a78bfa;
-        box-shadow: 0 0 8px #a78bfa;
+        background: var(--color-cognition);
       }
     }
 
     .view-title {
       font-size: 13px;
       font-weight: 700;
-      color: #f1f5f9;
+      color: var(--color-text-primary);
     }
   }
 }
@@ -443,15 +511,15 @@ const formatAddress = (addr) => {
   display: flex;
   gap: 12px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   margin-bottom: 8px;
   padding: 4px 8px;
-  background: rgba(15, 23, 42, 0.25);
-  border-radius: 6px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-md);
 
   .symbol-text {
     font-weight: 700;
-    color: #f1f5f9;
+    color: var(--color-text-primary);
   }
 }
 
@@ -459,14 +527,14 @@ const formatAddress = (addr) => {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   margin-bottom: 8px;
   padding: 4px 8px;
-  background: rgba(15, 23, 42, 0.25);
-  border-radius: 6px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-md);
 
   .summary-item {
-    font-family: monospace;
+    font-family: var(--font-mono);
   }
 }
 
@@ -484,25 +552,25 @@ const formatAddress = (addr) => {
     gap: 8px;
 
     .burst-metric-card {
-      background: rgba(15, 23, 42, 0.3);
-      border: 1px solid rgba(255, 255, 255, 0.04);
-      border-radius: 8px;
+      background: var(--color-bg-hover);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-lg);
       padding: 8px;
       display: flex;
       flex-direction: column;
 
       .label {
         font-size: 10px;
-        color: #64748b;
+        color: var(--color-text-secondary);
       }
       .value {
         font-size: 14px;
         font-weight: 700;
-        font-family: monospace;
+        font-family: var(--font-mono);
       }
       .pct {
         font-size: 9px;
-        color: #94a3b8;
+        color: var(--color-text-tertiary);
       }
     }
   }
@@ -514,7 +582,7 @@ const formatAddress = (addr) => {
     .table-header {
       font-size: 11px;
       font-weight: 700;
-      color: #94a3b8;
+      color: var(--color-text-tertiary);
       margin-bottom: 6px;
     }
 
@@ -525,23 +593,23 @@ const formatAddress = (addr) => {
 
       th {
         text-align: left;
-        color: #64748b;
+        color: var(--color-text-secondary);
         padding: 4px 8px;
-        background: rgba(15, 23, 42, 0.4);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        background: var(--color-bg-hover);
+        border-bottom: 1px solid var(--color-border-base);
         font-weight: 600;
       }
 
       td {
         padding: 6px 8px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+        border-bottom: 1px solid var(--color-border-light);
       }
 
       tr.row-buy td {
-        background: rgba(16, 185, 129, 0.02);
+        background: var(--color-up-bg);
       }
       tr.row-sell td {
-        background: rgba(239, 68, 68, 0.02);
+        background: var(--color-down-bg);
       }
 
       .badge {
@@ -551,12 +619,12 @@ const formatAddress = (addr) => {
         font-weight: 700;
 
         &.buy {
-          background: rgba(16, 185, 129, 0.15);
-          color: #10b981;
+          background: var(--color-up-bg);
+          color: var(--color-up);
         }
         &.sell {
-          background: rgba(239, 68, 68, 0.15);
-          color: #ef4444;
+          background: var(--color-down-bg);
+          color: var(--color-down);
         }
       }
     }
@@ -578,14 +646,14 @@ const formatAddress = (addr) => {
     .flow-header {
       font-size: 11px;
       font-weight: 700;
-      color: #94a3b8;
+      color: var(--color-text-tertiary);
       margin-bottom: 6px;
     }
 
     .flow-item {
-      background: rgba(15, 23, 42, 0.3);
-      border: 1px solid rgba(255, 255, 255, 0.04);
-      border-radius: 8px;
+      background: var(--color-bg-hover);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-lg);
       padding: 8px;
       margin-bottom: 6px;
       display: flex;
@@ -593,7 +661,7 @@ const formatAddress = (addr) => {
       gap: 4px;
 
       &:hover {
-        border-color: rgba(59, 130, 246, 0.25);
+        border-color: var(--color-border-focus);
       }
 
       .flow-meta {
@@ -606,7 +674,7 @@ const formatAddress = (addr) => {
         }
         .usd {
           font-size: 10px;
-          color: #64748b;
+          color: var(--color-text-secondary);
         }
       }
 
@@ -614,7 +682,7 @@ const formatAddress = (addr) => {
         display: flex;
         align-items: center;
         gap: 6px;
-        background: rgba(15, 23, 42, 0.2);
+        background: var(--color-bg-card);
         padding: 4px 6px;
         border-radius: 4px;
 
@@ -625,12 +693,12 @@ const formatAddress = (addr) => {
 
           .label {
             font-size: 8px;
-            color: #64748b;
+            color: var(--color-text-secondary);
           }
           .address {
             font-size: 10px;
-            font-family: monospace;
-            color: #f1f5f9;
+            font-family: var(--font-mono);
+            color: var(--color-text-primary);
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -639,7 +707,7 @@ const formatAddress = (addr) => {
 
         .arrow-right {
           font-size: 12px;
-          color: #64748b;
+          color: var(--color-text-secondary);
         }
       }
 
@@ -647,7 +715,7 @@ const formatAddress = (addr) => {
         display: flex;
         justify-content: space-between;
         font-size: 9px;
-        color: #64748b;
+        color: var(--color-text-secondary);
       }
     }
   }
@@ -655,16 +723,16 @@ const formatAddress = (addr) => {
 
 /* 反事实沙箱样式 */
 .cf-alert-summary {
-  background: rgba(139, 92, 246, 0.08);
-  border: 1px dashed rgba(139, 92, 246, 0.2);
-  border-radius: 8px;
+  background: var(--color-cognition-bg);
+  border: 1px dashed var(--color-cognition-border);
+  border-radius: var(--radius-lg);
   padding: 10px 14px;
   margin-bottom: 12px;
 
   :deep(.cf-narrative-title) {
     font-size: 12px;
     font-weight: 700;
-    color: #c084fc;
+    color: var(--color-cognition);
     margin: 0 0 6px 0;
     display: flex;
     align-items: center;
@@ -673,7 +741,7 @@ const formatAddress = (addr) => {
 
   :deep(li) {
     font-size: 11px;
-    color: #cbd5e1;
+    color: var(--color-text-secondary);
     margin-bottom: 4px;
     list-style-type: none;
     padding-left: 12px;
@@ -684,58 +752,56 @@ const formatAddress = (addr) => {
       content: '•';
       position: absolute;
       left: 0;
-      color: #c084fc;
+      color: var(--color-cognition);
     }
   }
 
   :deep(.cf-code) {
-    background: rgba(15, 23, 42, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--color-bg-hover);
+    border: 1px solid var(--color-border-light);
     border-radius: 4px;
     padding: 1px 4px;
-    color: #f472b6;
+    color: var(--color-cognition);
     font-size: 10px;
   }
 }
 
 /* 通用 JSON */
 .fallback-json-box {
-  background: rgba(15, 23, 42, 0.5);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 8px;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
   padding: 8px;
 
   .json-code {
     margin: 0;
     font-size: 10px;
-    font-family: monospace;
-    color: #94a3b8;
+    font-family: var(--font-code);
+    color: var(--color-text-tertiary);
     line-height: 1.3;
   }
 }
 
 // 辅助样式
 .text-up {
-  color: #10b981;
+  color: var(--color-up);
 }
 .text-down {
-  color: #ef4444;
+  color: var(--color-down);
 }
 .text-muted {
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 .font-mono {
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 .font-bold {
   font-weight: 700;
 }
 .text-glow {
-  color: #c084fc;
-  text-shadow: 0 0 8px rgba(192, 132, 252, 0.4);
+  color: var(--color-cognition);
 }
 .font-bold.text-glow {
-  color: #e879f9;
-  text-shadow: 0 0 8px rgba(232, 121, 249, 0.45);
+  color: var(--color-cognition);
 }
 </style>

@@ -8,18 +8,24 @@ const refreshTokenData = {
 }
 
 const bootstrapSession = async (page, roles) => {
-  await page.addInitScript(({ profileRoles }) => {
-    localStorage.setItem('access_token', 'e2e-access-token')
-    localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
-    localStorage.setItem('user_profile', JSON.stringify({
-      userId: 2001,
-      tenantId: 1,
-      username: 'e2e-user',
-      displayName: 'E2E User',
-      roles: profileRoles
-    }))
-  }, { profileRoles: roles })
+  await page.addInitScript(
+    ({ profileRoles }) => {
+      localStorage.setItem('access_token', 'e2e-access-token')
+      localStorage.setItem('token', 'e2e-access-token')
+      localStorage.setItem('refresh_token', 'e2e-refresh-token')
+      localStorage.setItem(
+        'user_profile',
+        JSON.stringify({
+          userId: 2001,
+          tenantId: 1,
+          username: 'e2e-user',
+          displayName: 'E2E User',
+          roles: profileRoles
+        })
+      )
+    },
+    { profileRoles: roles }
+  )
 }
 
 const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-USDT']) => {
@@ -29,17 +35,18 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
     quoteCurrencies: [...defaultQuoteCurrencies]
   }
 
-const ok = (route, data) => route.fulfill({
-  status: 200,
-  contentType: 'application/json',
-  body: JSON.stringify({
-    code: 200,
-    message: 'Success',
-    data
-  })
-})
+  const ok = (route, data) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 200,
+        message: 'Success',
+        data
+      })
+    })
 
-const sockJsMockModule = `
+  const sockJsMockModule = `
   export default class SockJS {
     constructor(url) {
       this.url = url
@@ -51,7 +58,7 @@ const sockJsMockModule = `
   }
 `
 
-const stompMockModule = `
+  const stompMockModule = `
   export class Client {
     constructor(options = {}) {
       this.options = options
@@ -73,12 +80,23 @@ const stompMockModule = `
 
   const normalizeSymbol = (raw, preferredQuote) => {
     if (!raw) return null
-    const value = String(raw).trim().toUpperCase().replace('_', '-').replace('/', '-').replace(/\s+/g, '')
+    const value = String(raw)
+      .trim()
+      .toUpperCase()
+      .replace('_', '-')
+      .replace('/', '-')
+      .replace(/\s+/g, '')
     if (value.includes('-')) return value
-    const quoteCandidates = Array.from(new Set([
-      String(preferredQuote || '').toUpperCase().trim(),
-      ...state.quoteCurrencies
-    ].filter(Boolean))).sort((a, b) => b.length - a.length)
+    const quoteCandidates = Array.from(
+      new Set(
+        [
+          String(preferredQuote || '')
+            .toUpperCase()
+            .trim(),
+          ...state.quoteCurrencies
+        ].filter(Boolean)
+      )
+    ).sort((a, b) => b.length - a.length)
     for (const quote of quoteCandidates) {
       if (value.endsWith(quote) && value.length > quote.length) {
         return `${value.slice(0, -quote.length)}-${quote}`
@@ -159,15 +177,17 @@ const stompMockModule = `
     if (path.endsWith('/api/alerts/unread/count')) {
       return ok(route, { count: 0 })
     }
-    const isUserSymbolsGet = method === 'GET' &&
+    const isUserSymbolsGet =
+      method === 'GET' &&
       (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols'))
-    const isUserSymbolsPut = method === 'PUT' &&
+    const isUserSymbolsPut =
+      method === 'PUT' &&
       (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols'))
 
     if (isUserSymbolsGet) {
       return ok(route, {
         selectedSymbols: state.selectedSymbols,
-        availableSymbols: state.availableSymbols.map(symbol => ({
+        availableSymbols: state.availableSymbols.map((symbol) => ({
           symbol,
           displayName: symbol,
           baseCurrency: symbol.split('-')[0],
@@ -177,9 +197,9 @@ const stompMockModule = `
       })
     }
     if (path.endsWith('/api/user/preferences/symbols/quote-currencies') && method === 'GET') {
-      const quoteStats = state.quoteCurrencies.map(quote => ({
+      const quoteStats = state.quoteCurrencies.map((quote) => ({
         quoteCurrency: quote,
-        symbolCount: state.availableSymbols.filter(symbol => symbol.endsWith(`-${quote}`)).length,
+        symbolCount: state.availableSymbols.filter((symbol) => symbol.endsWith(`-${quote}`)).length,
         exchangeCount: 3
       }))
       return ok(route, quoteStats)
@@ -212,7 +232,7 @@ const stompMockModule = `
     if (isUserSymbolsPut) {
       const payload = req.postDataJSON() || {}
       const submitted = Array.isArray(payload.symbols) ? payload.symbols : []
-      state.selectedSymbols = [...new Set(submitted.map(item => String(item).toUpperCase()))]
+      state.selectedSymbols = [...new Set(submitted.map((item) => String(item).toUpperCase()))]
       return ok(route, {
         selectedSymbols: state.selectedSymbols
       })
@@ -261,19 +281,28 @@ const stompMockModule = `
       })
     }
     if (path.endsWith('/api/symbol-config/candidates')) {
-      return ok(route, defaultAvailableSymbols.map(symbol => ({
-        symbol,
-        exchangeCount: 3,
-        exchanges: ['okx', 'binance', 'bybit']
-      })))
+      return ok(
+        route,
+        defaultAvailableSymbols.map((symbol) => ({
+          symbol,
+          exchangeCount: 3,
+          exchanges: ['okx', 'binance', 'bybit']
+        }))
+      )
     }
-    if (path.endsWith('/api/symbol-config/collectable') || path.endsWith('/api/symbol-config/active')) {
-      return ok(route, defaultAvailableSymbols.map(symbol => ({
-        symbol,
-        baseCurrency: symbol.split('-')[0],
-        quoteCurrency: 'USDT',
-        displayName: symbol
-      })))
+    if (
+      path.endsWith('/api/symbol-config/collectable') ||
+      path.endsWith('/api/symbol-config/active')
+    ) {
+      return ok(
+        route,
+        defaultAvailableSymbols.map((symbol) => ({
+          symbol,
+          baseCurrency: symbol.split('-')[0],
+          quoteCurrency: 'USDT',
+          displayName: symbol
+        }))
+      )
     }
 
     return ok(route, {})
@@ -316,9 +345,9 @@ test('symbol preference persists after save and reload', async ({ page }) => {
   await symbolCheckbox(preferenceDialog, 'SOL-USDT').click()
   await expect(symbolCheckboxInput(preferenceDialog, 'SOL-USDT')).toHaveClass(/is-checked/)
 
-  const saveRequest = page.waitForResponse(response =>
-    response.url().includes('/api/user/symbols') &&
-    response.request().method() === 'PUT'
+  const saveRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/user/symbols') && response.request().method() === 'PUT'
   )
   await preferenceDialog.getByRole('button', { name: '保存' }).click()
   await saveRequest
@@ -343,9 +372,10 @@ test('custom symbol can be validated and added from preference dialog', async ({
   const preferenceDialog = page.locator('.el-dialog:has-text("自选交易对")').last()
 
   await preferenceDialog.getByPlaceholder('输入 BTCUSDT / BTCUSDC / ETHBTC').fill('DOGEUSDT')
-  const addRequest = page.waitForResponse(response =>
-    response.url().includes('/api/user/preferences/symbols/custom') &&
-    response.request().method() === 'POST'
+  const addRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/user/preferences/symbols/custom') &&
+      response.request().method() === 'POST'
   )
   await preferenceDialog.getByRole('button', { name: '自动校验并添加' }).click()
   await addRequest
@@ -355,7 +385,9 @@ test('custom symbol can be validated and added from preference dialog', async ({
   await expect(symbolCheckboxInput(preferenceDialog, 'DOGE-USDT')).toHaveClass(/is-checked/)
 })
 
-test('custom btc-quote symbol can be validated and added from preference dialog', async ({ page }) => {
+test('custom btc-quote symbol can be validated and added from preference dialog', async ({
+  page
+}) => {
   await bootstrapSession(page, ['ROLE_ADMIN'])
   const state = await setupApiMocks(page, ['ROLE_ADMIN'], ['BTC-USDT'])
 
@@ -364,9 +396,10 @@ test('custom btc-quote symbol can be validated and added from preference dialog'
   const preferenceDialog = page.locator('.el-dialog:has-text("自选交易对")').last()
 
   await preferenceDialog.getByPlaceholder('输入 BTCUSDT / BTCUSDC / ETHBTC').fill('ETHBTC')
-  const addRequest = page.waitForResponse(response =>
-    response.url().includes('/api/user/preferences/symbols/custom') &&
-    response.request().method() === 'POST'
+  const addRequest = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/user/preferences/symbols/custom') &&
+      response.request().method() === 'POST'
   )
   await preferenceDialog.getByRole('button', { name: '自动校验并添加' }).click()
   await addRequest
@@ -374,4 +407,46 @@ test('custom btc-quote symbol can be validated and added from preference dialog'
   expect(state.selectedSymbols).toContain('ETH-BTC')
   await expect(symbolCheckbox(preferenceDialog, 'ETH-BTC')).toBeVisible()
   await expect(symbolCheckboxInput(preferenceDialog, 'ETH-BTC')).toHaveClass(/is-checked/)
+})
+
+test('mobile navigation opens as an accessible drawer and closes after routing', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await bootstrapSession(page, ['ROLE_USER'])
+  await setupApiMocks(page, ['ROLE_USER'])
+
+  await page.goto('/market')
+  await expect(page.getByText('实时行情')).toBeVisible()
+
+  const aside = page.locator('.layout-aside')
+  const openNavigation = page.getByRole('button', { name: '打开侧边导航' })
+  await expect(openNavigation).toHaveAttribute('aria-expanded', 'false')
+  await expect(aside).toHaveAttribute('aria-hidden', 'true')
+
+  await openNavigation.click()
+  await expect(page.locator('.collapse-btn[aria-label="关闭侧边导航"]')).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  await expect(aside).toHaveClass(/is-mobile-open/)
+  await expect(aside).toHaveAttribute('aria-hidden', 'false')
+  await expect(page.locator('.main-container')).toHaveAttribute('aria-hidden', 'true')
+  await expect(page.getByRole('button', { name: '关闭侧边导航' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '关闭侧边导航' })).toBeFocused()
+  await expect.poll(async () => Math.round((await aside.boundingBox())?.x ?? -999)).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('mobile-navigation.png'), fullPage: true })
+
+  await page.keyboard.press('Escape')
+  await expect(aside).not.toHaveClass(/is-mobile-open/)
+  await expect(openNavigation).toBeFocused()
+
+  await openNavigation.click()
+  await page.getByText('运行总览', { exact: true }).click()
+  await expect(page).toHaveURL(/\/dashboard$/)
+  await expect(aside).not.toHaveClass(/is-mobile-open/)
+  await expect(page.getByRole('button', { name: '打开侧边导航' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
 })

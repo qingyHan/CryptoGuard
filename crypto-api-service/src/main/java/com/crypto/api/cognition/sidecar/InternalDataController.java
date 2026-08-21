@@ -348,14 +348,12 @@ public class InternalDataController {
     // 盘口快照
     // ─────────────────────────────────────────────────────────────────
     @GetMapping("/orderbook")
-    public Object getOrderbookSnapshot(
-            @RequestParam String symbol,
-            @RequestParam String ts) {
+    public Object getOrderbookSnapshot(@RequestParam String symbol) {
         try {
             Map<String, Object> snapshot = orderbookSource.latestNear(MarketEvent.builder()
-                    .eventType("INTERNAL_ORDERBOOK_QUERY")
+                    .eventType("INTERNAL_ORDERBOOK_LATEST_QUERY")
                     .symbol(symbol)
-                    .triggerTime(parseTs(ts))
+                    .triggerTime(LocalDateTime.now())
                     .build());
             if (snapshot == null || snapshot.isEmpty()) {
                 return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));

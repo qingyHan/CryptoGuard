@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { getUserProfile, fetchMe } from '@/api/auth'
+import { getUserProfile, fetchMe, restoreDevelopmentDemoSession } from '@/api/auth'
 import { ensureAccessToken, getAccessToken, getRefreshToken } from '@/utils/request'
 export { canAccessRouteMeta } from './routeAccess'
 import { canAccessRouteMeta } from './routeAccess'
@@ -82,6 +82,18 @@ export const routes = [
           eyebrow: 'ALERTS',
           description: '聚合、分发与协同处置异常事件，含 Why-Engine 智能追因。',
           icon: 'BellFilled'
+        }
+      },
+      {
+        path: 'copilot',
+        name: 'Copilot',
+        component: () => import('@/views/Copilot.vue'),
+        meta: {
+          title: '智能研判',
+          eyebrow: 'COGNITION',
+          description: '跨行情、预警、套利、数据质量与运行态的只读证据研判工作台。',
+          icon: 'Cpu',
+          module: 'cognition'
         }
       },
       {
@@ -200,7 +212,9 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach(async (to, from, next) => {
+export const authenticationGuard = async (to, from, next) => {
+  // Vite 本地演示只持久化一个非敏感标记；页面刷新后在路由检查前恢复内存 token。
+  restoreDevelopmentDemoSession()
   // [C-08 修复] 不再读 localStorage('access_token')，统一通过内存 accessToken；
   // 兼容期：若内存 access 不存在但 refresh 存在，仍视为"待续签"放行受保护页，
   // 由 request 拦截器的 401 处理触发刷新（H-W1 修复后生效）。
@@ -208,7 +222,9 @@ router.beforeEach(async (to, from, next) => {
   const refresh = getRefreshToken()
   let token = access || refresh
   if (to.meta?.public) {
-    if (to.path === '/login' && token) {
+    // 只有已持有 access token 才跳过登录页；仅有 refresh token 时可能正处于
+    // 续签退避期，强制跳转会与受保护页守卫形成 /login ↔ /dashboard 循环。
+    if (to.path === '/login' && access) {
       next('/dashboard')
       return
     }
@@ -239,6 +255,8 @@ router.beforeEach(async (to, from, next) => {
     return
   }
   next()
-})
+}
+
+router.beforeEach(authenticationGuard)
 
 export default router

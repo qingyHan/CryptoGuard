@@ -68,6 +68,7 @@ defineExpose({ scrollToBottom })
 <style scoped lang="scss">
 .chat-messages-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 24px;
   display: flex;

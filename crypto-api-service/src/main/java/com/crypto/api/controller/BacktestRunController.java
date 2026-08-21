@@ -9,6 +9,7 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.BacktestService;
+import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
@@ -48,6 +49,7 @@ public class BacktestRunController {
     private final BacktestRunStore backtestRunStore;
     private final BacktestRunPersistenceService persistenceService;
     private final TradingStrategyRegistry strategyRegistry;
+    private final PaperTradingService paperTradingService;
 
     // ── Micrometer metrics ───────────────────────────────────────────────────
     /** End-to-end latency of a single backtest run (data-load + strategy execution). */
@@ -62,12 +64,14 @@ public class BacktestRunController {
             BacktestRunStore backtestRunStore,
             BacktestRunPersistenceService persistenceService,
             TradingStrategyRegistry strategyRegistry,
+            PaperTradingService paperTradingService,
             MeterRegistry meterRegistry) {
         this.backtestService      = backtestService;
         this.backtestDataService  = backtestDataService;
         this.backtestRunStore     = backtestRunStore;
         this.persistenceService   = persistenceService;
         this.strategyRegistry     = strategyRegistry;
+        this.paperTradingService  = paperTradingService;
 
         this.backtestRunTimer = Timer.builder("backtest.run.duration")
                 .description("End-to-end duration of one backtest POST /runs request")
@@ -181,6 +185,15 @@ public class BacktestRunController {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "run not found");
         }
         return ApiResponse.success(result.getEquityCurve());
+    }
+
+    @PostMapping("/runs/{runId}/paper-trading-account")
+    public ApiResponse<com.crypto.api.service.support.PaperTradingSnapshot> createPaperTradingAccount(
+            @PathVariable String runId) {
+        if (!RUN_ID_PATTERN.matcher(runId).matches()) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid runId format");
+        }
+        return ApiResponse.success(paperTradingService.startFromBacktestRun(runId));
     }
 
     private BacktestResult resolveAccessibleRun(String runId) {

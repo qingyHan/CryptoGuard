@@ -39,11 +39,23 @@ public class PaperTradingPersistenceService {
 
     @Transactional
     public void saveSnapshot(PaperTradingSnapshot snapshot) {
+        saveSnapshot(snapshot, false);
+    }
+
+    /** 系统调度路径：按 accountId 加载并保留原账户归属。 */
+    @Transactional
+    public void saveSnapshotSystem(PaperTradingSnapshot snapshot) {
+        saveSnapshot(snapshot, true);
+    }
+
+    private void saveSnapshot(PaperTradingSnapshot snapshot, boolean systemLookup) {
         if (snapshot == null) {
             return;
         }
         try {
-            PaperTradingPosition existing = selectAccessiblePosition(snapshot.getAccountId());
+            PaperTradingPosition existing = systemLookup
+                    ? selectSystemPosition(snapshot.getAccountId())
+                    : selectAccessiblePosition(snapshot.getAccountId());
             int persistedTradeCount = existing == null || existing.getTradeCount() == null
                     ? 0
                     : Math.max(0, existing.getTradeCount());
@@ -57,6 +69,11 @@ public class PaperTradingPersistenceService {
                 // 都不得用当前上下文覆写账户的 tenant/user。
                 entity.setTenantId(existing.getTenantId());
                 entity.setUserId(existing.getUserId());
+                // 来源只在由受权回测创建时写入；后续实时快照不得丢失审计链。
+                entity.setSourceBacktestRunId(existing.getSourceBacktestRunId());
+                entity.setSourceDataVersion(existing.getSourceDataVersion());
+                entity.setSourceCodeVersion(existing.getSourceCodeVersion());
+                entity.setSourceOwnerKey(existing.getSourceOwnerKey());
                 positionMapper.updateById(entity);
             }
             appendNewTrades(snapshot, persistedTradeCount);
@@ -67,6 +84,22 @@ public class PaperTradingPersistenceService {
                     ? runtimeException
                     : new RuntimeException("save paper trading snapshot failed", ex);
         }
+    }
+
+    /**
+     * 按当前用户所属范围查找由指定回测运行创建的账户，用于幂等续建。
+     */
+    public PaperTradingSnapshot findAccessibleSnapshotBySourceRun(String sourceRunId) {
+        if (sourceRunId == null || sourceRunId.isBlank()) {
+            return null;
+        }
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getSourceBacktestRunId, sourceRunId)
+                .eq(PaperTradingPosition::getTenantId, CurrentUserContext.tenantIdOrDefault())
+                .eq(PaperTradingPosition::getSourceOwnerKey, sourceOwnerKey());
+        wrapper.last("LIMIT 1");
+        PaperTradingPosition position = positionMapper.selectOne(wrapper);
+        return position == null ? null : toSnapshot(position);
     }
 
     public PaperTradingEngine loadEngine(String accountId) {
@@ -91,38 +124,7 @@ public class PaperTradingPersistenceService {
         if (position == null) {
             throw new BusinessException(BizCode.BACKTEST_RUN_NOT_FOUND, "paper trading account not found");
         }
-        try {
-            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
-            BacktestTradingEngine.State state = objectMapper.readValue(
-                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
-            BacktestResult result = position.getResultJson() == null || position.getResultJson().isBlank()
-                    ? null
-                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
-            return PaperTradingSnapshot.builder()
-                    .accountId(position.getAccountId())
-                    .symbol(position.getSymbol())
-                    .strategyType(position.getStrategyType())
-                    .status(position.getStatus())
-                    .advisoryOnly(true)
-                    .initialCash(position.getInitialCash())
-                    .result(result)
-                    .feedMode(position.getFeedMode())
-                    .interval(position.getInterval() == null ? params.getInterval() : position.getInterval())
-                    .lastBarTimestamp(position.getLastBarTimestamp())
-                    .signal(position.getLastSignal())
-                    .signalSource(position.getSignalSource())
-                    .dataSource(position.getDataSource())
-                    .dataFreshnessMs(position.getDataFreshnessMs())
-                    .engineState(state)
-                    .params(params)
-                    .updatedAt(position.getUpdatedAt() == null
-                            ? DateTimeUtil.nowUtcInstant().toEpochMilli()
-                            : DateTimeUtil.utcDateTimeToInstant(position.getUpdatedAt()).toEpochMilli())
-                    .build();
-        } catch (Exception ex) {
-            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
-                    "paper trading account snapshot is invalid", ex);
-        }
+        return toSnapshot(position);
     }
 
     public List<Trade> listTrades(String accountId) {
@@ -193,6 +195,50 @@ public class PaperTradingPersistenceService {
         }
     }
 
+    private PaperTradingSnapshot toSnapshot(PaperTradingPosition position) {
+        try {
+            BacktestParams params = objectMapper.readValue(position.getParamsJson(), BacktestParams.class);
+            BacktestTradingEngine.State state = objectMapper.readValue(
+                    position.getEngineStateJson(), BacktestTradingEngine.State.class);
+            BacktestResult result = position.getResultJson() == null || position.getResultJson().isBlank()
+                    ? null
+                    : objectMapper.readValue(position.getResultJson(), BacktestResult.class);
+            return PaperTradingSnapshot.builder()
+                    .accountId(position.getAccountId())
+                    .symbol(position.getSymbol())
+                    .strategyType(position.getStrategyType())
+                    .status(position.getStatus())
+                    .advisoryOnly(true)
+                    .initialCash(position.getInitialCash())
+                    .result(result)
+                    .feedMode(position.getFeedMode())
+                    .interval(position.getInterval() == null ? params.getInterval() : position.getInterval())
+                    .lastBarTimestamp(position.getLastBarTimestamp())
+                    .signal(position.getLastSignal())
+                    .signalSource(position.getSignalSource())
+                    .dataSource(position.getDataSource())
+                    .dataFreshnessMs(position.getDataFreshnessMs())
+                    .sourceBacktestRunId(position.getSourceBacktestRunId())
+                    .sourceDataVersion(position.getSourceDataVersion())
+                    .sourceCodeVersion(position.getSourceCodeVersion())
+                    .engineState(state)
+                    .params(params)
+                    .updatedAt(position.getUpdatedAt() == null
+                            ? DateTimeUtil.nowUtcInstant().toEpochMilli()
+                            : DateTimeUtil.utcDateTimeToInstant(position.getUpdatedAt()).toEpochMilli())
+                    .build();
+        } catch (Exception ex) {
+            throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID,
+                    "paper trading account snapshot is invalid", ex);
+        }
+    }
+
+    private PaperTradingPosition selectSystemPosition(String accountId) {
+        LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PaperTradingPosition::getAccountId, accountId).last("LIMIT 1");
+        return positionMapper.selectOne(wrapper);
+    }
+
     private PaperTradingPosition selectAccessiblePosition(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PaperTradingPosition::getAccountId, accountId)
@@ -203,6 +249,11 @@ public class PaperTradingPersistenceService {
         }
         wrapper.last("LIMIT 1");
         return positionMapper.selectOne(wrapper);
+    }
+
+    private String sourceOwnerKey() {
+        Long userId = CurrentUserContext.userIdOrNull();
+        return userId == null ? "SYSTEM" : "USER:" + userId;
     }
 
     private PaperTradingPosition toPositionEntity(PaperTradingSnapshot snapshot) throws Exception {
@@ -224,6 +275,12 @@ public class PaperTradingPersistenceService {
                 .signalSource(snapshot.getSignalSource())
                 .dataSource(snapshot.getDataSource())
                 .dataFreshnessMs(snapshot.getDataFreshnessMs())
+                .sourceBacktestRunId(snapshot.getSourceBacktestRunId())
+                .sourceDataVersion(snapshot.getSourceDataVersion())
+                .sourceCodeVersion(snapshot.getSourceCodeVersion())
+                .sourceOwnerKey(snapshot.getSourceBacktestRunId() == null
+                        ? null
+                        : sourceOwnerKey())
                 .paramsJson(objectMapper.writeValueAsString(snapshot.getParams()))
                 .engineStateJson(objectMapper.writeValueAsString(snapshot.getEngineState()))
                 .resultJson(objectMapper.writeValueAsString(result))

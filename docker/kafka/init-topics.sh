@@ -25,9 +25,11 @@ create_topic() {
 # Retention follows layered strategy for local/dev footprint control.
 create_topic "crypto-trades" 12 86400000
 create_topic "crypto-trades-dwd" 12 86400000
+create_topic "crypto-trades-late" 12 1209600000
 create_topic "crypto-trades-dq-quarantine" 6 259200000
 create_topic "crypto-trades-suspect" 6 259200000
 create_topic "crypto-kline" 6 259200000
+create_topic "crypto-kline-late" 6 1209600000
 create_topic "crypto-alerts" 3 604800000
 # LT6: cross-exchange arbitrage alerts (7 days retention — operational window)
 create_topic "crypto-arbitrage" 3 604800000

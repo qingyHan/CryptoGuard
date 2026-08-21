@@ -1,0 +1,88 @@
+package com.crypto.api.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.MalformedJwtException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+class JwtAuthenticationFilterTest {
+
+    private final JwtTokenProvider tokenProvider = mock(JwtTokenProvider.class);
+    private final JwtRevocationService revocationService = mock(JwtRevocationService.class);
+    private final JwtAuthenticationFilter filter =
+            new JwtAuthenticationFilter(tokenProvider, revocationService);
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void validAccessTokenIsParsedOnlyOnce() throws Exception {
+        String token = "signed-token";
+        Claims claims = mock(Claims.class);
+        when(tokenProvider.parseClaims(token)).thenReturn(claims);
+        when(claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
+                .thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(claims.getId()).thenReturn("jti-1");
+        when(claims.getSubject()).thenReturn("alice");
+        when(claims.get(JwtTokenProvider.CLAIM_ROLES)).thenReturn(List.of("ROLE_USER"));
+        when(claims.get(JwtTokenProvider.CLAIM_USER_ID)).thenReturn(42L);
+        when(claims.get(JwtTokenProvider.CLAIM_TENANT_ID)).thenReturn(7L);
+        when(revocationService.isRevoked("jti-1")).thenReturn(false);
+
+        filter.doFilterInternal(
+                requestWithBearer(token),
+                new MockHttpServletResponse(),
+                new MockFilterChain());
+
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        assertNotNull(authentication);
+        assertEquals("alice", authentication.getName());
+        AuthContext details = (AuthContext) authentication.getDetails();
+        assertEquals(42L, details.getUserId());
+        assertEquals(7L, details.getTenantId());
+        assertEquals(List.of("ROLE_USER"), details.getRoles());
+        verify(tokenProvider, times(1)).parseClaims(token);
+        verifyNoMoreInteractions(tokenProvider);
+        verify(revocationService).isRevoked("jti-1");
+    }
+
+    @Test
+    void malformedTokenContinuesWithoutAuthentication() throws Exception {
+        String token = "malformed-token";
+        when(tokenProvider.parseClaims(token)).thenThrow(new MalformedJwtException("malformed"));
+
+        filter.doFilterInternal(
+                requestWithBearer(token),
+                new MockHttpServletResponse(),
+                new MockFilterChain());
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(tokenProvider, times(1)).parseClaims(token);
+        verifyNoMoreInteractions(tokenProvider);
+        verify(revocationService, never()).isRevoked(org.mockito.ArgumentMatchers.any());
+    }
+
+    private static MockHttpServletRequest requestWithBearer(String token) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        return request;
+    }
+}

@@ -58,7 +58,7 @@ describe('ChatSessionList', () => {
     const wrapper = mountList()
 
     await wrapper.find('.new-session-btn').trigger('click')
-    await wrapper.findAll('.session-item')[1].trigger('click')
+    await wrapper.findAll('.session-select-button')[1].trigger('click')
     await wrapper.findAll('.delete-session-btn')[0].trigger('click')
 
     expect(wrapper.emitted('create')).toHaveLength(1)

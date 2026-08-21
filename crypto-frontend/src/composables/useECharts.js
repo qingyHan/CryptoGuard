@@ -4,23 +4,29 @@
  *   const { chartRef, setOption, resize } = useECharts()
  *   onMounted(() => setOption(myOption))
  */
-import { ref, onMounted, onBeforeUnmount, shallowRef } from 'vue'
+import { ref, onMounted, onBeforeUnmount, shallowRef, unref, watch } from 'vue'
 import { init } from 'echarts/core'
+import { useTheme } from '@/composables/useTheme'
 
 export function useECharts(theme = null) {
   const chartRef = ref(null) // template ref
   const chartInstance = shallowRef(null)
+  const lastOption = shallowRef(null)
+  const { chartThemeName } = useTheme()
+
+  const activeTheme = () => unref(theme) || chartThemeName.value
 
   const initChart = () => {
     if (!chartRef.value) return null
     if (chartInstance.value) {
       chartInstance.value.dispose()
     }
-    chartInstance.value = init(chartRef.value, theme)
+    chartInstance.value = init(chartRef.value, activeTheme())
     return chartInstance.value
   }
 
   const setOption = (option, opts = { notMerge: false }) => {
+    lastOption.value = option
     if (!chartInstance.value) {
       initChart()
     }
@@ -52,12 +58,19 @@ export function useECharts(theme = null) {
     }
   })
 
+  const stopThemeWatch = watch(chartThemeName, () => {
+    if (theme || !chartRef.value || !chartInstance.value) return
+    initChart()
+    if (lastOption.value) chartInstance.value?.setOption(lastOption.value, { notMerge: true })
+  })
+
   onBeforeUnmount(() => {
     window.removeEventListener('resize', resize)
     if (resizeObserver) {
       resizeObserver.disconnect()
       resizeObserver = null
     }
+    stopThemeWatch()
     dispose()
   })
 

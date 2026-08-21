@@ -1,7 +1,7 @@
 <template>
-  <AlertsPage />
+  <AlertsWorkspace />
 </template>
 
 <script setup>
-import AlertsPage from '@/features/alerts/AlertsPage.vue'
+import AlertsWorkspace from '@/features/alerts/AlertsWorkspace.vue'
 </script>

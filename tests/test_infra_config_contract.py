@@ -5,8 +5,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,7 +23,154 @@ KAFKA_TOPICS = (
 )
 COMPOSE = ROOT / "docker-compose.yml"
 FLINK_SUBMITTER = ROOT / "docker" / "flink" / "submit-jobs.sh"
+FLINK_CONFIG = ROOT / "docker" / "flink" / "config.yaml"
 PLATFORM_ENV = ROOT / ".env.example"
+STAGE_OVERLAY = ROOT / "deploy" / "k8s" / "overlays" / "stage"
+PRODUCTION_SECRET_MATERIALIZER = ROOT / "deploy" / "scripts" / "Set-K8sProductionSecrets.ps1"
+
+
+WORKLOAD_SECRET_ALLOWLISTS = {
+    "api-deployment.yaml": {
+        "MYSQL_PASSWORD": ("MYSQL_PASSWORD", False),
+        "CLICKHOUSE_PASSWORD": ("CLICKHOUSE_PASSWORD", False),
+        "REDIS_PASSWORD": ("REDIS_PASSWORD", False),
+        "COGNITION_CASELIB_DATASOURCE_PASSWORD": ("POSTGRES_PASSWORD", False),
+        "JWT_SECRET": ("JWT_SECRET", False),
+        "JWT_SECRET_ROTATION": ("JWT_SECRET_ROTATION", True),
+        "COGNITION_PY_INTERNAL_TOKEN": ("COGNITION_PY_INTERNAL_TOKEN", False),
+        "JAVA_API_INTERNAL_TOKEN": ("JAVA_API_INTERNAL_TOKEN", False),
+        "JAVA_API_INTERNAL_TOKEN_ROTATION": ("JAVA_API_INTERNAL_TOKEN_ROTATION", True),
+        "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD": (
+            "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
+            False,
+        ),
+        "ALERT_WEBHOOK_URL": ("ALERT_WEBHOOK_URL", True),
+        "ALERT_WEBHOOK_SECRET": ("ALERT_WEBHOOK_SECRET", True),
+        "ALERT_EMAIL_PROVIDER_URL": ("ALERT_EMAIL_PROVIDER_URL", True),
+        "ALERT_EMAIL_PROVIDER_SECRET": ("ALERT_EMAIL_PROVIDER_SECRET", True),
+        "ALERT_TELEGRAM_BOT_TOKEN": ("ALERT_TELEGRAM_BOT_TOKEN", True),
+        "ALERT_TELEGRAM_CHAT_ID": ("ALERT_TELEGRAM_CHAT_ID", True),
+    },
+    "cognition-py-deployment.yaml": {
+        "PG_PASSWORD": ("POSTGRES_PASSWORD", False),
+        "REDIS_PASSWORD": ("REDIS_PASSWORD", False),
+        "CLICKHOUSE_PASSWORD": ("CLICKHOUSE_PASSWORD", False),
+        "COGNITION_LLM_PRIMARY_BASE_URL": ("COGNITION_LLM_PRIMARY_BASE_URL", False),
+        "COGNITION_LLM_PRIMARY_MODEL": ("COGNITION_LLM_PRIMARY_MODEL", False),
+        "COGNITION_LLM_PRIMARY_KEY": ("COGNITION_LLM_PRIMARY_KEY", False),
+        "JAVA_API_INTERNAL_TOKEN": ("JAVA_API_INTERNAL_TOKEN", False),
+        "COGNITION_PY_INTERNAL_TOKEN": ("COGNITION_PY_INTERNAL_TOKEN", False),
+        "COGNITION_PY_INTERNAL_TOKEN_ROTATION": (
+            "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+            True,
+        ),
+    },
+    "collector-deployment.yaml": {
+        "CLICKHOUSE_PASSWORD": ("CLICKHOUSE_PASSWORD", False),
+        "REDIS_PASSWORD": ("REDIS_PASSWORD", False),
+        "SYMBOL_MAPPING_AUTH_PASSWORD": (
+            "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
+            False,
+        ),
+    },
+}
+
+
+def test_token_rotation_reads_only_directional_token_inputs():
+    """令牌轮换不得把数据库、LLM、通知或迁移凭据读入 PowerShell 内存。"""
+    source = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
+    marker = "# 轮换只读取六个令牌，避免把数据库、LLM 与通知凭据带入当前进程。"
+    assert source.count(marker) == 1, "token-only 输入分支必须保持唯一且可审计"
+    token_branch = source.split(marker, 1)[1].split("} elseif ($clearOnly) {", 1)[0]
+    resolved_names = set(
+        re.findall(r'Resolve-EnvironmentValue -Name "([A-Z0-9_]+)"', token_branch)
+    )
+
+    assert resolved_names == {
+        "JWT_SECRET",
+        "JWT_SECRET_ROTATION",
+        "COGNITION_PY_INTERNAL_TOKEN",
+        "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+        "JAVA_API_INTERNAL_TOKEN",
+        "JAVA_API_INTERNAL_TOKEN_ROTATION",
+    }
+
+
+def test_token_retirement_window_matches_deployed_refresh_lifetime():
+    """生产 refresh token 寿命与 overlap 最短保留窗口必须是同一固定不变量。"""
+    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+    source = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
+    match = re.search(r"\$JwtRefreshLifetimeMs\s*=\s*(\d+)L", source)
+
+    assert match, "Secret materializer 必须声明可审计的 JWT refresh 等待窗口"
+    assert int(configmap["data"]["JWT_REFRESH_EXPIRATION"]) == int(match.group(1))
+    assert 'Assert-LiveConfigMatches `' in source
+    assert '-Name "JWT_REFRESH_EXPIRATION" `' in source
+    assert "-RequirePresent $true" in source
+
+
+def test_production_token_weak_pattern_policy_is_aligned_across_runtimes():
+    java_policy = (
+        ROOT
+        / "crypto-api-service/src/main/java/com/crypto/api/security/ProductionTokenPolicy.java"
+    ).read_text(encoding="utf-8")
+    python_policy = (
+        ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/config.py"
+    ).read_text(encoding="utf-8")
+    powershell_policy = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
+    required_patterns = {
+        "admin123456",
+        "changeme",
+        "replace_with",
+        "local-dev",
+        "local_dev",
+        "local-placeholder",
+        "default",
+        "test-secret",
+        "test_secret",
+        "test-token",
+        "test_token",
+        "example",
+    }
+
+    for pattern in required_patterns:
+        assert f'"{pattern}"' in java_policy
+        assert f'"{pattern}"' in python_policy
+        assert pattern in powershell_policy
+
+
+def _deployment_container(path: Path) -> dict:
+    deployment = yaml.safe_load(path.read_text(encoding="utf-8"))
+    containers = deployment["spec"]["template"]["spec"]["containers"]
+    assert len(containers) == 1, f"{path.name} 的契约需要显式处理每个容器"
+    return containers[0]
+
+
+def test_kubernetes_workloads_use_exact_secret_key_allowlists():
+    """工作负载只能读取其职责需要的 Secret 键，禁止整包注入。"""
+    for filename, expected in WORKLOAD_SECRET_ALLOWLISTS.items():
+        container = _deployment_container(K8S_BASE / filename)
+        env_from = container.get("envFrom", [])
+        assert all("secretRef" not in item for item in env_from), (
+            f"{filename} 禁止通过 envFrom.secretRef 获取整个 Secret"
+        )
+
+        env = container.get("env", [])
+        names = [item["name"] for item in env]
+        assert len(names) == len(set(names)), f"{filename} 存在重复环境变量"
+
+        actual = {}
+        for item in env:
+            secret_ref = item.get("valueFrom", {}).get("secretKeyRef")
+            if secret_ref is None:
+                continue
+            assert secret_ref["name"] == "crypto-secrets"
+            actual[item["name"]] = (
+                secret_ref["key"],
+                secret_ref.get("optional", False),
+            )
+
+        assert actual == expected, f"{filename} 的 Secret 暴露白名单发生漂移"
 
 
 def _clickhouse_database_from_ddl() -> str:
@@ -72,6 +222,44 @@ def test_clickhouse_tables_are_defined_exactly_once():
     assert not duplicates, "以下 ClickHouse 表被重复定义：" + "; ".join(
         f"{table} -> {files}" for table, files in duplicates.items()
     )
+
+
+def test_clickhouse_datetime_epoch_millis_conversion_is_24_11_compatible():
+    """DateTime 字段不得使用只接受 DateTime64 的毫秒转换函数。"""
+    schema_text = LAYERED_SCHEMA.read_text(encoding="utf-8")
+
+    assert "toUnixTimestamp64Milli(evaluated_at)" not in schema_text
+    assert "toInt64(toUnixTimestamp(evaluated_at) * 1000)" in schema_text
+
+
+def test_local_flink_runtime_is_safe_for_a_low_memory_java21_host():
+    """默认只启动一个 worker，并保留挂载配置丢失时必需的 Java 21 opens。"""
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    config = yaml.safe_load(FLINK_CONFIG.read_text(encoding="utf-8"))
+
+    assert compose["flink-taskmanager-2"]["profiles"] == ["scale"]
+    assert "flink-taskmanager-2" not in compose["flink-job-submitter"]["depends_on"]
+    assert compose["flink-jobmanager"]["deploy"]["resources"]["limits"]["memory"] == "896M"
+    assert compose["flink-taskmanager"]["deploy"]["resources"]["limits"]["memory"] == "1280M"
+    assert config["jobmanager"]["memory"]["process"]["size"] == "768m"
+    assert config["taskmanager"]["memory"]["process"]["size"] == "1152m"
+    assert config["taskmanager"]["numberOfTaskSlots"] == 8
+    java_opts = config["env"]["java"]["opts"]["all"]
+    assert "--add-opens=java.base/java.lang=ALL-UNNAMED" in java_opts
+    assert "--add-opens=java.base/java.util=ALL-UNNAMED" in java_opts
+
+
+def test_flink_state_volume_permissions_and_kline_parallelism_are_wired():
+    """命名卷必须先交给 flink-user，Kline 并行度必须从 Compose 传到提交器。"""
+    compose_text = COMPOSE.read_text(encoding="utf-8")
+    submitter_text = FLINK_SUBMITTER.read_text(encoding="utf-8")
+
+    assert 'user: "0:0"' in compose_text
+    assert "chown -R flink-user:flink-user /opt/flink/checkpoints /opt/flink/savepoints" in compose_text
+    assert "condition: service_completed_successfully" in compose_text
+    assert "KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}" in compose_text
+    assert 'KLINE_AGGREGATION_PARALLELISM="${KLINE_AGGREGATION_PARALLELISM:-2}"' in submitter_text
+    assert '--parallelism "${KLINE_AGGREGATION_PARALLELISM}"' in submitter_text
 
 
 def test_every_kafka_topic_constant_is_registered_in_contracts():
@@ -161,6 +349,469 @@ def test_decision_quality_statistical_assumptions_are_explicitly_configured():
     assert "DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:" in compose_text
 
 
+def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
+    kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
+    job = (K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8")
+    migration_secret = (K8S_BASE / "mysql-migration-secret.yaml").read_text(encoding="utf-8")
+    policy = (K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")
+    configmap = (K8S_BASE / "configmap.yaml").read_text(encoding="utf-8")
+    compose = COMPOSE.read_text(encoding="utf-8")
+    migrator_image = (ROOT / "docker/mysql/Dockerfile.migrator").read_text(encoding="utf-8")
+    migration_readme = (ROOT / "docker/mysql/README.md").read_text(encoding="utf-8")
+    api_deployment = (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
+    api_application = API_YML.read_text(encoding="utf-8")
+    schema_health = (
+        ROOT
+        / "crypto-api-service"
+        / "src"
+        / "main"
+        / "java"
+        / "com"
+        / "crypto"
+        / "api"
+        / "config"
+        / "MysqlSchemaHealthIndicator.java"
+    ).read_text(encoding="utf-8")
+    principal_script = (ROOT / "docker/mysql/init/99-init-app-user.sh").read_text(
+        encoding="utf-8"
+    )
+    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
+        encoding="utf-8"
+    )
+    prod_secret_deletions = (
+        ROOT / "deploy/k8s/overlays/prod/secret-delete-patch.yaml"
+    ).read_text(encoding="utf-8")
+
+    assert "- mysql-migration-secret.yaml" in kustomization
+    assert "- mysql-migration-job.yaml" in kustomization
+    assert "argocd.argoproj.io/hook: Sync" in job
+    assert 'argocd.argoproj.io/sync-wave: "-1"' in job
+    assert "BeforeHookCreation,HookSucceeded" in job
+    assert "image: crypto-mysql-migrator:1.0.0" in job
+    assert "name: crypto-migration-secrets" in job
+    assert "name: FLYWAY_URL" in job
+    assert "name: FLYWAY_USER" in job
+    assert "name: FLYWAY_PASSWORD" in job
+    assert "key: MYSQL_MIGRATION_USER" in job
+    assert "key: MYSQL_MIGRATION_PASSWORD" in job
+    assert 'argocd.argoproj.io/sync-wave: "-2"' in configmap
+    assert 'argocd.argoproj.io/sync-wave: "-2"' in migration_secret
+    assert 'MYSQL_MIGRATION_USER: ""' in migration_secret
+    assert 'MYSQL_MIGRATION_PASSWORD: ""' in migration_secret
+    assert "name: allow-mysql-migrator" in policy
+    assert "app: crypto-mysql-migrator" in policy
+    assert "port: 3306" in policy
+    assert "name: crypto-mysql-migrator" in prod_overlay
+    assert "- path: secret-delete-patch.yaml" in prod_overlay
+    assert "- path: secret-patch.yaml" not in prod_overlay
+    assert prod_secret_deletions.count("$patch: delete") == 2
+    assert "name: crypto-secrets" in prod_secret_deletions
+    assert "name: crypto-migration-secrets" in prod_secret_deletions
+
+    assert "dockerfile: docker/mysql/Dockerfile.migrator" in compose
+    assert "image: crypto-mysql-migrator:1.0.0" in compose
+    assert "mysql-principal-init:" in compose
+    assert "container_name: crypto-mysql-principal-init" in compose
+    assert "mysql-principal-init:\n        condition: service_completed_successfully" in compose
+    assert "FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis" in compose
+    assert (
+        "FLYWAY_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}"
+        in compose
+    )
+    assert (
+        "FLYWAY_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}"
+        in compose
+    )
+    assert "FLYWAY_USER: root" not in compose
+    assert "FLYWAY_PASSWORD: ${MYSQL_ROOT_PASSWORD}" not in compose
+    assert "MYSQL_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD}" in compose
+    assert "MYSQL_MIGRATION_USER: ${MYSQL_MIGRATION_USER:?Set MYSQL_MIGRATION_USER in .env}" in compose
+    assert "MYSQL_MIGRATION_PASSWORD: ${MYSQL_MIGRATION_PASSWORD:?Set MYSQL_MIGRATION_PASSWORD in .env}" in compose
+    assert "condition: service_completed_successfully" in compose
+    assert "FROM_BASE64" in principal_script
+    assert "QUOTE(@migration_password)" in principal_script
+    assert "CREATE USER IF NOT EXISTS '${mysql_migration_user}'@'%'" in principal_script
+    assert "ALTER USER '${mysql_migration_user}'@'%'" in principal_script
+    assert "GRANT ALL PRIVILEGES ON ${mysql_database}.*" in principal_script
+    assert "WITH GRANT OPTION" not in principal_script
+    assert "GRANT ALL PRIVILEGES ON *.*" not in principal_script
+    assert "QUOTE(@app_password)" in principal_script
+    assert "ALTER USER 'crypto_app'@'%'" in principal_script
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE" in principal_script
+    assert (
+        "flyway/flyway:13.2.0-alpine@"
+        "sha256:f3b8f682e55a0cde89a13ad432e27f9df75902da50bc9a205344475756936ae0"
+        in migrator_image
+    )
+    assert "FLYWAY_VALIDATE_MIGRATION_NAMING=true" in migrator_image
+    assert "FLYWAY_BASELINE_ON_MIGRATE=false" in migrator_image
+    assert "FLYWAY_CLEAN_DISABLED=true" in migrator_image
+    assert 'CMD ["migrate"]' in migrator_image
+    assert "Never enable `baselineOnMigrate`" in migration_readme
+    assert "Do not automate repair" in migration_readme
+    assert "path: /actuator/health/readiness" in api_deployment
+    assert "path: /actuator/health/liveness" in api_deployment
+    assert "include: readinessState,db,mysqlSchema" in api_application
+    assert "MINIMUM_COMPATIBLE_VERSION = 20260811L" in schema_health
+    assert "VERSION_PATTERN" in schema_health
+    assert "major > MINIMUM_COMPATIBLE_VERSION" in schema_health
+    assert "alert_view_ownership_ready" in schema_health
+    assert "cleanup_routine_ownership_ready" in schema_health
+    assert "schema_object_common_owner_ready" in schema_health
+    assert "expected-migration-definer" in schema_health
+    assert "BINARY DEFINER = BINARY ?" in schema_health
+    assert "BINARY object_owner = BINARY ?" in schema_health
+    assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in configmap
+    assert "CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER" in api_deployment or "envFrom:" in api_deployment
+    assert "schema_contract_mismatch" in schema_health
+    assert not (ROOT / "docker/mysql/run-migrations.sh").exists()
+
+
+def test_mysql_legacy_adoption_uses_frozen_snapshot_and_mysql_compatible_ddl():
+    fixture = (
+        ROOT
+        / "crypto-api-service"
+        / "src"
+        / "test"
+        / "resources"
+        / "db"
+        / "mysql"
+        / "legacy-20260807"
+        / "V20260807__released_schema.sql"
+    )
+    assert hashlib.sha256(fixture.read_bytes()).hexdigest() == (
+        "dc371a02b6c57dcdebf4a6593e844ae7de8cae3c264c7a7b4ad5f5e954c80cdf"
+    )
+
+    migrations = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "docker" / "mysql" / "migrations").glob("V*.sql"))
+    )
+    assert "ADD COLUMN IF NOT EXISTS" not in migrations.upper()
+    assert "SIGNAL SQLSTATE '45000'" in migrations
+    assert "incompatible index: uk_paper_source_owner_run" in migrations
+    assert "incompatible training lease index" in migrations
+
+    definer_migration = (
+        ROOT
+        / "docker"
+        / "mysql"
+        / "migrations"
+        / "V20260811__normalize_schema_object_definers.sql"
+    ).read_text(encoding="utf-8")
+    assert definer_migration.count("DEFINER = CURRENT_USER") == 3
+    assert definer_migration.count("SQL SECURITY DEFINER") == 3
+    assert "DROP PROCEDURE IF EXISTS sp_cleanup_old_alerts" in definer_migration
+    assert "DROP PROCEDURE IF EXISTS sp_cleanup_storage_data" in definer_migration
+    assert definer_migration.count("SIGNAL SQLSTATE '45000'") == 2
+    assert "days IS NULL OR days < 1" in definer_migration
+    assert "p_alert_days IS NULL OR p_alert_days < 1" in definer_migration
+    assert "p_audit_days IS NULL OR p_audit_days < 1" in definer_migration
+    assert "p_backtest_days IS NULL OR p_backtest_days < 1" in definer_migration
+
+
+def test_mysql_migration_versions_cannot_be_added_below_the_baseline_cutover():
+    migration_dir = ROOT / "docker" / "mysql" / "migrations"
+    immutable_cutover_files = {
+        "B20260810_99__baseline_schema.sql": (
+            "54c2d1016490f388f77394c669c2590011134b8ed5ec1bd4b7deff6b56536607"
+        ),
+        "V20260808__paper_trading_provenance.sql": (
+            "f47906303645b9df604d45e731e45e54a6e101f79467caea6430513b714f5ea8"
+        ),
+        "V20260809__model_training_run_lease.sql": (
+            "5eeee1d9877a49b2e981b4bc525c3bb9b6442050876dbb79cd62998fddf98ed1"
+        ),
+        "V20260810__model_training_lifecycle_deadline.sql": (
+            "30a3fff332e81e58de32e91441604dd433f55601e5bf247db34b03f4600cf6bc"
+        ),
+    }
+    frozen_legacy_versions = {
+        name for name in immutable_cutover_files if name.startswith("V")
+    }
+    versioned = {path.name for path in migration_dir.glob("V*.sql")}
+
+    def version_key(name: str) -> tuple[int, int]:
+        match = re.match(r"V(\d+)(?:_(\d+))?__", name)
+        assert match, f"invalid Flyway migration name: {name}"
+        return int(match.group(1)), int(match.group(2) or 0)
+
+    legacy_or_cutover = {
+        name for name in versioned if version_key(name) <= (20260810, 99)
+    }
+
+    assert legacy_or_cutover == frozen_legacy_versions
+    for name, expected_sha256 in immutable_cutover_files.items():
+        migration = migration_dir / name
+        assert migration.is_file(), name
+        assert hashlib.sha256(migration.read_bytes()).hexdigest() == expected_sha256, name
+
+
+def test_mysql_migration_job_security_contract_matches_ci_runtime_smoke():
+    job = yaml.safe_load((K8S_BASE / "mysql-migration-job.yaml").read_text(encoding="utf-8"))
+    pod_spec = job["spec"]["template"]["spec"]
+    container = pod_spec["containers"][0]
+
+    assert pod_spec["automountServiceAccountToken"] is False
+    assert pod_spec["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "capabilities": {"drop": ["ALL"]},
+        "readOnlyRootFilesystem": True,
+        "runAsNonRoot": True,
+        "runAsUser": 10001,
+    }
+    assert container["volumeMounts"] == [
+        {"name": "temporary-files", "mountPath": "/tmp"}
+    ]
+    assert pod_spec["volumes"] == [
+        {"name": "temporary-files", "emptyDir": {"sizeLimit": "32Mi"}}
+    ]
+
+
+def test_production_release_is_digest_pinned_and_argocd_consumes_the_committed_bundle():
+    prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(
+        encoding="utf-8"
+    )
+    gitops = (ROOT / "deploy/gitops/argocd-app.yaml").read_text(encoding="utf-8")
+    readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    image_contracts = {
+        "crypto-api": "${CRYPTO_API_IMAGE_DIGEST}",
+        "crypto-collector": "${CRYPTO_COLLECTOR_IMAGE_DIGEST}",
+        "crypto-frontend": "${CRYPTO_FRONTEND_IMAGE_DIGEST}",
+        "crypto-cognition-py": "${CRYPTO_COGNITION_PY_IMAGE_DIGEST}",
+        "crypto-mysql-migrator": "${CRYPTO_MYSQL_MIGRATOR_IMAGE_DIGEST}",
+    }
+    parsed_overlay = yaml.safe_load(prod_overlay)
+    assert {image["name"]: image["digest"] for image in parsed_overlay["images"]} == image_contracts
+    assert all("newTag" not in image for image in parsed_overlay["images"])
+    assert "path: deploy/releases/prod" in gitops
+    release_kustomization = yaml.safe_load(
+        (ROOT / "deploy/releases/prod/kustomization.yaml").read_text(encoding="utf-8")
+    )
+    assert release_kustomization["resources"] == ["manifests.yaml"]
+    assert "[switch]$MaterializeOnly" in readiness
+    assert 'BundlePath = "deploy/releases/prod/manifests.yaml"' in readiness
+    assert "^[0-9a-f]{40}$" in readiness
+    assert '[string]$GitReleaseRef = ""' in readiness
+    assert 'EnvName "CRYPTO_GIT_RELEASE_REF"' in readiness
+    assert "refs/tags/crypto-prod-v<semver>" in readiness
+    assert "& git -C $repoRoot show" in readiness
+    assert "git ls-remote $resolved.GitRepoUrl $resolved.GitReleaseRef $peeledReleaseRef" in readiness
+    assert "CRYPTO_GIT_REVISION must equal the commit selected by CRYPTO_GIT_RELEASE_REF" in readiness
+    assert "committed production bundle differs from the verified render" in readiness
+    assert "committed release kustomization must reference only manifests.yaml" in readiness
+    assert "rendered manifest must not contain Secret resources" in readiness
+    assert "$expectedImages = @(" in readiness
+    assert "rendered manifest image set differs" in readiness
+    assert "rendered manifest HPA set differs" in readiness
+    assert "temporary production bundle bytes differ" in readiness
+    assert "persisted production bundle failed client dry-run" in readiness
+
+
+
+def test_production_secrets_are_materialized_only_in_memory_with_explicit_apply():
+    materializer = (ROOT / "deploy/scripts/Set-K8sProductionSecrets.ps1").read_text(
+        encoding="utf-8"
+    )
+    application_secret = yaml.safe_load(
+        (K8S_BASE / "secret.yaml").read_text(encoding="utf-8")
+    )
+    migration_secret = yaml.safe_load(
+        (K8S_BASE / "mysql-migration-secret.yaml").read_text(encoding="utf-8")
+    )
+    api_deployment = yaml.safe_load(
+        (K8S_BASE / "api-deployment.yaml").read_text(encoding="utf-8")
+    )
+
+    def ordered_map_keys(variable: str) -> set[str]:
+        matches = list(
+            re.finditer(
+                rf"^(?P<indent>[ \t]*)\${variable}\s*=\s*\[ordered\]@\{{"
+                rf"(?P<body>.*?)^(?P=indent)\}}",
+                materializer,
+                re.MULTILINE | re.DOTALL,
+            )
+        )
+        key_sets = [
+            set(
+                re.findall(
+                    r"^[ \t]+([A-Z][A-Z0-9_]*)\s*=",
+                    match.group("body"),
+                    re.MULTILINE,
+                )
+            )
+            for match in matches
+        ]
+        nonempty_key_sets = [keys for keys in key_sets if keys]
+        assert len(nonempty_key_sets) == 1, (
+            f"PowerShell ordered map {variable} must have one non-empty definition"
+        )
+        return nonempty_key_sets[0]
+
+    optional_match = re.search(
+        r"\$optionalCredentialKeys\s*=\s*@\((?P<body>.*?)^\)",
+        materializer,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert optional_match
+    optional_keys = set(re.findall(r'"([A-Z][A-Z0-9_]*)"', optional_match.group("body")))
+    rotation_match = re.search(
+        r"\$rotationTokenKeys\s*=\s*@\((?P<body>.*?)^\)",
+        materializer,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert rotation_match
+    rotation_keys = set(re.findall(r'"([A-Z][A-Z0-9_]*)"', rotation_match.group("body")))
+
+    assert set(application_secret["stringData"]) == (
+        ordered_map_keys("applicationValues") | optional_keys | rotation_keys
+    )
+    assert set(migration_secret["stringData"]) == ordered_map_keys("migrationValues")
+    assert "COGNITION_CASELIB_DATASOURCE_PASSWORD" not in application_secret["stringData"]
+    api_container = api_deployment["spec"]["template"]["spec"]["containers"][0]
+    case_password = next(
+        item for item in api_container["env"] if item["name"] == "COGNITION_CASELIB_DATASOURCE_PASSWORD"
+    )
+    assert case_password["valueFrom"]["secretKeyRef"] == {
+        "name": "crypto-secrets",
+        "key": "POSTGRES_PASSWORD",
+    }
+
+    assert materializer.startswith("#requires -Version 7.2")
+    assert "[switch]$Apply" in materializer
+    assert "if (-not $Apply)" in materializer
+    assert "[switch]$RestartWorkloads" in materializer
+    assert "-RestartWorkloads is required with -Apply" in materializer
+    assert 'CRYPTO_KUBE_CONTEXT (or -Context) is required' in materializer
+    assert "CRYPTO_EXPECTED_CLUSTER_SERVER" in materializer
+    assert "CRYPTO_EXPECTED_NAMESPACE_UID" in materializer
+    assert "config view --minify" in materializer
+    assert "get namespace $Namespace" in materializer
+    assert "ConvertTo-Json" in materializer
+    assert "& kubectl --context $Context" in materializer
+    assert "--ignore-not-found -o json" in materializer
+    assert "absence was not assumed" in materializer
+    assert "replace -f -" in materializer
+    assert '"argocd.argoproj.io/sync-options" = "Prune=false"' in materializer
+    assert '"argocd.argoproj.io/compare-options" = "IgnoreExtraneous"' in materializer
+    assert "[switch]$TakeOverExistingSecrets" in materializer
+    assert "[switch]$PrepareTokenRotation" in materializer
+    assert "[switch]$ActivateTokenRotation" in materializer
+    assert "[switch]$FinalizeTokenRotation" in materializer
+    assert "only one token rotation phase can be selected" in materializer
+    assert "Secret ownership takeover and token rotation must be separate operations" in materializer
+    assert "I_HAVE_WAITED_FOR_OLD_JWT_TOKENS_TO_EXPIRE" in materializer
+    assert "unfinished token rotation detected" in materializer
+    assert "I_HAVE_PAUSED_ARGO_SECRET_MANAGEMENT" in materializer
+    assert "Argo automated sync must be removed or set to enabled=false" in materializer
+    assert "not tracked by the exact Argo identity" in materializer
+    assert "crypto-prod:/Secret:$Namespace/$Name" in materializer
+    assert "compare-and-swap failed to update Secret" in materializer
+    assert "token-rotation-activated-at-epoch-ms" in materializer
+    assert "maximum refresh-token lifetime has elapsed" in materializer
+    assert "ownerReferences" in materializer
+    assert "--patch-file" not in materializer
+    assert "Out-File" not in materializer
+    assert "Set-Content" not in materializer
+    assert "[string]$JwtSecret" not in materializer
+    assert 'Resolve-EnvironmentValue -Name "MYSQL_APP_PASSWORD"' in materializer
+    assert "Assert-RandomToken" in materializer
+    assert ".IsWellFormedOriginalString()" in materializer
+    assert "encoding at least 256 generated bits" not in materializer
+    assert "[switch]$ClearWebhookCredentials" in materializer
+    assert "[switch]$ClearEmailCredentials" in materializer
+    assert "[switch]$ClearTelegramCredentials" in materializer
+    assert "[string[]]$RemoveKeys = @()" in materializer
+    assert "-CreateIfMissing $false" in materializer
+    assert "-Authoritative $true" in materializer
+    assert "Assert-LiveConfigDisabled" in materializer
+    assert "Assert-LiveConfigMatches" in materializer
+    assert "must be false in the live crypto-config" in materializer
+    assert "Clear-ApplicationSecretEnvironment" in materializer
+    assert "-ExpectedValues $applicationValues" in materializer
+    assert "Get-ExistingWorkloads" in materializer
+    assert "rollout restart $workload" in materializer
+    assert "rollout status $workload" in materializer
+    assert "kind = \"Namespace\"" not in materializer
+    assert "argocd.argoproj.io/sync-options: Prune=false" not in (
+        K8S_BASE / "secret.yaml"
+    ).read_text(encoding="utf-8")
+    assert "argocd.argoproj.io/sync-options: Prune=false" not in (
+        K8S_BASE / "mysql-migration-secret.yaml"
+    ).read_text(encoding="utf-8")
+
+    for channel, flag in (
+        ("Webhook", "ALERT_WEBHOOK_ENABLED"),
+        ("Email", "ALERT_EMAIL_ENABLED"),
+        ("Telegram", "ALERT_TELEGRAM_ENABLED"),
+    ):
+        assert (
+            f"Clear{channel}Credentials requires {flag}=false to be supplied explicitly"
+            in materializer
+        )
+    for optional_key in optional_keys:
+        assert f'$optionalKeysToRemove.Add("{optional_key}")' in materializer
+
+
+def test_compose_wires_temporary_rotation_tokens_to_validating_services():
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+    api_env = compose["services"]["crypto-api"]["environment"]
+    sidecar_env = compose["services"]["crypto-cognition-py"]["environment"]
+
+    assert api_env["JWT_SECRET_ROTATION"] == "${JWT_SECRET_ROTATION:-}"
+    assert api_env["JAVA_API_INTERNAL_TOKEN_ROTATION"] == (
+        "${JAVA_API_INTERNAL_TOKEN_ROTATION:-}"
+    )
+    assert sidecar_env["COGNITION_PY_INTERNAL_TOKEN_ROTATION"] == (
+        "${COGNITION_PY_INTERNAL_TOKEN_ROTATION:-}"
+    )
+    assert "JAVA_API_INTERNAL_TOKEN_ROTATION" not in sidecar_env
+
+
+
+def test_production_readiness_materializes_flyway_url_with_identity_verified_tls():
+    readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
+        encoding="utf-8"
+    )
+    prod_config = (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'FLYWAY_URL: "${FLYWAY_URL}"' in prod_config
+    assert 'SPRING_DATASOURCE_URL: "${MYSQL_JDBC_URL}"' in prod_config
+    assert 'MYSQL_USE_SSL: "true"' in prod_config
+    assert '[string]$MysqlJdbcUrl = ""' in readiness
+    assert '[string]$FlywayUrl = ""' in readiness
+    assert 'EnvName "MYSQL_JDBC_URL"' in readiness
+    assert 'EnvName "FLYWAY_URL"' in readiness
+    assert 'Test-MysqlJdbcUrl -Name "MYSQL_JDBC_URL"' in readiness
+    assert 'Test-MysqlJdbcUrl -Name "FLYWAY_URL"' in readiness
+    assert "must target the same host, port, and database" in readiness
+    assert "sslMode=VERIFY_IDENTITY" in readiness
+    assert "must not embed database credentials" in readiness
+    assert "must not disable or weaken TLS authentication" in readiness
+    assert "'${MYSQL_JDBC_URL}' = $resolved.MysqlJdbcUrl" in readiness
+    assert "'${FLYWAY_URL}' = $resolved.FlywayUrl" in readiness
+    assert "FlywayUrl = Get-MaskedFlywayUrl -Value $resolved.FlywayUrl" in readiness
+
+
+def test_documentation_has_no_deleted_mysql_init_schema_reference():
+    stale_reference = "docker/mysql/init/init.sql"
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "docs").rglob("*.md")
+        if stale_reference in path.read_text(encoding="utf-8")
+    ]
+
+    assert not offenders, "documentation still points to deleted MySQL init schema: " + ", ".join(
+        offenders
+    )
+
+
 def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_networking():
     kustomization = (K8S_BASE / "kustomization.yaml").read_text(encoding="utf-8")
     deployment = (K8S_BASE / "cognition-py-deployment.yaml").read_text(encoding="utf-8")
@@ -195,9 +846,236 @@ def test_kubernetes_cognition_sidecar_has_runtime_service_and_least_privilege_ne
     assert "app: postgres" in policy
     assert "app: clickhouse" in policy
     assert "COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090" in configmap
-    assert "JAVA_API_BASE_URL: http://crypto-api:8080" in configmap
+    assert "JAVA_API_BASE_URL: http://crypto-api" in configmap
+    assert "JAVA_API_BASE_URL: http://crypto-api:8080" not in configmap
     assert "POSTGRES_PASSWORD:" in secret
     assert "name: PG_PASSWORD" in deployment
     assert "key: POSTGRES_PASSWORD" in deployment
     assert "name: crypto-cognition-py\n    count: 2" in prod_overlay
     assert "name: crypto-cognition-py\n    newName: ${CRYPTO_IMAGE_REGISTRY}/crypto-cognition-py" in prod_overlay
+
+
+def test_stage_replica_targets_fit_within_hpa_bounds():
+    """stage 声明两个副本时，HPA 不得立刻把工作负载缩回单副本。"""
+    kustomization = (STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8")
+    expected = {
+        "crypto-api": ("api-hpa-patch.yaml", 2),
+        "crypto-collector": ("collector-hpa-patch.yaml", 1),
+        "crypto-frontend": ("frontend-hpa-patch.yaml", 2),
+    }
+
+    for workload, (patch_name, desired_replicas) in expected.items():
+        assert f"name: {workload}\n    count: {desired_replicas}" in kustomization
+        assert f"path: {patch_name}" in kustomization
+        patch = (STAGE_OVERLAY / patch_name).read_text(encoding="utf-8")
+        min_replicas = int(re.search(r"minReplicas:\s*(\d+)", patch).group(1))
+        max_replicas = int(re.search(r"maxReplicas:\s*(\d+)", patch).group(1))
+        assert min_replicas <= desired_replicas <= max_replicas
+
+
+def test_stage_and_production_networking_are_explicit_and_production_like():
+    configmap = yaml.safe_load((K8S_BASE / "configmap.yaml").read_text(encoding="utf-8"))
+    ingress = yaml.safe_load((K8S_BASE / "ingress.yaml").read_text(encoding="utf-8"))
+    policies = list(yaml.safe_load_all((K8S_BASE / "network-policy.yaml").read_text(encoding="utf-8")))
+    stage = yaml.safe_load((STAGE_OVERLAY / "kustomization.yaml").read_text(encoding="utf-8"))
+    stage_config = yaml.safe_load((STAGE_OVERLAY / "configmap-patch.yaml").read_text(encoding="utf-8"))
+    stage_secret_patch = (STAGE_OVERLAY / "secret-delete-patch.yaml").read_text(encoding="utf-8")
+    prod = yaml.safe_load(
+        (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(encoding="utf-8")
+    )
+    readiness = (ROOT / "deploy/scripts/Test-K8sProductionReadiness.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert configmap["data"]["JAVA_API_BASE_URL"] == "http://crypto-api"
+    assert configmap["data"]["SYMBOL_MAPPING_API_URL"] == (
+        "http://crypto-api/api/market/mappings"
+    )
+    assert configmap["data"]["SYMBOL_MAPPING_AUTH_URL"] == (
+        "http://crypto-api/api/auth/login"
+    )
+    assert configmap["data"]["SYMBOL_MAPPING_AUTH_USERNAME"]
+    assert ingress["spec"]["ingressClassName"] == "nginx"
+
+    collector_policy = next(
+        policy for policy in policies if policy["metadata"]["name"] == "allow-collector"
+    )
+    collector_egress = collector_policy["spec"]["egress"]
+    assert any(
+        rule.get("to", [{}])[0].get("podSelector", {}).get("matchLabels", {}).get("app")
+        == "crypto-api"
+        and {port["port"] for port in rule["ports"]} == {8080}
+        for rule in collector_egress
+    )
+    assert any(
+        rule.get("to", [{}])[0].get("ipBlock", {}).get("cidr") == "0.0.0.0/0"
+        and {port["port"] for port in rule["ports"]} == {443, 8443, 9443}
+        for rule in collector_egress
+    )
+
+    assert stage_config["data"]["SPRING_PROFILES_ACTIVE"] == "prod"
+    assert stage_config["data"]["ENV"] == "stage"
+    assert stage_secret_patch.count("$patch: delete") == 2
+    assert all("newTag" not in image and "digest" in image for image in stage["images"])
+    assert {patch["path"] if isinstance(patch, dict) else patch for patch in stage["patches"]} >= {
+        "configmap-patch.yaml",
+        "secret-delete-patch.yaml",
+        "collector-hpa-patch.yaml",
+        "model-artifacts-pvc-patch.yaml",
+        "ingress-patch.yaml",
+        "external-mysql-egress-patch.yaml",
+        "external-clickhouse-egress-patch.yaml",
+        "external-redis-egress-patch.yaml",
+        "external-kafka-egress-patch.yaml",
+        "external-postgres-egress-patch.yaml",
+    }
+    prod_patch_paths = {
+        patch["path"] if isinstance(patch, dict) else patch for patch in prod["patches"]
+    }
+    assert {
+        "model-artifacts-pvc-patch.yaml",
+        "ingress-patch.yaml",
+        "external-mysql-egress-patch.yaml",
+        "external-clickhouse-egress-patch.yaml",
+        "external-redis-egress-patch.yaml",
+        "external-kafka-egress-patch.yaml",
+        "external-postgres-egress-patch.yaml",
+    } <= prod_patch_paths
+    for data, prefix in ((stage_config["data"], "STAGE_"),):
+        assert data["CLICKHOUSE_HOST"] == f"${{{prefix}CLICKHOUSE_HOST}}"
+        assert data["REDIS_HOST"] == f"${{{prefix}REDIS_HOST}}"
+        assert data["KAFKA_BOOTSTRAP_SERVERS"] == f"${{{prefix}KAFKA_BOOTSTRAP_SERVERS}}"
+        assert data["PG_HOST"] == f"${{{prefix}POSTGRES_HOST}}"
+    prod_config = yaml.safe_load(
+        (ROOT / "deploy/k8s/overlays/prod/configmap-patch.yaml").read_text(encoding="utf-8")
+    )["data"]
+    assert prod_config["CLICKHOUSE_HOST"] == "${CLICKHOUSE_HOST}"
+    assert prod_config["REDIS_HOST"] == "${REDIS_HOST}"
+    assert prod_config["KAFKA_BOOTSTRAP_SERVERS"] == "${KAFKA_BOOTSTRAP_SERVERS}"
+    assert prod_config["PG_HOST"] == "${POSTGRES_HOST}"
+    assert prod_config["KAFKA_BOOTSTRAP_SERVERS"] == "${KAFKA_BOOTSTRAP_SERVERS}"
+    assert stage_config["data"]["KAFKA_BOOTSTRAP_SERVERS"] == "${STAGE_KAFKA_BOOTSTRAP_SERVERS}"
+    for data in (stage_config["data"], prod_config):
+        assert data["CLICKHOUSE_PORT"] == "8443"
+        assert data["CLICKHOUSE_SECURE"] == "true"
+        assert data["CLICKHOUSE_HTTP_URL"].startswith("https://")
+        assert data["CLICKHOUSE_URL"].startswith("jdbc:clickhouse:https://")
+        assert "sslmode=strict" in data["CLICKHOUSE_JDBC_URL"]
+        assert data["REDIS_PORT"] == "6380"
+        assert data["REDIS_SSL_ENABLED"] == "true"
+        assert data["KAFKA_SECURITY_PROTOCOL"] == "SSL"
+        assert data["PG_SSLMODE"] == "verify-full"
+        assert "sslmode=verify-full" in data["COGNITION_CASELIB_DATASOURCE_URL"]
+    for overlay in ("stage", "prod"):
+        overlay_dir = ROOT / "deploy/k8s/overlays" / overlay
+        assert yaml.safe_load((overlay_dir / "external-clickhouse-egress-patch.yaml").read_text())[
+            0
+        ]["value"]["ports"] == [{"protocol": "TCP", "port": 8443}]
+        assert yaml.safe_load((overlay_dir / "external-redis-egress-patch.yaml").read_text())[0][
+            "value"
+        ]["ports"] == [{"protocol": "TCP", "port": 6380}]
+        assert yaml.safe_load((overlay_dir / "external-kafka-egress-patch.yaml").read_text())[0][
+            "value"
+        ]["ports"] == [{"protocol": "TCP", "port": 9093}]
+
+    api_application = (ROOT / "crypto-api-service/src/main/resources/application.yml").read_text()
+    collector_application = (ROOT / "crypto-collector/src/main/resources/application.yml").read_text()
+    sidecar_config = (ROOT / "crypto-cognition-py/src/crypto_cognition_sidecar/config.py").read_text()
+    assert "${CLICKHOUSE_JDBC_URL:" in api_application
+    assert "enabled: ${REDIS_SSL_ENABLED:false}" in api_application
+    assert "security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}" in api_application
+    assert "enabled: ${REDIS_SSL_ENABLED:false}" in collector_application
+    assert "security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}" in collector_application
+    assert 'scheme = "rediss" if self.redis_ssl_enabled else "redis"' in sidecar_config
+    assert 'pg_sslmode: Literal[' in sidecar_config
+    assert "clickhouse_secure: bool = False" in sidecar_config
+
+    assert "function Test-BoundedIpv4Cidr" in readiness
+    assert "between /16 and /32" in readiness
+    assert "invalid MySQL DNS hostname" in readiness
+    assert "invalid MySQL TCP port" in readiness
+    assert "MYSQL_MIGRATION_DEFINER must contain" in readiness
+    assert "CLICKHOUSE_HOST" in readiness
+    assert "REDIS_HOST" in readiness
+    assert "KAFKA_BOOTSTRAP_SERVERS" in readiness
+    assert "POSTGRES_HOST" in readiness
+    assert readiness.count("EgressCidr") >= 5
+    dns_egress = [
+        rule
+        for policy in policies
+        for rule in policy["spec"].get("egress", [])
+        if {port["port"] for port in rule.get("ports", [])} == {53}
+    ]
+    assert len(dns_egress) == 5
+    assert all(rule.get("to") for rule in dns_egress)
+    assert all(
+        rule["to"][0]["namespaceSelector"]["matchLabels"]
+        ["kubernetes.io/metadata.name"]
+        == "kube-system"
+        and rule["to"][0]["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
+        for rule in dns_egress
+    )
+    assert "CRYPTO_INGRESS_HOST must be a non-placeholder" in readiness
+    assert "MODEL_ARTIFACTS_RWX_STORAGE_CLASS must be an explicit" in readiness
+
+    stage_readiness = (
+        ROOT / "deploy/scripts/Test-K8sStageReadiness.ps1"
+    ).read_text(encoding="utf-8")
+    assert "kubectl kustomize" in stage_readiness
+    assert "--dry-run=client --validate=strict" in stage_readiness
+    assert "stage render contains unresolved placeholders" in stage_readiness
+    assert "stage render must not contain Secret resources" in stage_readiness
+    assert "GetRelativePath($reportsRoot, $OutputPath)" in stage_readiness
+    assert "must be a file under deploy/reports" in stage_readiness
+    assert "function Assert-MysqlJdbcUrl" in stage_readiness
+    assert "must set exactly one sslMode=VERIFY_IDENTITY" in stage_readiness
+    assert "must not disable or weaken TLS authentication" in stage_readiness
+    assert "must target the same host, port, and database" in stage_readiness
+    assert "-notmatch 'sslMode=VERIFY_IDENTITY'" not in stage_readiness
+    stage_tokens = set(
+        re.findall(r"\$\{[^}]+\}", "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (ROOT / "deploy/k8s/overlays/stage").glob("*.yaml")
+        ))
+    )
+    assert all(token in stage_readiness for token in stage_tokens)
+
+
+def test_production_logging_uses_real_structured_json_encoder():
+    """手写 pattern 无法可靠转义换行、反斜杠和异常栈，生产日志必须使用结构化编码器。"""
+    logback = (
+        ROOT / "crypto-api-service" / "src" / "main" / "resources" / "logback-spring.xml"
+    ).read_text(encoding="utf-8")
+
+    assert "org.springframework.boot.logging.logback.StructuredLogEncoder" in logback
+    assert "<format>logstash</format>" in logback
+    assert 'name="prod"' in logback
+
+
+def test_mysql_mapped_entities_exist_in_the_schema_source_of_truth():
+    """MyBatis 实体不能只有 mock 测试而没有真实建表定义。"""
+    java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"
+    mysql_schema = (
+        ROOT / "docker" / "mysql" / "migrations" / "B20260810_99__baseline_schema.sql"
+    ).read_text(encoding="utf-8")
+    mapped_tables: dict[str, Path] = {}
+
+    for java_file in java_root.rglob("*.java"):
+        match = re.search(
+            r'@TableName\((?:value\s*=\s*)?"([^"]+)"',
+            java_file.read_text(encoding="utf-8"),
+        )
+        if match:
+            mapped_tables[match.group(1)] = java_file
+
+    missing = [
+        f"{table} ({path.relative_to(ROOT)})"
+        for table, path in sorted(mapped_tables.items())
+        if not re.search(
+            rf"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+`?{re.escape(table)}`?",
+            mysql_schema,
+            re.IGNORECASE,
+        )
+    ]
+
+    assert not missing, "MyBatis 实体缺少 MySQL 初始化表：\n" + "\n".join(missing)

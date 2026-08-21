@@ -53,57 +53,58 @@ public class BacktestRunPersistenceService {
     }
 
     /**
-     * 持久化回测运行结果
+     * 持久化回测运行结果。
+     *
+     * <p>调用者将完成状态暴露给客户端之前必须确认此操作成功。运行、参数快照和标签
+     * 是后续授权读取及从回测创建模拟盘的可信来源，因此任一写入失败都必须回滚并向上
+     * 传播，不能把仅内存结果伪装成已完成的持久化运行。</p>
      */
+    @org.springframework.transaction.annotation.Transactional
     public void persistRun(String runId, BacktestParams params, BacktestResult result, BacktestDataMeta dataMeta) {
-        try {
-            Long tenantId = CurrentUserContext.tenantIdOrDefault();
-            Long userId = CurrentUserContext.userIdOrNull();
-            LocalDateTime start = toDateTime(params.getStartTime());
-            LocalDateTime end = toDateTime(params.getEndTime());
-            BigDecimal initialCash = params.getInitialCash() == null
-                    ? BigDecimal.valueOf(10000)
-                    : params.getInitialCash();
-            BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
-            String paramsSnapshot = buildParamsSnapshot(params);
-            String dataSnapshot = buildDataSnapshot(params, dataMeta);
-            String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
-            String codeVersion = buildIdentityProvider.getCodeVersion();
-            String buildTime = buildIdentityProvider.getBuildTime();
-            String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
-            if (dataMeta != null) {
-                dataMeta.codeVersion = codeVersion;
-                dataMeta.buildTime = buildTime;
-                dataMeta.paramsHash = paramsHash;
-            }
-
-            BacktestRun run = BacktestRun.builder()
-                    .runId(runId)
-                    .tenantId(tenantId)
-                    .userId(userId)
-                    .strategyType(params.getStrategyType())
-                    .symbol(params.getSymbol())
-                    .intervalVal(dataMeta != null ? dataMeta.interval : null)
-                    .startTime(start)
-                    .endTime(end)
-                    .initialCash(initialCash)
-                    .finalCash(finalCash)
-                    .totalReturn(BigDecimal.valueOf(result.getTotalReturn()))
-                    .maxDrawdown(BigDecimal.valueOf(result.getMaxDrawdown()))
-                    .sharpeRatio(BigDecimal.valueOf(result.getSharpeRatio()))
-                    .paramsJson(paramsSnapshot)
-                    .dataSnapshot(dataSnapshot)
-                    .resultJson(resultSnapshot)
-                    .codeVersion(codeVersion)
-                    .status("SUCCESS")
-                    .createdAt(DateTimeUtil.nowUtc())
-                    .updatedAt(DateTimeUtil.nowUtc())
-                    .build();
-            backtestRunMapper.insert(run);
-            persistRunTags(runId, params, dataMeta);
-        } catch (Exception ex) {
-            log.warn("Persist backtest run failed: {}", ex.getMessage());
+        Long tenantId = CurrentUserContext.tenantIdOrDefault();
+        Long userId = CurrentUserContext.userIdOrNull();
+        LocalDateTime start = toDateTime(params.getStartTime());
+        LocalDateTime end = toDateTime(params.getEndTime());
+        BigDecimal initialCash = params.getInitialCash() == null
+                ? BigDecimal.valueOf(10000)
+                : params.getInitialCash();
+        BigDecimal finalCash = BigDecimal.valueOf(result.getFinalCapital());
+        String paramsSnapshot = buildParamsSnapshot(params);
+        String dataSnapshot = buildDataSnapshot(params, dataMeta);
+        String resultSnapshot = schemaSupport.isResultJsonColumnAvailable() ? safeToJson(result) : null;
+        String codeVersion = buildIdentityProvider.getCodeVersion();
+        String buildTime = buildIdentityProvider.getBuildTime();
+        String paramsHash = computeParamsHash(paramsSnapshot, dataSnapshot, codeVersion);
+        if (dataMeta != null) {
+            dataMeta.codeVersion = codeVersion;
+            dataMeta.buildTime = buildTime;
+            dataMeta.paramsHash = paramsHash;
         }
+
+        BacktestRun run = BacktestRun.builder()
+                .runId(runId)
+                .tenantId(tenantId)
+                .userId(userId)
+                .strategyType(params.getStrategyType())
+                .symbol(params.getSymbol())
+                .intervalVal(dataMeta != null ? dataMeta.interval : null)
+                .startTime(start)
+                .endTime(end)
+                .initialCash(initialCash)
+                .finalCash(finalCash)
+                .totalReturn(BigDecimal.valueOf(result.getTotalReturn()))
+                .maxDrawdown(BigDecimal.valueOf(result.getMaxDrawdown()))
+                .sharpeRatio(BigDecimal.valueOf(result.getSharpeRatio()))
+                .paramsJson(paramsSnapshot)
+                .dataSnapshot(dataSnapshot)
+                .resultJson(resultSnapshot)
+                .codeVersion(codeVersion)
+                .status("SUCCESS")
+                .createdAt(DateTimeUtil.nowUtc())
+                .updatedAt(DateTimeUtil.nowUtc())
+                .build();
+        backtestRunMapper.insert(run);
+        persistRunTags(runId, params, dataMeta);
     }
 
     /**
@@ -187,6 +188,47 @@ public class BacktestRunPersistenceService {
             log.warn("List recent backtest runs failed: {}", ex.getMessage());
             return java.util.List.of();
         }
+    }
+
+    /**
+     * 读取当前用户可访问、已成功持久化的回测来源。
+     *
+     * <p>创建模拟盘时只能使用此持久化快照，不能回退到进程内缓存或浏览器回传参数。</p>
+     */
+    public BacktestRunSource loadAccessibleSuccessfulSource(String runId) {
+        if (!canAccessRun(runId)) {
+            return null;
+        }
+        BacktestRun run = loadRunById(runId);
+        if (run == null || !"SUCCESS".equals(run.getStatus()) || run.getParamsJson() == null || run.getParamsJson().isBlank()) {
+            return null;
+        }
+        try {
+            BacktestParams params = objectMapper.readValue(run.getParamsJson(), BacktestParams.class);
+            if (params.getSymbol() == null || params.getSymbol().isBlank()) {
+                return null;
+            }
+            return new BacktestRunSource(run.getRunId(), params, extractDataVersion(run.getDataSnapshot()), run.getCodeVersion());
+        } catch (Exception ex) {
+            log.warn("Load persisted backtest source failed: runId={}, reason={}",
+                    runId, ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String extractDataVersion(String dataSnapshot) {
+        if (dataSnapshot == null || dataSnapshot.isBlank()) {
+            return "UNKNOWN";
+        }
+        try {
+            String value = objectMapper.readTree(dataSnapshot).path("dataVersion").asText("");
+            return value.isBlank() ? "UNKNOWN" : value;
+        } catch (Exception ex) {
+            return "UNKNOWN";
+        }
+    }
+
+    public record BacktestRunSource(String runId, BacktestParams params, String dataVersion, String codeVersion) {
     }
 
     // ---- private helpers ----

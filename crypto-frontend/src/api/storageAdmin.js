@@ -1,40 +1,42 @@
 import request from '@/utils/request'
 
+const requestData = (config) => request(config).then((response) => response?.data ?? response)
+
 export const getStorageOverview = () =>
-  request({
+  requestData({
     url: '/admin/storage/overview',
     method: 'get'
   })
 
 export const getStorageUsageTrend = (days = 7) =>
-  request({
+  requestData({
     url: '/admin/storage/usage/trend',
     method: 'get',
     params: { days }
   })
 
 export const getLifecyclePolicies = () =>
-  request({
+  requestData({
     url: '/admin/lifecycle/policies',
     method: 'get'
   })
 
 export const updateLifecyclePolicy = (policyId, payload) =>
-  request({
+  requestData({
     url: `/admin/lifecycle/policies/${policyId}`,
     method: 'put',
     data: payload
   })
 
 export const runLifecycleJob = (payload = {}) =>
-  request({
+  requestData({
     url: '/admin/lifecycle/jobs/run',
     method: 'post',
     data: payload
   })
 
 export const getLifecycleJob = (jobId) =>
-  request({
+  requestData({
     url: `/admin/lifecycle/jobs/${jobId}`,
     method: 'get'
   })

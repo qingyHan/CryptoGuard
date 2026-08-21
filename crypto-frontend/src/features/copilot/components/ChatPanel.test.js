@@ -5,6 +5,7 @@ import ChatPanel from './ChatPanel.vue'
 
 const cognitionApi = vi.hoisted(() => ({
   sendChatMessage: vi.fn(),
+  streamChatMessage: vi.fn(),
   listChatSessions: vi.fn(),
   getChatSessionMessages: vi.fn(),
   deleteChatSession: vi.fn(),
@@ -32,11 +33,6 @@ vi.mock('element-plus', async (importOriginal) => {
   }
 })
 
-const DrawerStub = {
-  props: ['modelValue'],
-  template: '<section class="drawer-stub"><slot /></section>'
-}
-
 const ButtonStub = {
   emits: ['click'],
   template: '<button type="button" @click="$emit(\'click\', $event)"><slot /></button>'
@@ -58,7 +54,6 @@ const Passthrough = {
 }
 
 const stubs = {
-  'el-drawer': DrawerStub,
   'el-button': ButtonStub,
   'el-input': InputStub,
   'el-select': Passthrough,
@@ -108,17 +103,17 @@ const stubs = {
   User: { template: '<span />' }
 }
 
-const mountPanel = async (props = {}) => {
+const mountPanel = async (context = {}) => {
   const wrapper = shallowMount(ChatPanel, {
     props: {
-      modelValue: false,
-      preseededSymbol: 'BTCUSDT',
-      ...props
+      context: {
+        symbol: 'BTCUSDT',
+        ...context
+      }
     },
     global: { stubs }
   })
 
-  await wrapper.setProps({ modelValue: true })
   await flushPromises()
   await nextTick()
   return wrapper
@@ -153,6 +148,19 @@ describe('ChatPanel characterization', () => {
     cognitionApi.listChatSessions.mockResolvedValue([])
     cognitionApi.getChatSessionMessages.mockResolvedValue([])
     cognitionApi.sendChatMessage.mockResolvedValue({
+      messageId: 'agent-1',
+      sessionId: 'session-new',
+      sender: 'agent',
+      content: '已完成诊断',
+      grounded: true,
+      evidenceCount: 2,
+      dataMissingReason: null,
+      isTemplateFallback: false,
+      fallbackReason: null,
+      steps: [{ action: 'query_kline' }, { action: 'final_answer' }],
+      createdAt: '2026-06-18T00:01:00Z'
+    })
+    cognitionApi.streamChatMessage.mockResolvedValue({
       messageId: 'agent-1',
       sessionId: 'session-new',
       sender: 'agent',
@@ -221,6 +229,8 @@ describe('ChatPanel characterization', () => {
 
     const wrapper = await mountPanel()
 
+    expect(wrapper.find('.copilot-conversation').exists()).toBe(true)
+    expect(wrapper.find('.drawer-stub').exists()).toBe(false)
     expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(1)
     const sessionList = wrapper.findComponent({ name: 'ChatSessionList' })
     expect(sessionList.exists()).toBe(true)
@@ -291,14 +301,16 @@ describe('ChatPanel characterization', () => {
     await flushPromises()
     await nextTick()
 
-    expect(cognitionApi.sendChatMessage).toHaveBeenCalledWith(
+    expect(cognitionApi.streamChatMessage).toHaveBeenCalledWith(
       {
-        sessionId: '',
+        sessionId: expect.stringMatching(/^session-/),
         symbol: 'BTC-USDT',
-        message: '请诊断当前行情'
+        message: '请诊断当前行情',
+        requestId: expect.any(String)
       },
-      expect.any(AbortSignal)
+      expect.objectContaining({ signal: expect.any(AbortSignal), onEvent: expect.any(Function) })
     )
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请诊断当前行情')
     expect(wrapper.text()).toContain('已完成诊断')
     expect(wrapper.text()).toContain('Trace ID: session-...')
@@ -383,6 +395,36 @@ describe('ChatPanel characterization', () => {
         decisionTriggerTimestamp: responseTriggerTs
       }
     })
+  })
+
+  it('preserves alert context in the banner and decision-quality events', async () => {
+    const wrapper = await mountPanel({
+      kind: 'ALERT',
+      symbol: 'ETHUSDT',
+      initialMessage: '请继续复核追因证据',
+      alertId: 'alert-42',
+      label: '来自智能追因 · ETH-USDT · Trace trace-42'
+    })
+
+    expect(wrapper.text()).toContain('来自智能追因 · ETH-USDT · Trace trace-42')
+    expect(wrapper.text()).toContain('告警 alert-42')
+    expect(wrapper.emitted('context-consumed')).toHaveLength(1)
+    expect(cognitionApi.streamChatMessage).toHaveBeenCalledWith(
+      {
+        sessionId: expect.stringMatching(/^session-/),
+        symbol: 'ETH-USDT',
+        message: '请继续复核追因证据',
+        requestId: expect.any(String)
+      },
+      expect.objectContaining({ signal: expect.any(AbortSignal), onEvent: expect.any(Function) })
+    )
+    expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'agent_chat_response',
+        alertId: 'alert-42',
+        symbol: 'ETH-USDT'
+      })
+    )
   })
 
   it('shows slash suggestions and applies a selected shortcut into the input area', async () => {
@@ -477,8 +519,66 @@ describe('ChatPanel characterization', () => {
     })
   })
 
+  it('falls back once with the identical request id before any stream event arrives', async () => {
+    const transportError = new Error('chat_stream_failed:503')
+    transportError.streamFallbackAllowed = true
+    cognitionApi.streamChatMessage.mockRejectedValue(transportError)
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+
+    await composer.vm.$emit('update:modelValue', '请诊断当前行情')
+    await composer.vm.$emit('input', '请诊断当前行情')
+    await composer.vm.$emit('send')
+    await flushPromises()
+
+    const streamPayload = cognitionApi.streamChatMessage.mock.calls[0][0]
+    expect(cognitionApi.sendChatMessage).toHaveBeenCalledWith(
+      streamPayload,
+      expect.any(AbortSignal)
+    )
+    expect(streamPayload.requestId).toEqual(expect.any(String))
+    expect(wrapper.text()).toContain('已完成诊断')
+  })
+
+  it('does not fall back after a protocol failure before the first accepted event', async () => {
+    const protocolError = new Error('chat_stream_protocol_error:invalid_frame')
+    protocolError.streamFallbackAllowed = false
+    cognitionApi.streamChatMessage.mockRejectedValue(protocolError)
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+
+    await composer.vm.$emit('update:modelValue', '请诊断当前行情')
+    await composer.vm.$emit('input', '请诊断当前行情')
+    await composer.vm.$emit('send')
+    await flushPromises()
+
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('推理流已中断')
+  })
+
+  it('does not replay a stream after it has acknowledged the persisted session', async () => {
+    cognitionApi.streamChatMessage.mockImplementation(async (_payload, options) => {
+      options.onEvent('session', {
+        sequence: 1,
+        payload: { sessionId: 'session-streamed' }
+      })
+      throw new Error('chat_stream_missing_final')
+    })
+    const wrapper = await mountPanel()
+    const composer = wrapper.findComponent({ name: 'ChatComposer' })
+
+    await composer.vm.$emit('update:modelValue', '请诊断当前行情')
+    await composer.vm.$emit('input', '请诊断当前行情')
+    await composer.vm.$emit('send')
+    await flushPromises()
+
+    expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('推理流已中断')
+    expect(wrapper.text()).toContain('Trace ID: session-...')
+  })
+
   it('passes loading stage and elapsed seconds to the loading bubble while waiting', async () => {
-    cognitionApi.sendChatMessage.mockReturnValue(new Promise(() => {}))
+    cognitionApi.streamChatMessage.mockReturnValue(new Promise(() => {}))
     const wrapper = await mountPanel()
     const composer = wrapper.findComponent({ name: 'ChatComposer' })
 

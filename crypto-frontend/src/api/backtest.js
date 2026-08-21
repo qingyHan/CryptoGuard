@@ -93,6 +93,17 @@ export const getBacktestRunEquity = (runId) => {
 }
 
 /**
+ * 从可访问的持久化回测创建实时模拟盘账户。
+ * 请求不携带回测参数或结果，服务端以 runId 重新读取可信快照。
+ */
+export const createPaperTradingAccountFromBacktest = (runId) => {
+  return request({
+    url: `/backtests/runs/${runId}/paper-trading-account`,
+    method: 'post'
+  })
+}
+
+/**
  * 便捷执行回测（创建运行 + 拉取结果）
  */
 export const runBacktest = async (params) => {

@@ -6,6 +6,8 @@ Crypto Cognition Python Sidecar - 集中化配置层
 
 from __future__ import annotations
 
+import os
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -105,11 +107,13 @@ class RedisSettings(BaseSettings):
     redis_port: int = 6379
     redis_password: str = ""
     redis_db: int = 2
+    redis_ssl_enabled: bool = False
 
     @property
     def url(self) -> str:
         auth = f":{self.redis_password}@" if self.redis_password else ""
-        return f"redis://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
+        scheme = "rediss" if self.redis_ssl_enabled else "redis"
+        return f"{scheme}://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -120,6 +124,9 @@ class PostgresSettings(BaseSettings):
     pg_database: str = "crypto_analysis"
     pg_user: str = "postgres"
     pg_password: str = ""
+    pg_sslmode: Literal["disable", "prefer", "allow", "require", "verify-ca", "verify-full"] = (
+        "prefer"
+    )
     pg_pool_min: int = 2
     pg_pool_max: int = 10
 
@@ -137,6 +144,7 @@ class ClickHouseSettings(BaseSettings):
     clickhouse_user: str = "default"
     clickhouse_password: str = ""
     clickhouse_database: str = "crypto_data"
+    clickhouse_secure: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -160,6 +168,13 @@ class SecuritySettings(BaseSettings):
             "PY_SIDECAR_INTERNAL_TOKEN",
         ),
     )
+    internal_token_rotation: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+            "PY_SIDECAR_INTERNAL_TOKEN_ROTATION",
+        ),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -181,6 +196,8 @@ class ObservabilitySettings(BaseSettings):
 class AgentSettings(BaseSettings):
     agent_max_steps: int = 4
     agent_token_budget_per_session: int = 30000
+    # turn 所有权以 PostgreSQL DB time 为准；下限高于 asyncpg command_timeout。
+    agent_turn_lease_seconds: int = Field(default=120, ge=120, le=3600)
     # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮 ReAct
     agent_tool_timeout_seconds: float = 15.0
     # ReAct running_context 仅保留最近 N 步，防止长会话 prompt 膨胀爆 token
@@ -226,6 +243,22 @@ class FundingSettings(BaseSettings):
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
+    SETTINGS_TYPES = (
+        ("service", ServiceSettings),
+        ("llm", LlmSettings),
+        ("budget", BudgetSettings),
+        ("cache", CacheSettings),
+        ("redis", RedisSettings),
+        ("postgres", PostgresSettings),
+        ("clickhouse", ClickHouseSettings),
+        ("java_api", JavaApiSettings),
+        ("security", SecuritySettings),
+        ("observability", ObservabilitySettings),
+        ("agent", AgentSettings),
+        ("why_engine", WhyEngineSettings),
+        ("funding", FundingSettings),
+    )
+
     WEAK_PROD_VALUE_PATTERNS = (
         "admin123456",
         "changeme",
@@ -235,31 +268,27 @@ class Settings:
         "local_dev",
         "local-dev",
     )
+    TOKEN_WEAK_PROD_VALUE_PATTERNS = WEAK_PROD_VALUE_PATTERNS + (
+        "default",
+        "test-secret",
+        "test_secret",
+        "test-token",
+        "test_token",
+        "example",
+    )
+    TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+    MIN_DISTINCT_TOKEN_CHARACTERS = 12
 
-    def __init__(self) -> None:
-        self.service = ServiceSettings()
-        self.llm = LlmSettings()
-        self.budget = BudgetSettings()
-        self.cache = CacheSettings()
-        self.redis = RedisSettings()
-        self.postgres = PostgresSettings()
-        self.clickhouse = ClickHouseSettings()
-        self.java_api = JavaApiSettings()
-        self.security = SecuritySettings()
-        self.observability = ObservabilitySettings()
-        self.agent = AgentSettings()
-        self.why_engine = WhyEngineSettings()
-        self.funding = FundingSettings()
+    def __init__(self, env_file: str | None = ".env") -> None:
+        for name, settings_type in self.SETTINGS_TYPES:
+            setattr(self, name, settings_type(_env_file=env_file))
         self._validate_prod_runtime()
 
     @property
     def is_prod(self) -> bool:
         return self.service.env == "prod"
 
-    def _validate_prod_runtime(self) -> None:
-        if not self.is_prod:
-            return
-
+    def _validate_required_settings(self) -> dict[str, str]:
         required_settings = {
             "COGNITION_PY_INTERNAL_TOKEN/PY_SIDECAR_INTERNAL_TOKEN": self.security.internal_token,
             "JAVA_API_INTERNAL_TOKEN": self.java_api.java_api_internal_token,
@@ -272,7 +301,6 @@ class Settings:
             raise RuntimeError(
                 "Production cognition sidecar settings missing required env: " + ", ".join(missing)
             )
-
         weak = [
             key
             for key, value in required_settings.items()
@@ -283,8 +311,59 @@ class Settings:
                 "Production cognition sidecar settings contain local placeholder values: "
                 + ", ".join(weak)
             )
+        return required_settings
+
+    def _validate_production_token(self, name: str, value: str) -> str:
+        if value != value.strip():
+            raise RuntimeError(f"{name} must not contain surrounding whitespace in production")
+        token = value
+        if not self.TOKEN_PATTERN.fullmatch(token):
+            raise RuntimeError(
+                f"{name} must contain 43 to 128 unpadded base64url characters in production"
+            )
+        if any(pattern in token.lower() for pattern in self.TOKEN_WEAK_PROD_VALUE_PATTERNS):
+            raise RuntimeError(f"{name} contains a known weak development pattern")
+        if len(set(token)) < self.MIN_DISTINCT_TOKEN_CHARACTERS:
+            raise RuntimeError(f"{name} must contain at least 12 distinct characters in production")
+        return token
+
+    def _validate_internal_tokens(self) -> None:
+        inbound_active = self._validate_production_token(
+            "COGNITION_PY_INTERNAL_TOKEN/PY_SIDECAR_INTERNAL_TOKEN",
+            self.security.internal_token,
+        )
+        outbound_active = self._validate_production_token(
+            "JAVA_API_INTERNAL_TOKEN", self.java_api.java_api_internal_token
+        )
+        inbound_rotation = self.security.internal_token_rotation
+        if inbound_rotation:
+            inbound_rotation = self._validate_production_token(
+                "COGNITION_PY_INTERNAL_TOKEN_ROTATION", inbound_rotation
+            )
+            if inbound_rotation == inbound_active:
+                raise RuntimeError(
+                    "Production sidecar active and rotation ingress tokens must differ"
+                )
+        if {inbound_active, inbound_rotation} & {outbound_active}:
+            raise RuntimeError(
+                "Production cognition sidecar directional internal tokens must be distinct"
+            )
+
+    def _validate_prod_runtime(self) -> None:
+        if not self.is_prod:
+            return
+        self._validate_required_settings()
+        self._validate_internal_tokens()
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    configured_env_file = os.environ.get("COGNITION_ENV_FILE")
+    if configured_env_file is not None:
+        if not configured_env_file:
+            return Settings(env_file=None)
+        env_path = os.path.abspath(os.path.expanduser(configured_env_file))
+        if not os.path.isfile(env_path) or not os.access(env_path, os.R_OK):
+            raise RuntimeError("configured cognition env file is unavailable")
+        return Settings(env_file=env_path)
     return Settings()

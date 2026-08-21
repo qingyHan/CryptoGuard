@@ -1,5 +1,6 @@
 package com.crypto.api.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.crypto.api.config.ModelProperties;
 import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
@@ -13,9 +14,11 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -52,6 +55,10 @@ class ModelVersionRegistryTest {
 
         assertEquals("stat-v1.physical-v2", registry.modelVersion("stat-v1"));
         assertEquals("walk-forward-2026q2", registry.trainingWindow("stat-v1"));
+        var query = forClass(QueryWrapper.class);
+        verify(entryMapper, times(2)).selectOne(query.capture());
+        assertTrue(query.getAllValues().stream().allMatch(wrapper ->
+                wrapper.getSqlSegment().contains("status =")));
     }
 
     @Test
@@ -147,6 +154,8 @@ class ModelVersionRegistryTest {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         when(entryMapper.selectOne(any())).thenReturn(null);
+        when(entryMapper.insert(any())).thenReturn(1);
+        when(auditMapper.insert(any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.PhysicalModelRegistryEntry registered = registry.registerModelArtifact(
@@ -175,17 +184,57 @@ class ModelVersionRegistryTest {
     }
 
     @Test
-    void shouldRegisterActiveArtifactAndRetirePreviousActivePeer() {
+    void registrationShouldFailClosedWhenRequiredAuditCannotBePersisted() {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
-        LocalDateTime now = LocalDateTime.now();
-        ModelRegistryEntryEntity previous = registryEntry("canary", "dl-v1", "dl-v1.old", "ACTIVE", now);
-        previous.setId(10L);
         when(entryMapper.selectOne(any())).thenReturn(null);
-        when(entryMapper.selectList(any())).thenReturn(List.of(previous));
+        when(entryMapper.insert(any())).thenReturn(1);
+        when(auditMapper.insert(any())).thenThrow(new IllegalStateException("audit unavailable"));
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
-        ModelVersionRegistry.PhysicalModelRegistryEntry registered = registry.registerModelArtifact(
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> registry.registerModelArtifact(new ModelVersionRegistry.ModelRegistryRegistration(
+                        "canary",
+                        "dl-v1",
+                        "dl-v1.audit-failure",
+                        "technical-1m-v2",
+                        "2026-04-01..2026-04-30",
+                        "crypto-api-service/src/main/resources/models/signal_model.onnx",
+                        "sha256-audit-failure",
+                        "clickhouse://crypto_analytics/ads_feature_snapshot_1m+dws_kline_1m",
+                        "{\"accuracy\":0.61}",
+                        "TRAINED",
+                        "mlops",
+                        "audit failure regression")));
+
+        assertTrue(error.getMessage().contains("audit unavailable"));
+        verify(entryMapper).insert(any());
+        verify(auditMapper).insert(any());
+    }
+
+    @Test
+    void genericRegistrationShouldRejectCandidateRoleRegardlessOfStatus() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> registry.registerModelArtifact(new ModelVersionRegistry.ModelRegistryRegistration(
+                        "candidate", "dl-v1", "dl-v1.bypass", "technical-1m-v2",
+                        "2026-04-01..2026-04-30", "s3://models/bypass.onnx", "sha256-bypass",
+                        "clickhouse://dataset", "{}", "TRAINED", "mlops", "bypass attempt")));
+
+        assertTrue(error.getMessage().contains("controlled training run"));
+        verify(entryMapper, never()).insert(any());
+    }
+
+    @Test
+    void registrationShouldRejectDirectActiveStatus() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> registry.registerModelArtifact(
                 new ModelVersionRegistry.ModelRegistryRegistration(
                         "canary",
                         "dl-v1",
@@ -198,17 +247,31 @@ class ModelVersionRegistryTest {
                         "{\"hitRate\":0.64}",
                         "ACTIVE",
                         "mlops",
-                        "emergency promotion"));
+                        "emergency promotion")));
 
-        var entryCaptor = forClass(ModelRegistryEntryEntity.class);
-        var auditCaptor = forClass(ModelRegistryAudit.class);
-        verify(entryMapper).updateById(entryCaptor.capture());
-        verify(entryMapper).insert(any(ModelRegistryEntryEntity.class));
-        verify(auditMapper, times(2)).insert(auditCaptor.capture());
-        assertEquals("ACTIVE", registered.status());
-        assertEquals("RETIRED", entryCaptor.getValue().getStatus());
-        assertTrue(auditCaptor.getAllValues().stream().anyMatch(audit -> "RETIRED".equals(audit.getChangeType())));
-        assertTrue(auditCaptor.getAllValues().stream().anyMatch(audit -> "REGISTERED".equals(audit.getChangeType())));
+        assertTrue(error.getMessage().contains("registration status"));
+    }
+
+    @Test
+    void registrationReplayMustBeIdempotentAndArtifactIdentityImmutable() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        ModelRegistryEntryEntity existing = registryEntry(
+                "canary", "dl-v1", "dl-v1.real-20260430", "TRAINED", LocalDateTime.now());
+        when(entryMapper.selectOne(any())).thenReturn(existing);
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+        ModelVersionRegistry.ModelRegistryRegistration exact = registrationFor(existing, existing.getArtifactSha256());
+
+        ModelVersionRegistry.PhysicalModelRegistryEntry replayed = registry.registerModelArtifact(exact);
+
+        assertEquals(existing.getArtifactSha256(), replayed.artifactSha256());
+        verify(entryMapper, never()).updateById(any());
+        verify(entryMapper, never()).insert(any());
+        verify(auditMapper, never()).insert(any());
+
+        ModelVersionRegistry.ModelRegistryRegistration changed = registrationFor(existing, "sha256-different");
+        assertThrows(IllegalStateException.class, () -> registry.registerModelArtifact(changed));
+        verify(entryMapper, never()).updateById(any());
     }
 
     @Test
@@ -216,13 +279,15 @@ class ModelVersionRegistryTest {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
         ModelRegistryEntryEntity trained = registryEntry(
-                "canary", "dl-v1", "dl-v1.real-20260430", "TRAINED", LocalDateTime.now());
+                "candidate", "dl-v1", "dl-v1.real-20260430", "CANDIDATE", LocalDateTime.now());
         when(entryMapper.selectList(any())).thenReturn(List.of(trained));
+        when(entryMapper.updateById(any())).thenReturn(1);
+        when(auditMapper.insert(any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.ModelRegistryTransitionResult result = registry.approveModelArtifact(
                 new ModelVersionRegistry.ModelRegistryTransitionRequest(
-                        "canary",
+                        "candidate",
                         "dl-v1",
                         "dl-v1.real-20260430",
                         "mlops-reviewer",
@@ -235,7 +300,7 @@ class ModelVersionRegistryTest {
         assertEquals("APPROVE", result.action());
         assertEquals("APPROVED", result.target().status());
         assertEquals("APPROVED", entryCaptor.getValue().getStatus());
-        assertEquals("mlops-reviewer", entryCaptor.getValue().getRegisteredBy());
+        assertEquals("mlops", entryCaptor.getValue().getRegisteredBy());
         assertEquals("APPROVED", auditCaptor.getValue().getChangeType());
         assertEquals("mlops-reviewer", auditCaptor.getValue().getOperator());
     }
@@ -252,6 +317,8 @@ class ModelVersionRegistryTest {
         when(entryMapper.selectList(any()))
                 .thenReturn(List.of(candidate))
                 .thenReturn(List.of(previous));
+        when(entryMapper.updateById(any())).thenReturn(1);
+        when(auditMapper.insert(any())).thenReturn(1);
         ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
 
         ModelVersionRegistry.ModelRegistryTransitionResult result = registry.promoteModelArtifact(
@@ -274,6 +341,44 @@ class ModelVersionRegistryTest {
         assertTrue(entryCaptor.getAllValues().stream().anyMatch(entry -> "ACTIVE".equals(entry.getStatus())));
         assertTrue(auditCaptor.getAllValues().stream().anyMatch(audit -> "RETIRED".equals(audit.getChangeType())));
         assertTrue(auditCaptor.getAllValues().stream().anyMatch(audit -> "PROMOTED".equals(audit.getChangeType())));
+    }
+
+    @Test
+    void promotionShouldRejectArtifactThatWasNotApproved() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        when(entryMapper.selectList(any())).thenReturn(List.of(
+                registryEntry("canary", "dl-v1", "dl-v1.unapproved", "TRAINED", LocalDateTime.now())));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> registry.promoteModelArtifact(
+                new ModelVersionRegistry.ModelRegistryTransitionRequest(
+                        "canary", "dl-v1", "dl-v1.unapproved", "mlops", "bypass approval")));
+
+        assertTrue(error.getMessage().contains("requires status [APPROVED]"));
+    }
+
+    @Test
+    void rollbackShouldOnlyReactivateRetiredArtifact() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        when(entryMapper.selectList(any())).thenReturn(List.of(
+                registryEntry("canary", "dl-v1", "dl-v1.registered", "REGISTERED", LocalDateTime.now())));
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> registry.rollbackModelArtifact(
+                new ModelVersionRegistry.ModelRegistryTransitionRequest(
+                        "canary", "dl-v1", "dl-v1.registered", "mlops", "invalid rollback")));
+
+        assertTrue(error.getMessage().contains("requires status [RETIRED]"));
+    }
+
+    private ModelVersionRegistry.ModelRegistryRegistration registrationFor(ModelRegistryEntryEntity entry,
+            String artifactSha256) {
+        return new ModelVersionRegistry.ModelRegistryRegistration(entry.getRole(), entry.getModelName(),
+                entry.getModelVersion(), entry.getFeatureVersion(), entry.getTrainingWindow(), entry.getArtifactUri(),
+                artifactSha256, entry.getTrainingDataset(), entry.getMetricsJson(), entry.getStatus(),
+                entry.getRegisteredBy(), "idempotent replay");
     }
 
     private ModelRegistryEntryEntity registryEntry(String role, String modelName, String version, String status, LocalDateTime now) {

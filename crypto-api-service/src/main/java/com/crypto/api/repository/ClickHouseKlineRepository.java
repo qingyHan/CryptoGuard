@@ -36,9 +36,15 @@ class ClickHouseKlineRepository {
     private static final int MAX_QUERY_LIMIT = 50_000;
 
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final boolean canonicalStrictMode;
 
     ClickHouseKlineRepository(JdbcTemplate clickHouseJdbcTemplate) {
+        this(clickHouseJdbcTemplate, false);
+    }
+
+    ClickHouseKlineRepository(JdbcTemplate clickHouseJdbcTemplate, boolean canonicalStrictMode) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.canonicalStrictMode = canonicalStrictMode;
     }
 
     boolean supportsCanonicalKlineInterval(String interval) {
@@ -95,18 +101,21 @@ class ClickHouseKlineRepository {
         }
 
         String dbSymbol = normalizeSymbol(symbol);
+        StringBuilder where = new StringBuilder("WHERE std_symbol = ? ");
+
+        if (startTime != null) {
+            where.append("AND open_time >= toDateTime(?) ");
+        }
+        if (endTime != null) {
+            where.append("AND open_time <= toDateTime(?) ");
+        }
+
         StringBuilder sql = new StringBuilder();
         sql.append("SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, ")
                 .append("volume, quote_volume, trades, close_time AS insert_time ")
-                .append("FROM ").append(spec.tableName()).append(" ")
-                .append("WHERE std_symbol = ? ");
-
-        if (startTime != null) {
-            sql.append("AND open_time >= toDateTime(?) ");
-        }
-        if (endTime != null) {
-            sql.append("AND open_time <= toDateTime(?) ");
-        }
+                .append("FROM (")
+                .append(canonicalLatestVersionSubquery(spec.tableName(), where.toString()))
+                .append(") ");
 
         sql.append("ORDER BY open_time DESC ");
         if (limit != null && limit > 0) {
@@ -128,6 +137,7 @@ class ClickHouseKlineRepository {
             log.debug("查询canonical K线数据：交易对={}，周期={}，返回{}条", dbSymbol, spec.interval(), result.size());
             return result;
         } catch (Exception e) {
+            failIfCanonicalStrict("canonical.kline.range", e);
             log.warn("查询canonical K线数据失败，回退legacy表：symbol={}, interval={}, err={}",
                     dbSymbol, spec.interval(), failureReason(e));
             return queryKlineData(symbol, interval, startTime, endTime, limit);
@@ -161,8 +171,8 @@ class ClickHouseKlineRepository {
         String dbSymbol = normalizeSymbol(symbol);
         String sql = "SELECT std_symbol AS symbol, open_time, close_time, open, high, low, close, " +
                 "volume, quote_volume, trades, close_time AS insert_time " +
-                "FROM " + spec.tableName() + " " +
-                "WHERE std_symbol = ? " +
+                "FROM (" + canonicalLatestVersionSubquery(
+                        spec.tableName(), "WHERE std_symbol = ?") + ") " +
                 "ORDER BY open_time DESC LIMIT 1";
 
         try {
@@ -172,6 +182,7 @@ class ClickHouseKlineRepository {
                     dbSymbol);
             return result.isEmpty() ? null : result.get(0);
         } catch (Exception e) {
+            failIfCanonicalStrict("canonical.kline.latest", e);
             log.warn("查询canonical最新K线失败，回退legacy表：symbol={}, interval={}, err={}",
                     dbSymbol, spec.interval(), failureReason(e));
             return queryLatestKline(symbol, interval);
@@ -244,8 +255,9 @@ class ClickHouseKlineRepository {
                 "argMax(quote_volume, open_time) as quote_volume, " +
                 "argMax(trades, open_time) as trades, " +
                 "argMax(close_time, open_time) as insert_time " +
-                "FROM " + spec.tableName() + " " +
-                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                "FROM (" + canonicalLatestVersionSubquery(
+                        spec.tableName(),
+                        "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ")") + ") " +
                 "GROUP BY std_symbol";
 
         try {
@@ -261,6 +273,7 @@ class ClickHouseKlineRepository {
 
             return orderByRequestedSymbols(normalizedSymbols, rows);
         } catch (Exception e) {
+            failIfCanonicalStrict("canonical.kline.latestBatch", e);
             log.warn("批量查询canonical最新K线失败，回退legacy表：interval={}, err={}",
                     spec.interval(), failureReason(e));
             return queryLatestKlinesBatch(normalizedSymbols, interval);
@@ -383,9 +396,10 @@ class ClickHouseKlineRepository {
                 "sum(quote_volume) as quote_volume_24h, " +
                 "argMin(open, open_time) as open_24h, " +
                 "count(*) as kline_count " +
-                "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
-                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= toDateTime(?) " +
+                "FROM (" + canonicalLatestVersionSubquery(
+                        CANONICAL_KLINE_1M_TABLE,
+                        "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                                "AND open_time >= toDateTime(?)") + ") " +
                 "GROUP BY std_symbol";
 
         try {
@@ -399,6 +413,7 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
+            failIfCanonicalStrict("canonical.kline.statistics24h", e);
             log.warn("查询canonical 24h统计失败，回退legacy表：err={}", failureReason(e));
             return query24hStatisticsBatch(normalizedSymbols);
         }
@@ -446,9 +461,10 @@ class ClickHouseKlineRepository {
         String sql = "SELECT " +
                 "std_symbol AS symbol, " +
                 "argMin(open, open_time) as open_price " +
-                "FROM " + CANONICAL_KLINE_1M_TABLE + " " +
-                "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
-                "AND open_time >= toDateTime(?) " +
+                "FROM (" + canonicalLatestVersionSubquery(
+                        CANONICAL_KLINE_1M_TABLE,
+                        "WHERE std_symbol IN (" + buildInClausePlaceholders(normalizedSymbols.size()) + ") " +
+                                "AND open_time >= toDateTime(?)") + ") " +
                 "GROUP BY std_symbol";
 
         try {
@@ -462,8 +478,16 @@ class ClickHouseKlineRepository {
                 return result;
             }, params.toArray());
         } catch (Exception e) {
+            failIfCanonicalStrict("canonical.kline.openBefore", e);
             log.warn("批量获取canonical {}分钟前价格失败，回退legacy表：err={}", minutes, failureReason(e));
             return getOpenPriceBeforeBatch(normalizedSymbols, minutes);
+        }
+    }
+
+    private void failIfCanonicalStrict(String operation, Exception failure) {
+        if (canonicalStrictMode) {
+            throw new ClickHouseQueryException(operation,
+                    "Canonical Kline strict mode rejected legacy fallback", failure);
         }
     }
 
@@ -507,6 +531,24 @@ class ClickHouseKlineRepository {
 
     private String buildInClausePlaceholders(int size) {
         return String.join(",", Collections.nCopies(size, "?"));
+    }
+
+    /**
+     * ReplacingMergeTree 的后台合并是异步的。查询先按业务键和 updated_at 取最新版本，
+     * 避免重放产生的旧行进入 latest、24h 聚合和开盘价计算；同时避免对大范围查询使用 FINAL。
+     */
+    private static String canonicalLatestVersionSubquery(String tableName, String whereClause) {
+        return "SELECT std_symbol, open_time, " +
+                "argMax(close_time, updated_at) AS close_time, " +
+                "argMax(open, updated_at) AS open, " +
+                "argMax(high, updated_at) AS high, " +
+                "argMax(low, updated_at) AS low, " +
+                "argMax(close, updated_at) AS close, " +
+                "argMax(volume, updated_at) AS volume, " +
+                "argMax(quote_volume, updated_at) AS quote_volume, " +
+                "argMax(trades, updated_at) AS trades " +
+                "FROM " + tableName + " " + whereClause + " " +
+                "GROUP BY std_symbol, open_time";
     }
 
     private String toClickHouseDateTime(LocalDateTime value) {

@@ -9,4 +9,13 @@ public record FundingRateHistoryResponse(
         List<FundingRateSnapshot> history,
         int count,
         String provenance) {
+
+    public FundingRateHistoryResponse {
+        history = history == null ? List.of() : List.copyOf(history);
+    }
+
+    @Override
+    public List<FundingRateSnapshot> history() {
+        return List.copyOf(history);
+    }
 }

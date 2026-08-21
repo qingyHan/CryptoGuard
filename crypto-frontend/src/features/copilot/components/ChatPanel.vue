@@ -1,12 +1,5 @@
 <template>
-  <el-drawer
-    v-model="visible"
-    title="智能协同 · 多轮推理对话"
-    size="960px"
-    destroy-on-close
-    :before-close="handleClose"
-    class="collaboration-drawer"
-  >
+  <section class="copilot-conversation" aria-label="智能协同多轮推理对话">
     <div class="collaboration-container">
       <!-- 左侧：历史会话栏 (Session List Panel) -->
       <ChatSessionList
@@ -26,6 +19,7 @@
             <span class="header-title">推理决策大脑</span>
             <el-select
               v-model="currentSymbol"
+              aria-label="研判交易对"
               placeholder="选择交易对"
               size="small"
               class="symbol-selector"
@@ -37,6 +31,14 @@
           <div class="header-right font-mono" v-if="activeSessionId">
             Trace ID: {{ activeSessionId.substring(0, 8) }}...
           </div>
+        </div>
+
+        <div v-if="normalizedContext.label" class="chat-context-banner">
+          <span class="chat-context-eyebrow">CONTEXT</span>
+          <span>{{ normalizedContext.label }}</span>
+          <span v-if="normalizedContext.alertId" class="chat-context-alert"
+            >告警 {{ normalizedContext.alertId }}</span
+          >
         </div>
 
         <!-- 聊天区域 -->
@@ -64,13 +66,14 @@
         />
       </div>
     </div>
-  </el-drawer>
+  </section>
 </template>
 
 <script setup>
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue'
 import {
   sendChatMessage,
+  streamChatMessage,
   listChatSessions,
   getChatSessionMessages,
   deleteChatSession,
@@ -84,30 +87,18 @@ import ChatComposer from './ChatComposer.vue'
 import ChatMessageList from './ChatMessageList.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { normalizeSymbol } from '@/utils/formatters'
 import { devError } from '@/utils/devLog'
+import { normalizeCopilotContext } from '../copilotContext'
 
 const props = defineProps({
-  modelValue: {
-    type: Boolean,
-    required: true
-  },
-  preseededSymbol: {
-    type: String,
-    default: 'BTC-USDT'
-  },
-  preseededMessage: {
-    type: String,
-    default: ''
+  context: {
+    type: Object,
+    default: () => ({})
   }
 })
 
-const emit = defineEmits(['update:modelValue'])
-
-const visible = computed({
-  get: () => props.modelValue,
-  set: (val) => emit('update:modelValue', val)
-})
+const emit = defineEmits(['context-consumed'])
+const normalizedContext = computed(() => normalizeCopilotContext(props.context))
 
 // 核心状态
 const loading = ref(false)
@@ -153,6 +144,7 @@ watch(loading, (isLoading) => {
 
 onUnmounted(() => {
   if (loadingTimer) clearInterval(loadingTimer)
+  if (chatAbort.value) chatAbort.value.abort()
 })
 
 // 斜杠建议状态
@@ -196,22 +188,14 @@ const symbolOptions = computed(() => {
   return Array.from(set)
 })
 
-// 监听打开状态
-watch(visible, (isOpen) => {
-  if (isOpen) {
-    // 入口归一化：告警侧传入的 BTCUSDT(无连字符) → BTC-USDT，对齐选择器与后端工具契约
-    currentSymbol.value = normalizeSymbol(props.preseededSymbol) || 'BTC-USDT'
-    // F8：恢复未发送草稿（preseed 优先级更高）
-    if (!props.preseededMessage) {
-      inputMessage.value = readDraft()
-    }
-    loadSessions().then(() => {
-      if (props.preseededMessage) {
-        handlePreseedMessage(props.preseededMessage)
-      }
-    })
-  } else {
-    resetState()
+onMounted(async () => {
+  currentSymbol.value = normalizedContext.value.symbol
+  if (!normalizedContext.value.initialMessage) {
+    inputMessage.value = readDraft()
+  }
+  await loadSessions()
+  if (normalizedContext.value.initialMessage) {
+    await handlePreseedMessage(normalizedContext.value.initialMessage)
   }
 })
 
@@ -230,19 +214,6 @@ const writeDraft = (val) => {
   } catch {
     /* localStorage 不可用时静默降级 */
   }
-}
-
-const resetState = () => {
-  // 中止进行中的推理，避免关闭后回包写入已销毁状态
-  if (chatAbort.value) {
-    chatAbort.value.abort()
-    chatAbort.value = null
-  }
-  messages.value = []
-  activeSessionId.value = ''
-  // 注意：不清空 inputMessage —— 草稿已持久化，下次打开自动恢复（F8）
-  showSuggestions.value = false
-  loading.value = false
 }
 
 // 加载历史会话
@@ -288,6 +259,11 @@ const withAgentDecisionTrace = (message) => {
     decisionTraceId: message.decisionTraceId || buildAgentDecisionTraceId(message),
     decisionTriggerTimestamp
   }
+}
+
+const createChatRequestId = () => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+  return `chat-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
 }
 
 // 选择会话
@@ -348,7 +324,8 @@ const handleDeleteSession = async (sessionId) => {
 // 预热/代入初始消息
 const handlePreseedMessage = async (msg) => {
   inputMessage.value = msg
-  handleSendMessage()
+  emit('context-consumed')
+  await handleSendMessage()
 }
 
 const applyQuickCommand = (cmd) => {
@@ -391,7 +368,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-compile-' + Date.now(),
         sender: 'agent',
-        content: `### ⚙️ 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 CEP JSON 中间体（**已通过 24 小时最大滑动窗口安全阻断门**）。\n\n系统将使用最多 30 天的可观测 K 线执行受限近似评估：`,
+        content: `### 自然语言 CEP 规则编译结果\n\n您输入的指令已成功翻译为 CEP JSON 中间体（**已通过 24 小时最大滑动窗口安全阻断门**）。\n\n系统将使用最多 30 天的可观测 K 线执行受限近似评估：`,
         viewSpec: JSON.stringify({
           type: 'GENERIC',
           title: 'Flink CEP JSON 规格书',
@@ -405,7 +382,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-dryrun-loading-' + Date.now(),
         sender: 'system',
-        content: `🔄 正在读取 ClickHouse 可观测 K 线，并执行受限的 1–2 步确定性 CEP 近似评估...`,
+        content: `正在读取 ClickHouse 可观测 K 线，并执行受限的 1–2 步确定性 CEP 近似评估...`,
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
@@ -425,7 +402,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-dryrun-result-' + Date.now(),
         sender: 'agent',
-        content: `### 📊 CEP 受限近似评估报告\n\n- **状态**: ${dryResult.status || 'UNKNOWN'}\n- **评估引擎**: ${dryResult.engine || 'UNKNOWN'}\n- **样本 K 线**: ${dryResult.sampleBars ?? 0} 条\n- **实际观测跨度**: ${dryResult.observedDays ?? 0} 天\n- **匹配总数**: **${dryResult.totalTriggers ?? 0}**\n- **日均匹配频次**: ${dryResult.triggerFrequencyPerDay ?? 0}\n- **诊断**: ${dryResult.diagnostics || '未返回诊断'}\n\n**限制**\n${limitationText}\n\n该结果不等价于 Flink 生产执行，也不表示规则已部署。下方仅展示观测窗口内的匹配时刻：`,
+        content: `### CEP 受限近似评估报告\n\n- **状态**: ${dryResult.status || 'UNKNOWN'}\n- **评估引擎**: ${dryResult.engine || 'UNKNOWN'}\n- **样本 K 线**: ${dryResult.sampleBars ?? 0} 条\n- **实际观测跨度**: ${dryResult.observedDays ?? 0} 天\n- **匹配总数**: **${dryResult.totalTriggers ?? 0}**\n- **日均匹配频次**: ${dryResult.triggerFrequencyPerDay ?? 0}\n- **诊断**: ${dryResult.diagnostics || '未返回诊断'}\n\n**限制**\n${limitationText}\n\n该结果不等价于 Flink 生产执行，也不表示规则已部署。下方仅展示观测窗口内的匹配时刻：`,
         // 真实呈现 dry-run 返回的触发时间戳；不再伪造 price/qty/maker 全 0 喂给成交脉冲图
         viewSpec: JSON.stringify({
           type: 'GENERIC',
@@ -451,7 +428,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cep-err-' + Date.now(),
         sender: 'agent',
-        content: `❌ **CEP 编译或近似评估失败**：\n\n> ${err.message || err.data || '规则超出支持范围或评估数据不可用。'}\n\n请检查规则条件、步数和滑动窗口后重试。`,
+        content: `**CEP 编译或近似评估失败**：\n\n> ${err.message || err.data || '规则超出支持范围或评估数据不可用。'}\n\n请检查规则条件、步数和滑动窗口后重试。`,
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
@@ -488,7 +465,7 @@ const handleSendMessage = async () => {
       messages.value.push({
         messageId: 'cf-err-' + Date.now(),
         sender: 'agent',
-        content: `❌ **反事实 What-If 沙箱模拟失败**：\n\n> ${err.message || '找不到指定的鲸鱼转移流水或价格数据'}`,
+        content: `**反事实 What-If 沙箱模拟失败**：\n\n> ${err.message || '找不到指定的鲸鱼转移流水或价格数据'}`,
         createdAt: new Date().toISOString()
       })
       scrollToBottom()
@@ -497,47 +474,84 @@ const handleSendMessage = async () => {
     }
   }
 
-  // 3. 多轮标准 ReAct 推理调用后端大脑（可中止）
+  // 3. 优先使用有认证 header 的 fetch-stream；共享 requestId 让未收到事件的 JSON 重试幂等。
   chatAbort.value = new AbortController()
   const chatStartMs = Date.now()
+  let lastSequence = 0
+  const requestedSessionId = activeSessionId.value || `session-${createChatRequestId()}`
+  let streamSessionId = requestedSessionId
+  const streamPayload = {
+    sessionId: requestedSessionId,
+    symbol: currentSymbol.value,
+    message: content,
+    requestId: createChatRequestId()
+  }
   try {
-    // sendChatMessage 已在 API 层解包+归一化，直接返回前端 agent 消息
-    const reply = await sendChatMessage(
-      {
-        sessionId: activeSessionId.value,
-        symbol: currentSymbol.value,
-        message: content
-      },
-      chatAbort.value.signal
-    )
+    const reply = await streamChatMessage(streamPayload, {
+      signal: chatAbort.value.signal,
+      onEvent: (eventType, envelope) => {
+        const sequence = Number(envelope?.sequence || 0)
+        if (!Number.isInteger(sequence) || sequence <= lastSequence) return
+        lastSequence = sequence
+        if (eventType === 'session') {
+          streamSessionId = envelope?.payload?.sessionId || streamSessionId
+        }
+        if (eventType === 'step') {
+          loadingStageIndex.value = Math.min(2, LOADING_STAGES.length - 1)
+        }
+      }
+    })
     const tracedReply = withAgentDecisionTrace(reply)
     messages.value.push(tracedReply)
     if (tracedReply.sessionId) {
       activeSessionId.value = tracedReply.sessionId
     }
     recordAgentChatKpi(tracedReply, Date.now() - chatStartMs)
-    // F9：仅新会话才刷新列表（拿到 title/messageCount）；既有会话避免每条消息全量重拉
     if (wasNewSession) loadSessions()
     scrollToBottom()
   } catch (err) {
-    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') {
-      // 用户主动中止：留一条轻量提示，不当作故障
+    if (
+      err?.code === 'ERR_CANCELED' ||
+      err?.name === 'CanceledError' ||
+      err?.name === 'AbortError'
+    ) {
       messages.value.push({
         messageId: 'aborted-' + Date.now(),
         sender: 'system',
         content: '⏹️ 已中止本次推理。',
         createdAt: new Date().toISOString()
       })
+      scrollToBottom()
+    } else if (err?.streamFallbackAllowed === true) {
+      try {
+        const reply = await sendChatMessage(streamPayload, chatAbort.value.signal)
+        const tracedReply = withAgentDecisionTrace(reply)
+        messages.value.push(tracedReply)
+        if (tracedReply.sessionId) activeSessionId.value = tracedReply.sessionId
+        recordAgentChatKpi(tracedReply, Date.now() - chatStartMs)
+        if (wasNewSession) loadSessions()
+        scrollToBottom()
+      } catch (fallbackError) {
+        devError('发送聊天失败:', fallbackError)
+        messages.value.push({
+          messageId: 'err-' + Date.now(),
+          sender: 'agent',
+          content: `**推理大脑执行故障**:\n\n> 智能决策模块在 Thought-Action-Observation 闭环计算中由于底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
+          createdAt: new Date().toISOString()
+        })
+        scrollToBottom()
+      }
     } else {
-      devError('发送聊天失败:', err)
+      if (streamSessionId) activeSessionId.value = streamSessionId
       messages.value.push({
-        messageId: 'err-' + Date.now(),
-        sender: 'agent',
-        content: `❌ **推理大脑执行故障**:\n\n> 智能决策模块在 Thought-Action-Observation 闭环计算中由于底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
+        messageId: 'stream-interrupted-' + Date.now(),
+        sender: 'system',
+        content: '推理流已中断。本次会话已保存，可重新打开会话查看已完成内容或重新提交问题。',
         createdAt: new Date().toISOString()
       })
+      if (wasNewSession) loadSessions()
+      scrollToBottom()
     }
-    scrollToBottom()
   } finally {
     loading.value = false
     chatAbort.value = null
@@ -547,7 +561,7 @@ const handleSendMessage = async () => {
 const recordAgentChatKpi = (reply, latencyMs) => {
   trackKpiEvent({
     eventType: 'agent_chat_response',
-    alertId: null,
+    alertId: normalizedContext.value.alertId || null,
     symbol: currentSymbol.value,
     latencyMs,
     extra: {
@@ -572,7 +586,7 @@ const handleAgentFeedback = ({ message, feedback, grounded, evidenceCount, dataM
 
   trackKpiEvent({
     eventType: 'agent_chat_feedback',
-    alertId: null,
+    alertId: normalizedContext.value.alertId || null,
     symbol: currentSymbol.value,
     latencyMs: null,
     extra: {
@@ -614,111 +628,6 @@ const selectSuggestion = (sug) => {
 const scrollToBottom = () => {
   messagesContainer.value?.scrollToBottom?.()
 }
-
-const handleClose = (done) => {
-  done()
-}
 </script>
 
-<style scoped lang="scss">
-.collaboration-drawer {
-  :deep(.el-drawer__body) {
-    padding: 0 !important;
-    background: #0b0f19;
-  }
-  /* 抽屉头部与暗色面板统一，消除「上白下黑」割裂感 */
-  :deep(.el-drawer__header) {
-    margin: 0;
-    padding: 16px 20px;
-    background: #0b0f19;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.92);
-    font-family: var(--font-display);
-    font-weight: 700;
-    letter-spacing: 0.01em;
-  }
-  :deep(.el-drawer__title) {
-    color: rgba(255, 255, 255, 0.92);
-    font-size: 15px;
-  }
-  :deep(.el-drawer__close-btn) {
-    color: rgba(255, 255, 255, 0.55);
-  }
-  :deep(.el-drawer__close-btn:hover) {
-    color: #fff;
-  }
-}
-
-.collaboration-container {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  height: 100%;
-  background: #0f172a;
-}
-
-/* 右侧聊天窗口 */
-.chat-viewport {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow: hidden;
-  background: radial-gradient(circle at top right, rgba(139, 92, 246, 0.05), transparent 60%);
-}
-
-.chat-header {
-  height: 52px;
-  background: rgba(15, 23, 42, 0.45);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  padding: 0 20px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-
-    .status-indicator {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #10b981;
-      box-shadow: 0 0 8px #10b981;
-    }
-
-    .header-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: #f1f5f9;
-    }
-
-    .symbol-selector {
-      width: 110px;
-      margin-left: 8px;
-
-      :deep(.el-input__wrapper) {
-        background: rgba(15, 23, 42, 0.6) !important;
-        border: 1px solid rgba(255, 255, 255, 0.1) !important;
-        box-shadow: none !important;
-      }
-    }
-  }
-
-  .header-right {
-    font-size: 11px;
-    color: #64748b;
-  }
-}
-
-.font-mono {
-  font-family: monospace;
-}
-.font-bold {
-  font-weight: 700;
-}
-.text-glow {
-  color: #a78bfa;
-  text-shadow: 0 0 6px rgba(167, 139, 250, 0.4);
-}
-</style>
+<style scoped lang="scss" src="./ChatPanel.scss"></style>

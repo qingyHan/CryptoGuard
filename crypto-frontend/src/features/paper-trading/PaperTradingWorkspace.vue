@@ -16,7 +16,11 @@
             </el-form-item>
 
             <el-form-item label="策略">
-              <el-select v-model="accountForm.strategyType" style="width: 100%">
+              <el-select
+                v-model="accountForm.strategyType"
+                aria-label="模拟盘策略"
+                style="width: 100%"
+              >
                 <el-option label="手动信号" value="MANUAL" />
                 <el-option label="MACD" value="MACD" />
                 <el-option label="RSI" value="RSI" />
@@ -24,7 +28,11 @@
             </el-form-item>
 
             <el-form-item label="实时周期">
-              <el-select v-model="accountForm.interval" style="width: 100%">
+              <el-select
+                v-model="accountForm.interval"
+                aria-label="模拟盘实时周期"
+                style="width: 100%"
+              >
                 <el-option label="1m" value="1m" />
                 <el-option label="5m" value="5m" />
                 <el-option label="15m" value="15m" />
@@ -35,6 +43,7 @@
               <el-form-item label="初始资金">
                 <el-input-number
                   v-model="accountForm.initialCash"
+                  aria-label="模拟盘初始资金"
                   :min="1"
                   :step="1000"
                   style="width: 100%"
@@ -43,6 +52,7 @@
               <el-form-item label="仓位比例">
                 <el-input-number
                   v-model="accountForm.positionSize"
+                  aria-label="模拟盘仓位比例"
                   :min="0.01"
                   :max="1"
                   :step="0.05"
@@ -55,6 +65,7 @@
               <el-form-item label="手续费率">
                 <el-input-number
                   v-model="accountForm.feeRate"
+                  aria-label="模拟盘手续费率"
                   :min="0"
                   :max="0.1"
                   :step="0.0005"
@@ -65,6 +76,7 @@
               <el-form-item label="滑点 bps">
                 <el-input-number
                   v-model="accountForm.slippageBps"
+                  aria-label="模拟盘滑点基点"
                   :min="0"
                   :step="1"
                   style="width: 100%"
@@ -73,13 +85,14 @@
             </div>
 
             <el-button type="primary" :loading="starting" style="width: 100%" @click="startAccount">
-              启动模拟盘
+              {{ accountId ? '按当前配置重新启动' : '启动模拟盘' }}
             </el-button>
           </el-form>
 
           <div v-if="accountId" class="session-strip">
             <span>Account</span>
             <strong>{{ accountId.slice(0, 12) }}</strong>
+            <span>当前会话固定使用 {{ activeAccountConfig?.symbol }}</span>
           </div>
         </el-card>
 
@@ -117,7 +130,7 @@
             </div>
             <div class="feed-status-item">
               <span>周期</span>
-              <strong>{{ accountForm.interval }}</strong>
+              <strong>{{ activeAccountConfig?.interval || accountForm.interval }}</strong>
             </div>
             <div class="feed-status-item">
               <span>数据新鲜度</span>
@@ -152,10 +165,22 @@
           <el-form v-else label-position="top" :model="barForm">
             <div class="form-row">
               <el-form-item label="开盘价">
-                <el-input-number v-model="barForm.open" :min="0" :step="10" style="width: 100%" />
+                <el-input-number
+                  v-model="barForm.open"
+                  aria-label="手动行情开盘价"
+                  :min="0"
+                  :step="10"
+                  style="width: 100%"
+                />
               </el-form-item>
               <el-form-item label="收盘价">
-                <el-input-number v-model="barForm.close" :min="0" :step="10" style="width: 100%" />
+                <el-input-number
+                  v-model="barForm.close"
+                  aria-label="手动行情收盘价"
+                  :min="0"
+                  :step="10"
+                  style="width: 100%"
+                />
               </el-form-item>
             </div>
 
@@ -177,10 +202,25 @@
       </section>
 
       <section class="performance-column">
+        <el-card
+          v-if="snapshot?.sourceBacktestRunId"
+          shadow="never"
+          class="source-disclosure"
+          role="note"
+        >
+          <strong>来源回测 {{ snapshot.sourceBacktestRunId.slice(0, 12) }}</strong>
+          <span
+            >策略 {{ snapshot.strategyType }} · {{ snapshot.symbol }} ·
+            {{ snapshot.interval }}</span
+          >
+          <span>数据版本 {{ snapshot.sourceDataVersion || 'UNKNOWN' }}</span>
+          <span>仅模拟；历史回测不代表未来表现；不会发送真实交易指令。</span>
+        </el-card>
         <BacktestResultPanel
           :result="snapshot?.result || null"
           :current-run-id="accountId"
-          :initial-capital="accountForm.initialCash"
+          :can-continue-in-paper-trading="false"
+          :initial-capital="activeAccountConfig?.initialCash || accountForm.initialCash"
           title="模拟盘绩效"
           empty-description="启动模拟盘后等待实时 Bar"
         />
@@ -190,7 +230,8 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
 import SymbolSelector from '@/components/SymbolSelector.vue'
@@ -198,18 +239,22 @@ import BacktestResultPanel from '@/features/backtest/components/BacktestResultPa
 import {
   feedPaperTradingBar,
   feedPaperTradingRealtimeBar,
+  getPaperTradingAccount,
   startPaperTradingAccount
 } from '@/api/paperTrading'
 import { trackKpiEvent } from '@/api/cognition'
 import { formatDateTime } from '@/utils/datetime'
+import { devWarn } from '@/utils/devLog'
 
 const signalOptions = ['BUY', 'HOLD', 'SELL']
+const route = useRoute()
 
 const starting = ref(false)
 const submitting = ref(false)
 const realtimeSubmitting = ref(false)
 const accountId = ref('')
 const snapshot = ref(null)
+const activeAccountConfig = ref(null)
 const feedMode = ref('REALTIME')
 
 const accountForm = reactive({
@@ -239,16 +284,46 @@ const lastBarLabel = computed(() => {
   return timestamp ? formatDateTime(timestamp, { showDate: true, showSeconds: true }) : '-'
 })
 
+const loadAccountFromRoute = async () => {
+  const requestedAccountId = typeof route.query.accountId === 'string' ? route.query.accountId : ''
+  if (!requestedAccountId) return
+  starting.value = true
+  try {
+    const response = await getPaperTradingAccount(requestedAccountId)
+    const data = response?.data || response
+    if (!data?.accountId) {
+      ElMessage.error(response?.message || '模拟盘账户不可用')
+      return
+    }
+    accountId.value = data.accountId
+    snapshot.value = data
+    activeAccountConfig.value = {
+      symbol: data.symbol,
+      strategyType: data.strategyType,
+      interval: data.interval,
+      initialCash: data.initialCash
+    }
+    Object.assign(accountForm, activeAccountConfig.value)
+  } catch (error) {
+    devWarn('读取来源模拟盘账户失败:', error)
+    ElMessage.error(error?.response?.data?.message || error?.message || '模拟盘账户不可用')
+  } finally {
+    starting.value = false
+  }
+}
+
 const startAccount = async () => {
   starting.value = true
   try {
-    const response = await startPaperTradingAccount({ ...accountForm })
+    const requestedConfig = { ...accountForm }
+    const response = await startPaperTradingAccount(requestedConfig)
     const data = response?.data || response
     if (!data?.accountId) {
       ElMessage.error(response?.message || '模拟盘启动失败')
       return
     }
     accountId.value = data.accountId
+    activeAccountConfig.value = requestedConfig
     snapshot.value = data
     ElMessage.success('模拟盘已启动')
   } catch (error) {
@@ -265,9 +340,10 @@ const feedRealtimeBar = async () => {
   }
   realtimeSubmitting.value = true
   const startedAt = Date.now()
+  const sessionConfig = activeAccountConfig.value || accountForm
   try {
     const response = await feedPaperTradingRealtimeBar(accountId.value, {
-      interval: accountForm.interval,
+      interval: sessionConfig.interval,
       signalSource: defaultSignalSource()
     })
     const nextSnapshot = response?.data || response
@@ -275,7 +351,7 @@ const feedRealtimeBar = async () => {
     recordPaperTradingKpi(nextSnapshot, Date.now() - startedAt, {
       feedMode: 'REALTIME',
       signalSource: defaultSignalSource(),
-      interval: accountForm.interval
+      interval: sessionConfig.interval
     })
     ElMessage.success('实时 Bar 已写入')
   } catch (error) {
@@ -293,6 +369,7 @@ const submitBar = async () => {
   submitting.value = true
   const startedAt = Date.now()
   const barTimestamp = Date.now()
+  const sessionConfig = activeAccountConfig.value || accountForm
   try {
     const response = await feedPaperTradingBar(accountId.value, {
       timestamp: barTimestamp,
@@ -301,7 +378,7 @@ const submitBar = async () => {
       signal: barForm.signal,
       signalLabel: `MANUAL ${barForm.signal}`,
       feedMode: 'MANUAL_DEBUG',
-      interval: accountForm.interval,
+      interval: sessionConfig.interval,
       signalSource: 'MANUAL',
       dataSource: 'MANUAL',
       dataFreshnessMs: 0
@@ -314,7 +391,7 @@ const submitBar = async () => {
       signalSource: 'MANUAL',
       dataSource: 'MANUAL',
       dataFreshnessMs: 0,
-      interval: accountForm.interval,
+      interval: sessionConfig.interval,
       decisionTriggerTimestamp: barTimestamp
     })
     ElMessage.success('Bar 已写入')
@@ -328,13 +405,14 @@ const submitBar = async () => {
 const recordPaperTradingKpi = (nextSnapshot, latencyMs, fallback = {}) => {
   const eventSnapshot = nextSnapshot || {}
   const result = eventSnapshot.result || {}
+  const sessionConfig = activeAccountConfig.value || accountForm
   const signal = eventSnapshot.signal || fallback.signal || null
   const signalSource = eventSnapshot.signalSource || fallback.signalSource || defaultSignalSource()
-  const interval = eventSnapshot.interval || fallback.interval || accountForm.interval
+  const interval = eventSnapshot.interval || fallback.interval || sessionConfig.interval
   const decisionTriggerTimestamp =
     eventSnapshot.lastBarTimestamp ?? fallback.decisionTriggerTimestamp ?? null
   const eventAccountId = eventSnapshot.accountId || accountId.value
-  const eventSymbol = eventSnapshot.symbol || accountForm.symbol
+  const eventSymbol = eventSnapshot.symbol || sessionConfig.symbol
   void trackKpiEvent({
     eventType: 'paper_trading_signal',
     alertId: null,
@@ -360,13 +438,16 @@ const recordPaperTradingKpi = (nextSnapshot, latencyMs, fallback = {}) => {
         signal
       }),
       decisionTriggerTimestamp,
-      strategyType: eventSnapshot.strategyType || accountForm.strategyType,
+      strategyType: eventSnapshot.strategyType || sessionConfig.strategyType,
       resultTotalReturnPct: toFiniteNumberOrNull(result.totalReturn),
       resultMaxDrawdownPct: toFiniteNumberOrNull(result.maxDrawdown),
       resultWinRatePct: toFiniteNumberOrNull(result.winRate),
       resultTotalTrades: toFiniteNumberOrNull(result.totalTrades),
       resultFinalCapital: toFiniteNumberOrNull(result.finalCapital)
     }
+  }).catch((error) => {
+    // KPI 旁路失败不能破坏模拟撮合主流程，但应保留可诊断信息。
+    devWarn('记录模拟盘 KPI 失败:', error)
   })
 }
 
@@ -405,6 +486,8 @@ const toFiniteNumberOrNull = (value) => {
   return Number.isFinite(numberValue) ? numberValue : null
 }
 
+onMounted(loadAccountFromRoute)
+
 const formatFreshness = (value) => {
   if (value === null || value === undefined) return '-'
   const ms = Number(value)
@@ -431,6 +514,17 @@ const formatFreshness = (value) => {
   min-width: 0;
 }
 
+.source-disclosure {
+  display: grid;
+  gap: 6px;
+  border-color: var(--color-border-warning);
+  color: var(--color-text-secondary);
+}
+
+.source-disclosure strong {
+  color: var(--color-text-primary);
+}
+
 .card-header {
   display: flex;
   align-items: center;
@@ -439,9 +533,9 @@ const formatFreshness = (value) => {
 }
 
 .card-title {
-  font-size: 15px;
-  font-weight: 650;
-  color: #1e293b;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
 }
 
 .form-row {
@@ -453,21 +547,22 @@ const formatFreshness = (value) => {
 .session-strip {
   margin-top: 16px;
   padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  border-radius: 6px;
+  border: 1px solid var(--color-border-base);
+  background: var(--color-bg-elevated);
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #64748b;
-  font-size: 12px;
+  flex-wrap: wrap;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
 .session-strip strong {
-  color: #0f172a;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
 }
 
 .feed-mode-switch {
@@ -487,9 +582,9 @@ const formatFreshness = (value) => {
 .feed-status-item {
   min-height: 58px;
   padding: 9px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background: #f8fafc;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -498,14 +593,14 @@ const formatFreshness = (value) => {
 }
 
 .feed-status-item span {
-  color: #64748b;
-  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
 .feed-status-item strong {
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 650;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
   overflow-wrap: anywhere;
 }
 
@@ -513,7 +608,7 @@ const formatFreshness = (value) => {
   margin-top: 2px;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1024px) {
   .paper-trading-grid {
     grid-template-columns: 1fr;
   }

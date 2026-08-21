@@ -46,6 +46,11 @@ vi.mock('./devLog', () => ({
   devWarn: vi.fn()
 }))
 
+// 模块状态由 forceCloseWebSocket/clearAuthTokens 显式复位。不要在每个用例中
+// resetModules 后重新转换整棵 axios/STOMP 依赖图，这在 Windows 上既慢也掩盖隔离缺陷。
+const websocket = await import('./websocket')
+const request = await import('./request')
+
 // happy-dom 20.x 中 localStorage 通过 Proxy 暴露方法，在 vi.resetModules 后
 // 这些方法的 this 绑定失效（typeof clear === 'function' 但 invoke 时抛 TypeError）。
 // 这里直接替换为内存 Map mock，绕过 Proxy 行为差异。
@@ -73,23 +78,22 @@ function installMemoryStorage() {
 
 describe('websocket utility', () => {
   beforeEach(() => {
-    vi.resetModules()
     installMemoryStorage()
+    request.clearAuthTokens()
+    websocket.forceCloseWebSocket()
     sockJsUrls.length = 0
     createdClients.length = 0
     subscriptionHandles.length = 0
     MockSockJS.mockClear()
   })
 
-  afterEach(async () => {
-    const websocket = await import('./websocket')
-    websocket.closeWebSocket()
+  afterEach(() => {
+    websocket.forceCloseWebSocket()
+    request.clearAuthTokens()
     vi.unstubAllGlobals()
   })
 
   it('should fallback immediately when access token is missing', async () => {
-    const websocket = await import('./websocket')
-
     const onError = vi.fn()
     websocket.onWebSocketEvent('error', onError)
 
@@ -99,13 +103,11 @@ describe('websocket utility', () => {
     expect(createdClients).toHaveLength(0)
     expect(onError).toHaveBeenCalledTimes(1)
     expect(websocket.getConnectionStatus()).toBe(false)
-  }, 10_000)
+  })
 
   it('should connect with JWT header on the correct websocket endpoint', async () => {
     // [C-08] token 改为内存持有，必须通过 request.js setAuthTokens 注入
-    const request = await import('./request')
     request.setAuthTokens('jwt-token', null)
-    const websocket = await import('./websocket')
 
     const onConnect = vi.fn()
     const onLegacyConnect = vi.fn()
@@ -197,9 +199,7 @@ describe('websocket utility', () => {
   })
 
   it('should cleanup subscriptions and reset connection state when closed', async () => {
-    const request = await import('./request')
     request.setAuthTokens('jwt-token', null)
-    const websocket = await import('./websocket')
 
     await websocket.initWebSocket()
     websocket.closeWebSocket()

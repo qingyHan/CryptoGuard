@@ -124,6 +124,26 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
+    @DisplayName("来源回测创建的账户持久化来源追溯字段")
+    void saveSnapshot_shouldPersistBacktestSourceProvenance() {
+        PaperTradingSnapshot snapshot = PaperTradingEngine.start(
+                "paper-source", "BTC-USDT", "MACD", params()).snapshot();
+        snapshot.setSourceBacktestRunId("a".repeat(32));
+        snapshot.setSourceDataVersion("canonical-v1");
+        snapshot.setSourceCodeVersion("build-123");
+        when(positionMapper.selectOne(any())).thenReturn(null);
+
+        service.saveSnapshot(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> positionCaptor = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).insert(positionCaptor.capture());
+        assertThat(positionCaptor.getValue().getSourceBacktestRunId()).isEqualTo("a".repeat(32));
+        assertThat(positionCaptor.getValue().getSourceDataVersion()).isEqualTo("canonical-v1");
+        assertThat(positionCaptor.getValue().getSourceCodeVersion()).isEqualTo("build-123");
+        assertThat(positionCaptor.getValue().getSourceOwnerKey()).isEqualTo("USER:7");
+    }
+
+    @Test
     @DisplayName("saveSnapshot 必须事务包裹，避免 position 前进但 trade 未落库")
     void saveSnapshot_shouldBeTransactional() throws Exception {
         Method method = PaperTradingPersistenceService.class
@@ -229,6 +249,28 @@ class PaperTradingPersistenceServiceTest {
         assertThat(positionCaptor.getValue().getUserId())
                 .as("update 必须保留既有 userId，而不是当前上下文的 7")
                 .isEqualTo(555L);
+    }
+
+    @Test
+    @DisplayName("系统调度保存按 accountId 更新用户账户并保留原归属")
+    void saveSnapshotSystem_shouldUpdateUserOwnedPosition() {
+        SecurityContextHolder.clearContext();
+        PaperTradingSnapshot snapshot = PaperTradingEngine.start(
+                "paper-system-save", "BTC-USDT", "MANUAL", params()).snapshot();
+        when(positionMapper.selectOne(any())).thenReturn(PaperTradingPosition.builder()
+                .id(89L)
+                .accountId("paper-system-save")
+                .tenantId(999L)
+                .userId(555L)
+                .tradeCount(0)
+                .build());
+
+        service.saveSnapshotSystem(snapshot);
+
+        ArgumentCaptor<PaperTradingPosition> captor = ArgumentCaptor.forClass(PaperTradingPosition.class);
+        verify(positionMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getTenantId()).isEqualTo(999L);
+        assertThat(captor.getValue().getUserId()).isEqualTo(555L);
     }
 
     @Test

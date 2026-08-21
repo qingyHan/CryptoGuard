@@ -5,7 +5,27 @@ import App from './App.vue'
 import router from './router'
 import { reportFrontendError } from '@/utils/errorReporter'
 import { devWarn } from '@/utils/devLog'
+import { registerChartThemes } from '@/assets/styles/chartTheme'
+import { initializeTheme } from '@/composables/useTheme'
+import '@fontsource-variable/ibm-plex-sans/wght.css'
+import '@fontsource/ibm-plex-serif/latin-500.css'
+import '@fontsource/ibm-plex-serif/latin-600.css'
+import '@fontsource/ibm-plex-serif/latin-700.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '@fontsource/ibm-plex-mono/latin-500.css'
+import '@fontsource/ibm-plex-mono/latin-600.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
+// Programmatic services are imported directly from Element Plus, so the component
+// resolver cannot inject their styles. Keep these global to prevent bare, unpositioned
+// messages / confirmations / notifications in both development and production builds.
+import 'element-plus/theme-chalk/el-message.css'
+import 'element-plus/theme-chalk/el-message-box.css'
+import 'element-plus/theme-chalk/el-notification.css'
 import '@/assets/styles/global.css'
+
+registerChartThemes()
+initializeTheme()
 
 const app = createApp(App)
 const pinia = createPinia()

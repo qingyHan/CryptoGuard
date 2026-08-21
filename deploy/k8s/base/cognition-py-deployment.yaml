@@ -39,11 +39,50 @@ spec:
                 secretKeyRef:
                   name: crypto-secrets
                   key: POSTGRES_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: REDIS_PASSWORD
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: CLICKHOUSE_PASSWORD
+            - name: COGNITION_LLM_PRIMARY_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_PRIMARY_BASE_URL
+            - name: COGNITION_LLM_PRIMARY_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_PRIMARY_MODEL
+            - name: COGNITION_LLM_PRIMARY_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_LLM_PRIMARY_KEY
+            - name: JAVA_API_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: JAVA_API_INTERNAL_TOKEN
+            - name: COGNITION_PY_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PY_INTERNAL_TOKEN
+            - name: COGNITION_PY_INTERNAL_TOKEN_ROTATION
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PY_INTERNAL_TOKEN_ROTATION
+                  optional: true
           envFrom:
             - configMapRef:
                 name: crypto-config
-            - secretRef:
-                name: crypto-secrets
           readinessProbe:
             exec:
               command:

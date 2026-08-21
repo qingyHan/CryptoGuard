@@ -183,6 +183,10 @@ describe('DqQuarantineWorkbench', () => {
 
     await flushPromises()
 
+    const realtimeStatus = wrapper.findComponent({ name: 'RealtimeStatusCard' })
+    expect(realtimeStatus.attributes('class')).toContain('realtime-link-card')
+    expect(realtimeStatus.attributes('class')).not.toContain('live')
+
     expect(wrapper.text()).toContain('24h 隔离事件')
     expect(wrapper.text()).toContain('自动升级态')
     expect(wrapper.text()).toContain('自动处置基线')
@@ -349,5 +353,21 @@ describe('DqQuarantineWorkbench', () => {
 
     expect(wrapper.text()).toContain('24h 隔离事件')
     expect(wrapper.text()).toContain('跨源可疑数据暂不可用（不影响隔离主数据）')
+  })
+
+  it('keeps a retryable page error when the quarantine main source fails', async () => {
+    analysisApi.getDqQuarantine.mockRejectedValue(new Error('quarantine unavailable'))
+    analysisApi.getDqAutonomyStatus.mockResolvedValue({ data: {} })
+
+    const wrapper = shallowMount(DqQuarantineWorkbench, {
+      global: {
+        stubs: {
+          PageShell: makeComponent('PageShell')
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.vm.loadError).toBe('quarantine unavailable')
   })
 })

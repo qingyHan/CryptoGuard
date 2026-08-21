@@ -12,10 +12,16 @@ class ChatResource(ApiResource):
     async def send(
         self,
         message: str,
+        request_id: str,
         symbol: str = "BTC-USDT",
         session_id: str | None = None,
     ) -> AgentResponse:
-        body = {"message": message, "symbol": symbol, "sessionId": session_id}
+        body = {
+            "message": message,
+            "symbol": symbol,
+            "sessionId": session_id,
+            "requestId": request_id,
+        }
         data = await self._data("POST", "/api/cognition/chat", json_body=body)
         return AgentResponse.model_validate(data)
 

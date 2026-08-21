@@ -1,7 +1,7 @@
 <template>
-  <DataLineagePage />
+  <DataLineageWorkspace />
 </template>
 
 <script setup>
-import DataLineagePage from '@/features/data-lineage/DataLineagePage.vue'
+import DataLineageWorkspace from '@/features/data-lineage/DataLineageWorkspace.vue'
 </script>

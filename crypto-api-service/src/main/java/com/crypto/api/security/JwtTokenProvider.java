@@ -3,6 +3,7 @@ package com.crypto.api.security;
 import com.crypto.api.dto.auth.AuthUserProfile;
 import com.crypto.common.utils.DateTimeUtil;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.stereotype.Component;
@@ -85,8 +86,20 @@ public class JwtTokenProvider {
     }
 
     public Claims parseClaims(String token) {
+        try {
+            return parseClaims(token, getSigningKey());
+        } catch (JwtException | IllegalArgumentException activeFailure) {
+            SecretKey rotationKey = getRotationVerificationKey();
+            if (rotationKey == null) {
+                throw activeFailure;
+            }
+            return parseClaims(token, rotationKey);
+        }
+    }
+
+    private Claims parseClaims(String token, SecretKey key) {
         return Jwts.parser()
-                .verifyWith(getSigningKey())
+                .verifyWith(key)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
@@ -128,7 +141,15 @@ public class JwtTokenProvider {
     }
 
     private SecretKey getSigningKey() {
-        String secret = properties.getJwt().getSecret();
+        return keyFrom(properties.getJwt().getSecret());
+    }
+
+    private SecretKey getRotationVerificationKey() {
+        String secret = properties.getJwt().getRotationSecret();
+        return secret == null || secret.isBlank() ? null : keyFrom(secret);
+    }
+
+    private SecretKey keyFrom(String secret) {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 }

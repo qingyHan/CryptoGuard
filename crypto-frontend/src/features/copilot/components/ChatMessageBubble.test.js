@@ -142,6 +142,27 @@ describe('ChatMessageBubble', () => {
     ])
   })
 
+  it('infers orderbook tool evidence when persisted response lacks summary fields', () => {
+    const wrapper = mountBubble({
+      message: {
+        ...agentMessage,
+        grounded: undefined,
+        evidenceCount: undefined,
+        steps: [
+          {
+            stepNumber: 1,
+            action: 'query_orderbook_snapshot',
+            observation: '{"provenance":"OBSERVED","bids":[[100,1]],"asks":[[101,1]]}'
+          }
+        ]
+      }
+    })
+
+    const timeline = wrapper.findComponent({ name: 'ChatStepTimeline' })
+    expect(timeline.props('grounded')).toBe(true)
+    expect(timeline.props('evidenceCount')).toBe(1)
+  })
+
   it('renders a user message without agent-only views', () => {
     const wrapper = mountBubble({
       message: {

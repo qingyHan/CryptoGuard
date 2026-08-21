@@ -13,6 +13,9 @@
  * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
+import { expectNoAccessibilityViolations } from './support/accessibility.js'
+import { installBackendFreeBrowserMocks } from './support/backend-free-browser.js'
+import { expectStableScreenshot } from './support/visual-regression.js'
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -264,6 +267,20 @@ test.describe('Dashboard 首页仪表盘', () => {
     // 统计卡片应存在于 DOM 中（StatCard 渲染 .stat-card 或 .stat-label）
     const statCards = page.locator('.stat-card, .stat-label, .summary-item')
     await expect(statCards.first()).toBeVisible({ timeout: 8000 })
+    await expectNoAccessibilityViolations(page, expect)
+    await expectStableScreenshot(page, expect, 'dashboard-light.png')
+  })
+
+  test('T10 — 暗色运行总览通过 WCAG A/AA 自动审计', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('crypto-guard-theme', 'dark')
+    })
+    await installBackendFreeBrowserMocks(page)
+    await page.goto('/dashboard')
+    await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expectNoAccessibilityViolations(page, expect)
+    await expectStableScreenshot(page, expect, 'dashboard-dark.png')
   })
 
   test('T03 — 数据管道状态栏渲染', async ({ page }) => {

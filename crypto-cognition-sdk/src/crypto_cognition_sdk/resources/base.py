@@ -32,7 +32,10 @@ class ApiResource:
         )
         if not isinstance(envelope, dict) or "code" not in envelope:
             raise CognitionAPIError(502, path, "服务端未返回 ApiResponse 信封")
-        code = int(envelope.get("code", 500))
+        try:
+            code = int(envelope.get("code", 500))
+        except (TypeError, ValueError) as exc:
+            raise CognitionAPIError(502, path, "ApiResponse code 字段无效") from exc
         if code < 200 or code >= 300 or envelope.get("success") is False:
             raise CognitionAPIError(code, path, str(envelope.get("message") or "业务请求失败"))
         return envelope.get("data")

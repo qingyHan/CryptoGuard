@@ -14,11 +14,15 @@
 | `DepthLiquidityJob` | 流式分析（可选） | `crypto-depth` | `dws_depth_liquidity_1m`、`crypto-alerts` | top-N 盘口一分钟流动性指标；与采集共用统一开关 |
 | `CrossExchangeArbitrageJob` | 流式分析（可选） | `crypto-trades-dwd` | `crypto-arbitrage`、`ads_arbitrage_alerts` | 跨交易所套利分析 |
 | `HistoryBackfillJob` | 批量回填 | 历史行情行 | `dws_kline_1m`、`ads_feature_snapshot_1m` | DWS/ADS 历史回放与修复 |
-| `DwdToKlineAggJob` | 批量修复 | `dwd_trade_norm` | `dws_kline_1m` | 手工补偿工具，不属于实时常驻路径 |
 
 价格突破、波动率和量能告警的唯一实现责任方是 `KlineAggregationJob` 内的
 `EnhancedAlertEngine`。未部署且重复的 `PriceCepAlertJob`、`PriceAnomalyDetectionJob`、
-`VolumeAnalysisJob` 已于 2026-07-29 删除。
+`VolumeAnalysisJob` 和过时的 `DwdToKlineAggJob` 已删除；历史补算统一由
+`HistoryBackfillJob` 承担。
+
+跨交易所套利的唯一计算责任方是可选的 `CrossExchangeArbitrageJob`；
+`KlineAggregationJob` 不再重复计算或输出套利告警。启用与否由
+`FLINK_INCLUDE_ARBITRAGE_JOB` 单一开关控制。
 
 ## 特征快照责任边界
 

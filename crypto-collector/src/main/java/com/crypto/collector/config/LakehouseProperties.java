@@ -47,6 +47,9 @@ public class LakehouseProperties {
      */
     private String parquetPath = "lakehouse/parquet";
 
+    /** 队列拒绝或最终刷盘失败时的本地持久化恢复队列。 */
+    private String dlqPath = "lakehouse/dlq";
+
     /**
      * Parquet批量写入大小
      */
@@ -56,4 +59,9 @@ public class LakehouseProperties {
      * Parquet刷盘间隔（毫秒）
      */
     private long parquetFlushIntervalMs = 10000;
+
+    /**
+     * 应用关闭时等待归档线程排空队列的最长时间。
+     */
+    private long shutdownTimeoutMs = 30000;
 }

@@ -103,7 +103,7 @@ class PaperTradingAutoFeedSchedulerTest {
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService, never()).saveSnapshot(any());
+        verify(persistenceService, never()).saveSnapshotSystem(any());
         verifyNoInteractions(kpiEventService);
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "skipped_no_new_bar").count())
                 .isEqualTo(1.0);
@@ -122,7 +122,7 @@ class PaperTradingAutoFeedSchedulerTest {
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService, never()).saveSnapshot(any());
+        verify(persistenceService, never()).saveSnapshotSystem(any());
         verifyNoInteractions(kpiEventService);
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "skipped_no_kline").count())
                 .isEqualTo(1.0);
@@ -139,7 +139,7 @@ class PaperTradingAutoFeedSchedulerTest {
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService).saveSnapshot(any(PaperTradingSnapshot.class));
+        verify(persistenceService).saveSnapshotSystem(any(PaperTradingSnapshot.class));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> extraCaptor = ArgumentCaptor.forClass(Map.class);
@@ -182,7 +182,7 @@ class PaperTradingAutoFeedSchedulerTest {
 
         scheduler.runAutoFeedInternal();
 
-        verify(persistenceService).saveSnapshot(any(PaperTradingSnapshot.class));
+        verify(persistenceService).saveSnapshotSystem(any(PaperTradingSnapshot.class));
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "failed").count())
                 .isEqualTo(1.0);
         assertThat(meterRegistry.counter("paper_trading.auto_feed.account", "outcome", "fed").count())

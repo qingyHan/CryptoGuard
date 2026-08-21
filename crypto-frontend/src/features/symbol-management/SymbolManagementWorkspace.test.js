@@ -28,6 +28,7 @@ const elementPlus = vi.hoisted(() => {
       '<section><slot name="header" /><slot name="footer" /><slot name="prefix" /><slot /></section>'
   })
   return {
+    ElAlert: makeElement('ElAlert'),
     ElButton: makeElement('ElButton'),
     ElCard: makeElement('ElCard'),
     ElDialog: makeElement('ElDialog'),
@@ -36,6 +37,7 @@ const elementPlus = vi.hoisted(() => {
     ElIcon: makeElement('ElIcon'),
     ElInput: makeElement('ElInput'),
     ElInputNumber: makeElement('ElInputNumber'),
+    ElLoadingDirective: {},
     ElMessage: {
       error: vi.fn(),
       success: vi.fn(),
@@ -66,6 +68,7 @@ const makeComponent = (name) => ({
 
 const stubs = {
   PageShell: makeComponent('PageShell'),
+  'el-alert': makeComponent('ElAlert'),
   'el-button': makeComponent('ElButton'),
   'el-card': makeComponent('ElCard'),
   'el-dialog': makeComponent('ElDialog'),
@@ -116,6 +119,7 @@ describe('SymbolManagementWorkspace', () => {
 
     expect(wrapper.vm.symbolList).toEqual([])
     expect(wrapper.vm.loading).toBe(false)
+    expect(wrapper.vm.loadError).toBe('symbol config service unavailable')
     expect(devLog.devError).toHaveBeenCalledWith('Failed to load symbol configs:', error)
     expect(elementPlus.ElMessage.error).toHaveBeenCalledWith('加载失败')
   })
@@ -159,5 +163,20 @@ describe('SymbolManagementWorkspace', () => {
     expect(wrapper.vm.syncLoading).toBe(false)
     expect(devLog.devError).toHaveBeenCalledWith('同步交易所目录失败:', error)
     expect(elementPlus.ElMessage.error).toHaveBeenCalledWith('sync unavailable')
+  })
+
+  it('rejects a price range whose minimum exceeds its maximum', async () => {
+    const wrapper = await mountWorkspace()
+    wrapper.vm.formData.minPrice = 20
+    wrapper.vm.formData.maxPrice = 10
+    const callback = vi.fn()
+
+    wrapper.vm.formRules.minPrice[0].validator({}, 20, callback)
+
+    expect(callback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: '最小价格不能大于最大价格'
+      })
+    )
   })
 })

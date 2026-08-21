@@ -7,13 +7,18 @@
       <el-button :icon="Refresh" :loading="loading" @click="loadStrategies"> 刷新 </el-button>
     </template>
 
+    <div v-if="loadError" class="workspace-load-error" role="alert">
+      <el-alert :title="loadError" type="error" :closable="false" show-icon />
+      <el-button type="primary" plain @click="loadStrategies">重新加载</el-button>
+    </div>
+
     <el-card>
       <!-- 策略列表 -->
       <el-table
         :data="strategies"
-        stripe
+        v-loading="loading"
+        empty-text="尚未配置策略，请使用右上角“创建策略”开始"
         style="width: 100%"
-        :header-cell-style="{ background: '#f8f9fb', color: '#333', fontWeight: '600' }"
       >
         <el-table-column prop="strategyName" label="策略名称" width="180">
           <template #default="{ row }">
@@ -63,10 +68,11 @@
           <template #default="{ row }">
             <el-switch
               v-model="row.enabled"
+              :aria-label="`${row.strategyName} 启用状态`"
               :active-value="true"
               :inactive-value="false"
               size="small"
-              @change="toggleStrategy(row)"
+              @change="(enabled) => toggleStrategy(row, enabled)"
             />
           </template>
         </el-table-column>
@@ -125,6 +131,7 @@
         <el-form-item label="策略类型" prop="strategyType">
           <el-select
             v-model="strategyForm.strategyType"
+            aria-label="策略类型"
             placeholder="请选择策略类型"
             @change="onStrategyTypeChange"
           >
@@ -155,6 +162,7 @@
           <el-form-item label="阈值(%)" prop="parameters.threshold">
             <el-input-number
               v-model="strategyForm.parameters.threshold"
+              aria-label="策略阈值"
               :min="0.1"
               :max="50"
               :step="0.1"
@@ -166,6 +174,7 @@
           <el-form-item label="时间窗口(分钟)" prop="parameters.timeWindow">
             <el-input-number
               v-model="strategyForm.parameters.timeWindow"
+              aria-label="策略时间窗口"
               :min="1"
               :max="1440"
               :step="1"
@@ -178,6 +187,7 @@
           <el-form-item label="倍数" prop="parameters.multiplier">
             <el-input-number
               v-model="strategyForm.parameters.multiplier"
+              aria-label="成交量倍数"
               :min="1"
               :max="10"
               :step="0.1"
@@ -189,6 +199,7 @@
           <el-form-item label="基准窗口(小时)" prop="parameters.baseWindow">
             <el-input-number
               v-model="strategyForm.parameters.baseWindow"
+              aria-label="成交量基准窗口"
               :min="1"
               :max="168"
               :step="1"
@@ -201,6 +212,7 @@
           <el-form-item label="最小金额(USDT)" prop="parameters.minAmount">
             <el-input-number
               v-model="strategyForm.parameters.minAmount"
+              aria-label="巨鲸交易最小金额"
               :min="10000"
               :max="10000000"
               :step="10000"
@@ -219,7 +231,7 @@
         </el-form-item>
 
         <el-form-item label="启用策略">
-          <el-switch v-model="strategyForm.enabled" />
+          <el-switch v-model="strategyForm.enabled" aria-label="启用策略" />
         </el-form-item>
       </el-form>
 
@@ -252,6 +264,7 @@ import { devError, devLog, devWarn } from '@/utils/devLog'
 // 策略列表
 const strategies = ref([])
 const loading = ref(false)
+const loadError = ref('')
 
 // 对话框
 const dialogVisible = ref(false)
@@ -284,6 +297,7 @@ const formRules = {
 // 加载策略列表
 const loadStrategies = async () => {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await getStrategies()
     // 后端API返回格式：ApiResponse.success(data) 或直接返回数组
@@ -334,6 +348,7 @@ const loadStrategies = async () => {
     devError('加载策略列表失败:', error)
     // 加载失败时清空列表，不显示默认策略
     strategies.value = []
+    loadError.value = error?.message || '策略列表加载失败，请检查服务状态后重试'
     ElMessage.warning('加载策略列表失败，请检查网络连接')
   } finally {
     loading.value = false
@@ -350,7 +365,7 @@ const openStrategyDialog = (mode, strategy = null) => {
     strategyForm.symbols = strategy.symbols || ''
     strategyForm.parameters = strategy.parameters ? { ...strategy.parameters } : {}
     strategyForm.description = strategy.description || ''
-    strategyForm.enabled = strategy.enabled === 1 || strategy.enabled === true ? 1 : 0
+    strategyForm.enabled = strategy.enabled === 1 || strategy.enabled === true
     // SymbolSelector组件自动管理可用交易对列表，无需手动确保
 
     // 如果参数为空，根据策略类型初始化
@@ -459,10 +474,9 @@ const handleDelete = async (strategy) => {
 }
 
 // 切换策略状态
-const toggleStrategy = async (strategy) => {
+const toggleStrategy = async (strategy, nextEnabled = strategy.enabled) => {
+  const enabled = Boolean(nextEnabled)
   try {
-    // 转换enabled：前端1/0转后端Boolean
-    const enabled = strategy.enabled === 1 || strategy.enabled === true
     await toggleStrategyAPI(strategy.id, enabled)
     ElMessage.success(enabled ? '策略已启用' : '策略已禁用')
     await loadStrategies()
@@ -470,8 +484,8 @@ const toggleStrategy = async (strategy) => {
     devError('更新策略状态失败:', error)
     const errorMsg = error.response?.data?.message || error.message || '更新策略状态失败'
     ElMessage.error(errorMsg)
-    // 回滚状态
-    strategy.enabled = strategy.enabled === 1 ? 0 : 1
+    // el-switch 已先更新 v-model；失败时恢复到请求前的布尔状态。
+    strategy.enabled = !enabled
   }
 }
 
@@ -486,7 +500,7 @@ const resetForm = () => {
   strategyForm.symbols = ''
   strategyForm.parameters = {}
   strategyForm.description = ''
-  strategyForm.enabled = 1
+  strategyForm.enabled = true
 }
 
 // 工具函数
@@ -521,39 +535,48 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
+.workspace-load-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+
+  :deep(.el-alert) {
+    flex: 1;
+  }
+}
+
 /* PageShell 统一外边距/背景；标题与操作已移到 PageShell header，故移除本地 header 样式。
    以下规则不再包裹 .strategies-view（根已是 PageShell），直接 scoped 生效。 */
-:deep(.el-table) {
-  th {
-    background: #fafafa !important;
-    color: #606266;
-    font-weight: 600;
+:deep(.el-table.el-table) {
+  th.el-table__cell {
+    background: var(--color-bg-elevated);
+    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-semibold);
   }
 
-  .el-table__row {
-    transition: all 0.3s;
+  .el-table__body tr.el-table__row {
+    transition: background-color var(--duration-fast) var(--ease-out);
 
-    &:hover {
-      background: #f0f9ff !important;
-      transform: translateY(-1px);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    &:hover > td.el-table__cell {
+      background: var(--color-bg-hover);
     }
   }
 }
 
 .strategy-name {
-  font-weight: 500;
-  color: #303133;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
 }
 
 .time-text {
-  font-size: 12px;
-  color: #909399;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 
 .desc-text {
-  font-size: 13px;
-  color: #606266;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 .params-display {
@@ -563,11 +586,11 @@ onMounted(() => {
   padding: 4px 0;
 
   .param-item {
-    font-size: 12px;
-    color: #606266;
-    background: var(--color-brand-50);
+    font-size: var(--text-xs);
+    color: var(--color-text-secondary);
+    background: color-mix(in srgb, var(--color-brand-500) 9%, var(--color-bg-card));
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
     width: fit-content;
@@ -577,9 +600,8 @@ onMounted(() => {
 
 .param-hint {
   margin-left: 10px;
-  font-size: 12px;
-  color: #999;
-  font-style: italic;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 
 /* 对话框头部由 global.css 统一为白底 + border-bottom，不再覆盖紫色渐变 */
@@ -590,14 +612,14 @@ onMounted(() => {
 
   .el-dialog__footer {
     padding: 12px 20px;
-    background: #fafafa;
-    border-radius: 0 0 8px 8px;
+    background: var(--color-bg-elevated);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
 }
 
 :deep(.el-form-item__label) {
-  font-weight: 500;
-  color: #303133;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-primary);
 }
 
 :deep(.el-switch.is-checked .el-switch__core) {
@@ -632,36 +654,16 @@ onMounted(() => {
   justify-content: center;
 }
 
-.action-btn {
-  padding: 6px 12px !important;
-  border-radius: 6px !important;
-  font-size: 13px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
+.action-btn.el-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
 }
 
 .action-btn .el-icon {
   font-size: 14px;
-}
-
-.edit-btn {
-  background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
-  border: none !important;
-  color: #fff !important;
-}
-
-.edit-btn:hover {
-  background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
-}
-
-.delete-btn {
-  background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
-  border: none !important;
-  color: #d46a6a !important;
-}
-
-.delete-btn:hover {
-  background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
 }
 </style>

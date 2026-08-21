@@ -50,6 +50,14 @@ describe('useKlineOverlays', () => {
       symbol: symbolRef,
       timeframe: timeframeRef,
       getKlineSnapshot: () => snapshot,
+      getChartColors: () => ({
+        'color-up': 'theme-up',
+        'color-down': 'theme-down',
+        'color-success-hover': 'theme-support',
+        'color-warning': 'theme-warning',
+        'color-cognition': 'theme-pivot',
+        'color-bg-elevated': 'theme-surface'
+      }),
       applyOverlays: (overlay) => {
         appliedOverlay = overlay
       }
@@ -73,9 +81,11 @@ describe('useKlineOverlays', () => {
     // BUY 落在 low (idx=1, low=100)
     expect(buy.value).toBe('BUY')
     expect(buy.coord[1]).toBe(100)
+    expect(buy.itemStyle).toMatchObject({ color: 'theme-up', borderColor: 'theme-surface' })
     // SELL 落在 high (idx=3, high=101)
     expect(sell.value).toBe('SELL')
     expect(sell.coord[1]).toBe(101)
+    expect(sell.itemStyle.color).toBe('theme-down')
     expect(overlay.signalCount.value).toBe(2)
   })
 
@@ -114,6 +124,13 @@ describe('useKlineOverlays', () => {
     expect(appliedOverlay.markLine.data).toHaveLength(5)
     const yValues = appliedOverlay.markLine.data.map((d) => d.yAxis)
     expect(yValues).toEqual([110, 105, 100, 95, 90])
+    expect(appliedOverlay.markLine.data.map((item) => item.lineStyle.color)).toEqual([
+      'theme-down',
+      'theme-warning',
+      'theme-pivot',
+      'theme-up',
+      'theme-support'
+    ])
     expect(overlay.hasLevels.value).toBe(true)
   })
 
@@ -166,6 +183,31 @@ describe('useKlineOverlays', () => {
 
     expect(appliedOverlay.markPoint.data).toHaveLength(0)
     expect(appliedOverlay.markLine.data).toHaveLength(0)
+  })
+
+  it('ignores stale overlay responses after symbol changes', async () => {
+    let resolveOldSignals
+    let resolveOldLevels
+    analysisApi.getModelSignals
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOldSignals = resolve)))
+      .mockResolvedValueOnce({ items: [{ ts: snapshot.times[2], signal: 'SELL' }] })
+    analysisApi.getSupportResistanceLevels
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOldLevels = resolve)))
+      .mockResolvedValueOnce({ data: { support: 200 } })
+
+    const overlay = createComposable()
+    const oldRequest = overlay.fetchOverlays()
+    symbolRef.value = 'ETH-USDT'
+    const currentRequest = overlay.fetchOverlays()
+    await currentRequest
+
+    resolveOldSignals({ items: [{ ts: snapshot.times[1], signal: 'BUY' }] })
+    resolveOldLevels({ data: { support: 90 } })
+    await oldRequest
+
+    expect(overlay.signalCount.value).toBe(1)
+    expect(appliedOverlay.markPoint.data[0].value).toBe('SELL')
+    expect(appliedOverlay.markLine.data[0].yAxis).toBe(200)
   })
 
   it('handles API failures gracefully without throwing', async () => {

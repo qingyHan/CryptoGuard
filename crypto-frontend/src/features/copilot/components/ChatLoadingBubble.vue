@@ -38,12 +38,12 @@ defineProps({
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--color-bg-hover);
+    border: 1px solid var(--color-border-base);
     display: flex;
     justify-content: center;
     align-items: center;
-    color: #94a3b8;
+    color: var(--color-text-tertiary);
     flex-shrink: 0;
     height: fit-content;
   }
@@ -52,15 +52,15 @@ defineProps({
     align-self: flex-start;
 
     .message-avatar {
-      background: rgba(167, 139, 250, 0.1);
-      border-color: rgba(167, 139, 250, 0.25);
-      color: #a78bfa;
+      background: var(--color-cognition-bg);
+      border-color: var(--color-cognition-border);
+      color: var(--color-cognition);
     }
 
     .message-bubble {
-      background: rgba(30, 41, 59, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      color: #cbd5e1;
+      background: var(--color-bg-card);
+      border: 1px solid var(--color-border-light);
+      color: var(--color-text-secondary);
     }
   }
 }
@@ -73,11 +73,11 @@ defineProps({
 }
 
 .message-bubble {
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   padding: 12px 16px;
   font-size: 13px;
   line-height: 1.6;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--shadow-xs);
   word-break: break-word;
 }
 
@@ -88,16 +88,16 @@ defineProps({
 
   .pulse-text {
     font-size: 12px;
-    color: #a78bfa;
-    animation: textPulse 1.5s infinite ease-in-out;
+    color: var(--color-cognition);
+    animation: textPulse var(--duration-pulse) var(--ease-in-out) infinite;
   }
 
   .elapsed-badge {
     margin-left: auto;
     font-size: 10px;
-    color: #64748b;
-    background: rgba(148, 163, 184, 0.1);
-    border-radius: 999px;
+    color: var(--color-text-secondary);
+    background: var(--color-bg-hover);
+    border-radius: var(--radius-full);
     padding: 2px 8px;
   }
 }
@@ -107,14 +107,14 @@ defineProps({
   width: 6px;
   height: 6px;
   border-radius: 3px;
-  background-color: #a78bfa;
-  color: #a78bfa;
-  animation: dotFlashing 1s infinite linear;
+  background-color: var(--color-cognition);
+  color: var(--color-cognition);
+  animation: dotFlashing var(--duration-pulse-fast) var(--ease-linear) infinite;
   margin-left: 12px;
 }
 
 .spinning {
-  animation: spin 3s infinite linear;
+  animation: spin var(--duration-spin) var(--ease-linear) infinite;
 }
 
 @keyframes spin {
@@ -138,15 +138,15 @@ defineProps({
 
 @keyframes dotFlashing {
   0% {
-    background-color: #a78bfa;
+    background-color: var(--color-cognition);
   }
   50%,
   100% {
-    background-color: rgba(167, 139, 250, 0.2);
+    background-color: color-mix(in srgb, var(--color-cognition) 20%, transparent);
   }
 }
 
 .font-mono {
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 </style>

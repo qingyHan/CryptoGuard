@@ -31,7 +31,25 @@ public class DepthLiquidityAlertFunction implements FlatMapFunction<DepthLiquidi
     private final BigDecimal depthDropCritical;
     private final long minSampleCount;
 
-    public DepthLiquidityAlertFunction(
+    private DepthLiquidityAlertFunction(
+            BigDecimal imbalanceWarning,
+            BigDecimal imbalanceCritical,
+            BigDecimal spreadWarning,
+            BigDecimal spreadCritical,
+            BigDecimal depthDropWarning,
+            BigDecimal depthDropCritical,
+            long minSampleCount) {
+        this.imbalanceWarning = imbalanceWarning;
+        this.imbalanceCritical = imbalanceCritical;
+        this.spreadWarning = spreadWarning;
+        this.spreadCritical = spreadCritical;
+        this.depthDropWarning = depthDropWarning;
+        this.depthDropCritical = depthDropCritical;
+        this.minSampleCount = minSampleCount;
+    }
+
+    /** 在创建 Flink 函数前一次性验证所有告警阈值。 */
+    public static DepthLiquidityAlertFunction create(
             BigDecimal imbalanceWarning,
             BigDecimal imbalanceCritical,
             BigDecimal spreadWarning,
@@ -45,13 +63,14 @@ public class DepthLiquidityAlertFunction implements FlatMapFunction<DepthLiquidi
         if (minSampleCount <= 0L) {
             throw new IllegalArgumentException("最小样本数必须大于 0");
         }
-        this.imbalanceWarning = imbalanceWarning;
-        this.imbalanceCritical = imbalanceCritical;
-        this.spreadWarning = spreadWarning;
-        this.spreadCritical = spreadCritical;
-        this.depthDropWarning = depthDropWarning;
-        this.depthDropCritical = depthDropCritical;
-        this.minSampleCount = minSampleCount;
+        return new DepthLiquidityAlertFunction(
+                imbalanceWarning,
+                imbalanceCritical,
+                spreadWarning,
+                spreadCritical,
+                depthDropWarning,
+                depthDropCritical,
+                minSampleCount);
     }
 
     @Override

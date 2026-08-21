@@ -416,6 +416,28 @@ async def test_token_budget_exhaustion_falls_back_to_evidence_template():
     assert response.truncated is True
     # 第二轮 final_answer 不应被消费
     assert len(orchestrator._gateway._scripted) == 1
+    first_request = orchestrator._gateway.requests[0]
+    assert first_request.max_tokens == 5
+    assert first_request.budget_tokens == 5
+    llm_step = next(step for step in response.steps if step.action_name == "query_kline")
+    assert llm_step.thought is None
+
+
+def test_large_observation_is_reduced_to_valid_structured_json():
+    payload = {
+        "count": 100,
+        "klines": [{"close": i, "payload": "x" * 300} for i in range(100)],
+        "source": "clickhouse",
+    }
+
+    message = AgentOrchestrator._observation_message(payload, max_chars=500)
+    decoded = __import__("json").loads(message)
+
+    assert len(message) <= 500
+    assert decoded["truncated"] is True
+    assert decoded["originalChars"] > 500
+    assert decoded["count"] == 100
+    assert decoded["klinesTotal"] == 100
 
 
 @pytest.mark.asyncio
@@ -575,6 +597,27 @@ def test_synthesize_view_spec_none_without_kline():
         ChatStep(step_index=0, action_name="query_alerts", observation={"alerts": [], "count": 0})
     ]
     assert AgentOrchestrator._synthesize_view_spec(steps, "BTC-USDT") is None
+
+
+def test_orderbook_snapshot_counts_as_project_evidence():
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
+
+    steps = [
+        ChatStep(
+            step_index=0,
+            action_name="query_orderbook_snapshot",
+            observation={
+                "symbol": "BTC-USDT",
+                "bids": [[60_000, 1]],
+                "asks": [[60_010, 1]],
+                "synthetic": False,
+                "provenance": "OBSERVED",
+            },
+        )
+    ]
+
+    assert AgentOrchestrator._project_evidence_count(steps) == 1
+    assert AgentOrchestrator._has_project_evidence(steps) is True
 
 
 class SlowRegistry:

@@ -16,6 +16,12 @@ const md = new MarkdownIt({
   typographer: false
 })
 
+const SANITIZE_OPTIONS = {
+  ADD_ATTR: ['target', 'rel'],
+  FORBID_TAGS: ['style', 'iframe', 'form', 'script'],
+  FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick']
+}
+
 // 外链统一新窗口打开并加 noopener，避免反向标签劫持
 const defaultLinkOpen =
   md.renderer.rules.link_open ||
@@ -34,11 +40,16 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 export function renderMarkdown(text) {
   if (!text) return ''
   const raw = md.render(String(text))
-  return DOMPurify.sanitize(raw, {
-    ADD_ATTR: ['target', 'rel'],
-    FORBID_TAGS: ['style', 'iframe', 'form', 'script'],
-    FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick']
-  })
+  return sanitizeHtml(raw)
 }
 
-export default renderMarkdown
+/**
+ * 消杀已经由受控模板生成的 HTML。只允许模板层决定标签结构，调用方不得
+ * 将此函数当作允许原始 HTML 的 Markdown 配置开关。
+ * @param {string} html 待消杀 HTML
+ * @returns {string} 已消杀 HTML
+ */
+function sanitizeHtml(html) {
+  if (!html) return ''
+  return DOMPurify.sanitize(String(html), SANITIZE_OPTIONS)
+}

@@ -19,6 +19,7 @@ class CognitionRouteOwnershipTest {
     void agentConversationRoutesShouldRemainPythonPrimaryWithoutJavaFallback() {
         List<String> routes = List.of(
                 "/api/cognition/chat",
+                "/api/cognition/chat/stream",
                 "/api/cognition/chat/sessions",
                 "/api/cognition/chat/sessions/{sessionId}/messages",
                 "/api/cognition/chat/sessions/{sessionId}"
@@ -42,6 +43,7 @@ class CognitionRouteOwnershipTest {
                 "/api/cognition/kpi",
                 "/api/cognition/kpi/event",
                 "/api/cognition/chat",
+                "/api/cognition/chat/stream",
                 "/api/cognition/chat/sessions",
                 "/api/cognition/chat/sessions/{sessionId}/messages",
                 "/api/cognition/chat/sessions/{sessionId}",
@@ -54,11 +56,6 @@ class CognitionRouteOwnershipTest {
                 "/api/cognition/diagnose",
                 "/api/cognition/ops/diagnose",
                 "/api/cognition/scaling/suggestions",
-                "/api/cognition/dashboard/save",
-                "/api/cognition/dashboard/load/{id}",
-                "/api/cognition/dashboard/share",
-                "/api/cognition/dashboard/share/{shareCode}",
-                "/api/cognition/dashboard/gallery",
                 "/api/cognition/report/monthly"
         );
 
@@ -98,12 +95,7 @@ class CognitionRouteOwnershipTest {
                 "/api/cognition/kpi",
                 "/api/cognition/kpi/event",
                 "/api/cognition/cep/dryrun",
-                "/api/cognition/scaling/suggestions",
-                "/api/cognition/dashboard/save",
-                "/api/cognition/dashboard/load/{id}",
-                "/api/cognition/dashboard/share",
-                "/api/cognition/dashboard/share/{shareCode}",
-                "/api/cognition/dashboard/gallery"
+                "/api/cognition/scaling/suggestions"
         );
 
         for (String route : routes) {
@@ -123,6 +115,15 @@ class CognitionRouteOwnershipTest {
         String expanded = policy.pythonPath(Map.of("sessionId", "session-123"));
 
         assertEquals("/api/cognition/agent/sessions/session-123/messages", expanded);
+    }
+
+    @Test
+    void pythonPrimaryPathsShouldRejectUntrustedPathVariables() {
+        CognitionRouteOwnership.Policy policy = CognitionRouteOwnership.require(
+                "/api/cognition/chat/sessions/{sessionId}/messages");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> policy.pythonPath(Map.of("sessionId", "../ops/runtime?userId=7#fragment")));
     }
 
     @Test

@@ -284,6 +284,25 @@ describe('WhyDrawer evidence decision loop', () => {
       decisionTraceId: 'alert:alert-p4-7',
       decisionTriggerTimestamp: Date.parse(alertRecord.triggerTime)
     })
+
+    expect(wrapper.find('.evidence-card-wrapper').attributes('role')).toBeUndefined()
+  })
+
+  it('continues into chat with the alert, trace, and ordered evidence context', async () => {
+    const wrapper = await mountDrawer()
+
+    await wrapper.find('.continue-chat-btn').trigger('click')
+
+    expect(wrapper.emitted('continue-chat')?.[0]?.[0]).toMatchObject({
+      alertId: 'alert-p4-7',
+      symbol: 'BTC-USDT',
+      traceId: 'trace-p4-7',
+      evidenceNodeIds: ['depth-node', 'feature-node', 'synthetic-node'],
+      contextLabel: '来自智能追因 · BTC-USDT · Trace trace-p4-7'
+    })
+    expect(wrapper.emitted('continue-chat')[0][0].message).toContain(
+      '证据节点：depth-node、feature-node、synthetic-node'
+    )
   })
 
   it('tracks passive drawer close as view duration instead of decision feedback', async () => {

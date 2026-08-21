@@ -5,8 +5,11 @@ resources:
   - namespace.yaml
   - configmap.yaml
   - secret.yaml
+  - mysql-migration-secret.yaml
   - network-policy.yaml
+  - mysql-migration-job.yaml
   - api-deployment.yaml
+  - model-training-artifacts-pvc.yaml
   - api-service.yaml
   - api-pdb.yaml
   - api-hpa.yaml

@@ -4,12 +4,14 @@
     title="智能因果诊断面板 (Why-Engine)"
     size="640px"
     destroy-on-close
+    append-to-body
     :before-close="handleClose"
     class="why-engine-drawer"
+    modal-class="copilot-drawer-overlay"
   >
     <div
       v-loading="loading"
-      element-loading-background="rgba(15, 23, 42, 0.85)"
+      element-loading-background="var(--color-bg-overlay)"
       class="drawer-container"
     >
       <!-- 异常或空数据处理 -->
@@ -73,21 +75,28 @@
                 <div class="narrative-bubble">
                   <p class="summary-paragraph">
                     <span v-for="(chunk, idx) in parsedSummaryChunks" :key="idx">
-                      <el-tag
+                      <button
                         v-if="chunk.isRef"
-                        :type="getNodeTypeTag(chunk.nodeType)"
-                        size="small"
+                        type="button"
+                        :disabled="!chunk.exists"
                         class="ref-badge"
                         :class="{
                           'is-linked': chunk.exists,
                           'is-active': activeNodeId === chunk.nodeId
                         }"
+                        :aria-label="
+                          chunk.exists
+                            ? `定位到证据 ${chunk.nodeId}`
+                            : `证据 ${chunk.nodeId} 当前不可用`
+                        "
                         @click="chunk.exists && handleRefClick(chunk.nodeId)"
+                        @focus="chunk.exists && handleRefMouseEnter(chunk.nodeId)"
+                        @blur="chunk.exists && handleRefMouseLeave(chunk.nodeId)"
                         @mouseenter="chunk.exists && handleRefMouseEnter(chunk.nodeId)"
                         @mouseleave="chunk.exists && handleRefMouseLeave(chunk.nodeId)"
                       >
                         {{ chunk.text }}
-                      </el-tag>
+                      </button>
                       <span v-else class="text-chunk">{{ chunk.text }}</span>
                     </span>
                   </p>
@@ -120,7 +129,7 @@
                         plain
                         size="small"
                         class="drilldown-btn"
-                        @click="triggerGlobalDrilldown(node)"
+                        @click.stop="triggerGlobalDrilldown(node)"
                       >
                         <el-icon><Compass /></el-icon>
                         向主屏K线及盘口下钻此帧数据
@@ -148,27 +157,43 @@
                   :type="getTimelineType(node.nodeType)"
                   :hollow="true"
                 >
-                  <div
+                  <button
+                    type="button"
                     class="timeline-node-card"
                     :class="{ 'is-active': activeNodeId === node.nodeId }"
+                    :aria-label="`定位到证据 ${node.nodeId}`"
                     @click="scrollToEvidenceNode(node.nodeId)"
                   >
-                    <div class="timeline-node-header">
+                    <span class="timeline-node-header">
                       <span class="timeline-node-title">{{ getNodeTypeName(node.nodeType) }}</span>
                       <span class="timeline-node-id">{{ node.nodeId }}</span>
-                    </div>
-                    <div class="timeline-node-body">
-                      <p class="timeline-desc">{{ getNodeBriefDescription(node) }}</p>
-                      <div class="timeline-footer">
+                    </span>
+                    <span class="timeline-node-body">
+                      <span class="timeline-desc">{{ getNodeBriefDescription(node) }}</span>
+                      <span class="timeline-footer">
                         <span>相关系数: {{ (node.relevanceScore * 100).toFixed(0) }}%</span>
-                      </div>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
                 </el-timeline-item>
               </el-timeline>
             </div>
           </el-tab-pane>
         </el-tabs>
+
+        <div class="continuation-panel">
+          <div>
+            <div class="continuation-title">继续验证这条推理链</div>
+            <div class="continuation-description">
+              携带告警、Trace ID 与
+              {{ orderedNodes.length }} 个证据节点进入多轮协同；关闭对话后仍返回当前追因位置。
+            </div>
+          </div>
+          <el-button type="primary" class="continue-chat-btn" @click="continueInChat">
+            <el-icon><ChatDotRound /></el-icon>
+            携带证据继续对话
+          </el-button>
+        </div>
 
         <!-- ┌─ Active Learning 反馈三按钮（卡 2.8）─┐ -->
         <div class="feedback-panel" v-if="!feedbackSubmitted">
@@ -183,7 +208,7 @@
               size="small"
               class="verdict-btn accept"
               @click="setVerdict('ACCEPT')"
-              >✓ 接纳</el-button
+              >接纳</el-button
             >
             <el-button
               :type="verdict === 'REJECT' ? 'danger' : 'default'"
@@ -191,7 +216,7 @@
               size="small"
               class="verdict-btn reject"
               @click="setVerdict('REJECT')"
-              >✗ 否决</el-button
+              >否决</el-button
             >
             <el-button
               :type="verdict === 'UNSURE' ? 'warning' : 'default'"
@@ -266,9 +291,7 @@
             >
               Trace ID: {{ analysisData.correlation_id || analysisData.correlationId || '-' }}
             </span>
-            <el-button type="text" size="small" class="copy-btn" @click="copyTraceId">
-              复制 ID
-            </el-button>
+            <el-button link size="small" class="copy-btn" @click="copyTraceId"> 复制 ID </el-button>
           </div>
         </div>
       </div>
@@ -277,12 +300,12 @@
 </template>
 
 <script setup>
-import { ref, watch, computed, nextTick } from 'vue'
+import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
 import { getWhyAnalysis, trackKpiEvent, submitFeedback } from '@/api/cognition'
 import { useAlertPresentation } from '@/composables/useAlertPresentation'
 import { devError } from '@/utils/devLog'
 import EvidenceCard from './EvidenceCard.vue'
-import { Compass, Check } from '@element-plus/icons-vue'
+import { Compass, Check, ChatDotRound } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 // [卡 1.10] KPI 埋点：记录用户从看到告警到看完证据的耗时分布
@@ -300,12 +323,28 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:modelValue', 'focus-market-event'])
+const emit = defineEmits(['update:modelValue', 'focus-market-event', 'continue-chat'])
 
 const visible = computed({
   get: () => props.modelValue,
   set: (val) => emit('update:modelValue', val)
 })
+
+let appWasInert = false
+
+const isolateApplicationBackground = (isOpen) => {
+  if (typeof document === 'undefined') return
+  const appRoot = document.getElementById('app')
+  if (!appRoot) return
+  if (isOpen) {
+    appWasInert = appRoot.inert
+    appRoot.inert = true
+    return
+  }
+  appRoot.inert = appWasInert
+}
+
+onBeforeUnmount(() => isolateApplicationBackground(false))
 
 const { getAlertTypeName, getAlertTypeTag, formatTime } = useAlertPresentation()
 
@@ -342,6 +381,7 @@ watch(
 
 // 监听弹窗开启
 watch(visible, (isOpen) => {
+  isolateApplicationBackground(isOpen)
   if (isOpen && props.alertRecord) {
     // [卡 1.10] 用户查看告警追因
     drawerOpenTs = Date.now()
@@ -388,12 +428,13 @@ watch(visible, (isOpen) => {
 
 // 获取 Why 分析数据
 async function fetchAnalysisData() {
-  if (!props.alertRecord?.id) return
+  const alertId = props.alertRecord?.id ?? props.alertRecord?.alertId
+  if (!alertId) return
   loading.value = true
   errorMsg.value = ''
   analysisData.value = null
   try {
-    const res = await getWhyAnalysis(props.alertRecord.id)
+    const res = await getWhyAnalysis(alertId)
     if (res && res.data) {
       analysisData.value = res.data
     } else if (res) {
@@ -574,7 +615,9 @@ const scrollToEvidenceNode = (nodeId) => {
   nextTick(() => {
     const el = document.getElementById(`evidence-card-${nodeId}`)
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+      if (reduceMotion) return
       // 触发一次呼吸微动画
       el.classList.add('pulse-glow')
       setTimeout(() => {
@@ -589,26 +632,15 @@ const triggerGlobalDrilldown = (node) => {
   const timestamp = props.alertRecord?.triggerTime || node.createdAt
   const symbol = props.alertRecord?.symbol || 'BTCUSDT'
 
-  // 1. 发射 Vue 组件事件
+  // 父工作台负责把证据坐标转换为真实路由或主屏定位动作。
   emit('focus-market-event', {
     timestamp,
     symbol,
     nodeId: node.nodeId,
     nodeType: node.nodeType,
-    payload: node.payload
+    payload: node.payload,
+    alertId: props.alertRecord?.alertId || props.alertRecord?.id
   })
-
-  // 2. 同时分发全局 window 级 CustomEvent，确保深埋嵌套的其他图表直接响应
-  const event = new CustomEvent('focus-market-event', {
-    detail: {
-      timestamp,
-      symbol,
-      nodeId: node.nodeId,
-      nodeType: node.nodeType,
-      payload: node.payload
-    }
-  })
-  window.dispatchEvent(event)
 
   trackKpiEvent({
     eventType: 'evidence_drilldown',
@@ -622,11 +654,24 @@ const triggerGlobalDrilldown = (node) => {
       })
     )
   })
+}
 
-  ElMessage({
-    message: `已分发大屏坐标对齐信号 [${node.nodeId}]，主屏 K 线及盘口已同步锚定。`,
-    type: 'success',
-    duration: 3000
+/**
+ * 把当前追因报告压缩为可审计的对话上下文，不传递大体积证据 payload。
+ */
+const continueInChat = () => {
+  const alertId = props.alertRecord?.alertId || props.alertRecord?.id
+  const traceId = analysisData.value?.correlation_id || analysisData.value?.correlationId || ''
+  const evidenceNodeIds = orderedNodes.value.map((node) => node.nodeId)
+  const evidenceText = evidenceNodeIds.length ? evidenceNodeIds.join('、') : '无可用证据节点'
+
+  emit('continue-chat', {
+    alertId,
+    symbol: props.alertRecord?.symbol || 'BTCUSDT',
+    traceId,
+    evidenceNodeIds,
+    contextLabel: `来自智能追因 · ${props.alertRecord?.symbol || '未知交易对'}${traceId ? ` · Trace ${traceId}` : ''}`,
+    message: `请基于预警 ${alertId || '未知 ID'} 的智能追因结果继续深度诊断。当前 Trace ID：${traceId || '未提供'}；证据节点：${evidenceText}。请先复核这些证据的时效性与一致性，再给出只读的风险判断和下一步验证建议。`
   })
 }
 
@@ -707,21 +752,6 @@ const getTimelineType = (type) => {
   return map[type] || ''
 }
 
-const getNodeTypeTag = (type) => {
-  const map = {
-    MARKET_EVENT: 'danger',
-    KLINE_SNAPSHOT: 'primary',
-    ORDERBOOK_SNAPSHOT: 'success',
-    TRADE_BURST: 'warning',
-    ON_CHAIN_EVENT: 'info',
-    MACRO_CLOCK: '',
-    FEATURE: 'info',
-    CASE_HISTORY: 'warning',
-    MODEL_PREDICTION: 'danger'
-  }
-  return map[type] || ''
-}
-
 // ┌─ Active Learning 反馈提交（卡 2.8）─┐
 const setVerdict = (v) => {
   verdict.value = v
@@ -790,562 +820,4 @@ const copyTraceId = () => {
 }
 </script>
 
-<style scoped lang="scss">
-.drawer-container {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: linear-gradient(135deg, rgba(10, 15, 30, 0.95) 0%, rgba(20, 25, 45, 0.9) 100%);
-  color: #cbd5e1;
-  overflow: hidden;
-}
-
-.content-layout {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.error-state {
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 40px;
-}
-
-/* 预警摘要卡 */
-.alert-brief-card {
-  padding: 16px 20px;
-  background: rgba(30, 41, 59, 0.35);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(12px);
-
-  .brief-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 8px;
-
-    .symbol-badge {
-      font-size: 14px;
-      font-weight: 700;
-      color: #f8fafc;
-      background: rgba(192, 132, 252, 0.15);
-      border: 1px solid rgba(192, 132, 252, 0.3);
-      padding: 2px 8px;
-      border-radius: 4px;
-    }
-
-    .time-stamp {
-      font-size: 12px;
-      color: #64748b;
-      margin-left: auto;
-    }
-  }
-
-  .brief-message {
-    font-size: 13px;
-    color: #94a3b8;
-    line-height: 1.5;
-    position: relative;
-    padding: 0 10px;
-
-    .quote {
-      font-family: Georgia, serif;
-      font-size: 20px;
-      color: rgba(192, 132, 252, 0.4);
-      line-height: 0;
-      vertical-align: middle;
-    }
-  }
-
-  .auto-brief {
-    margin-top: 12px;
-    padding: 10px 12px;
-    background: rgba(15, 23, 42, 0.42);
-    border: 1px solid rgba(96, 165, 250, 0.22);
-    border-radius: 8px;
-  }
-
-  .auto-brief-summary {
-    color: #dbeafe;
-    font-size: 13px;
-    line-height: 1.55;
-  }
-
-  .auto-brief-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
-
-    span {
-      color: #93c5fd;
-      font-size: 12px;
-      background: rgba(59, 130, 246, 0.12);
-      border: 1px solid rgba(59, 130, 246, 0.18);
-      border-radius: 4px;
-      padding: 2px 6px;
-    }
-  }
-
-  .auto-brief-warnings {
-    display: grid;
-    gap: 6px;
-    margin-top: 8px;
-  }
-
-  .auto-brief-warning {
-    width: fit-content;
-    max-width: 100%;
-    color: #fbbf24;
-    font-size: 12px;
-    line-height: 1.45;
-    background: rgba(251, 191, 36, 0.08);
-    border: 1px solid rgba(251, 191, 36, 0.24);
-    border-radius: 6px;
-    padding: 4px 8px;
-    overflow-wrap: anywhere;
-  }
-}
-
-/* 自定义 Tabs 样式 */
-.custom-tabs {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-
-  :deep(.el-tabs__header) {
-    margin: 0;
-    background: rgba(15, 23, 42, 0.4);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    padding: 0 20px;
-  }
-
-  :deep(.el-tabs__nav-wrap::after) {
-    background-color: transparent;
-  }
-
-  :deep(.el-tabs__item) {
-    color: #64748b;
-    font-weight: 500;
-    height: 48px;
-    line-height: 48px;
-
-    &.is-active {
-      color: #c084fc;
-      font-weight: 700;
-    }
-  }
-
-  :deep(.el-tabs__active-bar) {
-    background-color: #c084fc;
-  }
-
-  :deep(.el-tabs__content) {
-    flex: 1;
-    overflow: hidden;
-  }
-
-  :deep(.el-tab-pane) {
-    height: 100%;
-  }
-}
-
-.tab-content {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.scrollable-area {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px;
-  box-sizing: border-box;
-
-  /* 隐藏滚动条 */
-  &::-webkit-scrollbar {
-    width: 6px;
-  }
-  &::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 3px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-}
-
-/* 诊断书各版块 */
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  margin-top: 10px;
-
-  &:first-of-type {
-    margin-top: 0;
-  }
-
-  h3 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 700;
-    color: #e2e8f0;
-    letter-spacing: 0.5px;
-  }
-
-  .glow-indicator {
-    width: 4px;
-    height: 16px;
-    border-radius: 2px;
-    background: linear-gradient(180deg, #c084fc 0%, #6366f1 100%);
-    box-shadow: 0 0 8px rgba(192, 132, 252, 0.8);
-
-    &.purple {
-      background: linear-gradient(180deg, #d8b4fe 0%, #a855f7 100%);
-    }
-    &.blue {
-      background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
-    }
-  }
-}
-
-/* AI 诊断气泡 */
-.narrative-bubble {
-  background: rgba(30, 41, 59, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 24px;
-  line-height: 1.7;
-  font-size: 13px;
-  color: #cbd5e1;
-  position: relative;
-  box-shadow: inset 0 0 12px rgba(255, 255, 255, 0.02);
-
-  .text-chunk {
-    white-space: pre-wrap;
-  }
-
-  .ref-badge {
-    margin: 0 3px;
-    cursor: default;
-    border-radius: 4px;
-    font-weight: 600;
-    font-family: monospace;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-
-    &.is-linked {
-      cursor: pointer;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-
-      &:hover {
-        transform: scale(1.08);
-        box-shadow: 0 0 10px rgba(192, 132, 252, 0.4);
-        border-color: rgba(192, 132, 252, 0.5);
-      }
-    }
-
-    &.is-active {
-      transform: scale(1.08);
-      box-shadow: 0 0 12px rgba(192, 132, 252, 0.6);
-      border-color: #c084fc !important;
-      background-color: rgba(192, 132, 252, 0.25) !important;
-    }
-  }
-}
-
-/* 支撑证据卡片包装器 */
-.evidence-card-wrapper {
-  margin-bottom: 18px;
-  transition: all 0.3s ease;
-
-  :deep(.evidence-card) {
-    margin-bottom: 0 !important; // 覆盖卡片自身的 margin
-  }
-
-  /* 呼吸高光动效 */
-  :deep(.pulse-glow) {
-    animation: glow-pulse-animation 1s ease-in-out;
-  }
-}
-
-.drilldown-bar {
-  margin-top: -1px;
-  background: rgba(15, 23, 42, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-top: none;
-  border-bottom-left-radius: 12px;
-  border-bottom-right-radius: 12px;
-  padding: 8px 16px;
-  display: flex;
-  justify-content: flex-end;
-
-  .drilldown-btn {
-    border: 1px dashed rgba(192, 132, 252, 0.3) !important;
-    background: transparent !important;
-    color: #c084fc !important;
-    font-size: 11px;
-    padding: 4px 10px;
-    border-radius: 6px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-
-    &:hover {
-      background: rgba(192, 132, 252, 0.1) !important;
-      border-color: #c084fc !important;
-      color: #d8b4fe !important;
-    }
-  }
-}
-
-/* 动画定义 */
-@keyframes glow-pulse-animation {
-  0% {
-    box-shadow: 0 0 0 0 rgba(192, 132, 252, 0.4);
-    border-color: rgba(192, 132, 252, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 25px 5px rgba(192, 132, 252, 0.7);
-    border-color: rgba(192, 132, 252, 0.9);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(192, 132, 252, 0);
-    border-color: rgba(255, 255, 255, 0.06);
-  }
-}
-
-/* 时序归因流页面 */
-.timeline-area {
-  padding-right: 10px;
-}
-
-.sleek-timeline {
-  margin-top: 15px;
-  padding-left: 10px;
-
-  :deep(.el-timeline-item__node) {
-    background-color: #0f172a;
-    border-width: 2px;
-  }
-
-  :deep(.el-timeline-item__timestamp) {
-    color: #64748b;
-    font-family: monospace;
-    font-size: 11px;
-  }
-}
-
-.timeline-node-card {
-  background: rgba(30, 41, 59, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 10px;
-  padding: 12px;
-  cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-
-  &:hover {
-    background: rgba(30, 41, 59, 0.55);
-    border-color: rgba(192, 132, 252, 0.3);
-    transform: translateX(4px);
-  }
-
-  &.is-active {
-    background: rgba(30, 41, 59, 0.7);
-    border-color: rgba(192, 132, 252, 0.6);
-    box-shadow: 0 0 15px rgba(192, 132, 252, 0.2);
-    transform: translateX(4px);
-  }
-
-  .timeline-node-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-
-    .timeline-node-title {
-      font-size: 12px;
-      font-weight: 700;
-      color: #f1f5f9;
-    }
-
-    .timeline-node-id {
-      font-size: 10px;
-      font-family: monospace;
-      color: #64748b;
-    }
-  }
-
-  .timeline-desc {
-    margin: 0;
-    font-size: 11px;
-    color: #94a3b8;
-    line-height: 1.4;
-  }
-
-  .timeline-footer {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 6px;
-    font-size: 10px;
-    color: #64748b;
-    font-family: monospace;
-  }
-}
-
-/* Active Learning 反馈面板（卡 2.8）*/
-.feedback-panel {
-  background: rgba(10, 15, 30, 0.7);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  padding: 14px 20px 12px;
-
-  .feedback-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 10px;
-
-    h3 {
-      margin: 0;
-      font-size: 13px;
-      font-weight: 700;
-      color: #e2e8f0;
-      letter-spacing: 0.3px;
-    }
-    .glow-indicator.green {
-      width: 4px;
-      height: 14px;
-      border-radius: 2px;
-      background: linear-gradient(180deg, #34d399 0%, #059669 100%);
-      box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
-    }
-  }
-
-  .feedback-actions {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 10px;
-
-    .verdict-btn {
-      flex: 1;
-      font-weight: 600;
-      letter-spacing: 0.5px;
-      height: 32px;
-    }
-  }
-
-  .rationale-input :deep(.el-textarea__inner) {
-    background: rgba(15, 23, 42, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #cbd5e1;
-    font-size: 12px;
-    resize: none;
-  }
-
-  .feedback-submit-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: 10px;
-
-    .hint-text {
-      font-size: 11px;
-      color: #64748b;
-    }
-  }
-}
-
-.feedback-submitted {
-  background: rgba(16, 185, 129, 0.08);
-  border-top: 1px solid rgba(16, 185, 129, 0.25);
-  padding: 12px 20px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  color: #6ee7b7;
-
-  .check-icon {
-    font-size: 18px;
-  }
-
-  strong {
-    color: #a7f3d0;
-  }
-}
-
-/* 审计面板 */
-.audit-footer {
-  background: rgba(10, 15, 30, 0.8);
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  padding: 12px 20px;
-  font-size: 11px;
-  color: #64748b;
-
-  .audit-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-
-    &:last-child {
-      margin-bottom: 0;
-    }
-
-    &.border-top {
-      border-top: 1px dashed rgba(255, 255, 255, 0.04);
-      padding-top: 6px;
-      margin-top: 6px;
-    }
-
-    .label {
-      color: #64748b;
-    }
-
-    .model-tag {
-      background: rgba(255, 255, 255, 0.05) !important;
-      border: 1px solid rgba(255, 255, 255, 0.1) !important;
-      color: #94a3b8 !important;
-      font-weight: 600;
-      font-family: monospace;
-    }
-
-    .text-glow {
-      color: #a78bfa;
-      text-shadow: 0 0 6px rgba(167, 139, 250, 0.4);
-    }
-
-    .correlation-id {
-      max-width: 480px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-family: monospace;
-    }
-
-    .copy-btn {
-      color: #c084fc;
-      padding: 0;
-      height: auto;
-
-      &:hover {
-        color: #d8b4fe;
-        text-shadow: 0 0 6px rgba(216, 180, 254, 0.4);
-      }
-    }
-  }
-}
-
-.font-mono {
-  font-family: monospace;
-}
-</style>
+<style scoped lang="scss" src="./WhyDrawer.scss"></style>

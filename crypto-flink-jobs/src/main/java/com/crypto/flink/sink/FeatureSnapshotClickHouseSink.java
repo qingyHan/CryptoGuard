@@ -12,13 +12,14 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 /**
- * ClickHouse sink for realtime ADS feature snapshots.
+ * 实时 ADS 特征快照 ClickHouse Sink。
  */
 @Slf4j
 public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
     private static final long serialVersionUID = 1L;
-    private static final int LOW_LATENCY_BATCH_SIZE = 1;
+    private static final int BATCH_SIZE = 100;
+    private static final long FLUSH_INTERVAL_MS = 1000L;
 
     public static final String INSERT_SQL = "INSERT INTO ads_feature_snapshot_1m "
             + "(std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, "
@@ -35,13 +36,15 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
 
     @Override
     public SinkWriter<FeatureSnapshot> createWriter(WriterInitContext context) throws IOException {
-        return new FeatureSnapshotSinkWriter(clickhouseUrl, password);
+        return new FeatureSnapshotSinkWriter(clickhouseUrl, password,
+                context.getProcessingTimeService());
     }
 
     private static class FeatureSnapshotSinkWriter extends AbstractClickHouseSinkWriter<FeatureSnapshot> {
 
-        FeatureSnapshotSinkWriter(String clickhouseUrl, String password) {
-            super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);
+        FeatureSnapshotSinkWriter(String clickhouseUrl, String password,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
         }
 
         @Override

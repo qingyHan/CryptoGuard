@@ -1,0 +1,9 @@
+- op: add
+  path: /spec/egress/-
+  value:
+    to:
+      - ipBlock:
+          cidr: ${REDIS_EGRESS_CIDR}
+    ports:
+      - protocol: TCP
+        port: 6380

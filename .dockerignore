@@ -1,4 +1,6 @@
 **/target/
+!crypto-api-service/target/
+!crypto-api-service/target/crypto-api-service-*.jar
 **/node_modules/
 **/.git/
 **/.idea/

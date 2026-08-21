@@ -4,6 +4,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.flink.config.ClickHouseJdbcUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.connector.sink2.SinkWriter;
+import org.apache.flink.api.common.operators.ProcessingTimeService;
 
 import java.io.IOException;
 import java.sql.Connection;
@@ -15,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.ScheduledFuture;
 
 /**
  * ClickHouse SinkWriter 抽象基类
@@ -62,20 +64,38 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
     private final String clickhouseUrl;
     private final String password;
     private final int batchSize;
+    private final ProcessingTimeService processingTimeService;
+    private final long flushIntervalMs;
 
     private Connection connection;
     private PreparedStatement stmt;
     private final List<T> buffer;
+    private transient ScheduledFuture<?> flushTimer;
+    private transient volatile boolean closed;
 
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password) {
         this(clickhouseUrl, password, DEFAULT_BATCH_SIZE);
     }
 
     protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize) {
+        this(clickhouseUrl, password, batchSize, null, 0L);
+    }
+
+    protected AbstractClickHouseSinkWriter(String clickhouseUrl, String password, int batchSize,
+            ProcessingTimeService processingTimeService, long flushIntervalMs) {
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("batchSize must be positive");
+        }
+        if (processingTimeService != null && flushIntervalMs <= 0L) {
+            throw new IllegalArgumentException("flushIntervalMs must be positive when a timer service is configured");
+        }
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
         this.batchSize = batchSize;
+        this.processingTimeService = processingTimeService;
+        this.flushIntervalMs = flushIntervalMs;
         this.buffer = new ArrayList<>(batchSize);
+        registerNextFlushTimer();
     }
 
     // ── Abstract contract ────────────────────────────────────────────────────
@@ -95,6 +115,19 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
      */
     protected String getTableName() {
         return "clickhouse";
+    }
+
+    /** 成功刷写后的扩展点，监控失败不得破坏已经完成的 ClickHouse 写入。 */
+    protected void onPostFlush(int written, long elapsedMs) {
+        // 默认无操作
+    }
+
+    /**
+     * 主表批次成功后执行的可选次级投影。实现方必须自行定义失败语义；默认不写次级表。
+     * 传入列表仅在当前回调期间有效，不得保存其引用。
+     */
+    protected void writeSecondaryProjection(List<T> committedRows) {
+        // 默认无操作
     }
 
     // ── SinkWriter API ───────────────────────────────────────────────────────
@@ -117,9 +150,25 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
 
     @Override
     public void close() throws Exception {
-        flush();
-        closeQuietly(stmt);
-        closeQuietly(connection);
+        closed = true;
+        if (flushTimer != null) {
+            flushTimer.cancel(false);
+            flushTimer = null;
+        }
+        Exception flushFailure = null;
+        try {
+            flush();
+        } catch (Exception failure) {
+            flushFailure = failure;
+        } finally {
+            closeQuietly(stmt);
+            closeQuietly(connection);
+            stmt = null;
+            connection = null;
+        }
+        if (flushFailure != null) {
+            throw flushFailure;
+        }
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────
@@ -136,6 +185,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                     ? buffer.size()
                     : Math.max(1, buffer.size() / (1 << (attempt - 1)));
             try {
+                long startedAt = System.currentTimeMillis();
                 ensureConnection();
                 int writtenSoFar = 0;
                 int total = buffer.size();
@@ -151,7 +201,19 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
                 }
                 log.debug("[{}] Flushed {} records (attempt={}, chunkSize={})",
                         getTableName(), total, attempt, chunkSize);
+                try {
+                    writeSecondaryProjection(List.copyOf(buffer));
+                } catch (RuntimeException secondaryFailure) {
+                    log.warn("[{}] Secondary projection failed after {} primary records committed: {}",
+                            getTableName(), total, secondaryFailure.getMessage());
+                }
                 buffer.clear();
+                try {
+                    onPostFlush(total, Math.max(0L, System.currentTimeMillis() - startedAt));
+                } catch (RuntimeException monitoringFailure) {
+                    log.warn("[{}] Post-flush monitoring hook failed after {} committed records: {}",
+                            getTableName(), total, monitoringFailure.getMessage());
+                }
                 return;
             } catch (SQLException e) {
                 lastFailure = e;
@@ -174,6 +236,20 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         throw new IOException(String.format(
                 "[%s] Flush failed for %d buffered records; failing the sink to preserve recovery semantics",
                 getTableName(), buffer.size()), lastFailure);
+    }
+
+    private void registerNextFlushTimer() {
+        if (processingTimeService == null || closed) {
+            return;
+        }
+        long nextTimestamp = processingTimeService.getCurrentProcessingTime() + flushIntervalMs;
+        flushTimer = processingTimeService.registerTimer(nextTimestamp, ignored -> {
+            try {
+                flush();
+            } finally {
+                registerNextFlushTimer();
+            }
+        });
     }
 
     private void ensureConnection() throws SQLException {

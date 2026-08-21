@@ -73,4 +73,45 @@ class CepRuleCompilerTest {
         assertTrue(result.contains("BTCUSDT"));
         assertTrue(result.contains("\"windowSizeMinutes\":10"));
     }
+
+    @Test
+    @DisplayName("compile — 跌幅使用正百分比并按大于阈值触发")
+    void priceDropShouldUseGreaterThanOperator() throws Exception {
+        String result = compiler.compile("当 BTC 下跌 2% 时通知我", "BTCUSDT");
+
+        var root = objectMapper.readTree(result);
+        var step = root.path("steps").get(0);
+        assertEquals("PRICE_DROP", step.path("conditionType").asText());
+        assertEquals("GREATER_THAN", step.path("operator").asText());
+        assertEquals("2", step.path("value").asText());
+    }
+
+    @Test
+    @DisplayName("compile — 超出 dry-run 能力的三步规则必须显式拒绝")
+    void compileShouldRejectUnsupportedThirdStep() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () ->
+                compiler.compile("BTC 突破 60000 且成交量 2 倍且价格上涨 1%", "BTCUSDT"));
+
+        assertTrue(error.getMessage().contains("一到两个"));
+    }
+
+    @Test
+    @DisplayName("compile — 控制面与 Flink 运行时共享完整 IR 护栏")
+    void compileShouldRejectRuntimeIncompatibleSidecarRule() {
+        when(sidecarGateway.isEnabled()).thenReturn(true);
+        when(sidecarGateway.post(
+                eq("/api/cognition/cep/compile"),
+                any(),
+                eq(CepRuleCompiler.CepCompileResponseDto.class)))
+                .thenReturn(new CepRuleCompiler.CepCompileResponseDto("""
+                        {"ruleName":"bad","symbol":"BTCUSDT","windowSizeMinutes":5,
+                         "steps":[{"patternName":"../unsafe","conditionType":"PRICE_ABOVE",
+                         "operator":"GREATER_THAN","value":"1e100000"}]}
+                        """));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> compiler.compile("BTC 高于阈值", "BTCUSDT"));
+
+        assertTrue(error.getMessage().contains("patternName") || error.getMessage().contains("1e18"));
+    }
 }

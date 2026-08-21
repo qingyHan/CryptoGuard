@@ -1,8 +1,9 @@
 # CryptoGuard 当前拓展与纵深规划
 
-> 制定于 2026-07-26，2026-07-30 依据全仓源码级审查更新。
+> 制定于 2026-07-26，2026-07-30 依据全仓源码级审查更新，2026-08-07 完成实施证据台账收口。
 > 本文档回答一个问题：**当前什么值得做，什么不值得做，按什么顺序做。**
-> 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，历史测量见 `../reviews/`。
+> 本文是唯一当前规划入口；架构事实见 `../architecture/system-overview.md`，逐项研究/实现/离线验收/扩展审查/运行时边界见 [`implementation-evidence-ledger.md`](implementation-evidence-ledger.md)，历史测量见 `../reviews/`。
+> 综合状态核验见 `../reviews/planning-implementation-review-2026-07-30.md`。
 > 2026-07-30 静态进度：A1 深度流动性、A2 资金费率/基差历史、A3 外送渠道与非严重告警邮件摘要、
 > B1 语义级结果指标、B2 多维信任、B3 horizon/统计框架、B8 跨模块 Redis key 治理、A4、A5、A7、B4、B6 与 ADR-0002/0003 的静态迁移已完成；综合工程审查另已清理伪模型闭环、
 > 重复 Flink 作业、跨运行时死路由并治理调度/包边界，详见 `../reviews/engineering-review-2026-07-30.md`。依赖真实栈、
@@ -62,7 +63,7 @@
   `ReplacingMergeTree(processed_at)` 以 `(exchange,std_symbol,bucket_time)` 收敛故障重放。结算周期显式进入
   事实模型，`annualizedRate` 仅表示未复利简单年化；空历史标记 `NO_SAMPLE`，不伪装为零费率。
 - **剩余验收与前端边界**：30 天历史连续性、真实费率翻转送达和 Agent 趋势引用属于后续真实数据验收；
-  Market 页费率子图属于 `frontend-design.md`，必须在独立前端分支实现，本阶段不混入后端提交。
+- **完成证据（2026-08-13）**：Market 页已通过公开 funding history API 展示当前费率、简单年化、期现基差、结算时间、小时趋势与 OBSERVED/NO_SAMPLE/失败状态；明确披露非收益承诺。真实数据密度与 30 天连续性仍由运行时验收。
 
 ### A3. 告警通知外送渠道（Telegram / 邮件）
 
@@ -90,11 +91,11 @@
 - **做法**：告警进入 RESOLVED/确认态时自动 `index_event`；复用既有 30m/2h 回标调度补 outcome 标签；给 Agent 的召回结果带"库内样本量"元数据，样本不足时如实说明。
 - **验收**：运行 30 天后案例库有三位数样本；Agent 对相似行情的回答开始引用历史案例。
 
-### A6. Agent Chat 真 SSE 流式
+### A6. Agent Chat 认证进度 SSE
 
-- **现状**：此前评审明确选了"轻量版"（加载阶段提示+步骤淡入，非真流式），真 SSE 被记为"留作后续专项，需整栈验证"。Agent 真实响应约 20 秒，无流式的体验断崖明显。
-- **做法**：Python 侧 FastAPI SSE 端点逐步吐 ReAct step → Java 网关透传（需处理转发超时与背压）→ 前端 EventSource 渐进渲染。整栈三段都要验证，工作量为周级。
-- **优先级说明**：价值高但成本也高，排在 A1–A5 之后；若前端优化阶段（见 `frontend-design.md`）先行，可与其关键旅程阶段合并实施。
+- **当前状态**：`IMPLEMENTED_OFFLINE + RUNTIME_PENDING`。Python Sidecar 已提供共享 Agent 编排/证据门禁/会话持久化的 SSE，Java 仅作为已认证的透明流网关，Vue 使用带内存 `Authorization` header 的 `fetch` 消费进度；JSON `/chat` 保持兼容 fallback。协议、幂等、回滚和复核触发器见 ADR-0005 与实施证据台账。
+- **做法**：浏览器为新会话创建稳定 `sessionId`、为当前 turn 创建 `requestId`；Sidecar `(session_id, request_id)` ledger 原子 claim，完成请求复用 immutable result，运行中请求返回 `409`。事件为有序且版本化的 `session`、`step`、`delta`、`final`、`error`、`done`；`delta` 是最终回答的进度事件，并非逐 token 模型流。首帧前才允许复用同一参数回退 JSON；确认事件后的断流保留会话、禁止盲重放。
+- **运行时验收**：真实 PostgreSQL 并发、LLM、代理缓冲、慢客户端背压、长流 timeout、取消传播和连接阈值仍待受控 smoke；当前不把 mock 或离线测试描述为真实流能力验证。上线前需为 Java 的长流 timeout/容量独立制定策略。
 
 ### A7. suspect 事件消费闭环（小件）
 
@@ -159,9 +160,9 @@
 
 ### B5. 模型重训自动闭环
 
-- **现状**：outcome 回算、真实离线训练脚本、注册表审批/晋升/回滚和发布闸门存在；自动重训编排尚未实现。2026-07-29 已删除原 `ModelRetrainService` 与 `model/drift-check`：前者只生成不存在的模型路径，后者把“24 小时影子验证通过”硬编码后立即晋升，均不具备生产语义。
-- **做法**：outcome 样本达到阈值（如 5000 条真实标签）→ 受控训练任务调用 `tools/model/train_signal_model.py --source clickhouse` → 校验产物 hash、数据集和指标 → 注册为 canary → scorecard 达标后**仍需人工审批晋升**（保持人在环，与产品红线一致）。任何一步失败均不得创建可晋升版本。
-- **前置**：依赖 B1/A4 的样本积累，30 天期后启动。
+- **现状（IMPLEMENTED_OFFLINE + RUNTIME_PENDING）**：outcome 回算、真实离线训练脚本、物理注册表、审计和发布闸门已具备；现已补齐默认关闭、ADMIN/OPS 人工触发的受控训练与只读 shadow 执行。训练固定使用 `tools/model/train_signal_model.py --source clickhouse --no-fallback-synthetic`，验证真实数据集、样本量、可复现窗口、artifact/hash 与 scorecard 后仅登记 `CANDIDATE`。shadow 在同一 `ads_feature_snapshot_1m` 窗口执行 baseline/candidate 比较，只写不可变审计，绝不写信号路由、预警、模拟盘或发布状态。2026-07-29 删除的伪闭环不得恢复。
+- **安全边界**：没有自动训练调度、自动审批、自动 promotion 或 score 触发激活；唯一晋升路径仍是人工 `APPROVED → ACTIVE`。synthetic/bootstrap、样本不足、路径逃逸、hash/scorecard 不符、超时或非零退出均失败关闭，不创建可晋升版本。
+- **运行时后续**：真实 5,000+ 标签、ClickHouse/ONNX/Python 资源、MySQL 迁移、真实候选 artifact、长期 shadow 指标与人工审批仍待验收；不得因离线测试通过而将其表述为真实训练闭环。
 
 ### B6. 评测有效性对齐
 
@@ -175,7 +176,7 @@
   ClickHouse/外部 HTTPS 的最小 NetworkPolicy 已闭环，dev/stage/prod 镜像与副本覆盖已登记。Java 的
   `COGNITION_PY_BASE_URL` 现在在 K8s 中有真实 Service 承接。
 - **真实多副本剩余**：api-service 的分布式锁、collector leader 租约+fencing 仍未在 kind/minikube 验证；
-  stage 的既有 HPA/replica 口径也需在部署演练前统一。`POSTGRES_HOST_AUTH_METHOD=trust` 仅存在本地 compose，
+  stage 的 API/前端 HPA 已覆盖 2 副本目标，不再与 replica 声明冲突。`POSTGRES_HOST_AUTH_METHOD=trust` 仅存在本地 compose，
   新增生产数据库资源时必须机器校验禁用 trust。
 - **做法**：本地 kind/minikube 起 2 副本 api-service + 2 副本 collector → 验证：定时任务不重复执行（锁生效）、非 leader collector 不写 Kafka（fencing 生效）、leader kill 后 30s 内接管；同时验证 sidecar 转发与 readiness。
 - **验收**：双副本运行 24h，Kafka 无重复消息，调度审计无双跑记录。
@@ -206,17 +207,26 @@
 
 ### B10. e2e 扩容
 
-- **现状**：Playwright 共 5 个 spec，CI 只跑 2 个 core（dashboard/market-kline）。
-- **做法**：全量 5 spec 进 CI；新增两条关键旅程——"告警 → Why 抽屉 → 让 Copilot 解释"（AI 主动线）与"回测 → 模拟盘"（策略验证动线）。与前端优化阶段合并实施最经济（UI 改版会重写选择器，先改版后补 e2e）。
+- **现状（PARTIAL）**：Playwright 已覆盖“告警 → Why → 独立智能研判工作台”，并验证 Why Drawer Teleport、
+  工作台不产生页面级滚动且输入区始终位于视口内；真实 Sidecar/LLM 质量仍不在 mock e2e 范围内。
+  四个受保护主题 spec 已统一隔离 SockJS/STOMP 与 `/ws/info`；CI 仍只跑 dashboard/market 两个 core，
+  `execution-workbenches-theme` 只是依次访问回测和模拟盘，不是“回测 → 模拟盘”的连续旅程。
+- **做法**：先统一受保护页无后端 browser mock 并恢复根治理门禁；再补真正的策略验证动线，按耗时和稳定性
+  把 10 个 spec 分为 PR core 与定期 full，而不是未经测量直接把全部浏览器用例塞入每次提交。
 
 ### B11. 遗留双写收敛
 
-- **现状**：`kline_data`/`trade_details`（遗留表）与 `dws_kline_1m`/`ods_trade_raw`（分层表）并行双写；`KlineAggregationJob` 同时挂两个 sink。
-- **做法**：确认读方（api-service 的 K 线查询已走 `dws_*`；`HistoryBackfillJob` 仍读 `kline_data`）→ 迁移 backfill 读源 → 停双写 → 遗留表转 TTL 归档。**放在 30 天期之后**：积累期内不动写路径，避免引入数据断层。
+- **现状（PARTIAL + RUNTIME_PENDING）**：`kline_data`/`trade_details`（遗留表）与 `dws_kline_1m`/`ods_trade_raw`（分层表）并行双写；
+  `KlineAggregationJob` 同时挂两个 K 线 sink，`TradeClickHouseSink` 先写 ODS、再 best-effort 写 legacy。市场主路径已 canonical-first，
+  但 `HistoryBackfillJob`、内部 cognition、回测、回放、元数据和监控仍有 legacy 读方，尚未满足停写前提。现已完成 source-derived
+  reader/writer 清单、K线/逐笔成交的不同等价合同及 static gate，详见 [`b11-legacy-dual-write-migration-design.md`](b11-legacy-dual-write-migration-design.md)。
+- **做法**：建立读方清单 → 每个 reader 用相同时间窗执行 legacy/canonical characterization 并报告差异 → 逐条迁移 → 观察无 legacy
+  读取 → 停双写 → 最后设置 TTL。tick 回测只能在 `ods_trade_raw`/`dwd_trade_norm` 逐笔合同与回测一致性通过后迁移，绝不以 bars 替代。
+  **放在 30 天期之后**：积累期内不动写路径，避免引入数据断层。
 
 ### B12. 工程卫生（小件打包）
 
-- master 领先 origin 66 提交长期未推送——单点风险，应尽快 push；
+- 2026-07-30 核验：master 领先 origin 80 提交——单点风险；是否 push 由仓库 owner 决定，文档不代替发布授权；
 - 旧 chat 消息 grounded 三字段回填（报告遗留：需一次性迁移脚本+校验报告，非紧急）;
 - Agent 反馈"人工备注"（报告遗留：需先定义脱敏/存储/检索边界，按需）;
 - **已完成（2026-07-30）**：collector 负载档位已覆盖目标切换/提交及回滚切换/提交四类失败 characterization；
@@ -228,16 +238,10 @@
 
 ## 3. 当前执行顺序
 
-```
-基线             提交现有架构、Python/SDK 整理、治理与文档成果（0223136）
-第 1 批           A3 通知静态闭环 + B1 语义观测
-第 2 批           A1 深度流动性链路 + A2 资金费率/基差历史链路
-第 3 批           B2-B12 中不依赖大规模真实运行的纵深和工程治理
-第 4 批           拓展阶段架构、契约、测试、运维文档与质量门禁收口
-第 5 批           创建独立前端优化分支，再实施 frontend-design.md 的 P0-P4
-后置验收          真实凭据 smoke test、完整栈、多副本和 30 天连续运行
-```
+1. 保持 A6、B5、B10 现有离线门禁，后续变更不得回退已完成的 Agent SSE、人工受控训练/read-only shadow 与关键无后端旅程合同。
+2. 完成 Java、Python、前端、数据/部署和跨运行时契约的全仓审查；只修复仍可离线复现的具体缺陷，并同步当前文档和质量证据。
+3. 前端 P0–P4 的既定信息架构、动效和决策旅程已经落地；后续仅按真实用户反馈和运行数据继续优化，不再把 P4 记录为未启动。
+4. 后置真实凭据 smoke、完整栈、多副本、30 天连续运行、真实训练闭环和 B11 legacy 停写；A6 的真实 PostgreSQL/LLM/代理缓冲、背压、timeout 与浏览器断连传播同属运行时验收。
 
-排序逻辑：当前以开发完整性优先，不用大规模真实运行阻塞可离线证明的实现；先补数据面和纵深治理，
-再做前端。前端优化必须在独立分支完成，禁止与后端拓展阶段混合提交。依赖真实样本的质量结论、
-自动晋升和旧链路最终删除仍保持后置，不能用合成数据伪造验收。
+排序逻辑：当前以开发完整性优先，但静态测试不能替代真实结论。依赖真实样本的质量判断、模型晋升、
+多副本声明和旧链路最终删除均保持后置；已经实现的 SSE 与前端 P4 不重复立项，WebSocket end-to-end ack 仍按 B9 保持 `RUNTIME_PENDING`，后续只处理明确的运行证据或回归缺陷。

@@ -1,16 +1,27 @@
 package com.crypto.api.service;
 
 import ai.onnxruntime.OnnxTensor;
+import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtSession;
+import ai.onnxruntime.TensorInfo;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.nio.FloatBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -39,12 +50,16 @@ public class OnnxInferenceService implements SignalInferencePort {
     private static final String INPUT_NAME  = "features";
     private static final String OUTPUT_NAME = "score";
     private static final long[] INPUT_SHAPE = {1L, 4L};
-    /** [F-K2] 模型 metadata 中预期的特征预处理版本，用于训练-推断契约校验。 */
+    private static final long[] OUTPUT_SHAPE = {1L, 1L};
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String EXPECTED_SCHEMA_VERSION_KEY = "featurePreprocessingVersion";
 
     private volatile boolean ready = false;
     private volatile String loadedSchemaVersion = "";
     private volatile String loadedModelVersion = "";
+    private volatile ModelVersionRegistry modelVersionRegistry;
+    private volatile com.crypto.api.config.ModelProperties modelProperties =
+            new com.crypto.api.config.ModelProperties();
     private OrtEnvironment ortEnv;
     private OrtSession ortSession;
 
@@ -56,6 +71,15 @@ public class OnnxInferenceService implements SignalInferencePort {
      * close 必须独占；用 RW 锁同时满足吞吐与生命周期安全。
      */
     private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
+
+    @Autowired(required = false)
+    public void configureReloadPolicy(ModelVersionRegistry registry,
+            com.crypto.api.config.ModelProperties properties) {
+        this.modelVersionRegistry = registry;
+        if (properties != null) {
+            this.modelProperties = properties;
+        }
+    }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -110,31 +134,17 @@ public class OnnxInferenceService implements SignalInferencePort {
         log.info("Starting model hot-reload from path: {}", newModelPath);
         lifecycleLock.writeLock().lock();
         try {
-            byte[] modelBytes;
-            if (newModelPath.startsWith("classpath:")) {
-                String resourcePath = newModelPath.substring("classpath:".length());
-                ClassPathResource resource = new ClassPathResource(resourcePath);
-                if (!resource.exists()) {
-                    throw new IllegalArgumentException("Classpath resource not found: " + resourcePath);
-                }
-                try (InputStream is = resource.getInputStream()) {
-                    modelBytes = is.readAllBytes();
-                }
-            } else {
-                java.nio.file.Path path = java.nio.file.Paths.get(newModelPath);
-                if (!java.nio.file.Files.exists(path)) {
-                    // Try classpath as fallback
-                    ClassPathResource resource = new ClassPathResource(newModelPath);
-                    if (resource.exists()) {
-                        try (InputStream is = resource.getInputStream()) {
-                            modelBytes = is.readAllBytes();
-                        }
-                    } else {
-                        throw new IllegalArgumentException("Model file not found on filesystem or classpath: " + newModelPath);
-                    }
-                } else {
-                    modelBytes = java.nio.file.Files.readAllBytes(path);
-                }
+            ModelVersionRegistry registry = modelVersionRegistry;
+            if (registry == null) {
+                throw new IllegalStateException("physical model registry is required for hot reload");
+            }
+            ModelVersionRegistry.PhysicalModelRegistryEntry registered =
+                    registry.requireActiveArtifact(newModelPath);
+            byte[] modelBytes = readApprovedArtifact(newModelPath);
+            String actualSha256 = HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(modelBytes));
+            if (!actualSha256.equalsIgnoreCase(registered.artifactSha256())) {
+                throw new IllegalStateException("model artifact SHA-256 does not match ACTIVE registry identity");
             }
 
             // 创建新的 session
@@ -149,6 +159,10 @@ public class OnnxInferenceService implements SignalInferencePort {
             if (validationError != null) {
                 closeSessionSafely(candidateSession, "invalid model during reload");
                 throw new IllegalStateException("Model contract validation failed during reload: " + validationError);
+            }
+            if (!loadedModelVersion.equals(registered.modelVersion())) {
+                closeSessionSafely(candidateSession, "registry version mismatch during reload");
+                throw new IllegalStateException("ONNX modelVersion does not match ACTIVE registry entry");
             }
 
             // 销毁旧的 Session
@@ -165,7 +179,7 @@ public class OnnxInferenceService implements SignalInferencePort {
             this.ready = true;
             log.info("Successfully hot-reloaded ONNX model from {} (schema={}, modelVersion={})",
                     newModelPath, loadedSchemaVersion, loadedModelVersion);
-        } catch (java.io.IOException | ai.onnxruntime.OrtException | RuntimeException e) {
+        } catch (Exception e) {
             log.error("Failed to hot-reload ONNX model from {}: {}", newModelPath, e.getMessage(), e);
             throw new RuntimeException("Model hot-reload failed", e);
         } finally {
@@ -173,39 +187,68 @@ public class OnnxInferenceService implements SignalInferencePort {
         }
     }
 
+    private byte[] readApprovedArtifact(String artifactUri) throws Exception {
+        if (artifactUri.startsWith("classpath:")) {
+            String resourcePath = artifactUri.substring("classpath:".length());
+            if (!resourcePath.startsWith("models/") || resourcePath.contains("..")) {
+                throw new IllegalArgumentException("classpath model must stay under models/");
+            }
+            ClassPathResource resource = new ClassPathResource(resourcePath);
+            if (!resource.exists()) {
+                throw new IllegalArgumentException("Classpath resource not found: " + resourcePath);
+            }
+            try (InputStream is = resource.getInputStream()) {
+                return is.readAllBytes();
+            }
+        }
+
+        Path artifact = Path.of(artifactUri).toAbsolutePath().normalize();
+        Path configuredRoot = Path.of(modelProperties.getTraining().getArtifactRoot());
+        if (!configuredRoot.isAbsolute()) {
+            configuredRoot = Path.of(System.getProperty("user.dir", "."))
+                    .toAbsolutePath().normalize().resolve(configuredRoot).normalize();
+        }
+        if (!artifact.startsWith(configuredRoot) || !Files.isRegularFile(artifact)) {
+            throw new IllegalArgumentException(
+                    "model artifact must be a regular file under configured artifact root");
+        }
+        return Files.readAllBytes(artifact);
+    }
+
     /**
      * [F-K2] 校验 ONNX 模型元数据中的契约字段是否与运行时一致。
      *
-     * <p>当前严格校验:
+     * <p>严格校验:
      * <ul>
      *   <li>{@code featurePreprocessingVersion} 必须等于 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}</li>
+     *   <li>modelVersion、featureNames 必须存在且与在线特征顺序一致</li>
+     *   <li>输入/输出名称、shape、dtype 必须分别为 features/[batch,4]/float32 和 score/[batch,1]/float32</li>
      * </ul>
-     * 输入/输出 shape 不在此校验（依赖 ONNX runtime 推断时报错），但记录到日志。
      *
      * @return 错误描述；通过返回 {@code null}
      */
     String validateModelContract(OrtSession session) {
+        if (session == null) {
+            return "ONNX session is null";
+        }
         String schemaVersion = "";
         String modelVersion = "";
+        String featureNamesJson = "";
         try {
             Map<String, String> metadata = session.getMetadata().getCustomMetadata();
             if (metadata != null) {
                 schemaVersion = metadata.getOrDefault(EXPECTED_SCHEMA_VERSION_KEY, "");
                 modelVersion = metadata.getOrDefault("modelVersion", "");
+                featureNamesJson = metadata.getOrDefault("featureNames", "");
             }
         } catch (Exception e) {
-            // 元数据读取失败不阻塞，仅记录
-            log.debug("Failed to read ONNX custom metadata: {}", e.getMessage());
+            return "unable to read ONNX metadata: " + e.getClass().getSimpleName();
         }
         loadedSchemaVersion = schemaVersion;
         loadedModelVersion = modelVersion;
 
         if (schemaVersion == null || schemaVersion.isBlank()) {
-            // 缺失 metadata 时降级为 WARN（兼容旧 bootstrap 模型，不阻断启动）
-            log.warn("ONNX model missing '{}' metadata; loading anyway. " +
-                    "Future training artifacts must populate this field.",
-                    EXPECTED_SCHEMA_VERSION_KEY);
-            return null;
+            return "missing metadata: " + EXPECTED_SCHEMA_VERSION_KEY;
         }
         if (!SignalFeaturePreprocessor.SCHEMA_VERSION.equals(schemaVersion)) {
             return String.format(
@@ -213,6 +256,48 @@ public class OnnxInferenceService implements SignalInferencePort {
                     EXPECTED_SCHEMA_VERSION_KEY,
                     SignalFeaturePreprocessor.SCHEMA_VERSION,
                     schemaVersion);
+        }
+        if (modelVersion == null || modelVersion.isBlank()) {
+            return "missing metadata: modelVersion";
+        }
+        try {
+            List<String> featureNames = OBJECT_MAPPER.readValue(
+                    featureNamesJson, new TypeReference<List<String>>() {});
+            if (!featureNames.equals(Arrays.asList(SignalFeaturePreprocessor.FEATURE_NAMES))) {
+                return "featureNames mismatch: " + featureNames;
+            }
+        } catch (Exception e) {
+            return "featureNames metadata is missing or invalid";
+        }
+
+        try {
+            String inputError = validateTensor(session.getInputInfo(), INPUT_NAME, INPUT_SHAPE);
+            if (inputError != null) {
+                return "input contract invalid: " + inputError;
+            }
+            String outputError = validateTensor(session.getOutputInfo(), OUTPUT_NAME, OUTPUT_SHAPE);
+            return outputError == null ? null : "output contract invalid: " + outputError;
+        } catch (Exception e) {
+            return "unable to read ONNX tensor contract: " + e.getClass().getSimpleName();
+        }
+    }
+
+    private String validateTensor(Map<String, ai.onnxruntime.NodeInfo> nodes,
+            String expectedName, long[] expectedShape) {
+        if (nodes.size() != 1 || !nodes.containsKey(expectedName)) {
+            return "expected single tensor named " + expectedName + ", actual=" + nodes.keySet();
+        }
+        if (!(nodes.get(expectedName).getInfo() instanceof TensorInfo tensorInfo)) {
+            return expectedName + " is not a tensor";
+        }
+        if (tensorInfo.type != OnnxJavaType.FLOAT) {
+            return expectedName + " dtype must be float32, actual=" + tensorInfo.type;
+        }
+        long[] actualShape = tensorInfo.getShape();
+        if (actualShape.length != expectedShape.length
+                || actualShape[actualShape.length - 1] != expectedShape[expectedShape.length - 1]
+                || (actualShape[0] != -1L && actualShape[0] != expectedShape[0])) {
+            return expectedName + " shape mismatch: " + Arrays.toString(actualShape);
         }
         return null;
     }
@@ -253,6 +338,11 @@ public class OnnxInferenceService implements SignalInferencePort {
     public float infer(float[] features) throws InferenceException {
         if (features == null || features.length != 4) {
             throw new InferenceException("Feature vector must have exactly 4 elements", null);
+        }
+        for (float feature : features) {
+            if (!Float.isFinite(feature)) {
+                throw new InferenceException("Feature vector contains a non-finite value", null);
+            }
         }
         // 用 read lock 保护整个调用，避免与 shutdown 交错触发 NPE / use-after-close。
         // OrtSession.run 自身线程安全，read lock 允许多线程并发推理。
@@ -303,7 +393,11 @@ public class OnnxInferenceService implements SignalInferencePort {
 
             try (OrtSession.Result result = ortSession.run(Map.of(INPUT_NAME, inputTensor))) {
                 float[][] output = (float[][]) result.get(OUTPUT_NAME).get().getValue();
-                return output[0][0];
+                float score = output[0][0];
+                if (!Float.isFinite(score) || score < 0.0f || score > 1.0f) {
+                    throw new InferenceException("ONNX output must be a finite probability", null);
+                }
+                return score;
             }
         }
     }

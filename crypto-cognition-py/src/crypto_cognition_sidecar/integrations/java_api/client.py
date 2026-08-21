@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from tenacity import (
@@ -47,7 +48,7 @@ class JavaApiClient:
         GET  /api/internal/onchain?symbol=BTC&ts=...&windowSec=300
         GET  /api/internal/model/prediction?symbol=BTC&ts=...
         GET  /api/internal/feature/snapshot?symbol=BTC&ts=...
-        GET  /api/internal/orderbook?symbol=BTC&ts=...
+        GET  /api/internal/orderbook?symbol=BTC
         GET  /api/internal/cases/recall?vector=...&k=5
         GET  /api/internal/alert/{alertId}
         GET  /api/internal/suspect?symbol=BTC&start=...&end=...
@@ -88,7 +89,7 @@ class JavaApiClient:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
             raise JavaApiError(path, response.status_code, response.text[:500])
-        return response.json()
+        return self._decode_json(path, response)
 
     async def _post(self, path: str, json_body: dict[str, Any]) -> Any:
         client = await self._ensure()
@@ -106,7 +107,13 @@ class JavaApiClient:
             raise JavaApiError(path, 0, "no response")
         if response.status_code >= 400:
             raise JavaApiError(path, response.status_code, response.text[:500])
-        return response.json()
+        return self._decode_json(path, response)
+
+    def _decode_json(self, path: str, response: httpx.Response) -> Any:
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise JavaApiError(path, 502, "invalid JSON response") from exc
 
     # ─── 数据访问接口 ───────────────────────────────────────────────────
     async def get_kline(
@@ -144,7 +151,8 @@ class JavaApiClient:
 
     async def get_alert_by_id(self, alert_id: str) -> dict[str, Any] | None:
         try:
-            return await self._get(f"/api/internal/alert/{alert_id}")
+            safe_alert_id = quote(str(alert_id), safe="")
+            return await self._get(f"/api/internal/alert/{safe_alert_id}")
         except JavaApiError as e:
             if e.status == 404:
                 return None
@@ -198,9 +206,9 @@ class JavaApiClient:
                 return None
             raise
 
-    async def get_orderbook_snapshot(self, symbol: str, ts: str) -> dict[str, Any] | None:
+    async def get_orderbook_snapshot(self, symbol: str) -> dict[str, Any] | None:
         try:
-            return await self._get("/api/internal/orderbook", {"symbol": symbol, "ts": ts})
+            return await self._get("/api/internal/orderbook", {"symbol": symbol})
         except JavaApiError as e:
             if e.status == 404:
                 return None

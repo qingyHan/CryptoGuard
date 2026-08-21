@@ -7,9 +7,9 @@ import com.crypto.api.controller.CognitionController;
 import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.CognitionKpiQueryService;
+import com.crypto.api.service.CognitionStreamAdmissionGuard;
 import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.service.KpiEventService;
-import com.crypto.api.service.UserDashboardService;
 import com.crypto.api.service.kpi.AgentExperienceKpiQuery;
 import com.crypto.api.service.kpi.DecisionQualityKpiQuery;
 import com.crypto.api.service.kpi.FeedbackKpiQuery;
@@ -96,6 +96,9 @@ class CognitionOpenApiContractTest {
     private CognitionPyClient cognitionPyClient;
 
     @MockitoBean
+    private CognitionStreamAdmissionGuard cognitionStreamAdmissionGuard;
+
+    @MockitoBean
     private CepRuleCompiler cepRuleCompiler;
 
     @MockitoBean
@@ -109,9 +112,6 @@ class CognitionOpenApiContractTest {
 
     @MockitoBean
     private OpsCopilotService opsCopilotService;
-
-    @MockitoBean
-    private UserDashboardService userDashboardService;
 
     @MockitoBean
     private FlinkScalingAdvisor flinkScalingAdvisor;
@@ -141,6 +141,33 @@ class CognitionOpenApiContractTest {
                     "target path must not be deprecated: " + spec.targetPath());
             assertFalse(paths.has(spec.legacyPath()), "legacy path must be retired: " + spec.legacyPath());
         }
+        JsonNode stream = paths.path("/api/cognition/chat/stream").path("post");
+        assertTrue(stream.path("requestBody").path("content").has("application/json"),
+                "stream endpoint must retain the ChatRequest JSON request contract");
+        assertTrue(stream.path("responses").path("200").path("content").has("text/event-stream"),
+                "stream endpoint must advertise text/event-stream");
+        JsonNode conflictHeaders = stream.path("responses").path("409").path("headers");
+        assertTrue(conflictHeaders.has("X-Cognition-Error"),
+                "stream conflict must advertise its stable error-reason header");
+        assertTrue(conflictHeaders.has("Retry-After"),
+                "active-turn conflicts must advertise the database-derived retry delay");
+        assertTrue(stream.path("responses").has("429"),
+                "stream endpoint must document per-user admission rejection");
+        assertTrue(stream.path("responses").has("503"),
+                "stream endpoint must document Sidecar transport failure");
+        JsonNode chatRequestSchema = OBJECT_MAPPER.readTree(content)
+                .path("components").path("schemas").path("ChatRequest");
+        assertTrue(chatRequestSchema.path("properties").has("requestId"),
+                "ChatRequest must expose the idempotency requestId field");
+        JsonNode requestIdSchema = chatRequestSchema.path("properties").path("requestId");
+        assertTrue(requestIdSchema.path("minLength").asInt() == 8,
+                "ChatRequest requestId minimum length must match Sidecar");
+        assertTrue(requestIdSchema.path("maxLength").asInt() == 64,
+                "ChatRequest requestId maximum length must match Sidecar");
+        assertTrue(java.util.stream.StreamSupport.stream(
+                        chatRequestSchema.path("required").spliterator(), false)
+                        .anyMatch(node -> "requestId".equals(node.asText())),
+                "ChatRequest must require requestId for every persisted turn");
 
         Path output = Path.of("target", "openapi-cognition-head.json");
         Files.createDirectories(output.getParent());
@@ -156,6 +183,7 @@ class CognitionOpenApiContractTest {
                     get("/api/v2/cognition/kpi", "/api/cognition/kpi"),
                     post("/api/v2/cognition/kpi/event", "/api/cognition/kpi/event"),
                     post("/api/v2/cognition/chat", "/api/cognition/chat"),
+                    post("/api/v2/cognition/chat/stream", "/api/cognition/chat/stream"),
                     get("/api/v2/cognition/chat/sessions", "/api/cognition/chat/sessions"),
                     get("/api/v2/cognition/chat/sessions/{sessionId}/messages",
                             "/api/cognition/chat/sessions/{sessionId}/messages"),
@@ -171,12 +199,6 @@ class CognitionOpenApiContractTest {
                     post("/api/v2/cognition/diagnose", "/api/cognition/diagnose"),
                     post("/api/v2/cognition/ops/diagnose", "/api/cognition/ops/diagnose"),
                     post("/api/v2/cognition/scaling/suggestions", "/api/cognition/scaling/suggestions"),
-                    post("/api/v2/cognition/dashboard/save", "/api/cognition/dashboard/save"),
-                    get("/api/v2/cognition/dashboard/load/{id}", "/api/cognition/dashboard/load/{id}"),
-                    post("/api/v2/cognition/dashboard/share", "/api/cognition/dashboard/share"),
-                    get("/api/v2/cognition/dashboard/share/{shareCode}",
-                            "/api/cognition/dashboard/share/{shareCode}"),
-                    get("/api/v2/cognition/dashboard/gallery", "/api/cognition/dashboard/gallery"),
                     post("/api/v2/cognition/report/monthly", "/api/cognition/report/monthly"));
         }
 

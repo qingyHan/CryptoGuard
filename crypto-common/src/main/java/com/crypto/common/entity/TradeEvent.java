@@ -5,8 +5,11 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 /**
  * 实时交易事件实体类
@@ -29,6 +32,15 @@ import java.math.BigDecimal;
 public class TradeEvent implements Serializable {
 
     private static final long serialVersionUID = 1L;
+    public static final String SCHEMA_ID = "trade-event";
+
+    /** 唯一成交契约标识；实时 Kafka、DWD 与湖仓归档使用同一个值。 */
+    @JsonProperty("sv")
+    private String schemaVersion;
+
+    /** 跨实时链与归档链稳定的事件标识。 */
+    @JsonProperty("id")
+    private String eventId;
 
     /**
      * 事件类型
@@ -125,6 +137,83 @@ public class TradeEvent implements Serializable {
      */
     @JsonProperty("dq")
     private BigDecimal dqScore;
+
+    /** 采集侧摄取时间（UTC epoch millis）。 */
+    @JsonProperty("I")
+    private Long ingestTime;
+
+    /** 以主动成交方向表达：BUY / SELL。 */
+    @JsonProperty("side")
+    private String side;
+
+    /** 成交额（price × quantity）。 */
+    @JsonProperty("qq")
+    private BigDecimal quoteQuantity;
+
+    /** 原始证据引用；默认与稳定 eventId 绑定。 */
+    @JsonProperty("rr")
+    private String rawRef;
+
+    /**
+     * 补齐唯一 TradeEvent 契约的派生元数据。该方法就地更新当前对象，避免实时链与归档链
+     * 维护两个事件类型或发生字段映射漂移。
+     */
+    public void ensureCanonicalMetadata() {
+        schemaVersion = SCHEMA_ID;
+        eventId = stableEventId(this);
+        if (ingestTime == null || ingestTime <= 0L) {
+            Long baseTime = tradeTime != null ? tradeTime : eventTime;
+            long nonNegativeLatency = latencyMs == null ? 0L : Math.max(0L, latencyMs);
+            ingestTime = baseTime == null || baseTime <= 0L
+                    ? System.currentTimeMillis()
+                    : baseTime + nonNegativeLatency;
+        }
+        if (isBuyerMaker != null) {
+            side = Boolean.TRUE.equals(isBuyerMaker) ? "SELL" : "BUY";
+        }
+        if (price != null && quantity != null) {
+            quoteQuantity = price.multiply(quantity);
+        }
+        if (rawRef == null || rawRef.isBlank() || rawRef.startsWith("event:")) {
+            rawRef = "event:" + eventId;
+        }
+    }
+
+    /**
+     * 生成稳定事件 ID：优先使用交易所原生 tradeId；缺失时使用不受 decimal scale 影响的内容键。
+     */
+    public static String stableEventId(TradeEvent event) {
+        if (event == null) {
+            throw new IllegalArgumentException("trade event is required");
+        }
+        String exchange = safe(event.getSourceExchange());
+        String originalSymbol = safe(event.getSourceSymbol());
+        String identity;
+        if (event.getTradeId() != null) {
+            identity = String.join("|", "source-id", exchange, originalSymbol,
+                    event.getTradeId().toString());
+        } else {
+            Long sourceTimestamp = event.getTradeTime() != null ? event.getTradeTime() : event.getEventTime();
+            identity = String.join("|",
+                    "content-fallback",
+                    exchange,
+                    originalSymbol,
+                    safe(event.getSymbol()),
+                    sourceTimestamp == null ? "" : sourceTimestamp.toString(),
+                    canonicalDecimal(event.getPrice()),
+                    canonicalDecimal(event.getQuantity()),
+                    Boolean.toString(Boolean.TRUE.equals(event.getIsBuyerMaker())));
+        }
+        return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private static String canonicalDecimal(BigDecimal value) {
+        return value == null ? "" : value.stripTrailingZeros().toPlainString();
+    }
+
+    private static String safe(String value) {
+        return value == null ? "" : value.trim();
+    }
 
     /**
      * 计算成交金额（价格 × 数量）。

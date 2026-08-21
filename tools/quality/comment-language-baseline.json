@@ -106,7 +106,6 @@
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/CrossExchangeArbitrageJob.java": 24,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/CrossSourceValidator.java": 2,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdEtlJob.java": 3,
-  "crypto-flink-jobs/src/main/java/com/crypto/flink/job/DwdToKlineAggJob.java": 15,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/FeatureSnapshotJob.java": 1,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/HistoryBackfillJob.java": 6,
   "crypto-flink-jobs/src/main/java/com/crypto/flink/job/KlineAggregationJob.java": 1,

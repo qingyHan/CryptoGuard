@@ -6,6 +6,7 @@
     :placeholder="placeholder"
     :clearable="clearable"
     :filterable="filterable"
+    :aria-label="ariaLabel"
     @update:model-value="$emit('update:modelValue', $event)"
     @change="$emit('change', $event)"
   >
@@ -28,6 +29,7 @@ const props = defineProps({
   modelValue: { type: String, default: 'BTC-USDT' },
   size: { type: String, default: 'small' },
   width: { type: String, default: '160px' },
+  ariaLabel: { type: String, default: '选择交易对' },
   placeholder: { type: String, default: '选择交易对' },
   clearable: { type: Boolean, default: false },
   filterable: { type: Boolean, default: true },

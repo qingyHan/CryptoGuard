@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { buildKlineOption, buildKlineSummary, extractKlines } from './dynamicViewKline'
 
 describe('dynamic view kline helpers', () => {
+  const colors = {
+    'color-up': 'theme-up',
+    'color-down': 'theme-down',
+    'color-cognition': 'theme-cognition',
+    'color-bg-elevated': 'theme-surface'
+  }
   const objectPayload = {
     interval: '5m',
     klines: [
@@ -27,7 +33,7 @@ describe('dynamic view kline helpers', () => {
   })
 
   it('builds candlestick and volume series for chart rendering', () => {
-    const option = buildKlineOption(objectPayload)
+    const option = buildKlineOption(objectPayload, colors)
 
     expect(option.backgroundColor).toBe('transparent')
     expect(option.xAxis[0].data).toEqual(['06-18 00:00', '06-18 00:05', '06-18 00:10'])
@@ -38,6 +44,10 @@ describe('dynamic view kline helpers', () => {
       [115, 110, 108, 118]
     ])
     expect(option.series[0].markLine.data[0].label.formatter).toBe('预警点位')
+    expect(option.series[0].itemStyle).toMatchObject({
+      color: 'theme-up',
+      color0: 'theme-down'
+    })
     expect(option.series[1]).toMatchObject({
       name: '成交量',
       type: 'bar',

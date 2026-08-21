@@ -4,7 +4,9 @@
       <span class="crypto-icon">{{ icon }}</span>
       <span>{{ label }}</span>
     </div>
-    <div class="mini-price"><span class="currency">$</span>{{ formatPrice(price) }}</div>
+    <div class="mini-price">
+      <span class="currency">$</span><AnimatedNumber :value="price" :formatter="formatPrice" />
+    </div>
     <div class="mini-change" :class="change >= 0 ? 'up' : 'down'">
       {{ change >= 0 ? '+' : '' }}{{ (change || 0).toFixed(2) }}%
     </div>
@@ -12,6 +14,7 @@
 </template>
 
 <script setup>
+import AnimatedNumber from '@/features/dashboard/components/AnimatedNumber.vue'
 import { formatPrice } from '@/utils/formatters'
 
 defineProps({
@@ -41,28 +44,28 @@ defineProps({
 <style scoped lang="scss">
 .mini-card {
   padding: 16px 18px;
-  border-radius: 12px;
-  background: white;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: all 0.2s;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow var(--duration-base) var(--ease-out);
   height: 100%;
 
   &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-sm);
   }
 
   &.btc-card {
-    border-left: 4px solid #f7931a;
+    border-left: 4px solid var(--color-asset-btc);
     .crypto-icon {
-      color: #f7931a;
+      color: var(--color-asset-btc);
     }
   }
 
   &.eth-card {
-    border-left: 4px solid #627eea;
+    border-left: 4px solid var(--color-asset-eth);
     .crypto-icon {
-      color: #627eea;
+      color: var(--color-asset-eth);
     }
   }
 }
@@ -73,7 +76,7 @@ defineProps({
   gap: 8px;
   margin-bottom: 8px;
   font-size: 13px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   font-weight: 500;
 
   .crypto-icon {
@@ -85,13 +88,14 @@ defineProps({
 .mini-price {
   font-size: 26px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
   margin-bottom: 6px;
 
   .currency {
     font-size: 16px;
     font-weight: 500;
-    color: #64748b;
+    color: var(--color-text-secondary);
     margin-right: 2px;
   }
 }
@@ -101,10 +105,10 @@ defineProps({
   font-weight: 600;
 
   &.up {
-    color: #10b981;
+    color: var(--color-up-text);
   }
   &.down {
-    color: #ef4444;
+    color: var(--color-down-text);
   }
 }
 </style>

@@ -2,6 +2,7 @@ package com.crypto.api.service;
 
 import com.crypto.api.config.NotificationProperties;
 import com.crypto.api.service.support.ScheduledJobCoordinator;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -17,6 +18,9 @@ public class AlertNotificationDigestScheduler {
     private final AlertNotificationDigestService digestService;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
+    @SuppressFBWarnings(
+            value = "EI_EXPOSE_REP2",
+            justification = "构造参数均为 Spring 管理的共享配置与无状态服务依赖")
     public AlertNotificationDigestScheduler(
             NotificationProperties properties,
             AlertNotificationDigestService digestService,

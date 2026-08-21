@@ -1,7 +1,7 @@
 <template>
-  <SymbolManagementPage />
+  <SymbolManagementWorkspace />
 </template>
 
 <script setup>
-import SymbolManagementPage from '@/features/symbol-management/SymbolManagementPage.vue'
+import SymbolManagementWorkspace from '@/features/symbol-management/SymbolManagementWorkspace.vue'
 </script>

@@ -11,6 +11,7 @@ import com.crypto.api.repository.AlertRecordMapper;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.KpiEventService;
 import com.crypto.api.service.CognitionKpiQueryService;
+import com.crypto.api.service.CognitionStreamAdmissionGuard;
 import com.crypto.api.service.DqDiagnosisService;
 import com.crypto.api.cognition.outbound.CognitionPyClient;
 import com.crypto.api.cognition.routing.CognitionRouteOwnership;
@@ -28,9 +29,20 @@ import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -41,11 +53,8 @@ import java.util.Set;
 
 
 import com.crypto.cognition.ops.OpsCopilotService;
-import com.crypto.api.service.UserDashboardService;
-import com.crypto.api.entity.UserDashboardEntity;
 import com.crypto.cognition.ops.FlinkScalingAdvisor;
 import com.crypto.cognition.report.MonthlyReviewService;
-import java.util.Optional;
 
 /**
  * 认知层因果推断与主动协作控制器
@@ -64,6 +73,9 @@ import java.util.Optional;
 @SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
 
+    private static final java.util.regex.Pattern SESSION_ID_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
+
     private final WhyEngineService whyEngineService;
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
@@ -80,11 +92,11 @@ public class CognitionController {
     private final ReplayShareService replayShareService;
     private final DqDiagnosisService dqDiagnosisService;
 
-    // Java 持有运行态证据、用户看板和确定性扩缩容策略。
+    // Java 持有运行态证据和确定性扩缩容策略。
     private final OpsCopilotService opsCopilotService;
-    private final UserDashboardService userDashboardService;
     private final FlinkScalingAdvisor flinkScalingAdvisor;
     private final MonthlyReviewService monthlyReviewService;
+    private final CognitionStreamAdmissionGuard streamAdmissionGuard;
 
     @Autowired
     public CognitionController(
@@ -102,9 +114,9 @@ public class CognitionController {
             ReplayShareService replayShareService,
             DqDiagnosisService dqDiagnosisService,
             @Autowired(required = false) OpsCopilotService opsCopilotService,
-            @Autowired(required = false) UserDashboardService userDashboardService,
             @Autowired(required = false) FlinkScalingAdvisor flinkScalingAdvisor,
-            MonthlyReviewService monthlyReviewService) {
+            MonthlyReviewService monthlyReviewService,
+            CognitionStreamAdmissionGuard streamAdmissionGuard) {
         this.whyEngineService = whyEngineService;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
@@ -119,9 +131,9 @@ public class CognitionController {
         this.replayShareService = replayShareService;
         this.dqDiagnosisService = dqDiagnosisService;
         this.opsCopilotService = opsCopilotService;
-        this.userDashboardService = userDashboardService;
         this.flinkScalingAdvisor = flinkScalingAdvisor;
         this.monthlyReviewService = monthlyReviewService;
+        this.streamAdmissionGuard = streamAdmissionGuard;
     }
 
     /**
@@ -280,31 +292,126 @@ public class CognitionController {
 
     @Data
     public static class ChatRequest {
+        @NotBlank
+        @Size(min = 8, max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
         private String sessionId;
         private String symbol;
+        @NotBlank
         private String message;
+        @NotBlank
+        @Size(min = 8, max = 64)
+        @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+        private String requestId;
     }
 
     /**
      * 发起多轮智能对话（执行 ReAct 闭环思考行动观察循环，返回推理过程及答案）
      */
     @PostMapping("/chat")
-    public ApiResponse<JsonNode> runChatSession(@RequestBody ChatRequest request) {
+    public ResponseEntity<ApiResponse<JsonNode>> runChatSession(@Valid @RequestBody ChatRequest request) {
         if (request.getMessage() == null || request.getMessage().isBlank()) {
-            return ApiResponse.error(400, "对话内容 message 不能为空");
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话内容 message 不能为空"));
         }
-        Long userId = CurrentUserContext.userIdOrNull();
+        if (request.getRequestId() == null || request.getRequestId().isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "对话 requestId 不能为空"));
+        }
+        Long userId = requireAuthenticatedUserId();
         Map<String, Object> payload = new HashMap<>(4);
         payload.put("sessionId", request.getSessionId());
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
+        payload.put("requestId", request.getRequestId());
         payload.put("userId", userId);
-        return forwardToPy(() -> cognitionPyClient.post(pythonPath("/api/cognition/chat"), payload), "对话");
+        return forwardToPyPreservingConflict(
+                () -> cognitionPyClient.post(pythonPath("/api/cognition/chat"), payload),
+                "对话");
     }
 
-    /**
-     * 获取当前登录用户的历史会话列表（按 userId 隔离，转发 Python Sidecar）。
-     */
+    @Operation(
+            summary = "流式智能对话",
+            description = "SSE 协议版本 1；按 sequence 消费 session/step/delta/final/error/done，done 为唯一终态。")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200",
+                    description = "Agent SSE event stream",
+                    content = @Content(
+                            mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+                            schema = @io.swagger.v3.oas.annotations.media.Schema(
+                                    implementation = StreamingResponseBody.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "409",
+                    description = "requestId 冲突、turn 正在运行或会话已失效",
+                    headers = {
+                            @Header(
+                                    name = "X-Cognition-Error",
+                                    description = "稳定的 Sidecar 错误原因，例如 chat_turn_in_progress"),
+                            @Header(
+                                    name = "Retry-After",
+                                    description = "Sidecar 依据数据库 lease 计算的重试等待秒数")
+                    }),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "429",
+                    description = "当前用户活动流并发上限已满"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "503",
+                    description = "Sidecar 连接或服务失败")
+    })
+    @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<StreamingResponseBody> streamChatSession(@Valid @RequestBody ChatRequest request) {
+        if (request == null || request.getMessage() == null || request.getMessage().isBlank()
+                || request.getRequestId() == null || request.getRequestId().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        Long userId = requireAuthenticatedUserId();
+        CognitionStreamAdmissionGuard.Permit permit = streamAdmissionGuard.tryAcquire(userId);
+        if (permit == null) {
+            return ResponseEntity.status(429).build();
+        }
+        Map<String, Object> payload = new HashMap<>(5);
+        payload.put("sessionId", request.getSessionId());
+        payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
+        payload.put("query", request.getMessage());
+        payload.put("requestId", request.getRequestId());
+        payload.put("userId", userId);
+        try {
+            var upstream = cognitionPyClient.postStream(pythonPath("/api/cognition/chat/stream"), payload);
+            StreamingResponseBody body = outputStream -> {
+                try (permit) {
+                    cognitionPyClient.transferStream(upstream.body(), outputStream);
+                }
+            };
+            return ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .header("Cache-Control", "no-cache")
+                    .header("X-Accel-Buffering", "no")
+                    .body(body);
+        } catch (CognitionPyClient.CognitionPyException exception) {
+            permit.close();
+            log.error("Python 认知 Sidecar [对话流] 调用失败: status={}, reason={}",
+                    exception.getStatusCode(), exceptionType(exception));
+            ResponseEntity.BodyBuilder response = ResponseEntity
+                    .status(safeStreamStatus(exception.getStatusCode()));
+            if (exception.getReason() != null) {
+                response.header("X-Cognition-Error", exception.getReason());
+            }
+            if (exception.getRetryAfter() != null) {
+                response.header("Retry-After", exception.getRetryAfter());
+            }
+            return response.build();
+        } catch (RuntimeException exception) {
+            permit.close();
+            throw exception;
+        }
+    }
+
+    private static int safeStreamStatus(int upstreamStatus) {
+        return switch (upstreamStatus) {
+            case 400, 404, 409, 422, 429 -> upstreamStatus;
+            default -> 503;
+        };
+    }
+
     @GetMapping("/chat/sessions")
     public ApiResponse<JsonNode> listSessions() {
         String q = userIdQuery();
@@ -316,6 +423,7 @@ public class CognitionController {
      */
     @GetMapping("/chat/sessions/{sessionId}/messages")
     public ApiResponse<JsonNode> getSessionMessages(@PathVariable("sessionId") String sessionId) {
+        requireValidSessionId(sessionId);
         String q = userIdQuery();
         return forwardToPy(
                 () -> cognitionPyClient.get(
@@ -328,9 +436,10 @@ public class CognitionController {
      * 级联删除指定会话及其关联消息/步骤（按 userId 校验归属，转发 Python Sidecar）。
      */
     @DeleteMapping("/chat/sessions/{sessionId}")
-    public ApiResponse<JsonNode> deleteSession(@PathVariable("sessionId") String sessionId) {
+    public ResponseEntity<ApiResponse<JsonNode>> deleteSession(@PathVariable("sessionId") String sessionId) {
+        requireValidSessionId(sessionId);
         String q = userIdQuery();
-        return forwardToPy(
+        return forwardToPyPreservingConflict(
                 () -> cognitionPyClient.delete(pythonPath("/api/cognition/chat/sessions/{sessionId}",
                         Map.of("sessionId", sessionId)) + q),
                 "删除会话");
@@ -344,13 +453,36 @@ public class CognitionController {
         return CognitionRouteOwnership.require(javaPath).pythonPath(pathVariables);
     }
 
-    /** 当前登录用户 id 的查询串（?userId=N）；匿名/无登录态时返回空串。 */
+    /** 当前登录用户 id 的查询串（?userId=N）；缺少登录态时拒绝继续转发。 */
     private String userIdQuery() {
-        Long userId = CurrentUserContext.userIdOrNull();
-        return userId == null ? "" : "?userId=" + userId;
+        return "?userId=" + requireAuthenticatedUserId();
     }
 
-    /** 统一的 Python Sidecar 转发包装：异常 → 503，成功 → 统一 ApiResponse。 */
+    /** 统一的 Python Sidecar 转发包装：保留安全客户端状态，其余异常收敛为 503。 */
+    private ResponseEntity<ApiResponse<JsonNode>> forwardToPyPreservingConflict(
+            PyCall call, String action) {
+        try {
+            return ResponseEntity.ok(ApiResponse.success(call.execute()));
+        } catch (CognitionPyClient.CognitionPyException e) {
+            log.error("Python 认知 Sidecar [{}] 调用失败: status={}, reason={}",
+                    action, e.getStatusCode(), exceptionType(e));
+            int status = safeStreamStatus(e.getStatusCode());
+            ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+            if (e.getRetryAfter() != null) {
+                response.header("Retry-After", e.getRetryAfter());
+            }
+            return response.body(ApiResponse.error(status, status == 503
+                    ? "认知服务暂不可用，请稍后重试"
+                    : safeClientReason(e)));
+        }
+    }
+
+    private static String safeClientReason(CognitionPyClient.CognitionPyException exception) {
+        return exception.getReason() != null
+                ? exception.getReason()
+                : "cognition_request_rejected";
+    }
+
     private ApiResponse<JsonNode> forwardToPy(PyCall call, String action) {
         try {
             return ApiResponse.success(call.execute());
@@ -425,11 +557,10 @@ public class CognitionController {
 
     @Data
     public static class ShareReplayRequest {
-        private long userId;
         private String title;
         private String description;
         private String symbol;
-        private String eventTime; // "yyyy-MM-dd HH:mm:ss"
+        private String eventTime; // ISO-8601；无时区值按 UTC 业务时间解释。
         private String mutationSpec;
         private String postOutcomeAnalysis;
     }
@@ -439,13 +570,12 @@ public class CognitionController {
      */
     @PostMapping("/sandbox/share")
     public ApiResponse<String> shareReplay(@RequestBody ShareReplayRequest request) {
+        Long userId = requireAuthenticatedUserId();
         log.info("分享反事实回放请求: userId={}, title={}, symbol={}",
-                request.getUserId(), request.getTitle(), request.getSymbol());
-        java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        LocalDateTime eventTime = LocalDateTime.parse(request.getEventTime().replace("T", " ").substring(0, 19), formatter);
+                userId, request.getTitle(), request.getSymbol());
+        LocalDateTime eventTime = parseEventTime(request.getEventTime());
 
         String sharedId = replayShareService.shareReplay(
-                request.getUserId(),
                 request.getTitle(),
                 request.getDescription(),
                 request.getSymbol(),
@@ -543,105 +673,53 @@ public class CognitionController {
         return ApiResponse.success(suggestion);
     }
 
-    @Data
-    public static class DashboardSaveRequest {
-        private String id;
-        private Long userId;
-        private String title;
-        private String viewSpec;
-    }
-
-    /**
-     * 保存/更新用户自定义 Living 看板接口 (3.6)
-     */
-    @PostMapping("/dashboard/save")
-    public ApiResponse<UserDashboardEntity> saveDashboard(@RequestBody DashboardSaveRequest request) {
-        log.info("接收到保存看板请求: title={}, userId={}", request.getTitle(), request.getUserId());
-        if (userDashboardService == null) {
-            throw new IllegalStateException("UserDashboardService is not initialized");
-        }
-        UserDashboardEntity saved = userDashboardService.save(
-                request.getId(), request.getUserId(), request.getTitle(), request.getViewSpec()
-        );
-        return ApiResponse.success(saved);
-    }
-
-    /**
-     * 读取指定自定义看板接口 (3.6)
-     */
-    @GetMapping("/dashboard/load/{id}")
-    public ApiResponse<UserDashboardEntity> loadDashboard(@PathVariable("id") String id) {
-        log.info("接收到加载看板请求: id={}", id);
-        if (userDashboardService == null) {
-            throw new IllegalStateException("UserDashboardService is not initialized");
-        }
-        Optional<UserDashboardEntity> dashboard = userDashboardService.load(id);
-        return dashboard.map(ApiResponse::success)
-                .orElseGet(() -> ApiResponse.success(null));
-    }
-
-    @Data
-    public static class DashboardShareRequest {
-        private String id;
-        private Long userId;
-    }
-
-    /**
-     * 授权生成高抗碰撞 SHA-256 看板共享提取码接口 (3.6)
-     */
-    @PostMapping("/dashboard/share")
-    public ApiResponse<String> shareDashboard(@RequestBody DashboardShareRequest request) {
-        log.info("接收到分享看板授权请求: id={}, userId={}", request.getId(), request.getUserId());
-        if (userDashboardService == null) {
-            throw new IllegalStateException("UserDashboardService is not initialized");
-        }
-        String shareCode = userDashboardService.share(request.getId(), request.getUserId());
-        return ApiResponse.success(shareCode);
-    }
-
-    /**
-     * 根据共享提取码拉取公开分享的看板接口 (3.6)
-     */
-    @GetMapping("/dashboard/share/{shareCode}")
-    public ApiResponse<UserDashboardEntity> loadDashboardByShareCode(@PathVariable("shareCode") String shareCode) {
-        log.info("接收到通过共享提取码加载看板请求: shareCode={}", shareCode);
-        if (userDashboardService == null) {
-            throw new IllegalStateException("UserDashboardService is not initialized");
-        }
-        Optional<UserDashboardEntity> dashboard = userDashboardService.loadByShareCode(shareCode);
-        return dashboard.map(ApiResponse::success)
-                .orElseGet(() -> ApiResponse.success(null));
-    }
-
-    /**
-     * 加载看板共享广场公开列表接口 (3.6)
-     */
-    @GetMapping("/dashboard/gallery")
-    public ApiResponse<List<UserDashboardEntity>> getPublicGallery() {
-        log.info("接收到加载公共看板广场列表请求");
-        if (userDashboardService == null) {
-            throw new IllegalStateException("UserDashboardService is not initialized");
-        }
-        List<UserDashboardEntity> gallery = userDashboardService.getPublicGallery();
-        return ApiResponse.success(gallery);
-    }
-
     /**
      * 手动触发或查询月度个人复盘诊断报告接口
      *
-     * @param userId 用户 ID
      * @param year   年份
      * @param month  月份
      * @return 报告 Markdown 串
      */
     @PostMapping("/report/monthly")
     public ApiResponse<String> generateMonthlyReport(
-            @RequestParam("userId") Long userId,
             @RequestParam("year") int year,
             @RequestParam("month") int month) {
+        Long userId = requireAuthenticatedUserId();
         log.info("接收到手动触发生成月度报告请求: userId={}, period={}-{}", userId, year, month);
         String report = monthlyReviewService.generateMonthlyReport(userId, year, month);
         return ApiResponse.success(report);
+    }
+
+    private Long requireAuthenticatedUserId() {
+        Long userId = CurrentUserContext.userIdOrNull();
+        if (userId == null) {
+            throw BusinessException.unauthenticated("缺少有效登录用户上下文");
+        }
+        return userId;
+    }
+
+    private LocalDateTime parseEventTime(String rawEventTime) {
+        if (rawEventTime == null || rawEventTime.isBlank()) {
+            throw BusinessException.badRequest("eventTime 不能为空");
+        }
+        String normalized = rawEventTime.trim().replace(' ', 'T');
+        try {
+            return java.time.OffsetDateTime.parse(normalized)
+                    .withOffsetSameInstant(java.time.ZoneOffset.UTC)
+                    .toLocalDateTime();
+        } catch (java.time.format.DateTimeParseException ignored) {
+            try {
+                return LocalDateTime.parse(normalized);
+            } catch (java.time.format.DateTimeParseException invalid) {
+                throw BusinessException.badRequest("eventTime 必须为 ISO-8601 日期时间");
+            }
+        }
+    }
+
+    private static void requireValidSessionId(String sessionId) {
+        if (sessionId == null || !SESSION_ID_PATTERN.matcher(sessionId).matches()) {
+            throw BusinessException.badRequest("sessionId 必须为 8-64 位安全标识符");
+        }
     }
 
     private static String exceptionType(Throwable failure) {

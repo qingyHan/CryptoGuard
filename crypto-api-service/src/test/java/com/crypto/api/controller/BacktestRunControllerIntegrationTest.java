@@ -8,6 +8,7 @@ import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.BacktestService;
+import com.crypto.api.service.PaperTradingService;
 import com.crypto.api.service.support.BacktestDataService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.strategy.TradingStrategyRegistry;
@@ -74,6 +75,9 @@ class BacktestRunControllerIntegrationTest {
     private TradingStrategyRegistry strategyRegistry;
 
     @MockitoBean
+    private PaperTradingService paperTradingService;
+
+    @MockitoBean
     private JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @MockitoBean
@@ -94,6 +98,28 @@ class BacktestRunControllerIntegrationTest {
             chain.doFilter(request, response);
             return null;
         }).when(jwtAuthenticationFilter).doFilter(any(ServletRequest.class), any(ServletResponse.class), any(FilterChain.class));
+    }
+
+    @Test
+    void createPaperTradingAccountShouldRequireValidPersistedRunId() throws Exception {
+        com.crypto.api.service.support.PaperTradingSnapshot snapshot =
+                com.crypto.api.service.support.PaperTradingSnapshot.builder()
+                        .accountId("paper-abc")
+                        .advisoryOnly(true)
+                        .sourceBacktestRunId("a".repeat(32))
+                        .build();
+        when(paperTradingService.startFromBacktestRun("a".repeat(32))).thenReturn(snapshot);
+
+        mockMvc.perform(post("/api/backtests/runs/" + "a".repeat(32) + "/paper-trading-account")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountId").value("paper-abc"))
+                .andExpect(jsonPath("$.data.advisoryOnly").value(true))
+                .andExpect(jsonPath("$.data.sourceBacktestRunId").value("a".repeat(32)));
+
+        mockMvc.perform(post("/api/backtests/runs/not-a-run/paper-trading-account")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER")))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

@@ -203,7 +203,7 @@ export const getModelGovernance = (symbol, recentHours = 72) => {
 
 /**
  * 审批模型产物，进入可晋升状态
- * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ * @param {Object} payload - { role, modelName, modelVersion, reason }；操作人由服务端认证上下文确定
  */
 export const approveModelArtifact = (payload = {}) => {
   return request({
@@ -215,7 +215,7 @@ export const approveModelArtifact = (payload = {}) => {
 
 /**
  * 晋升模型产物为当前角色 ACTIVE 版本
- * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ * @param {Object} payload - { role, modelName, modelVersion, reason }；仅允许晋升已审批版本
  */
 export const promoteModelArtifact = (payload = {}) => {
   return request({
@@ -227,7 +227,7 @@ export const promoteModelArtifact = (payload = {}) => {
 
 /**
  * 回滚模型产物为当前角色 ACTIVE 版本
- * @param {Object} payload - { role, modelName, modelVersion, operator, reason }
+ * @param {Object} payload - { role, modelName, modelVersion, reason }；仅允许恢复已退役版本
  */
 export const rollbackModelArtifact = (payload = {}) => {
   return request({

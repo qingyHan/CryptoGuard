@@ -62,6 +62,32 @@ class JwtTokenProviderExtendedTest {
     }
 
     @Test
+    void validateToken_rotationOverlap_acceptsBothWhileSigningWithActiveSecret() {
+        String rotationSecret = "rotation-secret-key-012345678901234567890123456";
+        SecurityConfigProperties overlapProps = new SecurityConfigProperties();
+        overlapProps.getJwt().setSecret(TEST_SECRET);
+        overlapProps.getJwt().setRotationSecret(rotationSecret);
+        overlapProps.getJwt().setExpiration(3600_000L);
+        JwtTokenProvider overlapProvider = new JwtTokenProvider(overlapProps);
+
+        SecretKey rotationKey = Keys.hmacShaKeyFor(rotationSecret.getBytes(StandardCharsets.UTF_8));
+        String rotationSigned = Jwts.builder()
+                .subject("rotation-user")
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(rotationKey)
+                .compact();
+
+        assertTrue(overlapProvider.validateToken(rotationSigned));
+        assertTrue(overlapProvider.validateToken(overlapProvider.createAccessToken(testUser)));
+
+        SecurityConfigProperties rotationOnlyProps = new SecurityConfigProperties();
+        rotationOnlyProps.getJwt().setSecret(rotationSecret);
+        JwtTokenProvider rotationOnlyProvider = new JwtTokenProvider(rotationOnlyProps);
+        assertFalse(rotationOnlyProvider.validateToken(overlapProvider.createAccessToken(testUser)));
+    }
+
+    @Test
     void validateToken_wrongSecret_returnsFalse() {
         // Create token with different secret
         SecurityConfigProperties otherProps = new SecurityConfigProperties();

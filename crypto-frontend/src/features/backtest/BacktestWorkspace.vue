@@ -1,6 +1,11 @@
 <template>
   <PageShell>
-    <el-row :gutter="20">
+    <div v-if="strategyLoadWarning" class="strategy-load-warning" role="status">
+      <el-alert :title="strategyLoadWarning" type="warning" :closable="false" show-icon />
+      <el-button plain @click="loadStrategies">重新读取策略目录</el-button>
+    </div>
+
+    <el-row :gutter="16">
       <el-col :xs="24" :lg="8">
         <BacktestConfigPanel
           ref="configPanelRef"
@@ -17,11 +22,13 @@
           :result="backtestResult"
           :current-run-id="currentRunId"
           :initial-capital="backtestForm.initialCapital"
+          :creating-paper-account="creatingPaperAccount"
+          @continue-paper-trading="continueInPaperTrading"
         />
       </el-col>
     </el-row>
 
-    <div style="margin-top: 16px">
+    <div class="run-history-section">
       <BacktestRunHistoryPanel />
     </div>
   </PageShell>
@@ -29,11 +36,17 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { createBacktestRun, getBacktestRun, getAvailableStrategies } from '@/api/backtest'
+import {
+  createBacktestRun,
+  createPaperTradingAccountFromBacktest,
+  getBacktestRun,
+  getAvailableStrategies
+} from '@/api/backtest'
 import { PageShell } from '@/components/layout'
 import { devError, devWarn } from '@/utils/devLog'
-import BacktestRunHistoryPanel from '@/components/BacktestRunHistoryPanel.vue'
+import BacktestRunHistoryPanel from '@/features/backtest/components/BacktestRunHistoryPanel.vue'
 import BacktestConfigPanel from './components/BacktestConfigPanel.vue'
 import BacktestResultPanel from './components/BacktestResultPanel.vue'
 
@@ -45,7 +58,10 @@ const strategies = ref([
 ])
 
 const configPanelRef = ref(null)
+const router = useRouter()
 const loading = ref(false)
+const creatingPaperAccount = ref(false)
+const strategyLoadWarning = ref('')
 const backtestForm = reactive({
   strategy: 'MACD',
   symbol: 'BTC-USDT',
@@ -90,6 +106,8 @@ const runBacktest = async () => {
   }
 
   loading.value = true
+  backtestResult.value = null
+  currentRunId.value = ''
   try {
     const params = {
       strategyType: backtestForm.strategy,
@@ -127,7 +145,6 @@ const runBacktest = async () => {
       return
     }
 
-    currentRunId.value = runId
     const detailResp = await getBacktestRun(runId)
     const result = normalizeBacktestResponse(detailResp)
     if (!result) {
@@ -136,12 +153,35 @@ const runBacktest = async () => {
     }
 
     backtestResult.value = result
+    currentRunId.value = runId
     ElMessage.success('回测完成')
   } catch (error) {
     devError('回测错误:', error)
     ElMessage.error('回测请求失败: ' + (error.message || '未知错误'))
   } finally {
     loading.value = false
+  }
+}
+
+const continueInPaperTrading = async (runId) => {
+  if (!/^[a-f0-9]{32}$/.test(runId || '')) {
+    ElMessage.warning('当前回测运行不可用于创建模拟盘')
+    return
+  }
+  creatingPaperAccount.value = true
+  try {
+    const response = await createPaperTradingAccountFromBacktest(runId)
+    const snapshot = response?.data || response
+    if (!snapshot?.accountId) {
+      ElMessage.error(response?.message || '模拟盘账户创建失败')
+      return
+    }
+    await router.push({ name: 'PaperTrading', query: { accountId: snapshot.accountId } })
+  } catch (error) {
+    devError('从回测创建模拟盘失败:', error)
+    ElMessage.error(error?.response?.data?.message || error?.message || '模拟盘账户创建失败')
+  } finally {
+    creatingPaperAccount.value = false
   }
 }
 
@@ -160,6 +200,7 @@ const normalizeBacktestResponse = (response) => {
 }
 
 const loadStrategies = async () => {
+  strategyLoadWarning.value = ''
   try {
     const res = await getAvailableStrategies()
     const strategyList = Array.isArray(res) ? res : res?.data || []
@@ -188,6 +229,7 @@ const loadStrategies = async () => {
     }
   } catch (error) {
     devWarn('加载策略列表失败，使用默认列表:', error)
+    strategyLoadWarning.value = '策略目录暂不可用，当前使用内置策略清单；回测参数与结果不受影响。'
   }
 }
 
@@ -199,9 +241,24 @@ onMounted(() => {
 <style scoped>
 /* 顶部由 PageShell 统一；本页只保留栅格响应式 */
 
-@media (max-width: 992px) {
+.strategy-load-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.strategy-load-warning .el-alert {
+  flex: 1;
+}
+
+.run-history-section {
+  margin-top: var(--space-4);
+}
+
+@media (max-width: 1024px) {
   .el-col:first-child {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
   }
 }
 </style>

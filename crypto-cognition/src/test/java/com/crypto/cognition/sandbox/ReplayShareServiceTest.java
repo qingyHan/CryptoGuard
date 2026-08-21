@@ -37,7 +37,6 @@ public class ReplayShareServiceTest {
     @Test
     public void testShareReplay_成功净化敏感交易字段并完成匿名落库() {
         // Arrange
-        long userId = 88888L;
         String title = "巨鲸大额买入What-If回放";
         String description = "探讨若将该 20M 转账完全剔除的价格走势对比";
         String symbol = "BTC_USDT";
@@ -49,6 +48,7 @@ public class ReplayShareServiceTest {
                 + "\"orderId\":\"uuid-999-order\","
                 + "\"apiKey\":\"xyz-secret-key-123\","
                 + "\"ipAddress\":\"192.168.1.1\","
+                + "\"nested\":{\"access_token\":\"nested-secret\"},"
                 + "\"excludeWhaleTxHash\":\"0xabcdef123456\""
                 + "}";
 
@@ -56,7 +56,7 @@ public class ReplayShareServiceTest {
 
         // Act
         String sharedId = replayShareService.shareReplay(
-                userId, title, description, symbol, eventTime, rawMutationSpec, postOutcomeAnalysis);
+                title, description, symbol, eventTime, rawMutationSpec, postOutcomeAnalysis);
 
         // Assert
         assertNotNull(sharedId);
@@ -81,11 +81,11 @@ public class ReplayShareServiceTest {
         assertEquals(title, capturedParams.get(1));
         assertEquals(description, capturedParams.get(2));
 
-        // 验证用户 ID 已被哈希化（原长 88888 的 ID 变成 64 位 SHA-256 字符串）
-        String hashedUserId = (String) capturedParams.get(3);
-        assertNotNull(hashedUserId);
-        assertEquals(64, hashedUserId.length());
-        assertNotEquals("88888", hashedUserId);
+        // 每条分享只保存不可回推用户 ID 的随机贡献者标识。
+        String anonymousContributorId = (String) capturedParams.get(3);
+        assertNotNull(anonymousContributorId);
+        assertEquals(32, anonymousContributorId.length());
+        assertNotEquals("88888", anonymousContributorId);
 
         assertEquals(Timestamp.valueOf(eventTime), capturedParams.get(4));
         assertEquals(symbol, capturedParams.get(5));
@@ -98,6 +98,7 @@ public class ReplayShareServiceTest {
         assertFalse(cleanSpecJson.contains("orderId"));
         assertFalse(cleanSpecJson.contains("apiKey"));
         assertFalse(cleanSpecJson.contains("ipAddress"));
+        assertFalse(cleanSpecJson.contains("nested-secret"));
 
         assertEquals(postOutcomeAnalysis, capturedParams.get(7));
     }
@@ -113,7 +114,6 @@ public class ReplayShareServiceTest {
                 .id("rep-share-123")
                 .title("以太坊清算 What-If")
                 .description("测试")
-                .originalUserIdHash("hash-999")
                 .symbol("ETH_USDT")
                 .mutationSpec("{}")
                 .postOutcomeAnalysis("Markdown 分析")

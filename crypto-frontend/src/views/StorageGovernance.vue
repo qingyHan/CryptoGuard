@@ -1,7 +1,7 @@
 <template>
-  <StorageGovernancePage />
+  <StorageGovernanceWorkspace />
 </template>
 
 <script setup>
-import StorageGovernancePage from '@/features/storage-governance/StorageGovernancePage.vue'
+import StorageGovernanceWorkspace from '@/features/storage-governance/StorageGovernanceWorkspace.vue'
 </script>

@@ -1,5 +1,6 @@
 package com.crypto.api.config;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -14,6 +15,9 @@ import org.springframework.stereotype.Component;
 @Data
 @Component
 @ConfigurationProperties(prefix = "crypto.notification")
+@SuppressFBWarnings(
+        value = {"EI_EXPOSE_REP", "EI_EXPOSE_REP2"},
+        justification = "Spring Boot 需要共享可变嵌套配置对象完成 ConfigurationProperties 绑定")
 public class NotificationProperties {
 
     private ExternalChannel webhook = new ExternalChannel();

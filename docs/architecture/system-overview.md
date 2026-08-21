@@ -2,7 +2,7 @@
 
 > **本文定位**：项目的常青架构说明——讲"系统是什么、数据怎么流"。
 > 当前任务和验收口径见 `../plans/roadmap.md`；历史审查证据见 `../reviews/`。
-> 最近源码级核实：2026-07-30。凡与历史文档冲突处，以本文为准。
+> 最近源码级核实：2026-08-13。凡与历史文档冲突处，以当前源码与可执行契约为准。
 
 ---
 
@@ -16,7 +16,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 
 | 红线 | 固化方式 |
 |---|---|
-| **Agent 只建议、不执行** | 13 个工具全部只读；无下单、改风控参数、改配置、发消息等任何副作用 |
+| **Agent 只建议、不执行** | `ToolRegistry` 当前默认注册工具均为只读事实、计算或回答终态工具；无下单、改风控参数、改配置、发消息等业务副作用。工具数量必须从当前 registry 重建，不在架构文档固化 |
 | **无证据不下金融判断** | `AgentOrchestrator` 硬约束：模型未发起 `tool_calls` 即判 `missing_project_tool_call`；`final_answer` 必须建立在至少一次成功的项目工具观测之上，否则返回"项目内证据不足" |
 | **合成数据必须自曝** | `DataProvenance{OBSERVED/DERIVED/SYNTHETIC}` 全链路透传至前端展示，降级证据明确标注 |
 
@@ -33,7 +33,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 
 | 项 | 值 |
 |---|---|
-| 规模 | Maven 5 模块 + Python sidecar/SDK + 91 个 Vue 组件；精确文件数由仓库实时统计，不在架构文档固化 |
+| 规模 | Maven 5 模块 + Python sidecar/SDK + Vue 工作台；精确文件数进入带日期审查，不在架构文档固化 |
 | 构建 | Maven 5 模块；**JDK 21 强制**（enforcer 锁 `[21,24)`，Lombok 在 24+ 崩溃） |
 | 后端 | Spring Boot 3.5.11、Flink 2.0.0、Kafka 3.9.0、MyBatis-Plus + Druid、ONNX Runtime |
 | AI 侧 | FastAPI + openai SDK + asyncpg + Redis + tenacity |
@@ -48,7 +48,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 | `crypto-cognition` | Java 确定性认知能力、出站端口与迁移期降级实现 |
 | `crypto-cognition-py` | Agent/LLM/Why/CEP/诊断/报告 AI 主路径（:8090）；K8s 独立 Deployment/ClusterIP Service |
 | `crypto-cognition-sdk` | Java 公共认知 API 的类型化异步客户端 |
-| `crypto-frontend` | 13 路由 Vue3 工作台 |
+| `crypto-frontend` | 13 个受保护工作台 + 登录/注册/404 三个公开入口 |
 
 ---
 
@@ -70,7 +70,7 @@ OKX / Binance / Bybit  (WebSocket)
    └─► Kafka（下游 topic）
    │
    ▼  crypto-api-service  ── ONNX 推理 / 调度 / 风控 / 回测撮合
-   │        ├── MySQL（初始化事实源当前 26 张表）
+   │        ├── MySQL（Flyway 管理的业务状态与审计）
    │        ├── PostgreSQL pgvector（Java 拥有的案例库）
    │        ├── STOMP WebSocket 推送
    │        └── /api/internal/**  ◄──┐
@@ -144,10 +144,12 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 |---|---|---|---|
 | `crypto-trades` | 12p / 1d | Collector | TradeIngestJob、DwdEtlJob |
 | `crypto-trades-dwd` | 12p / 1d | DwdEtlJob | Kline / CrossSource / TrustScore / Arbitrage |
+| `crypto-trades-late` | 12p / 14d | KlineAggregationJob、CrossSourceValidator | 无常驻消费者（补偿回放入口） |
 | `crypto-trades-dq-quarantine` | 6p / 3d | DwdEtlJob | DqDiagnosticJob、API |
 | `crypto-trades-suspect` | 6p / 3d | CrossSourceValidator | 无 Kafka 消费者（下游读 ClickHouse） |
-| `crypto-kline` | 6p / 3d | KlineAggregationJob | FeatureSnapshotJob |
-| `crypto-alerts` | 3p / 7d | KlineAggregationJob、DepthLiquidityJob（可选）、FundingRateScheduler（可选） | API |
+| `crypto-kline` | 6p / 3d | KlineAggregationJob | FeatureSnapshotJob、CepRuleRuntimeJob（可选） |
+| `crypto-kline-late` | 6p / 14d | KlineAggregationJob、CepRuleRuntimeJob | 无常驻消费者（补偿回放入口） |
+| `crypto-alerts` | 3p / 7d | KlineAggregationJob、DepthLiquidityJob（可选）、FundingRateAlertPublisher、CepRuleRuntimeJob（可选） | API |
 | `crypto-arbitrage` | 3p / 7d | ArbitrageJob（默认不提交） | API |
 | `crypto-onchain-transfers` | 6p / 14d | 外部 | 外部 ETL |
 | `crypto-depth` | 6p / 1d | DepthCollector（默认关） | DepthLiquidityJob（同一开关控制） |
@@ -158,7 +160,7 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 
 | # | 作业 | 消费 → 产出 |
 |---|---|---|
-| 1 | **KlineAggregationJob**（超级作业） | `crypto-trades-dwd` → `crypto-kline` + `crypto-alerts`；ClickHouse `dws_kline_1m/5m/15m/1h`；Redis 热状态。内含 1m 聚合、级联多周期、技术分析、套利侧输出、`EnhancedAlertEngine` |
+| 1 | **KlineAggregationJob**（复合作业） | `crypto-trades-dwd` → `crypto-kline` + `crypto-alerts`；ClickHouse `dws_kline_1m/5m/15m/1h`；Redis 热状态。内含 1m 聚合、级联多周期、技术分析和 `EnhancedAlertEngine`；不再承担套利 |
 | 2 | FeatureSnapshotJob | `crypto-kline` → `ads_feature_snapshot_1m` |
 | 3 | TradeIngestJob | `crypto-trades` → `ods_trade_raw` |
 | 4 | **DwdEtlJob**（质量门） | `crypto-trades` → `dwd_trade_norm` + `crypto-trades-dwd`；侧输出隔离事件 |
@@ -167,10 +169,12 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 | 7 | CrossSourceValidator | 5s 窗多源中位价证伪 → `crypto-trades-suspect` + `ads_dq_suspect_events` |
 | 可选 | DepthLiquidityJob | `FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB`；`crypto-depth` → `dws_depth_liquidity_1m` + `crypto-alerts`，默认 **false** |
 | 可选 | CrossExchangeArbitrageJob | `FLINK_INCLUDE_ARBITRAGE_JOB`，默认 **false** |
+| 可选 | CepRuleRuntimeJob | `FLINK_INCLUDE_CEP_JOB`；`crypto-kline` → `crypto-alerts` + `crypto-kline-late`，默认 **false** |
 
 常驻提交 7 个核心作业；价格突破、波动率与量能告警统一由 `KlineAggregationJob` 内置
 `EnhancedAlertEngine` 负责。原 `PriceAnomalyDetectionJob` / `VolumeAnalysisJob` / `PriceCepAlertJob`
-已在 2026-07-29 删除，避免保留不部署的重复实现。`DwdToKlineAggJob` / `HistoryBackfillJob` 仅作手动批处理工具。
+已删除，避免保留不部署的重复实现。旧 `DwdToKlineAggJob` 会把查询结果整体装入 JVM
+并在算子中直接写库，现已删除；有界 JDBC Source 的 `HistoryBackfillJob` 是唯一手动回填入口。
 
 ### 4.5 数据质量四级链路
 
@@ -226,7 +230,7 @@ L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
 
 > `ads_dq_metrics_1m` 与 `ads_source_health_1m` 由 **API 侧定时任务**写入，不是 Flink。
 
-**其余存储**：MySQL 初始化事实源当前 26 张表（用户 / RBAC / 策略 / 告警 / 回测 / 模拟盘 / 模型注册与审计 / 生命周期 / API 审计 / 决策日志）；Redis（JWT 撤销黑名单、限流、分布式调度锁、行情缓存、信任分、深度快照、DQ 处置指令）；PostgreSQL pgvector（`cog_case_library` 30 维 + `cog_chat_session/message`）。表数量以 `docker/mysql/init/init.sql` 的 `CREATE TABLE` 为准，不再手工推算。
+**其余存储**：MySQL（用户 / RBAC / 策略 / 告警 / 回测 / 模拟盘 / 模型注册、训练租约与审计 / 生命周期 / API 审计 / 决策日志）；Redis（JWT 撤销黑名单、限流、分布式调度锁、行情缓存、信任分、深度快照、DQ 处置指令）；PostgreSQL pgvector（`cog_case_library` 30 维 + `cog_chat_session/message/turn`）。MySQL 的唯一 schema 事实源是 `docker/mysql/migrations/`：全新环境使用不可变的 `B20260810_99__baseline_schema.sql`，已存在环境必须在核实快照后显式 baseline，再按序执行适用的 `V*` 迁移；表数量不在架构文档中固化。
 
 ### 4.7 API 服务层
 
@@ -253,11 +257,14 @@ horizon 和 lookback 范围；响应回显规范化后的实际过滤值，避�
 
 配套：`ModelVersionRegistry`（注册 → 审批 → 晋升 → 回滚，全事务 + 审计）、
 `RuleBasedSignalScheduler` 的统计漂移记录、`ModelGateMonitorService`（发布闸门）。仓库内置的 baseline/ONNX
-均是 synthetic/bootstrap 产物；自动训练、影子验证和自动晋升**尚未实现**，不得把注册表生命周期等同于训练闭环。
+均是 synthetic/bootstrap 产物。默认关闭的 ADMIN/OPS 受控训练可从固定 ClickHouse 数据集生成并验证候选产物，
+只注册 `CANDIDATE`；read-only shadow 会以受治理 packaged baseline 与候选 artifact 做 feature/window 对齐比较并写入
+不可变审计。**未实现且禁止**的是自动调度训练、自动审批和自动晋升；任何 `APPROVED → ACTIVE` 仍需人工操作，
+不得把注册表生命周期或 synthetic/bootstrap 产物等同于可自动发布的训练闭环。
 
 **安全**：JWT（access 内存 / refresh localStorage）+ Redis 撤销黑名单；三档限流（auth 20 / heavy 60 / general 600 每分钟）；`ClientIpResolver` 仅在 TCP 对端落在可信代理 CIDR 时采信 XFF；`InternalApiAuthInterceptor` 常量时间比较且 **fail-closed**；18 个全局异常处理器；WebSocket 的 CONNECT 帧强制 JWT + SUBSCRIBE 目的地 ACL。
 
-当前 20 个生产文件包含 23 处 `@Scheduled`：19 处有 Redis 调度租约/执行窗口或 collector leader
+当前生产 `@Scheduled` 入口按副作用语义使用 Redis 调度租约、执行窗口或 collector leader
 fencing；其余 4 处只做实例本地缓存清理、指标采样或本地映射刷新，不产生跨实例唯一副作用。
 外部通知重试、告警邮件摘要、认知案例回标及日报/周报发送均已纳入同一运行时协调策略。告警摘要以
 `alert_notification_deliveries` 的 `notification_type/payload_json/idempotency_key/window_*` 扩展现有送达
@@ -272,7 +279,7 @@ fencing；其余 4 处只做实例本地缓存清理、指标采样或本地映�
 |---|---|---|
 | Python-primary | `/api/cognition/chat*` | Java 门面经 `CognitionSidecarGateway` 转发；Sidecar 不可用返回 503，无 Java 兜底 |
 | Python-primary + Java deterministic fallback | `why/{alertId}`、`cep/compile`、`diagnose`、`ops/diagnose`、`report/monthly` | 应用服务先调用 Sidecar，传输失败或结构化响应越界时进入本地确定性降级 |
-| Java-only | `feedback`、`kpi`、`cep/dryrun`、`sandbox/*`、模型只读评分/注册表/闸门、`dashboard/*`、扩缩容建议 | 不涉及 LLM；CEP dry-run 是受限的 1–2 步近似器，不是 Flink 等价执行 |
+| Java-only | `feedback`、`kpi`、`cep/dryrun`、`sandbox/*`、模型只读评分/注册表/闸门、扩缩容建议 | 不涉及 LLM；CEP dry-run 是受限的 1–2 步近似器，不是 Flink 等价执行 |
 
 HTTP 层遵循 ADR-0003：`CognitionController` 不持有 `JdbcTemplate`/SQL，也不解析 DQ 的 LLM 输出。
 KPI read model 按 feedback、agent experience、decision quality、paper trading 四个 query provider 拆分，
@@ -283,7 +290,8 @@ LLM 返回越出受控 cause/action/置信度范围时不得直接成为 API 事
 
 > 不存在集中式业务路由器：是否降级仍由各应用服务决定，但所有 Java → Python 网络调用只允许经过
 > `CognitionSidecarGateway` 的唯一适配器。适配器统一持有基础地址、出站令牌、超时与
-> `cognition.sidecar.http.requests{method,route,outcome}` 传输指标。应用服务通过独立观测端口记录
+> `cognition.sidecar.http.requests{method,route,outcome}` 传输握手指标；SSE 的 body 终态另由
+> `cognition.sidecar.stream.lifecycle{outcome}` 计时器区分完成、idle timeout、读/关闭失败、中断与下游断连。应用服务通过独立观测端口记录
 > `cognition.sidecar.semantic.outcomes{capability,execution,reason}`，明确区分 Sidecar 成功、禁用、
 > 调用失败、响应越界和确定性降级。两个指标均只接受受控低基数标签，不写用户、会话或异常消息。
 > HTTP 响应不再把“具备降级能力”错标为“本次已降级”。
@@ -297,7 +305,16 @@ LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时
 
 ### 4.9 前端
 
-13 条懒加载路由；views 已薄壳化（除 Login），实现下沉到 `features/<domain>/`。WebSocket 客户端有连接引用计数（避免单个 Workspace 卸载导致全员断线）、指数退避 3s→30s + jitter、feature 级懒订阅。Pinia 仅 2 个 store，`realtimePrices` 用 `shallowRef + Map + triggerRef` 做高频优化。
+16 条页面懒加载路由（13 个受保护工作台 + 3 个公开入口）；views 已薄壳化（除 Login），实现下沉到
+`features/<domain>/`。WebSocket 客户端有连接引用计数（避免单个 Workspace 卸载导致全员断线）、
+指数退避 3s→30s + jitter、feature 级懒订阅。Pinia 的 app/market store 持有运行态，Copilot launch store
+只传递下一次路由跳转的富上下文且消费即清空；Sidecar 仍是会话与消息唯一所有者。`realtimePrices` 用
+`shallowRef + Map + triggerRef` 做高频优化。
+
+**智能研判前端边界**：`/copilot` 是跨行情、预警、套利、DQ、分析与运行态的一级只读工作台；业务页通过
+`CopilotContext` 只传稳定标识，完整启动提示不进入 URL。Alerts 继续拥有单告警 `WhyDrawer`，但不再持有
+Chat 生命周期；Why 的证据继续对话会导航到工作台。工作台占用 AppLayout 剩余视口，消息区内部滚动，
+不继承源页面高度。该决策见 ADR-0004。
 
 ---
 
@@ -321,8 +338,7 @@ LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时
 - 信任分只有 dqScore 单一维度（见 §4.5）。
 - `crypto-trades-suspect` 刻意没有 Kafka 消费者，下游一律从 ClickHouse 读；`crypto-depth` 已有
   `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
-- 资金费率小时链路已离线实现但默认关闭；结算周期由配置显式声明，30 天连续性、告警实际送达和
-  交易所临时调整结算周期时的运维更新仍属于真实运行验收。前端费率子图尚未实现并刻意留到独立分支。
-- `java_client.get_orderbook_snapshot` 目前无调用点——Agent 尚未消费真实盘口（`/api/internal/orderbook` 已是 canonical 实现），因此该端口需要在下一轮工具价值审查中接通或删除。
+- 资金费率小时链路已离线实现但默认关闭；结算周期由配置显式声明，Market 页已消费公开历史 API 展示费率、简单年化、期现基差、观测来源与无样本/失败状态。30 天连续性、告警实际送达和交易所临时调整结算周期时的运维更新仍属于真实运行验收。
+- `query_orderbook_snapshot` 已接通 Java canonical `/api/internal/orderbook`：只查询 latest canonical snapshot，优先返回 Redis 中的新鲜真实深度并标记 `OBSERVED`，缺失时只返回明确 `SYNTHETIC` 的合成盘口；工具拒绝历史 `ts`，严格校验 symbol、盘口档位和 provenance 一致性，合成数据不得暴露真实盘口专属 liquidity 指标。真实 depth producer 默认关闭及连续运行仍属于运行时验收。
 - promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 L3 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
 - k8s HPA base 层 min=max=1（单节点模拟基线）；全量 e2e 未进 CI，CI 只跑 core 子集。

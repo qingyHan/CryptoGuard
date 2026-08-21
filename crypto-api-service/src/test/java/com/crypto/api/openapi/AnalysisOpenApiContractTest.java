@@ -10,6 +10,7 @@ import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
+import com.crypto.api.service.ModelTrainingGovernanceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -82,6 +83,9 @@ class AnalysisOpenApiContractTest {
     @MockitoBean
     private ModelGateMonitorService modelGateMonitorService;
 
+    @MockitoBean
+    private ModelTrainingGovernanceService modelTrainingGovernanceService;
+
     @Autowired
     AnalysisOpenApiContractTest(MockMvc mockMvc) {
         this.mockMvc = mockMvc;
@@ -142,6 +146,12 @@ class AnalysisOpenApiContractTest {
                     post("/api/v2/analysis/model/registry/approve", "/api/analysis/model/registry/approve"),
                     post("/api/v2/analysis/model/registry/promote", "/api/analysis/model/registry/promote"),
                     post("/api/v2/analysis/model/registry/rollback", "/api/analysis/model/registry/rollback"),
+                    get("/api/v2/analysis/model/training/runs", "/api/analysis/model/training/runs"),
+                    post("/api/v2/analysis/model/training/runs", "/api/analysis/model/training/runs"),
+                    get("/api/v2/analysis/model/training/shadow-comparisons",
+                            "/api/analysis/model/training/shadow-comparisons"),
+                    post("/api/v2/analysis/model/training/shadow-comparisons",
+                            "/api/analysis/model/training/shadow-comparisons"),
                     get("/api/v2/analysis/timeframe/confluence", "/api/analysis/timeframe/confluence"),
                     get("/api/v2/analysis/risk/decision", "/api/analysis/risk/decision"),
                     get("/api/v2/analysis/onchain/exchange-flow", "/api/analysis/onchain/exchange-flow"),

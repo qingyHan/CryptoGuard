@@ -12,6 +12,7 @@ metadata:
     nginx.ingress.kubernetes.io/websocket-services: "crypto-api"
     cert-manager.io/cluster-issuer: "letsencrypt-prod"
 spec:
+  ingressClassName: nginx
   tls:
     - hosts:
         - crypto.local

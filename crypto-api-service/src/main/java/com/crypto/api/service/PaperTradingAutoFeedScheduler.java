@@ -109,7 +109,7 @@ public class PaperTradingAutoFeedScheduler {
         }
 
         PaperTradingSnapshot snapshot = engine.onBar(bar);
-        persistenceService.saveSnapshot(snapshot);
+        persistenceService.saveSnapshotSystem(snapshot);
         recordKpiEvent(snapshot, startedAtMs);
         recordOutcome(OUTCOME_FED);
     }

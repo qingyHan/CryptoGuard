@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -8,6 +9,33 @@ def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+def test_spring_beans_with_test_constructors_declare_the_injection_constructor():
+    """多构造器 Bean 必须声明注入构造器，避免 Spring 回退寻找不存在的无参构造器。"""
+    java_root = ROOT / "crypto-api-service" / "src" / "main" / "java"
+    offenders: list[str] = []
+    stereotype = re.compile(r"@(Service|Component|Repository|Controller|RestController|Configuration)\b")
+
+    for path in java_root.rglob("*.java"):
+        source = path.read_text(encoding="utf-8")
+        if not stereotype.search(source):
+            continue
+        class_match = re.search(r"\bclass\s+(\w+)", source)
+        if not class_match:
+            continue
+        class_name = class_match.group(1)
+        constructors = re.findall(
+            rf"(?m)^\s*(?:public|protected|private)?\s*{re.escape(class_name)}\s*\(",
+            source,
+        )
+        public_no_arg = re.search(
+            rf"(?m)^\s*public\s+{re.escape(class_name)}\s*\(\s*\)", source
+        )
+        if len(constructors) > 1 and not public_no_arg and "@Autowired" not in source:
+            offenders.append(str(path.relative_to(ROOT)))
+
+    assert not offenders, "Spring beans have ambiguous constructors: " + ", ".join(offenders)
+
+
 def test_docs_use_semantic_directories_instead_of_phase_diaries():
     phase_docs = sorted(path.name for path in (ROOT / "docs").glob("P[0-9]-*.md"))
 
@@ -16,11 +44,67 @@ def test_docs_use_semantic_directories_instead_of_phase_diaries():
         "docs/README.md",
         "docs/architecture/system-overview.md",
         "docs/development/setup-and-handoff.md",
+        "docs/development/ai-codebase-handoff.md",
         "docs/development/standards.md",
         "docs/plans/roadmap.md",
+        "docs/plans/implementation-evidence-ledger.md",
+        "docs/plans/b10-backtest-paper-trading-design.md",
         "docs/reviews/engineering-review-2026-07-30.md",
     ):
         assert (ROOT / path).is_file(), path
+
+
+def test_ai_handoff_requires_current_code_reconstruction_and_preserves_safety_boundaries():
+    handoff = read("docs/development/ai-codebase-handoff.md")
+
+    for required in (
+        "当前源码与可执行契约永远优先于本文",
+        "git status --porcelain=v2 --branch",
+        "IMPLEMENTED_OFFLINE",
+        "RUNTIME_PENDING",
+        "Python Sidecar 是 Agent 权威",
+        "不自动晋升模型",
+        "不切 reader",
+        "Test-K8sStageReadiness.ps1",
+        "Test-K8sProductionReadiness.ps1",
+        "git add -A",
+        "document/",
+    ):
+        assert required in handoff, required
+
+    assert "development/ai-codebase-handoff.md" in read("docs/README.md")
+    assert "docs/development/ai-codebase-handoff.md" in read("Readme.md")
+
+
+def test_implemented_offline_roadmap_items_have_complete_evidence_packages():
+    """离线完成声明必须可追溯到设计、验收、扩展审查和真实运行边界。"""
+    ledger = read("docs/plans/implementation-evidence-ledger.md")
+    required_sections = (
+        "范围和非目标",
+        "当前事实与研究设计",
+        "失败模式、权限与数据/API 合同",
+        "RED → 实现 → GREEN",
+        "扩展审查",
+        "运行时后续",
+    )
+    packages = ledger.split("\n## ")[1:]
+    implemented_packages = [package for package in packages if "**状态**：`IMPLEMENTED_OFFLINE" in package]
+
+    assert implemented_packages, "实施证据台账必须至少包含一个 IMPLEMENTED_OFFLINE 实施包"
+    for package in implemented_packages:
+        title, _, body = package.partition("\n")
+        missing = [section for section in required_sections if f"**{section}**" not in body]
+        assert not missing, f"{title} 缺少实施证据字段: {', '.join(missing)}"
+        assert "`RUNTIME_PENDING`" in body, f"{title} 必须明确真实运行边界"
+
+
+def test_roadmap_and_review_link_to_implementation_evidence_ledger():
+    roadmap = read("docs/plans/roadmap.md")
+    review = read("docs/reviews/planning-implementation-review-2026-07-30.md")
+
+    assert "implementation-evidence-ledger.md" in roadmap
+    assert "implementation-evidence-ledger.md" in review
+    assert "b10-backtest-paper-trading-design.md" in read("docs/plans/implementation-evidence-ledger.md")
 
 
 def test_root_readme_describes_current_runtime_shape():
@@ -562,7 +646,14 @@ def test_latency_sensitive_kline_and_feature_sinks_do_not_wait_for_checkpoint_fl
     dws_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/DwsKlineClickHouseSink.java")
     feature_sink = read("crypto-flink-jobs/src/main/java/com/crypto/flink/sink/FeatureSnapshotClickHouseSink.java")
 
-    assert "super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);" in dws_sink
-    assert "super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);" in feature_sink
-    assert "LOW_LATENCY_BATCH_SIZE = 1" in dws_sink
-    assert "LOW_LATENCY_BATCH_SIZE = 1" in feature_sink
+    for sink in (dws_sink, feature_sink):
+        assert "BATCH_SIZE = 100" in sink
+        assert "FLUSH_INTERVAL_MS = 1000L" in sink
+        assert "context.getProcessingTimeService()" in sink
+        assert "processingTimeService, FLUSH_INTERVAL_MS" in sink
+
+    writer = read(
+        "crypto-flink-jobs/src/main/java/com/crypto/flink/sink/AbstractClickHouseSinkWriter.java"
+    )
+    assert "registerTimer" in writer
+    assert "registerNextFlushTimer" in writer

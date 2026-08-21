@@ -9,20 +9,26 @@ import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.DqSuspectEventClickHouseSink;
+import com.crypto.flink.sink.KafkaTopicMonitorRedisSink;
 import com.crypto.flink.sink.TrustDeviationRedisSink;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.serialization.SerializationSchema;
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.windowing.ProcessWindowFunction;
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows;
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.ParameterTool;
+import org.apache.flink.util.OutputTag;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
 import java.nio.charset.StandardCharsets;
@@ -105,7 +111,9 @@ public class CrossSourceValidator {
                 "Kafka Trade Source (CrossSourceValidator)");
 
         // ========== 交叉验证管线 ==========
-        DataStream<DqSuspectEvent> suspectStream = tradeStream
+        OutputTag<TradeEvent> lateTradeTag = new OutputTag<>(
+                "late-cross-source-trades", TypeInformation.of(TradeEvent.class));
+        SingleOutputStreamOperator<DqSuspectEvent> suspectStream = tradeStream
                 .filter(event -> event != null
                         && event.getSymbol() != null
                         && event.getSourceExchange() != null
@@ -113,8 +121,10 @@ public class CrossSourceValidator {
                 .keyBy(TradeEvent::getSymbol)
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(5)))
                 .allowedLateness(Duration.ofSeconds(2))
+                .sideOutputLateData(lateTradeTag)
                 .process(new CrossSourceWindowFunction(sigmaThreshold, minSourcesRequired, minRelativeScale))
                 .name("Cross Source Window Validator");
+        DataStream<TradeEvent> lateTrades = suspectStream.getSideOutput(lateTradeTag);
 
         log.info("CrossSourceValidator starting: sigmaThreshold={}, minSourcesRequired={}, "
                         + "minRelativeScale={}, deviationSignalTtlSeconds={}",
@@ -136,6 +146,24 @@ public class CrossSourceValidator {
         suspectStream
                 .sinkTo(new TrustDeviationRedisSink(redisHost, redisPort, deviationSignalTtlSeconds))
                 .name("Redis cross-source deviation signal Sink");
+        KafkaSink<String> lateTradeSink = KafkaSinkUtils.withExactlyOnce(
+                        KafkaSink.<String>builder().setBootstrapServers(kafkaServers),
+                        "cross-source-late-trades")
+                .setRecordSerializer(KafkaRecordSerializationSchema.builder()
+                        .setTopic(KafkaTopics.CRYPTO_TRADES_LATE)
+                        .setValueSerializationSchema(new SimpleStringSchema())
+                        .build())
+                .build();
+        lateTrades.map(JsonUtil::toJson)
+                .returns(Types.STRING)
+                .sinkTo(lateTradeSink)
+                .name("Cross Source Late Trade Replay Sink");
+        lateTrades.sinkTo(new KafkaTopicMonitorRedisSink<>(
+                        KafkaTopics.CRYPTO_TRADES_LATE,
+                        "CrossSourceValidator",
+                        redisHost,
+                        redisPort))
+                .name("Cross Source Late Trade Topic Monitor");
 
         env.execute("Cross Source Validator — Multi-Exchange Price Verification");
     }

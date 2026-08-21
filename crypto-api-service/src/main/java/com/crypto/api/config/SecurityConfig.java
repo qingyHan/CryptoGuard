@@ -52,6 +52,7 @@ public class SecurityConfig {
                                 "/api/auth/refresh",
                                 "/ws/**",
                                 "/actuator/health",
+                                "/actuator/health/**",
                                 "/actuator/info",
                                 // [S3 可观测性] Prometheus 抓取端点必须放行，否则 scrape 401 → 应用指标全空。
                                 // 生产环境同 /api/internal：以 management 独立端口 + nginx/NetworkPolicy 限制网络可达。
@@ -81,7 +82,9 @@ public class SecurityConfig {
                         .hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/admin/symbols/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/monitor/**").hasAnyRole("ADMIN", "OPS")
-                        .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.POST, "/api/analysis/model/registry/**",
+                                "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
+                        .requestMatchers(HttpMethod.GET, "/api/analysis/model/training/**").hasAnyRole("ADMIN", "OPS")
                         .requestMatchers("/api/user/symbols/**").authenticated()
                         .requestMatchers("/api/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()

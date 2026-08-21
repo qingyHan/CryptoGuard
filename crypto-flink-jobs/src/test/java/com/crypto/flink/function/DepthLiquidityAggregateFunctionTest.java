@@ -15,7 +15,7 @@ class DepthLiquidityAggregateFunctionTest {
     @Test
     void 单个有效快照应计算价差深度与采集延迟() {
         DepthLiquidityAggregateFunction function =
-                new DepthLiquidityAggregateFunction(new BigDecimal("0.02"));
+                DepthLiquidityAggregateFunction.create(new BigDecimal("0.02"));
         DepthLiquidityAggregateFunction.Accumulator accumulator = function.add(
                 depth("99", "2", "98", "3", "101", "1", "102", "4"),
                 function.createAccumulator());
@@ -39,7 +39,7 @@ class DepthLiquidityAggregateFunctionTest {
     @Test
     void 交叉盘口不应进入统计() {
         DepthLiquidityAggregateFunction function =
-                new DepthLiquidityAggregateFunction(new BigDecimal("0.02"));
+                DepthLiquidityAggregateFunction.create(new BigDecimal("0.02"));
         DepthEvent crossed = depth("101", "2", "100", "3", "99", "1", "102", "4");
 
         DepthLiquidityMetrics result = function.getResult(
@@ -51,7 +51,7 @@ class DepthLiquidityAggregateFunctionTest {
     @Test
     void 合并累加器应保留最新快照和全局最小深度() {
         DepthLiquidityAggregateFunction function =
-                new DepthLiquidityAggregateFunction(new BigDecimal("0.02"));
+                DepthLiquidityAggregateFunction.create(new BigDecimal("0.02"));
         DepthLiquidityAggregateFunction.Accumulator first = function.add(
                 depth("99", "2", "98", "3", "101", "1", "102", "4"),
                 function.createAccumulator());

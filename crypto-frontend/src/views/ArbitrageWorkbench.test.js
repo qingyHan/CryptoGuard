@@ -104,6 +104,12 @@ describe('ArbitrageWorkbench', () => {
 
     await flushPromises()
 
+    const realtimeStatus = wrapper.findComponent({ name: 'RealtimeStatusCard' })
+    expect(realtimeStatus.exists()).toBe(true)
+    expect(realtimeStatus.attributes('class')).toContain('realtime-link-card')
+    expect(realtimeStatus.props('active')).toBe(true)
+    expect(realtimeStatus.props('connected')).toBe(true)
+
     expect(wrapper.text()).toContain('24h 唯一机会')
     expect(wrapper.text()).toContain('平均净价差')
     expect(wrapper.text()).toContain('套利频率')
@@ -151,5 +157,10 @@ describe('ArbitrageWorkbench', () => {
     expect(wrapper.vm.items[0].source_type).toBe('rest_shape')
     expect(wrapper.vm.items[0].spread_pct).toBeCloseTo(1.23)
     expect(wrapper.text()).toContain('最近实时事件')
+
+    websocketState.handlers.get('disconnect')?.()
+    await flushPromises()
+    expect(realtimeStatus.props('active')).toBe(false)
+    expect(realtimeStatus.props('connected')).toBe(true)
   })
 })

@@ -455,17 +455,6 @@ public class AlertNotificationRoutingService {
     private AlertNotificationChannelClient.DeliveryAttempt attemptExternalDelivery(
             String channel,
             AlertRecord alertRecord,
-            String username) {
-        return attemptExternalDelivery(
-                channel,
-                alertRecord,
-                username,
-                externalChannelClient.preparePayload(channel, alertRecord, username));
-    }
-
-    private AlertNotificationChannelClient.DeliveryAttempt attemptExternalDelivery(
-            String channel,
-            AlertRecord alertRecord,
             String username,
             Map<String, Object> payload) {
         if (isQuietHoursActive(nowUtc())) {

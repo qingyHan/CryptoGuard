@@ -32,11 +32,10 @@
   </springProfile>
 
   <springProfile name="prod">
-    <!-- 生产环境输出 JSON，便于 Loki/ELK 直接索引。
-         若机器未安装 logback-json-classic，会自动 fallback 到下面的纯文本 appender。 -->
+    <!-- 使用 Spring Boot 内置结构化编码器，保证消息、MDC 和异常栈均为合法单行 JSON。 -->
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
-      <encoder>
-        <pattern>{"ts":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%p","logger":"%logger","thread":"%t","traceId":"%X{traceId:-}","userId":"%X{userId:-}","symbol":"%X{symbol:-}","msg":"%replace(%m){'\"','\\\"'}"%n%mdc%n%ex}</pattern>
+      <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+        <format>logstash</format>
         <charset>UTF-8</charset>
       </encoder>
     </appender>

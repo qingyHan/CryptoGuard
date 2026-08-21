@@ -1,6 +1,7 @@
 package com.crypto.api.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -37,23 +38,30 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             @NonNull FilterChain filterChain) throws ServletException, IOException {
 
         String token = extractBearerToken(request);
-        // [M-A6] 校验签名 + 类型后再查 jti 黑名单；命中即拒绝认证
-        if (token != null && jwtTokenProvider.validateToken(token)
-                && JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(jwtTokenProvider.getTokenType(token))
-                && !revocationService.isRevoked(jwtTokenProvider.getJti(token))
-                && SecurityContextHolder.getContext().getAuthentication() == null) {
+        if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
+            authenticate(token);
+        }
 
+        filterChain.doFilter(request, response);
+    }
+
+    private void authenticate(String token) {
+        try {
             Claims claims = jwtTokenProvider.parseClaims(token);
+            if (!JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(
+                    claims.get(JwtTokenProvider.CLAIM_TOKEN_TYPE, String.class))
+                    || revocationService.isRevoked(claims.getId())) {
+                return;
+            }
+
             String username = claims.getSubject();
-            List<String> roles = jwtTokenProvider.getRoles(token);
-            Long userId = jwtTokenProvider.getUserId(token);
-            Long tenantId = jwtTokenProvider.getTenantId(token);
+            List<String> roles = getRoles(claims);
             var authorities = roles.stream()
                     .map(SimpleGrantedAuthority::new)
                     .toList();
             AuthContext authContext = AuthContext.builder()
-                    .userId(userId)
-                    .tenantId(tenantId)
+                    .userId(getLongClaim(claims, JwtTokenProvider.CLAIM_USER_ID))
+                    .tenantId(getLongClaim(claims, JwtTokenProvider.CLAIM_TENANT_ID))
                     .username(username)
                     .roles(roles)
                     .build();
@@ -64,9 +72,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     authorities);
             authentication.setDetails(authContext);
             SecurityContextHolder.getContext().setAuthentication(authentication);
+        } catch (JwtException | IllegalArgumentException ignored) {
+            // 无效或已过期 token 不建立认证，由后续 Spring Security 授权链统一返回 401。
         }
+    }
 
-        filterChain.doFilter(request, response);
+    private static List<String> getRoles(Claims claims) {
+        Object roles = claims.get(JwtTokenProvider.CLAIM_ROLES);
+        if (!(roles instanceof List<?> roleList)) {
+            return List.of();
+        }
+        return roleList.stream().map(String::valueOf).toList();
+    }
+
+    private static Long getLongClaim(Claims claims, String name) {
+        Object value = claims.get(name);
+        return value == null ? null : Long.parseLong(String.valueOf(value));
     }
 
     private String extractBearerToken(HttpServletRequest request) {

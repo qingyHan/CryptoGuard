@@ -15,6 +15,10 @@ server:
     uri-encoding: UTF-8
 
 spring:
+  mvc:
+    async:
+      # StreamingResponseBody 必须覆盖 Sidecar 流空闲窗口；否则容器默认约 30s 会提前终止合法 Agent turn。
+      request-timeout: ${SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS:240000}
   application:
     name: crypto-api-service
   # [C-10 修复] 默认激活 dev profile；CI/生产通过 SPRING_PROFILES_ACTIVE=prod 显式切换
@@ -44,7 +48,7 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource # 数据源类型
     driver-class-name: com.mysql.cj.jdbc.Driver # 驱动类名
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/crypto_analysis?useUnicode=true&characterEncoding=UTF-8&useSSL=${MYSQL_USE_SSL:false}&serverTimezone=UTC&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY:true}&connectionCollation=utf8mb4_unicode_ci
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:crypto_analysis}?useUnicode=true&characterEncoding=UTF-8&useSSL=${MYSQL_USE_SSL:false}&serverTimezone=UTC&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY:true}&connectionCollation=utf8mb4_unicode_ci
     username: ${MYSQL_USER:root}
     password: ${MYSQL_PASSWORD:}
 
@@ -81,6 +85,8 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
       database: 0
       timeout: 3000ms
       lettuce:
@@ -93,6 +99,8 @@ spring:
   # Kafka配置
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    properties:
+      security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
     consumer:
       group-id: crypto-api-service
       auto-offset-reset: latest
@@ -106,7 +114,7 @@ spring:
 
 # ClickHouse数据库配置
 clickhouse-config:
-  url: jdbc:clickhouse://${CLICKHOUSE_HOST:localhost}:${CLICKHOUSE_PORT:8123}/crypto_data?serverTimezone=UTC
+  url: ${CLICKHOUSE_JDBC_URL:jdbc:clickhouse://localhost:8123/crypto_data?serverTimezone=UTC}
   username: ${CLICKHOUSE_USER:default}
   password: ${CLICKHOUSE_PASSWORD:}
   driver-class-name: com.clickhouse.jdbc.ClickHouseDriver
@@ -172,15 +180,23 @@ app-config:
 security-config:
   jwt:
     secret: ${JWT_SECRET:}
+    rotation-secret: ${JWT_SECRET_ROTATION:}
     expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
     refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000} # 7天(毫秒)
 
 # [M-X4] 监控与DQ持久化配置（已成功解耦迁移至 application-monitor.yml，通过 spring.config.import 载入）
 crypto:
+  kline:
+    # 生产迁移完成后设为 true；canonical 查询异常时 fail-closed，不再静默改变数据口径。
+    canonical-strict-mode: ${KLINE_CANONICAL_STRICT_MODE:false}
   arbitrage:
     mainline-alert-enabled: ${MAINLINE_ARBITRAGE_ALERT_ENABLED:true}
     merge-time-tolerance-seconds: ${ARBITRAGE_MERGE_TIME_TOLERANCE_SECONDS:60}
 cognition:
+  py:
+    # 普通 JSON/响应头建立超时与 SSE 帧间空闲超时分离；流超时必须覆盖主/备 LLM 最坏静默窗口。
+    timeout-ms: ${COGNITION_PY_TIMEOUT_MS:60000}
+    stream-idle-timeout-ms: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:180000}
   orderbook:
     # [P0-2] 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
     freshness-ms: ${COGNITION_ORDERBOOK_FRESHNESS_MS:15000}
@@ -305,6 +321,13 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,mysqlSchema
   metrics:
     tags:
       application: ${spring.application.name}

@@ -38,7 +38,7 @@ export const buildKlineSummary = (payload) => {
   }
 }
 
-export const buildKlineOption = (payload) => {
+export const buildKlineOption = (payload, colors = {}) => {
   const list = extractKlines(payload)
   const categoryData = []
   const values = []
@@ -68,18 +68,15 @@ export const buildKlineOption = (payload) => {
     ],
     tooltip: {
       trigger: 'axis',
-      axisPointer: { type: 'cross', lineStyle: { color: 'rgba(255,255,255,0.15)' } },
-      backgroundColor: '#0f172a',
-      borderColor: 'rgba(255,255,255,0.1)',
-      textStyle: { color: '#f1f5f9' }
+      axisPointer: { type: 'cross' }
     },
     xAxis: [
       {
         type: 'category',
         data: categoryData,
         boundaryGap: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 10 },
+        axisLine: { show: true },
+        axisLabel: { fontSize: 10 },
         splitLine: { show: false }
       },
       {
@@ -87,7 +84,7 @@ export const buildKlineOption = (payload) => {
         gridIndex: 1,
         data: categoryData,
         boundaryGap: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
+        axisLine: { show: true },
         axisLabel: { show: false },
         splitLine: { show: false }
       }
@@ -95,9 +92,8 @@ export const buildKlineOption = (payload) => {
     yAxis: [
       {
         scale: true,
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
-        axisLabel: { color: '#64748b', fontSize: 10 },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } }
+        axisLine: { show: true },
+        axisLabel: { fontSize: 10 }
       },
       {
         scale: true,
@@ -114,10 +110,10 @@ export const buildKlineOption = (payload) => {
         type: 'candlestick',
         data: values,
         itemStyle: {
-          color: '#10b981',
-          color0: '#ef4444',
-          borderColor: '#10b981',
-          borderColor0: '#ef4444'
+          color: colors['color-up'],
+          color0: colors['color-down'],
+          borderColor: colors['color-up'],
+          borderColor0: colors['color-down']
         },
         markLine: triggerTimeLabel
           ? {
@@ -125,14 +121,14 @@ export const buildKlineOption = (payload) => {
               data: [
                 {
                   xAxis: triggerTimeLabel,
-                  lineStyle: { color: '#a78bfa', type: 'dashed', width: 1.5 },
+                  lineStyle: { color: colors['color-cognition'], type: 'dashed', width: 1.5 },
                   label: {
                     show: true,
                     position: 'end',
                     formatter: '预警点位',
-                    color: '#a78bfa',
+                    color: colors['color-cognition'],
                     fontSize: 10,
-                    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                    backgroundColor: colors['color-bg-elevated'],
                     padding: [2, 4],
                     borderRadius: 4
                   }
@@ -151,10 +147,11 @@ export const buildKlineOption = (payload) => {
           color: (params) => {
             const value = values[params.dataIndex]
             if (value && value[1] >= value[0]) {
-              return 'rgba(16, 185, 129, 0.4)'
+              return colors['color-up']
             }
-            return 'rgba(239, 68, 68, 0.4)'
-          }
+            return colors['color-down']
+          },
+          opacity: 0.42
         }
       }
     ]

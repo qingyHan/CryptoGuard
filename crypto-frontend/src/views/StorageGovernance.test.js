@@ -10,7 +10,12 @@ const storageAdminApi = vi.hoisted(() => ({
   updateLifecyclePolicy: vi.fn()
 }))
 
+const devLog = vi.hoisted(() => ({
+  devError: vi.fn()
+}))
+
 vi.mock('@/api/storageAdmin', () => storageAdminApi)
+vi.mock('@/utils/devLog', () => devLog)
 
 vi.mock('element-plus', () => {
   const makeComponent = (name) => ({
@@ -74,6 +79,7 @@ const stubs = {
 
 describe('StorageGovernance view', () => {
   beforeEach(() => {
+    devLog.devError.mockReset()
     storageAdminApi.getLifecyclePolicies.mockResolvedValue([])
     storageAdminApi.getStorageUsageTrend.mockResolvedValue([])
     storageAdminApi.runLifecycleJob.mockResolvedValue({})
@@ -241,5 +247,37 @@ describe('StorageGovernance view', () => {
     expect(wrapper.text()).toContain('READY')
     expect(wrapper.text()).toContain('95.00%')
     expect(wrapper.text()).toContain('70.00% / 85.00%')
+  })
+
+  it('keeps successful sections visible when one storage endpoint fails', async () => {
+    const trendError = new Error('trend unavailable')
+    storageAdminApi.getStorageOverview.mockResolvedValue({
+      mysqlBytes: 1024,
+      storageRisk: { level: 'HEALTHY', dockerWslUsedBytes: 1, dockerWslTotalBytes: 10 },
+      latestJob: {}
+    })
+    storageAdminApi.getLifecyclePolicies.mockResolvedValue([{ id: 1, layer: 'ods' }])
+    storageAdminApi.getStorageUsageTrend.mockRejectedValue(trendError)
+
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.vm.overview.mysqlBytes).toBe(1024)
+    expect(wrapper.vm.policies).toHaveLength(1)
+    expect(wrapper.vm.loadWarning).toContain('用量趋势')
+    expect(devLog.devError).toHaveBeenCalledWith('加载存储用量趋势失败:', trendError)
+  })
+
+  it('sorts trend samples chronologically before rendering', async () => {
+    storageAdminApi.getStorageOverview.mockResolvedValue({ storageRisk: {}, latestJob: {} })
+    storageAdminApi.getStorageUsageTrend.mockResolvedValue([
+      { ts: '2026-06-07T10:05:00', mysqlBytes: 2 },
+      { ts: '2026-06-07T10:00:00', mysqlBytes: 1 }
+    ])
+
+    const wrapper = shallowMount(StorageGovernance, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.vm.trendRows.map((row) => row.mysqlBytes)).toEqual([1, 2])
   })
 })

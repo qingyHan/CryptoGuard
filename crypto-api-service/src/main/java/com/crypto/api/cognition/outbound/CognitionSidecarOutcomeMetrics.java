@@ -1,6 +1,7 @@
 package com.crypto.api.cognition.outbound;
 
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,9 @@ public class CognitionSidecarOutcomeMetrics implements CognitionSidecarOutcomeRe
 
     private final MeterRegistry meterRegistry;
 
+    @SuppressFBWarnings(
+            value = "EI_EXPOSE_REP2",
+            justification = "MeterRegistry 是由 Spring 管理并按设计共享的线程安全指标基础设施")
     public CognitionSidecarOutcomeMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
     }

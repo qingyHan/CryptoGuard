@@ -3,14 +3,11 @@
     <div class="status-left">
       <RealtimeStatusCard
         :active="isLive"
-        :connected="wsConnected"
+        :connected="fallbackAvailable"
         :reconnecting="wsReconnecting"
         title=""
         variant="inline"
         compact
-        standby-label="POLLING"
-        offline-label="OFFLINE"
-        reconnecting-label="RECONNECT"
       />
       <span class="update-info">
         <el-icon><Clock /></el-icon>
@@ -27,7 +24,12 @@
           <el-icon><VideoPlay v-if="!autoRefresh" /><VideoPause v-else /></el-icon>
           {{ autoRefresh ? '暂停' : '自动' }}
         </el-button>
-        <el-button type="success" :loading="loading" @click="$emit('refresh')">
+        <el-button
+          type="success"
+          :loading="loading"
+          aria-label="立即刷新行情"
+          @click="$emit('refresh')"
+        >
           <el-icon><Refresh /></el-icon>
         </el-button>
       </el-button-group>
@@ -51,6 +53,10 @@ defineProps({
     default: false
   },
   wsReconnecting: {
+    type: Boolean,
+    default: false
+  },
+  fallbackAvailable: {
     type: Boolean,
     default: false
   },
@@ -86,12 +92,13 @@ defineEmits(['toggle-auto-refresh', 'refresh'])
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  background: linear-gradient(135deg, #eaf3fb 0%, #d6eaff 100%);
-  color: #2d3a4a;
+  background: color-mix(in srgb, var(--color-brand-500) 8%, var(--color-bg-card));
+  color: var(--color-text-primary);
   padding: 14px 20px;
-  border-radius: 8px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
   margin-bottom: 20px;
-  box-shadow: 0 2px 8px rgba(111, 168, 220, 0.1);
+  box-shadow: var(--shadow-xs);
 }
 
 .status-left {
@@ -109,15 +116,21 @@ defineEmits(['toggle-auto-refresh', 'refresh'])
 .update-info,
 .refresh-countdown {
   font-size: 14px;
-  color: #4a5568;
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
 .refresh-countdown {
-  color: #e67e22;
+  color: var(--color-warning);
   font-weight: 500;
+}
+
+@media (max-width: 1280px) {
+  .status-left {
+    gap: 12px;
+  }
 }
 
 @media (max-width: 768px) {
@@ -129,12 +142,6 @@ defineEmits(['toggle-auto-refresh', 'refresh'])
   .status-left {
     flex-wrap: wrap;
     justify-content: center;
-  }
-}
-
-@media (max-width: 1200px) {
-  .status-left {
-    gap: 12px;
   }
 }
 </style>

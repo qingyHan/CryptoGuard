@@ -25,19 +25,20 @@ import java.sql.SQLException;
 public class DwsKlineClickHouseSink implements Sink<KlineData> {
 
     private static final long serialVersionUID = 1L;
-    private static final int LOW_LATENCY_BATCH_SIZE = 1;
+    private static final int BATCH_SIZE = 100;
+    private static final long FLUSH_INTERVAL_MS = 1000L;
 
     private final String clickhouseUrl;
     private final String password;
-    /** Target DWS table, e.g. {@code dws_kline_1m}, {@code dws_kline_5m}, etc. */
+    /** 目标 DWS 表，例如 {@code dws_kline_1m} 或 {@code dws_kline_5m}。 */
     private final String tableName;
 
-    /** Backward-compatible constructor — defaults to {@code dws_kline_1m}. */
+    /** 兼容构造函数，默认写入 {@code dws_kline_1m}。 */
     public DwsKlineClickHouseSink(String clickhouseUrl, String password) {
         this(clickhouseUrl, password, "dws_kline_1m");
     }
 
-    /** Multi-timeframe constructor; {@code tableName} must match the ClickHouse DDL. */
+    /** 多周期构造函数；{@code tableName} 必须与 ClickHouse DDL 一致。 */
     public DwsKlineClickHouseSink(String clickhouseUrl, String password, String tableName) {
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
@@ -46,15 +47,17 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
 
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
-        return new DwsKlineSinkWriter(clickhouseUrl, password, tableName);
+        return new DwsKlineSinkWriter(clickhouseUrl, password, tableName,
+                context.getProcessingTimeService());
     }
 
     private static class DwsKlineSinkWriter extends AbstractClickHouseSinkWriter<KlineData> {
 
         private final String tableName;
 
-        DwsKlineSinkWriter(String clickhouseUrl, String password, String tableName) {
-            super(clickhouseUrl, password, LOW_LATENCY_BATCH_SIZE);
+        DwsKlineSinkWriter(String clickhouseUrl, String password, String tableName,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
             this.tableName = tableName;
         }
 
@@ -84,7 +87,7 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
             ps.setInt(10, kline.getTrades() != null ? kline.getTrades() : 0);
         }
 
-        /** 避免科学计数法格式导致 ClickHouse JDBC 担閔 */
+        /** 避免科学计数法格式引发 ClickHouse JDBC 序列化异常。 */
         private static java.math.BigDecimal safeBD(java.math.BigDecimal v) {
             if (v == null) return java.math.BigDecimal.ZERO;
             return new java.math.BigDecimal(v.toPlainString());

@@ -418,22 +418,24 @@ export function closeWebSocket() {
 
 export function forceCloseWebSocket() {
   connectRefCount = 0
+  subscriptions.forEach((sub) => {
+    try {
+      sub.unsubscribe()
+    } catch (e) {
+      // ignore
+    }
+  })
+  subscriptions.clear()
+
   if (stompClient) {
-    subscriptions.forEach((sub) => {
-      try {
-        sub.unsubscribe()
-      } catch (e) {
-        // ignore
-      }
-    })
-    subscriptions.clear()
     stompClient.deactivate()
-    stompClient = null
-    isConnected = false
-    Object.keys(callbacks).forEach((key) => {
-      callbacks[key].clear()
-    })
   }
+  stompClient = null
+  isConnected = false
+  featureRefCount.clear()
+  Object.keys(callbacks).forEach((key) => {
+    callbacks[key].clear()
+  })
 }
 
 /**

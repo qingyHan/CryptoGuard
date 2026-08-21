@@ -25,6 +25,7 @@ from crypto_cognition_sidecar.integrations.java_api import get_java_client
 
 logger = logging.getLogger("crypto_cognition_sidecar.agent.tools.query_funding_rate")
 
+
 def to_futures_symbol(symbol: str) -> str:
     """BASE-QUOTE(BTC-USDT) / BTC_USDT → Binance 期货 BTCUSDT。"""
     if not symbol:

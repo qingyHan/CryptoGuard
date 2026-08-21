@@ -1,8 +1,12 @@
 package com.crypto.api.cognition.routing;
 
+import org.springframework.web.util.UriUtils;
+
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Cognition 公共路由所有权注册表。
@@ -14,6 +18,7 @@ import java.util.Optional;
 public final class CognitionRouteOwnership {
 
     private static final Map<String, Policy> POLICIES = buildPolicies();
+    private static final Pattern SAFE_PATH_VARIABLE = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
 
     private CognitionRouteOwnership() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
@@ -63,7 +68,16 @@ public final class CognitionRouteOwnership {
             String resolved = pythonPath;
             if (pathVariables != null) {
                 for (Map.Entry<String, String> entry : pathVariables.entrySet()) {
-                    resolved = resolved.replace("{" + entry.getKey() + "}", entry.getValue());
+                    String value = entry.getValue();
+                    if (value == null || value.isBlank()) {
+                        throw new IllegalArgumentException("Path variable is required: " + entry.getKey());
+                    }
+                    if (!SAFE_PATH_VARIABLE.matcher(value).matches()) {
+                        throw new IllegalArgumentException("Unsafe path variable: " + entry.getKey());
+                    }
+                    resolved = resolved.replace(
+                            "{" + entry.getKey() + "}",
+                            UriUtils.encodePathSegment(value, StandardCharsets.UTF_8));
                 }
             }
             if (resolved.matches(".*\\{[^/]+}.*")) {
@@ -77,6 +91,7 @@ public final class CognitionRouteOwnership {
         Map<String, Policy> policies = new LinkedHashMap<>();
 
         pythonPrimary(policies, "/api/cognition/chat", "/api/cognition/agent/chat");
+        pythonPrimary(policies, "/api/cognition/chat/stream", "/api/cognition/agent/chat/stream");
         pythonPrimary(policies, "/api/cognition/chat/sessions", "/api/cognition/agent/sessions");
         pythonPrimary(policies,
                 "/api/cognition/chat/sessions/{sessionId}/messages",
@@ -115,12 +130,6 @@ public final class CognitionRouteOwnership {
                 "/api/cognition/ops/diagnose",
                 "Python 诊断不可用或返回无效结构时使用 Java 运行证据规则");
         javaOnly(policies, "/api/cognition/scaling/suggestions");
-        javaOnly(policies, "/api/cognition/dashboard/save");
-        javaOnly(policies, "/api/cognition/dashboard/load/{id}");
-        javaOnly(policies, "/api/cognition/dashboard/share");
-        javaOnly(policies, "/api/cognition/dashboard/share/{shareCode}");
-        javaOnly(policies, "/api/cognition/dashboard/gallery");
-
         return Map.copyOf(policies);
     }
 

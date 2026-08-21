@@ -29,11 +29,27 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: logs
+              mountPath: /app/logs
+          env:
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: CLICKHOUSE_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: REDIS_PASSWORD
+            - name: SYMBOL_MAPPING_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD
           envFrom:
             - configMapRef:
                 name: crypto-config
-            - secretRef:
-                name: crypto-secrets
           livenessProbe:
             httpGet:
               path: /actuator/health
@@ -56,4 +72,6 @@ spec:
               memory: "1Gi"
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: logs
           emptyDir: {}

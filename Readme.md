@@ -13,24 +13,28 @@ CryptoGuard 是一个加密货币实时分析平台，当前聚焦“证据可�
 
 ## 项目文档入口
 
-- 文档总入口与治理规则：`docs/README.md`
-- 系统架构与数据流：`docs/architecture/system-overview.md`
-- 工程开发与接手规则：`docs/development/setup-and-handoff.md`
-- 命名、中文注释与跨语言边界：`docs/development/standards.md`
-- 当前可执行规划：`docs/plans/roadmap.md`
-- 架构决策：`docs/adr/`
+- 当前技术解释体系：`document/README.md`
+- 项目定位、模块边界与真实数据流：`document/01-快速入门/`
+- Flink、存储、API、AI 与前端源码深析：`document/02-技术深析/`
+- 构建、部署、排障与模型发布：`document/03-实战指南/`
+- 面试表达与专项问答：`document/04-面试手册/`
+- 首要任务、技术债与运行验收：`document/05-治理与演进/`
+- AI 源码重建交接清单：`docs/development/ai-codebase-handoff.md`（接手入口，仍以当前源码为最高事实）。
+- 其余历史材料保留在 `docs/`，只作为检索线索，不能覆盖当前源码事实。
 
 ## 本地最小启动
 
 ```bash
-cd /Users/hanqingyang.3/Desktop/project/crypto
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 ./scripts/local-minimal-up.sh
 ```
 
 全量容器启动入口：
 
 ```bash
-cd /Users/hanqingyang.3/Desktop/project/crypto
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
 bash scripts/up.sh
 ```
 
@@ -38,4 +42,4 @@ bash scripts/up.sh
 
 `local-minimal-up.sh` 与默认 compose 只服务本地开发。生产启动前必须以 `.env.example` 为清单，通过密钥管理或部署环境注入真实配置，并显式设置 `COGNITION_PY_ENV=prod`。
 
-生产环境禁止复用本地默认值：`admin123456`、`local-placeholder`、`POSTGRES_HOST_AUTH_METHOD=trust`、`changeme*`、`replace_with*`、空 internal token、空 LLM 凭据。必须注入真实 `JWT_SECRET`、`COGNITION_PY_INTERNAL_TOKEN`、`JAVA_API_INTERNAL_TOKEN`、数据库密码和 LLM base/model/key；两个方向的内部令牌不得复用，本地脚本里的便利默认值不得作为生产推荐路径。
+生产环境禁止复用本地默认值：`admin123456`、`local-placeholder`、`POSTGRES_HOST_AUTH_METHOD=trust`、`changeme*`、`replace_with*`、空 internal token、空 LLM 凭据。必须注入真实 `JWT_SECRET`、`COGNITION_PY_INTERNAL_TOKEN`、`JAVA_API_INTERNAL_TOKEN`、数据库密码和 LLM base/model/key；两个方向的内部令牌不得复用，本地脚本里的便利默认值不得作为生产推荐路径。三个对应的 `*_ROTATION` 值平时必须为空，只能按 `deploy/releases/prod/README.md` 的 prepare → activate → finalize 协议临时使用；禁止原地单阶段替换 JWT 或跨运行时令牌。

@@ -1,7 +1,7 @@
 <template>
-  <StrategiesPage />
+  <StrategiesWorkspace />
 </template>
 
 <script setup>
-import StrategiesPage from '@/features/strategies/StrategiesPage.vue'
+import StrategiesWorkspace from '@/features/strategies/StrategiesWorkspace.vue'
 </script>

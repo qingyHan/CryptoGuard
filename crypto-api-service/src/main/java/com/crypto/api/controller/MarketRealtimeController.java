@@ -82,7 +82,6 @@ public class MarketRealtimeController {
     }
 
     // 注：/api/market/overview 由 MarketDataController#getMarketOverview() 提供（行为一致）。
-    // 此处原本是 /api/v2/market/overview 的冗余别名，去版本化后会与之冲突，故移除。
 
     @GetMapping("/api/market/kline")
     public ApiResponse<Map<String, Object>> getKline(

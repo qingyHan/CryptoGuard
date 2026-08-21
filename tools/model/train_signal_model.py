@@ -69,24 +69,37 @@ def trend_to_bias(values: Iterable[str]) -> np.ndarray:
     return np.asarray(result, dtype=np.float32)
 
 
-def normalize_features(rsi: np.ndarray, macd: np.ndarray, vol: np.ndarray, trend: Iterable[str]) -> np.ndarray:
+def normalize_features(
+    rsi: np.ndarray, macd: np.ndarray, vol: np.ndarray, trend: Iterable[str]
+) -> np.ndarray:
     normalized_rsi = sigmoid((rsi.astype(np.float32) - 50.0) / 20.0)
     normalized_macd = np.tanh(macd.astype(np.float32) / 0.005)
     normalized_vol = 1.0 - 1.0 / (1.0 + np.maximum(vol.astype(np.float32), 0.0) / 0.02)
     trend_bias = trend_to_bias(trend)
-    return np.column_stack([normalized_rsi, normalized_macd, normalized_vol, trend_bias]).astype(np.float32)
+    return np.column_stack(
+        [normalized_rsi, normalized_macd, normalized_vol, trend_bias]
+    ).astype(np.float32)
 
 
-def generate_synthetic_training_data(n_samples: int = 10000, seed: int = 42) -> TrainingDataset:
+def generate_synthetic_training_data(
+    n_samples: int = 10000, seed: int = 42
+) -> TrainingDataset:
     rng = np.random.RandomState(seed)
 
     rsi_raw = rng.normal(50, 15, n_samples).clip(5, 95)
     macd_raw = rng.normal(0, 0.008, n_samples)
     vol_raw = rng.exponential(0.02, n_samples).clip(0.001, 0.2)
-    trend_raw = rng.choice(["BULLISH", "BEARISH", "NEUTRAL"], n_samples, p=[0.35, 0.30, 0.35])
+    trend_raw = rng.choice(
+        ["BULLISH", "BEARISH", "NEUTRAL"], n_samples, p=[0.35, 0.30, 0.35]
+    )
 
     features = normalize_features(rsi_raw, macd_raw, vol_raw, trend_raw)
-    signal = 0.9 * features[:, 1] + 0.6 * features[:, 0] - 0.3 * features[:, 2] + features[:, 3]
+    signal = (
+        0.9 * features[:, 1]
+        + 0.6 * features[:, 0]
+        - 0.3 * features[:, 2]
+        + features[:, 3]
+    )
     noise = rng.normal(0, 0.3, n_samples)
     prob = sigmoid(signal + noise)
     labels = (prob > 0.5).astype(int)
@@ -102,6 +115,7 @@ def generate_synthetic_training_data(n_samples: int = 10000, seed: int = 42) -> 
             "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
             "sampleCount": int(n_samples),
             "labelRule": "simulated-direction",
+            "promotionEligible": False,
         },
     )
 
@@ -114,7 +128,9 @@ def sanitize_identifier(value: str, allowed: set[str]) -> str:
 
 
 def sanitize_symbols(symbols: str) -> list[str]:
-    values = [item.strip().upper() for item in str(symbols or "").split(",") if item.strip()]
+    values = [
+        item.strip().upper() for item in str(symbols or "").split(",") if item.strip()
+    ]
     safe = []
     for value in values:
         if not value.replace("-", "").replace("_", "").isalnum():
@@ -244,7 +260,13 @@ FORMAT JSONEachRow
     trend = [row.get("trend") for row in rows]
     labels = np.asarray([int(row["label"]) for row in rows], dtype=int)
     features = normalize_features(rsi, macd, vol, trend)
-    feature_versions = sorted({str(row.get("featureVersion") or "") for row in rows if row.get("featureVersion")})
+    feature_versions = sorted(
+        {
+            str(row.get("featureVersion") or "")
+            for row in rows
+            if row.get("featureVersion")
+        }
+    )
     regime_distribution: dict[str, int] = {}
     for row in rows:
         regime = str(row.get("marketRegime") or "UNKNOWN")
@@ -274,7 +296,9 @@ FORMAT JSONEachRow
             "regimeVolThreshold": regime_vol_threshold,
             "regimeTrendThreshold": regime_trend_threshold,
             "regimeDistribution": regime_distribution,
-            "labelRule": "regime-aware-future-return-bps" if args.regime_aware_labels else "future-return-bps",
+            "labelRule": "regime-aware-future-return-bps"
+            if args.regime_aware_labels
+            else "future-return-bps",
         },
     )
 
@@ -292,7 +316,7 @@ def resolve_training_dataset(args: argparse.Namespace) -> TrainingDataset:
                 )
             return dataset
         except Exception as exc:
-            if args.source == "clickhouse" or not args.fallback_synthetic:
+            if not args.fallback_synthetic:
                 raise
             print(f"\nClickHouse 训练样本不可用，自动回退 synthetic: {exc}")
     return generate_synthetic_training_data(args.samples, args.seed)
@@ -306,7 +330,7 @@ def train_xgboost(X_train, y_train, X_test, y_test, seed: int) -> xgb.XGBClassif
         objective="binary:logistic",
         eval_metric="logloss",
         random_state=seed,
-        n_jobs=-1,
+        n_jobs=max(1, min(4, os.cpu_count() or 1)),
     )
     model.fit(X_train, y_train, eval_set=[(X_test, y_test)], verbose=False)
     return model
@@ -314,19 +338,34 @@ def train_xgboost(X_train, y_train, X_test, y_test, seed: int) -> xgb.XGBClassif
 
 def split_dataset(dataset: TrainingDataset, seed: int):
     labels = dataset.labels
-    stratify = labels if len(set(labels.tolist())) == 2 and min(np.bincount(labels)) >= 2 else None
-    return train_test_split(dataset.features, labels, test_size=0.2, random_state=seed, stratify=stratify)
+    stratify = (
+        labels
+        if len(set(labels.tolist())) == 2 and min(np.bincount(labels)) >= 2
+        else None
+    )
+    return train_test_split(
+        dataset.features, labels, test_size=0.2, random_state=seed, stratify=stratify
+    )
 
 
 def model_metrics(model: xgb.XGBClassifier, X_train, y_train, X_test, y_test) -> dict:
     y_pred = model.predict(X_test)
     accuracy = accuracy_score(y_test, y_pred)
-    report = classification_report(y_test, y_pred, target_names=["DOWN", "UP"], output_dict=True, zero_division=0)
-    print("\n=== XGBoost 评估 ===")
+    report = classification_report(
+        y_test, y_pred, target_names=["DOWN", "UP"], output_dict=True, zero_division=0
+    )
+    print("\n=== XGBoost 来源模型评估（不直接部署） ===")
     print(f"  准确率: {accuracy:.4f}")
-    print(f"  特征重要性: {dict(zip(['rsi', 'macd', 'vol', 'trend'], model.feature_importances_.tolist()))}")
-    print(classification_report(y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0))
+    print(
+        f"  特征重要性: {dict(zip(['rsi', 'macd', 'vol', 'trend'], model.feature_importances_.tolist()))}"
+    )
+    print(
+        classification_report(
+            y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0
+        )
+    )
     return {
+        "algorithm": "XGBOOST_SOURCE_MODEL",
         "trainSamples": int(len(X_train)),
         "testSamples": int(len(X_test)),
         "accuracy": round(float(accuracy), 4),
@@ -354,8 +393,13 @@ def export_weights_json(
         "version": model_version,
         "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
         "featureNames": FEATURE_NAMES,
-        "featureImportances": {name: round(float(imp), 6) for name, imp in zip(FEATURE_NAMES, importances)},
-        "normalizedWeights": {name: round(float(weight), 6) for name, weight in zip(FEATURE_NAMES, normalized)},
+        "featureImportances": {
+            name: round(float(imp), 6) for name, imp in zip(FEATURE_NAMES, importances)
+        },
+        "normalizedWeights": {
+            name: round(float(weight), 6)
+            for name, weight in zip(FEATURE_NAMES, normalized)
+        },
         "linearWeights": {
             "normalizedRsi": round(float(normalized[0] * 2.0), 4),
             "normalizedMacd": round(float(normalized[1] * 2.0), 4),
@@ -364,16 +408,57 @@ def export_weights_json(
         },
         "bias": 0.0,
         "metadata": {
-            **metrics,
+            "deploymentModelFamily": "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE",
+            "sourceModelMetrics": metrics,
             "dataset": dataset_metadata,
             "generatedAt": datetime.now(timezone.utc).isoformat(),
         },
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"\n权重 JSON 已导出: {output_path}")
     return weights_data
+
+
+def deployed_model_metrics(
+    weights_data: dict, X_train, y_train, X_test, y_test
+) -> dict:
+    """评估真正写入 ONNX 的线性 Sigmoid 模型，而不是来源 XGBoost 模型。"""
+    weights = np.asarray(
+        [weights_data["linearWeights"][name] for name in FEATURE_NAMES],
+        dtype=np.float32,
+    )
+    bias = float(weights_data["bias"])
+    scores = sigmoid(np.matmul(X_test.astype(np.float32), weights) + bias)
+    predictions = (scores >= 0.5).astype(int)
+    accuracy = accuracy_score(y_test, predictions)
+    report = classification_report(
+        y_test,
+        predictions,
+        target_names=["DOWN", "UP"],
+        output_dict=True,
+        zero_division=0,
+    )
+    print("\n=== 部署 ONNX 线性模型评估 ===")
+    print(f"  准确率: {accuracy:.4f}")
+    print(
+        classification_report(
+            y_test, predictions, target_names=["DOWN", "UP"], zero_division=0
+        )
+    )
+    return {
+        "algorithm": "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE",
+        "trainSamples": int(len(X_train)),
+        "testSamples": int(len(X_test)),
+        "accuracy": round(float(accuracy), 4),
+        "downPrecision": round(float(report["DOWN"]["precision"]), 4),
+        "upPrecision": round(float(report["UP"]["precision"]), 4),
+        "downRecall": round(float(report["DOWN"]["recall"]), 4),
+        "upRecall": round(float(report["UP"]["recall"]), 4),
+    }
 
 
 def build_onnx_model(weights_data: dict) -> onnx.ModelProto:
@@ -383,12 +468,16 @@ def build_onnx_model(weights_data: dict) -> onnx.ModelProto:
 
     input_tensor = helper.make_tensor_value_info("features", TensorProto.FLOAT, [1, 4])
     output_tensor = helper.make_tensor_value_info("score", TensorProto.FLOAT, [1, 1])
-    weights = helper.make_tensor("linear_weight", TensorProto.FLOAT, dims=[4, 1], vals=w_vals)
+    weights = helper.make_tensor(
+        "linear_weight", TensorProto.FLOAT, dims=[4, 1], vals=w_vals
+    )
     bias = helper.make_tensor("linear_bias", TensorProto.FLOAT, dims=[1], vals=[b_val])
 
     graph = helper.make_graph(
         [
-            helper.make_node("MatMul", ["features", "linear_weight"], ["linear_output"]),
+            helper.make_node(
+                "MatMul", ["features", "linear_weight"], ["linear_output"]
+            ),
             helper.make_node("Add", ["linear_output", "linear_bias"], ["logit"]),
             helper.make_node("Sigmoid", ["logit"], ["score"]),
         ],
@@ -397,8 +486,24 @@ def build_onnx_model(weights_data: dict) -> onnx.ModelProto:
         [output_tensor],
         [weights, bias],
     )
-    model = helper.make_model(graph, producer_name="crypto-ml-pipeline", opset_imports=[helper.make_opsetid("", 17)])
+    model = helper.make_model(
+        graph,
+        producer_name="crypto-ml-pipeline",
+        opset_imports=[helper.make_opsetid("", 17)],
+    )
     model.ir_version = 9
+    helper.set_model_props(
+        model,
+        {
+            "featurePreprocessingVersion": str(
+                weights_data["featurePreprocessingVersion"]
+            ),
+            "featureNames": json.dumps(
+                weights_data["featureNames"], separators=(",", ":")
+            ),
+            "modelVersion": str(weights_data["version"]),
+        },
+    )
     onnx.checker.check_model(model)
     return model
 
@@ -418,6 +523,7 @@ def write_registry_manifest(
     weights_path: pathlib.Path,
     onnx_path: pathlib.Path,
     metrics: dict,
+    source_model_metrics: dict,
 ) -> dict:
     manifest = {
         "role": args.role,
@@ -430,7 +536,9 @@ def write_registry_manifest(
         ),
         "trainingWindow": dataset_metadata.get("trainingWindow", ""),
         "trainingDataset": dataset_metadata.get("trainingDataset", ""),
-        "status": "TRAINED",
+        "status": "BOOTSTRAP"
+        if dataset_metadata.get("source") == "synthetic"
+        else "TRAINED",
         "registeredBy": args.registered_by,
         "artifacts": {
             "onnx": str(onnx_path),
@@ -439,60 +547,114 @@ def write_registry_manifest(
             "weightsSha256": sha256_file(weights_path),
         },
         "metrics": metrics,
+        "sourceModelMetrics": source_model_metrics,
         "dataset": dataset_metadata,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
     }
-    output_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"Registry manifest 已导出: {output_path}")
     return manifest
 
 
 def verify_onnx(onnx_path: pathlib.Path, features: np.ndarray) -> None:
-    try:
-        import onnxruntime as ort
-    except ImportError:
-        print("\nonnxruntime 未安装，跳过推断验证（Java 侧仍可正常使用）")
-        return
+    import onnxruntime as ort
+
     sess = ort.InferenceSession(str(onnx_path))
     test_input = features[:5].astype(np.float32)
-    result = sess.run(["score"], {"features": test_input})
+    scores = [
+        float(sess.run(["score"], {"features": feature.reshape(1, 4)})[0][0][0])
+        for feature in test_input
+    ]
     print("\n=== ONNX 推断验证（前 5 条） ===")
-    for i, (feat, score) in enumerate(zip(test_input, result[0])):
-        print(f"  [{i}] features={feat.tolist()} -> score={score[0]:.4f}")
+    for i, (feat, score) in enumerate(zip(test_input, scores)):
+        print(f"  [{i}] features={feat.tolist()} -> score={score:.4f}")
 
 
 def parse_args() -> argparse.Namespace:
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    default_output = repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
+    default_output = (
+        repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
+    )
 
-    parser = argparse.ArgumentParser(description="Train signal model and export ONNX/registry artifacts.")
-    parser.add_argument("--source", choices=["auto", "clickhouse", "synthetic"], default="clickhouse")
-    parser.add_argument("--clickhouse-url", default=os.getenv("CLICKHOUSE_HTTP_URL", "http://localhost:8123"))
-    parser.add_argument("--database", default=os.getenv("CLICKHOUSE_DATABASE", "crypto_data"))
+    parser = argparse.ArgumentParser(
+        description="Train signal model and export ONNX/registry artifacts."
+    )
+    parser.add_argument(
+        "--source", choices=["auto", "clickhouse", "synthetic"], default="clickhouse"
+    )
+    parser.add_argument(
+        "--clickhouse-url",
+        default=os.getenv("CLICKHOUSE_HTTP_URL", "http://localhost:8123"),
+    )
+    parser.add_argument(
+        "--database", default=os.getenv("CLICKHOUSE_DATABASE", "crypto_data")
+    )
     parser.add_argument("--clickhouse-user", default=os.getenv("CLICKHOUSE_USER"))
-    parser.add_argument("--clickhouse-password", default=os.getenv("CLICKHOUSE_PASSWORD"))
+    parser.add_argument(
+        "--clickhouse-password", default=os.getenv("CLICKHOUSE_PASSWORD")
+    )
     parser.add_argument("--clickhouse-timeout", type=int, default=30)
-    parser.add_argument("--symbols", default=os.getenv("MODEL_TRAIN_SYMBOLS", ",".join(DEFAULT_SYMBOLS)))
+    parser.add_argument(
+        "--symbols", default=os.getenv("MODEL_TRAIN_SYMBOLS", ",".join(DEFAULT_SYMBOLS))
+    )
     parser.add_argument("--timeframe", default=os.getenv("MODEL_TRAIN_TIMEFRAME", "1m"))
-    parser.add_argument("--lookback-days", type=int, default=int(os.getenv("MODEL_TRAIN_LOOKBACK_DAYS", "30")))
-    parser.add_argument("--horizon-minutes", type=int, default=int(os.getenv("MODEL_TRAIN_HORIZON_MINUTES", "15")))
-    parser.add_argument("--neutral-bps", type=float, default=float(os.getenv("MODEL_TRAIN_NEUTRAL_BPS", "5")))
-    parser.add_argument("--regime-aware-labels", action=argparse.BooleanOptionalAction,
-                        default=os.getenv("MODEL_TRAIN_REGIME_AWARE_LABELS", "true").lower() != "false")
-    parser.add_argument("--regime-vol-threshold", type=float,
-                        default=float(os.getenv("MODEL_TRAIN_REGIME_VOL_THRESHOLD", "0.04")))
-    parser.add_argument("--regime-trend-threshold", type=float,
-                        default=float(os.getenv("MODEL_TRAIN_REGIME_TREND_THRESHOLD", "0.002")))
-    parser.add_argument("--limit", type=int, default=int(os.getenv("MODEL_TRAIN_LIMIT", "50000")))
-    parser.add_argument("--min-samples", type=int, default=int(os.getenv("MODEL_TRAIN_MIN_SAMPLES", "1000")))
-    parser.add_argument("--samples", type=int, default=10000, help="Synthetic sample count.")
+    parser.add_argument(
+        "--lookback-days",
+        type=int,
+        default=int(os.getenv("MODEL_TRAIN_LOOKBACK_DAYS", "30")),
+    )
+    parser.add_argument(
+        "--horizon-minutes",
+        type=int,
+        default=int(os.getenv("MODEL_TRAIN_HORIZON_MINUTES", "15")),
+    )
+    parser.add_argument(
+        "--neutral-bps",
+        type=float,
+        default=float(os.getenv("MODEL_TRAIN_NEUTRAL_BPS", "5")),
+    )
+    parser.add_argument(
+        "--regime-aware-labels",
+        action=argparse.BooleanOptionalAction,
+        default=os.getenv("MODEL_TRAIN_REGIME_AWARE_LABELS", "true").lower() != "false",
+    )
+    parser.add_argument(
+        "--regime-vol-threshold",
+        type=float,
+        default=float(os.getenv("MODEL_TRAIN_REGIME_VOL_THRESHOLD", "0.04")),
+    )
+    parser.add_argument(
+        "--regime-trend-threshold",
+        type=float,
+        default=float(os.getenv("MODEL_TRAIN_REGIME_TREND_THRESHOLD", "0.002")),
+    )
+    parser.add_argument(
+        "--limit", type=int, default=int(os.getenv("MODEL_TRAIN_LIMIT", "50000"))
+    )
+    parser.add_argument(
+        "--min-samples",
+        type=int,
+        default=int(os.getenv("MODEL_TRAIN_MIN_SAMPLES", "1000")),
+    )
+    parser.add_argument(
+        "--samples", type=int, default=10000, help="Synthetic sample count."
+    )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--fallback-synthetic", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument(
+        "--fallback-synthetic", action=argparse.BooleanOptionalAction, default=False
+    )
     parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
     parser.add_argument("--model-name", default=os.getenv("MODEL_TRAIN_NAME", "dl-v1"))
     parser.add_argument("--role", default=os.getenv("MODEL_TRAIN_ROLE", "canary"))
-    parser.add_argument("--model-version", default=os.getenv("MODEL_TRAIN_VERSION", "dl-v1.onnx-v1"))
-    parser.add_argument("--registered-by", default=os.getenv("MODEL_TRAIN_REGISTERED_BY", "training-script"))
+    parser.add_argument(
+        "--model-version", default=os.getenv("MODEL_TRAIN_VERSION", "dl-v1.onnx-v1")
+    )
+    parser.add_argument(
+        "--registered-by",
+        default=os.getenv("MODEL_TRAIN_REGISTERED_BY", "training-script"),
+    )
     return parser.parse_args()
 
 
@@ -504,26 +666,48 @@ def main() -> None:
     print("=== 训练数据 ===")
     print(f"  来源: {dataset.metadata['source']}")
     print(f"  样本数: {len(dataset.labels)}")
-    print(f"  标签分布: UP={int(dataset.labels.sum())}, DOWN={int(len(dataset.labels) - dataset.labels.sum())}")
+    print(
+        f"  标签分布: UP={int(dataset.labels.sum())}, DOWN={int(len(dataset.labels) - dataset.labels.sum())}"
+    )
     print(f"  训练窗口: {dataset.metadata.get('trainingWindow')}")
 
     model = train_xgboost(X_train, y_train, X_test, y_test, args.seed)
-    metrics = model_metrics(model, X_train, y_train, X_test, y_test)
+    source_model_metrics = model_metrics(model, X_train, y_train, X_test, y_test)
 
     output_dir = args.output_dir
     weights_path = output_dir / "baseline_weights.json"
     onnx_path = output_dir / "signal_model.onnx"
     manifest_path = output_dir / "model_registry_manifest.json"
 
-    weights_data = export_weights_json(model, weights_path, args.model_version, metrics, dataset.metadata)
+    weights_data = export_weights_json(
+        model,
+        weights_path,
+        args.model_version,
+        source_model_metrics,
+        dataset.metadata,
+    )
+    metrics = deployed_model_metrics(weights_data, X_train, y_train, X_test, y_test)
+    weights_data["metadata"]["deployedModelMetrics"] = metrics
+    weights_path.write_text(
+        json.dumps(weights_data, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     onnx_model = build_onnx_model(weights_data)
     output_dir.mkdir(parents=True, exist_ok=True)
     onnx.save(onnx_model, str(onnx_path))
     print(f"ONNX 模型已导出: {onnx_path}")
     print(f"  权重: {weights_data['linearWeights']}")
 
-    write_registry_manifest(manifest_path, args, dataset.metadata, weights_path, onnx_path, metrics)
     verify_onnx(onnx_path, dataset.features)
+    write_registry_manifest(
+        manifest_path,
+        args,
+        dataset.metadata,
+        weights_path,
+        onnx_path,
+        metrics,
+        source_model_metrics,
+    )
 
     print(f"\n训练完成。产物目录: {output_dir}")
 

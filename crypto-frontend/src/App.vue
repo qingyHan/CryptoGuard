@@ -7,10 +7,15 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { provide, ref } from 'vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { THEME_KEY } from 'vue-echarts'
+import { useTheme } from '@/composables/useTheme'
 
 const locale = ref(zhCn)
+const { chartThemeName } = useTheme()
+
+provide(THEME_KEY, chartThemeName)
 </script>
 
 <style>

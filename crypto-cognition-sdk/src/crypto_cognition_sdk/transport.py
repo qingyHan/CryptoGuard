@@ -87,7 +87,10 @@ class HttpTransport:
                     if not response.content:
                         return None
                     if "application/json" in response.headers.get("content-type", ""):
-                        return response.json()
+                        try:
+                            return response.json()
+                        except ValueError as exc:
+                            raise CognitionAPIError(502, path, "服务端返回了无效 JSON") from exc
                     return response.text
                 last_error = CognitionAPIError(response.status_code, path, response.text[:500])
                 if response.status_code < 500:

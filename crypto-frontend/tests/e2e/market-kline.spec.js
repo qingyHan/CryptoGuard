@@ -12,6 +12,8 @@
  * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
+import { expectNoAccessibilityViolations } from './support/accessibility.js'
+import { expectStableScreenshot } from './support/visual-regression.js'
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -233,6 +235,48 @@ test('market page renders with "实时行情" heading', async ({ page }) => {
   await page.goto('/market')
 
   await expect(page.getByText('实时行情')).toBeVisible()
+})
+
+test('market dark theme uses semantic surfaces without light-mode white panels', async ({
+  page
+}, testInfo) => {
+  await bootstrapSession(page)
+  await page.addInitScript(() => {
+    localStorage.setItem('crypto-guard-theme', 'dark')
+  })
+  await setupMarketMocks(page)
+
+  await page.goto('/market')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.locator('.market-card').first()).toBeVisible({ timeout: 10_000 })
+
+  const surfaces = await page.evaluate(() => {
+    const resolveToken = (token) => {
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = `var(${token})`
+      document.body.appendChild(probe)
+      const value = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return value
+    }
+    const backgroundOf = (selector) =>
+      getComputedStyle(document.querySelector(selector)).backgroundColor
+
+    return {
+      card: backgroundOf('.market-card'),
+      summary: backgroundOf('.summary-item'),
+      metric: backgroundOf('.compare-metrics .metric'),
+      expectedCard: resolveToken('--color-bg-card'),
+      expectedHover: resolveToken('--color-bg-hover')
+    }
+  })
+
+  expect(surfaces.card).toBe(surfaces.expectedCard)
+  expect(surfaces.summary).toBe(surfaces.expectedCard)
+  expect(surfaces.metric).toBe(surfaces.expectedHover)
+  await expectNoAccessibilityViolations(page, expect)
+  await expectStableScreenshot(page, expect, 'market-dark.png')
+  await page.screenshot({ path: testInfo.outputPath('market-dark.png'), fullPage: true })
 })
 
 test('market list displays BTC-USDT and ETH-USDT rows', async ({ page }) => {

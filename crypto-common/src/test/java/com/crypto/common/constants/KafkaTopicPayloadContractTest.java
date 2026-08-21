@@ -102,7 +102,7 @@ class KafkaTopicPayloadContractTest {
     }
 
     private static TradeEvent tradeEvent() {
-        return TradeEvent.builder()
+        TradeEvent event = TradeEvent.builder()
                 .eventType("trade")
                 .eventTime(1_780_000_000_001L)
                 .symbol("BTC-USDT")
@@ -119,6 +119,8 @@ class KafkaTopicPayloadContractTest {
                 .clockSkewMs(-2L)
                 .dqScore(new BigDecimal("0.9900"))
                 .build();
+        event.ensureCanonicalMetadata();
+        return event;
     }
 
     private static DqRejectedTradeEvent dqRejectedTradeEvent() {
@@ -246,6 +248,12 @@ class KafkaTopicPayloadContractTest {
                 assertEquals("BTC-USDT", event.getSymbol());
                 assertEquals(new BigDecimal("92500.50000000"), event.getPrice());
                 assertEquals(-2L, event.getClockSkewMs());
+                assertEquals(TradeEvent.SCHEMA_ID, event.getSchemaVersion());
+                assertNotNull(event.getEventId());
+                assertNotNull(event.getIngestTime());
+                assertEquals("SELL", event.getSide());
+                assertEquals(0, new BigDecimal("11419.813878390")
+                        .compareTo(event.getQuoteQuantity()));
             }
             case KafkaTopics.CRYPTO_TRADES_DQ_QUARANTINE -> {
                 DqRejectedTradeEvent event = (DqRejectedTradeEvent) restored;

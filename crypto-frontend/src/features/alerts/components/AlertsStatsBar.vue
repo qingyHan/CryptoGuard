@@ -3,14 +3,11 @@
     <RealtimeStatusCard
       class="stat-item"
       :active="wsConnected"
-      :connected="wsConnected"
+      :connected="fallbackAvailable"
       :reconnecting="wsReconnecting"
       title="预警监控"
       variant="stat"
       compact
-      standby-label="POLLING"
-      offline-label="OFFLINE"
-      reconnecting-label="RECONNECT"
     />
     <!--
       [UI 一致性修复]
@@ -69,6 +66,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  fallbackAvailable: {
+    type: Boolean,
+    default: false
+  },
   pagination: {
     type: Object,
     required: true
@@ -120,7 +121,7 @@ const totalAlertsCount = computed(() => {
 }
 
 .stat-item {
-  flex: 0 0 240px;
+  flex: 0 0 180px;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
@@ -139,7 +140,7 @@ const totalAlertsCount = computed(() => {
 
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(6, 118px);
+  grid-template-columns: repeat(6, 92px);
 }
 
 .metric-item {
@@ -149,7 +150,7 @@ const totalAlertsCount = computed(() => {
   justify-content: center;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: var(--space-5) var(--space-2) var(--space-5) var(--space-4);
+  padding: var(--space-5) var(--space-1) var(--space-5) var(--space-3);
   border-right: 1px solid var(--color-border-light);
 }
 
@@ -190,8 +191,8 @@ const totalAlertsCount = computed(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-2);
-  padding: 0 var(--space-4);
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
   min-width: max-content;
 }
 
@@ -224,17 +225,17 @@ const totalAlertsCount = computed(() => {
   color: var(--color-severity-low);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .alert-stats-bar {
     min-height: 88px;
   }
 
   .stat-item {
-    flex-basis: 200px;
+    flex-basis: 180px;
   }
 
   .metrics-grid {
-    grid-template-columns: repeat(6, 104px);
+    grid-template-columns: repeat(6, 92px);
   }
 
   .severity-stat {

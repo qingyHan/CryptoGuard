@@ -6,6 +6,14 @@ import {
 } from './dynamicViewOnChainFlow'
 
 describe('dynamic view on-chain flow helpers', () => {
+  const colors = {
+    'color-brand-500': 'theme-brand',
+    'color-cognition': 'theme-cognition',
+    'color-text-primary': 'theme-primary',
+    'color-text-secondary': 'theme-secondary',
+    'color-text-tertiary': 'theme-tertiary',
+    'color-border-strong': 'theme-border'
+  }
   const payload = {
     transfers: [
       {
@@ -38,13 +46,13 @@ describe('dynamic view on-chain flow helpers', () => {
   })
 
   it('builds an empty graph title when transfers are unavailable', () => {
-    expect(buildOnChainGraphOption(null)).toEqual({
-      title: { text: '暂无链上转移数据', textStyle: { color: '#64748b' } }
+    expect(buildOnChainGraphOption(null, colors)).toEqual({
+      title: { text: '暂无链上转移数据', textStyle: { color: 'theme-secondary' } }
     })
   })
 
   it('builds graph nodes and weighted transfer links', () => {
-    const option = buildOnChainGraphOption(payload)
+    const option = buildOnChainGraphOption(payload, colors)
 
     expect(option.backgroundColor).toBe('transparent')
     expect(option.series[0]).toMatchObject({
@@ -63,6 +71,7 @@ describe('dynamic view on-chain flow helpers', () => {
       category: 0,
       symbolSize: 35
     })
+    expect(option.series[0].data[0].itemStyle.color).toBe('theme-brand')
     expect(option.series[0].links[0]).toMatchObject({
       source: '0x1234...cdef',
       target: '0xabcd...7890',

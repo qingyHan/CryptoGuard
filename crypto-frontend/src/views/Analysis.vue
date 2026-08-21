@@ -1,7 +1,7 @@
 <template>
-  <AnalysisPage />
+  <AnalysisWorkspace />
 </template>
 
 <script setup>
-import AnalysisPage from '@/features/analysis/AnalysisPage.vue'
+import AnalysisWorkspace from '@/features/analysis/AnalysisWorkspace.vue'
 </script>

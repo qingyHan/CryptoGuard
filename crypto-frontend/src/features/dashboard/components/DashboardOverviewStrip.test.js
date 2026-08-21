@@ -19,6 +19,10 @@ const stubs = {
     props: ['label', 'price', 'change'],
     template:
       '<div>{{ label }} {{ Number(price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }} {{ change >= 0 ? "+" : "" }}{{ Number(change || 0).toFixed(2) }}%</div>'
+  },
+  AnimatedNumber: {
+    props: ['value', 'formatter'],
+    template: '<span>{{ formatter(value) }}</span>'
   }
 }
 

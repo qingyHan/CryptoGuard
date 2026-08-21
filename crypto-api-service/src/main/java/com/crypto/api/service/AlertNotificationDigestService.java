@@ -10,6 +10,7 @@ import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.common.utils.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -39,6 +40,7 @@ public class AlertNotificationDigestService {
     private final AlertNotificationChannelClient channelClient;
     private final Supplier<LocalDateTime> utcClock;
 
+    @Autowired
     public AlertNotificationDigestService(
             NotificationProperties properties,
             AlertNotificationDeliveryMapper deliveryMapper,

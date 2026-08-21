@@ -7,6 +7,8 @@ import { formatDateTime, formatMonthDayTime, formatTimeOnly, parseDateTime } fro
 import { normalizeSymbol as normalizeSymbolUtil } from '@/utils/formatters'
 import { resolveDashboardRefreshPlan } from '@/utils/dashboardRefreshPolicy'
 import { devError, devWarn } from '@/utils/devLog'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { useTheme } from '@/composables/useTheme'
 import {
   getConnectionStatus,
   subscribeToPriceUpdate,
@@ -16,10 +18,13 @@ import {
 export function useDashboardWorkspace() {
   const appStore = useAppStore()
   const marketStore = useMarketStore()
+  const { resolvedTheme } = useTheme()
+  const dashboardChartColors = computed(() => readChartTokens(resolvedTheme.value))
 
   // 加载状态
   const initialLoading = ref(true)
   const loadError = ref('')
+  const loadWarning = ref('')
 
   // 核心数据
   const coreData = reactive({
@@ -190,22 +195,7 @@ export function useDashboardWorkspace() {
         smooth: true,
         lineStyle: {
           width: 2,
-          // ECharts 不解析 CSS var，此处取 tokens.css --color-brand-500 的字面值；
-          // 集中式图表主题（读 token 生成）见 docs/plans/frontend-design.md 的图表主题章节。
-          color: '#3b82f6'
-        },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(59, 130, 246, 0.3)' },
-              { offset: 1, color: 'rgba(59, 130, 246, 0.05)' }
-            ]
-          }
+          color: dashboardChartColors.value['color-brand-500']
         }
       }
     ],
@@ -222,6 +212,7 @@ export function useDashboardWorkspace() {
   // 加载市场数据（仅后端数据源）
   const loadMarketData = async () => {
     const startTime = Date.now()
+    let sourceAvailable = false
     try {
       let dataList = []
 
@@ -240,6 +231,7 @@ export function useDashboardWorkspace() {
       const hasValidPrice = dataList.some(
         (item) => parseFloat(item.price || item.lastPrice || 0) > 0
       )
+      sourceAvailable = hasValidPrice
       if (!hasValidPrice) {
         devWarn('后端暂未返回有效市场价格')
       }
@@ -275,6 +267,7 @@ export function useDashboardWorkspace() {
       appStore.updateServiceStatus('api', 'error')
       coreData.dataLatency = 0
     }
+    return sourceAvailable
   }
 
   const applyRealtimeCorePrice = (payload) => {
@@ -339,6 +332,7 @@ export function useDashboardWorkspace() {
 
   // 加载K线数据（仅后端数据源）
   const loadKlineData = async () => {
+    let sourceAvailable = false
     try {
       let klineList = []
 
@@ -384,6 +378,7 @@ export function useDashboardWorkspace() {
             const tb = parseDateTime(b.timestamp)?.getTime() || 0
             return ta - tb
           })
+        sourceAvailable = klineData.value.length > 0
       } else {
         devWarn(`${selectedSymbol.value} 暂无K线数据`)
         if (klineData.value.length === 0) {
@@ -396,6 +391,7 @@ export function useDashboardWorkspace() {
         klineData.value = []
       }
     }
+    return sourceAvailable
   }
 
   // 加载预警数据
@@ -407,6 +403,7 @@ export function useDashboardWorkspace() {
         orderBy: 'trigger_time',
         orderDirection: 'desc'
       })
+      const sourceAvailable = res != null
 
       // 处理不同的响应格式
       let records = []
@@ -453,6 +450,7 @@ export function useDashboardWorkspace() {
         coreData.newAlerts = 0
         appStore.setUnreadCount(0)
       }
+      return sourceAvailable
     } catch (error) {
       devError('加载预警数据失败:', error)
       appStore.latestAlerts = []
@@ -461,16 +459,19 @@ export function useDashboardWorkspace() {
       coreData.highAlerts = 0
       coreData.newAlerts = 0
       appStore.setUnreadCount(0)
+      return false
     }
   }
 
   // 更新数据流统计 - 从后端获取真实数据
   const updateDataFlowStats = async () => {
+    let sourceAvailable = false
     try {
       const { getDataFlowOverview } = await import('@/api/monitor')
       const overview = await getDataFlowOverview()
 
       if (overview) {
+        sourceAvailable = true
         // 更新Kafka数据 - Kafka接收的就是OKX的数据
         if (overview.kafka) {
           const kafkaData = overview.kafka
@@ -611,6 +612,7 @@ export function useDashboardWorkspace() {
       appStore.updateServiceStatus('kafka', 'warning')
       appStore.updateServiceStatus('flink', 'warning')
     }
+    return sourceAvailable
   }
 
   const loadDqTrend = async () => {
@@ -624,8 +626,10 @@ export function useDashboardWorkspace() {
         }))
         dqTrend.value = normalized.reverse()
       }
+      return true
     } catch (error) {
       devWarn('获取DQ趋势失败:', error)
+      return false
     }
   }
 
@@ -640,24 +644,44 @@ export function useDashboardWorkspace() {
         }))
         sourceTrend.value = normalized.reverse()
       }
+      return true
     } catch (error) {
       devWarn('获取源覆盖率趋势失败:', error)
+      return false
     }
+  }
+
+  const loadDashboardSources = async () => {
+    const sourceLabels = ['市场价格', 'K 线', '预警', '数据流', 'DQ 趋势', '多源覆盖趋势']
+    const results = await Promise.all([
+      loadMarketData(),
+      loadKlineData(),
+      loadAlerts(),
+      updateDataFlowStats(),
+      loadDqTrend(),
+      loadSourceTrend()
+    ])
+    const failures = sourceLabels.filter((_, index) => results[index] === false)
+
+    if (failures.length === sourceLabels.length) {
+      loadError.value = '仪表盘数据源均不可用，请检查核心服务后重试'
+      loadWarning.value = ''
+      return
+    }
+
+    loadError.value = ''
+    loadWarning.value = failures.length
+      ? `部分数据暂不可用：${failures.join('、')}。其余可用数据仍保留展示。`
+      : ''
   }
 
   // 重新加载（错误恢复）
   const retryLoad = async () => {
     initialLoading.value = true
     loadError.value = ''
+    loadWarning.value = ''
     try {
-      await Promise.all([
-        loadMarketData(),
-        loadKlineData(),
-        loadAlerts(),
-        updateDataFlowStats(),
-        loadDqTrend(),
-        loadSourceTrend()
-      ])
+      await loadDashboardSources()
     } catch (e) {
       loadError.value = e.message || '数据加载失败'
     } finally {
@@ -697,14 +721,7 @@ export function useDashboardWorkspace() {
 
   onMounted(async () => {
     try {
-      await Promise.all([
-        loadMarketData(),
-        loadKlineData(),
-        loadAlerts(),
-        updateDataFlowStats(),
-        loadDqTrend(),
-        loadSourceTrend()
-      ])
+      await loadDashboardSources()
     } catch (e) {
       loadError.value = e.message || '初始数据加载失败'
     } finally {
@@ -759,6 +776,7 @@ export function useDashboardWorkspace() {
   return {
     initialLoading,
     loadError,
+    loadWarning,
     retryLoad,
     coreData,
     dataFlow,
@@ -774,6 +792,7 @@ export function useDashboardWorkspace() {
     selectedSymbol,
     priceInterval,
     priceChartOption,
+    klineData,
     loadKlineData,
     onSymbolsLoaded,
     changePriceInterval,

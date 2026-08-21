@@ -1,5 +1,5 @@
 <template>
-  <PageShell badge="">
+  <PageShell>
     <template #actions>
       <el-button :icon="Upload" @click="openBatchImportDialog"> 候选池管理 </el-button>
       <el-button :icon="Refresh" :loading="syncLoading" @click="handleSyncCatalog">
@@ -7,6 +7,11 @@
       </el-button>
       <el-button type="primary" :icon="Plus" @click="openAddDialog"> 新增交易对 </el-button>
     </template>
+
+    <div v-if="loadError" class="workspace-load-error" role="alert">
+      <el-alert :title="loadError" type="error" :closable="false" show-icon />
+      <el-button type="primary" plain @click="loadSymbolConfigs">重新加载</el-button>
+    </div>
 
     <el-card>
       <template #header>
@@ -44,7 +49,13 @@
         </el-form-item>
 
         <el-form-item label="状态">
-          <el-select v-model="queryForm.isActive" placeholder="全部" clearable style="width: 120px">
+          <el-select
+            v-model="queryForm.isActive"
+            aria-label="交易对状态筛选"
+            placeholder="全部"
+            clearable
+            style="width: 120px"
+          >
             <el-option label="启用" :value="true" />
             <el-option label="禁用" :value="false" />
           </el-select>
@@ -57,7 +68,12 @@
       </el-form>
 
       <!-- 表格 -->
-      <el-table :data="symbolList" stripe @selection-change="handleSelectionChange">
+      <el-table
+        :data="symbolList"
+        v-loading="loading"
+        empty-text="当前没有交易对配置，可新增或同步交易所目录"
+        @selection-change="handleSelectionChange"
+      >
         <el-table-column type="selection" width="55" />
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="symbol" label="交易对" width="150">
@@ -72,6 +88,7 @@
           <template #default="{ row }">
             <el-switch
               v-model="row.isActive"
+              :aria-label="`${row.symbol} 启用状态`"
               :loading="toggleLoading[row.id]"
               @change="handleToggleStatus(row)"
             />
@@ -84,17 +101,17 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="minPrice" label="最小价格" width="120">
+        <el-table-column prop="minPrice" label="最小价格" width="120" align="right">
           <template #default="{ row }">
-            {{ row.minPrice || '-' }}
+            {{ row.minPrice ?? '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="maxPrice" label="最大价格" width="120">
+        <el-table-column prop="maxPrice" label="最大价格" width="120" align="right">
           <template #default="{ row }">
-            {{ row.maxPrice || '-' }}
+            {{ row.maxPrice ?? '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="pricePrecision" label="价格精度" width="100" />
+        <el-table-column prop="pricePrecision" label="价格精度" width="100" align="right" />
         <el-table-column prop="createdAt" label="创建时间" width="180">
           <template #default="{ row }">
             {{ formatTime(row.createdAt) }}
@@ -106,7 +123,7 @@
               <el-button
                 type="primary"
                 size="small"
-                class="action-btn edit-btn"
+                class="action-btn"
                 @click="openEditDialog(row)"
               >
                 <el-icon><Edit /></el-icon>
@@ -115,7 +132,7 @@
               <el-button
                 type="danger"
                 size="small"
-                class="action-btn delete-btn"
+                class="action-btn"
                 @click="handleDelete(row.id)"
               >
                 <el-icon><Delete /></el-icon>
@@ -126,16 +143,29 @@
         </el-table-column>
       </el-table>
 
-      <!-- 分页 -->
-      <el-pagination
-        v-model:current-page="pagination.current"
-        v-model:page-size="pagination.size"
-        :total="pagination.total"
-        :page-sizes="[10, 20, 50, 100]"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleQuery"
-        @current-change="handleQuery"
-      />
+      <div class="pagination-row">
+        <el-select
+          v-model="pagination.size"
+          aria-label="每页交易对条数"
+          class="page-size-select"
+          @change="handleQuery"
+        >
+          <el-option
+            v-for="size in [10, 20, 50, 100]"
+            :key="size"
+            :label="`${size} 条/页`"
+            :value="size"
+          />
+        </el-select>
+        <el-pagination
+          v-model:current-page="pagination.current"
+          v-model:page-size="pagination.size"
+          :total="pagination.total"
+          aria-label="交易对列表分页"
+          layout="total, prev, pager, next, jumper"
+          @current-change="handlePageChange"
+        />
+      </div>
     </el-card>
 
     <!-- 新增/编辑对话框 -->
@@ -148,6 +178,7 @@
         <el-form-item v-if="dialogMode === 'add'" label="候选交易对">
           <el-select
             v-model="candidateSymbol"
+            aria-label="候选交易对"
             filterable
             clearable
             placeholder="从交易所映射中心选择"
@@ -179,19 +210,37 @@
           <el-input v-model="formData.displayName" placeholder="例如: Bitcoin" />
         </el-form-item>
         <el-form-item label="启用状态">
-          <el-switch v-model="formData.isActive" />
+          <el-switch v-model="formData.isActive" aria-label="启用交易对" />
         </el-form-item>
         <el-form-item label="数据采集">
-          <el-switch v-model="formData.collectEnabled" />
+          <el-switch v-model="formData.collectEnabled" aria-label="启用数据采集" />
         </el-form-item>
-        <el-form-item label="最小价格">
-          <el-input-number v-model="formData.minPrice" :precision="2" :step="0.01" :min="0" />
+        <el-form-item label="最小价格" prop="minPrice">
+          <el-input-number
+            v-model="formData.minPrice"
+            aria-label="交易对最小价格"
+            :precision="2"
+            :step="0.01"
+            :min="0"
+          />
         </el-form-item>
-        <el-form-item label="最大价格">
-          <el-input-number v-model="formData.maxPrice" :precision="2" :step="0.01" :min="0" />
+        <el-form-item label="最大价格" prop="maxPrice">
+          <el-input-number
+            v-model="formData.maxPrice"
+            aria-label="交易对最大价格"
+            :precision="2"
+            :step="0.01"
+            :min="0"
+          />
         </el-form-item>
         <el-form-item label="价格精度">
-          <el-input-number v-model="formData.pricePrecision" :min="0" :max="8" :step="1" />
+          <el-input-number
+            v-model="formData.pricePrecision"
+            aria-label="交易对价格精度"
+            :min="0"
+            :max="8"
+            :step="1"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -213,6 +262,7 @@
         <el-form-item label="计价货币">
           <el-select
             v-model="candidateFilter.quoteCurrency"
+            aria-label="候选计价货币"
             clearable
             placeholder="全部"
             style="width: 140px"
@@ -226,11 +276,18 @@
           </el-select>
         </el-form-item>
         <el-form-item label="最小来源">
-          <el-input-number v-model="candidateFilter.minExchangeCount" :min="1" :max="5" :step="1" />
+          <el-input-number
+            v-model="candidateFilter.minExchangeCount"
+            aria-label="候选最少交易所数量"
+            :min="1"
+            :max="5"
+            :step="1"
+          />
         </el-form-item>
         <el-form-item>
           <el-switch
             v-model="candidateFilter.onlyMissing"
+            aria-label="仅展示未入池候选"
             active-text="仅未入池"
             inactive-text="全部候选"
           />
@@ -252,23 +309,25 @@
         <el-table-column type="selection" width="50" />
         <el-table-column prop="symbol" label="交易对" width="150" />
         <el-table-column prop="quoteCurrency" label="计价货币" width="100" />
-        <el-table-column prop="exchangeCount" label="活跃来源" width="100" />
+        <el-table-column prop="exchangeCount" label="活跃来源" width="100" align="right" />
         <el-table-column label="交易所" min-width="260">
           <template #default="{ row }">
-            <el-tag
-              v-for="exchange in row.activeExchanges || row.exchanges || []"
-              :key="`${row.symbol}-${exchange}`"
-              size="small"
-              style="margin-right: 6px"
-            >
-              {{ String(exchange).toUpperCase() }}
-            </el-tag>
+            <div class="candidate-exchanges">
+              <el-tag
+                v-for="exchange in row.activeExchanges || row.exchanges || []"
+                :key="`${row.symbol}-${exchange}`"
+                size="small"
+              >
+                {{ String(exchange).toUpperCase() }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="候选状态" width="120">
           <template #default="{ row }">
             <el-switch
               :model-value="!!row.enabled"
+              :aria-label="`${row.symbol || row.stdSymbol} 候选状态`"
               @change="(val) => handleCandidateStatusChange(row, val)"
             />
           </template>
@@ -316,6 +375,7 @@ const formatTime = (value) => formatDateTime(value, { showDate: true, showSecond
 const symbolList = ref([])
 const selectedIds = ref([])
 const loading = ref(false)
+const loadError = ref('')
 const dialogVisible = ref(false)
 const dialogMode = ref('add') // 'add' or 'edit'
 const submitLoading = ref(false)
@@ -362,13 +422,26 @@ const formData = reactive({
   pricePrecision: 2
 })
 
+const validatePriceRange = (_rule, _value, callback) => {
+  const minPrice = formData.minPrice
+  const maxPrice = formData.maxPrice
+  if (minPrice != null && maxPrice != null && Number(minPrice) > Number(maxPrice)) {
+    callback(new Error('最小价格不能大于最大价格'))
+    return
+  }
+  callback()
+}
+
 const formRules = {
   symbol: [{ required: true, message: '请输入交易对符号', trigger: 'blur' }],
   baseCurrency: [{ required: true, message: '请输入基础货币', trigger: 'blur' }],
-  quoteCurrency: [{ required: true, message: '请输入计价货币', trigger: 'blur' }]
+  quoteCurrency: [{ required: true, message: '请输入计价货币', trigger: 'blur' }],
+  minPrice: [{ validator: validatePriceRange, trigger: 'change' }],
+  maxPrice: [{ validator: validatePriceRange, trigger: 'change' }]
 }
 
 const loadSymbolConfigs = async () => {
+  loadError.value = ''
   try {
     loading.value = true
     const params = {
@@ -382,6 +455,7 @@ const loadSymbolConfigs = async () => {
     pagination.total = response.total || 0
   } catch (error) {
     devError('Failed to load symbol configs:', error)
+    loadError.value = error?.message || '交易对配置加载失败，请检查服务状态后重试'
     ElMessage.error('加载失败')
   } finally {
     loading.value = false
@@ -390,6 +464,10 @@ const loadSymbolConfigs = async () => {
 
 const handleQuery = () => {
   pagination.current = 1
+  loadSymbolConfigs()
+}
+
+const handlePageChange = () => {
   loadSymbolConfigs()
 }
 
@@ -587,8 +665,9 @@ const handleSubmit = async () => {
         ElMessage.success('更新成功')
       }
       dialogVisible.value = false
-      loadSymbolConfigs()
+      await loadSymbolConfigs()
     } catch (error) {
+      devError('保存交易对配置失败:', error)
       ElMessage.error(dialogMode.value === 'add' ? '添加失败' : '更新失败')
     } finally {
       submitLoading.value = false
@@ -606,9 +685,10 @@ const handleDelete = async (id) => {
 
     await deleteSymbolConfig(id)
     ElMessage.success('删除成功')
-    loadSymbolConfigs()
+    await loadSymbolConfigs()
   } catch (error) {
     if (error !== 'cancel') {
+      devError('删除交易对失败:', error)
       ElMessage.error('删除失败')
     }
   }
@@ -634,9 +714,10 @@ const handleBatchDelete = async () => {
     await batchDeleteSymbols(selectedIds.value)
     ElMessage.success('批量删除成功')
     selectedIds.value = []
-    loadSymbolConfigs()
+    await loadSymbolConfigs()
   } catch (error) {
     if (error !== 'cancel') {
+      devError('批量删除交易对失败:', error)
       ElMessage.error('批量删除失败')
     }
   }
@@ -649,6 +730,7 @@ const handleToggleStatus = async (row) => {
     ElMessage.success(row.isActive ? '已启用' : '已禁用')
   } catch (error) {
     row.isActive = !row.isActive
+    devError('切换交易对状态失败:', error)
     ElMessage.error('操作失败')
   } finally {
     toggleLoading[row.id] = false
@@ -667,6 +749,17 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.workspace-load-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.workspace-load-error .el-alert {
+  flex: 1;
+}
+
 /* 顶部由 PageShell 统一处理 */
 .card-header {
   display: flex;
@@ -676,7 +769,7 @@ onMounted(() => {
 
 .controls {
   display: flex;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .filter-form {
@@ -685,11 +778,11 @@ onMounted(() => {
 
 .symbol-tag {
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--color-brand-600);
-  background: var(--color-brand-50);
+  background: color-mix(in srgb, var(--color-brand-500) 10%, var(--color-bg-card));
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .action-buttons {
@@ -698,41 +791,38 @@ onMounted(() => {
   justify-content: center;
 }
 
-.action-btn {
-  padding: 6px 12px !important;
-  border-radius: 6px !important;
-  font-size: 13px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
+.action-btn.el-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
 }
 
 .action-btn .el-icon {
   font-size: 14px;
 }
 
-.edit-btn {
-  background: linear-gradient(135deg, #6fa8dc 0%, #a3bffa 100%) !important;
-  border: none !important;
-  color: #fff !important;
+.candidate-exchanges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
 
-.edit-btn:hover {
-  background: linear-gradient(135deg, #5a93c7 0%, #8ab0f5 100%) !important;
+.pagination-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 20px;
 }
 
-.delete-btn {
-  background: linear-gradient(135deg, #ffb3b3 0%, #ffd6d6 100%) !important;
-  border: none !important;
-  color: #d46a6a !important;
-}
-
-.delete-btn:hover {
-  background: linear-gradient(135deg, #ff9999 0%, #ffbfbf 100%) !important;
+.page-size-select {
+  width: 112px;
 }
 
 .el-pagination {
-  margin-top: 20px;
   justify-content: center;
 }
 </style>

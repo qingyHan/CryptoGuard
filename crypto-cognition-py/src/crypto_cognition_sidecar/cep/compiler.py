@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 
 from crypto_cognition_sidecar.llm.completion import complete_llm
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose
@@ -9,6 +10,17 @@ logger = logging.getLogger("cep.cep_compiler")
 
 
 class CepRuleCompiler:
+    _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    _MAX_THRESHOLD = Decimal("1000000000000000000")
+    _CONDITION_OPERATORS = {
+        "PRICE_SPIKE": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
+        "PRICE_DROP": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
+        "VOLATILITY_ANOMALY": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
+        "VOLUME_ANOMALY": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
+        "PRICE_ABOVE": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
+        "PRICE_BELOW": {"LESS_THAN", "LESS_THAN_OR_EQUAL"},
+    }
+
     def _clean_json_response(self, content: str) -> str:
         if not content:
             return "{}"
@@ -28,9 +40,9 @@ class CepRuleCompiler:
 
         # 1. 定义 Few-shot prompts
         system_prompt = (
-            "你是一个高精密 Flink CEP (Complex Event Processing) 规则编译器。\n"
-            "你的唯一任务是把用户输入的关于数字资产行情、成交量、价格变动等自然语言描述，翻译成用于 Flink CEP 热注入的标准 JSON 中间表达 (JSON IR)。\n\n"
-            "### Flink CEP JSON IR 规范：\n"
+            "你是一个严格的复杂事件规则编译器。\n"
+            "你的唯一任务是把数字资产行情规则翻译成受约束的 JSON 中间表达；当前 IR 用于历史 dry-run，不代表已经热注入 Flink。\n\n"
+            "### 事件规则 JSON IR 规范：\n"
             "输出的 JSON 结构必须包含以下字段：\n"
             "- `ruleName`: 规则中文描述简称\n"
             '- `symbol`: 交易对标识（例如 "BTCUSDT"，若输入未提及，请使用注入的默认值）\n'
@@ -66,6 +78,9 @@ class CepRuleCompiler:
             "1. 输出只能包含一个合法的单行或多行标准 JSON 字符串，严禁输出任何 markdown 解释或多余前缀！\n"
             "2. 提取的 `windowSizeMinutes` 必须转换为纯数字（分钟单位）。\n"
             "3. 解析出的 symbol 必须统一为大写。"
+            "4. `PRICE_DROP` 的观测值是正数跌幅百分比，必须使用 `GREATER_THAN` 或 `GREATER_THAN_OR_EQUAL`。"
+            "5. `PRICE_SPIKE`、振幅和放量同样使用大于类比较符；`PRICE_BELOW` 使用小于类比较符。"
+            "6. `steps` 当前必须包含一到两个步骤，与历史 dry-run 能力保持一致。"
         )
 
         user_message = f'默认交易对为: {default_symbol}\n请将以下自然语言翻译为 Flink CEP JSON IR:\n"{natural_language}"'
@@ -82,7 +97,8 @@ class CepRuleCompiler:
 
             # 2. 解析 JSON 并执行强制性滑窗大小校验 (Guard)
             root = json.loads(raw_json)
-            window_size_minutes = root.get("windowSizeMinutes", 10)
+            self._validate_rule(root)
+            window_size_minutes = root["windowSizeMinutes"]
 
             logger.info(
                 f"Flink CEP Rule 编译解析成功: ruleName={root.get('ruleName', '未知')}, windowSizeMinutes={window_size_minutes} 分钟"
@@ -105,3 +121,70 @@ class CepRuleCompiler:
                 exc_info=True,
             )
             raise RuntimeError(f"大模型编译 JSON IR 格式错乱，原因为: {str(e)}") from e
+
+    def _validate_rule(self, root: object) -> None:
+        if not isinstance(root, dict):
+            raise ValueError("规则 JSON 根节点必须是对象")
+
+        rule_name_value = root.get("ruleName")
+        symbol_value = root.get("symbol")
+        if not isinstance(rule_name_value, str) or not 1 <= len(rule_name_value.strip()) <= 160:
+            raise ValueError("ruleName 必须包含 1 到 160 个字符")
+        if not isinstance(symbol_value, str):
+            raise ValueError("symbol 必须是安全的交易对标识")
+        symbol = symbol_value.strip()
+        if not symbol or len(symbol) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", symbol):
+            raise ValueError("symbol 必须是安全的交易对标识")
+        for field, pattern in (
+            ("ruleId", self._SAFE_IDENTIFIER),
+            ("ruleVersion", re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")),
+        ):
+            if field in root and (
+                not isinstance(root[field], str) or not pattern.fullmatch(root[field])
+            ):
+                raise ValueError(f"{field} 不是安全标识")
+
+        try:
+            window_size_minutes = int(root.get("windowSizeMinutes", 10))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("windowSizeMinutes 必须是整数") from exc
+        if not 1 <= window_size_minutes <= 1440:
+            raise ValueError("规则滑动窗口必须在 1 到 1440 分钟之间")
+        root["windowSizeMinutes"] = window_size_minutes
+
+        steps = root.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 2:
+            raise ValueError("规则必须包含一到两个有序步骤")
+        pattern_names: set[str] = set()
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict):
+                raise ValueError(f"steps[{index}] 必须是对象")
+            pattern_name = step.get("patternName")
+            if not isinstance(pattern_name, str) or not self._SAFE_IDENTIFIER.fullmatch(
+                pattern_name
+            ):
+                raise ValueError(f"steps[{index}] patternName 不安全")
+            if pattern_name in pattern_names:
+                raise ValueError(f"steps[{index}] patternName 重复")
+            pattern_names.add(pattern_name)
+            condition = str(step.get("conditionType", ""))
+            operator = str(step.get("operator", ""))
+            allowed = self._CONDITION_OPERATORS.get(condition)
+            if allowed is None:
+                raise ValueError(f"steps[{index}] conditionType 不受支持: {condition}")
+            if operator not in allowed:
+                raise ValueError(f"steps[{index}] 的 {condition} 不允许使用比较符 {operator}")
+            try:
+                value = Decimal(str(step.get("value")))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"steps[{index}] value 必须是有限数值") from exc
+            normalized = value.normalize()
+            decimal_places = max(0, -normalized.as_tuple().exponent)
+            if (
+                not value.is_finite()
+                or value < 0
+                or value > self._MAX_THRESHOLD
+                or len(normalized.as_tuple().digits) > 38
+                or decimal_places > 18
+            ):
+                raise ValueError(f"steps[{index}] value 必须非负、最多 18 位小数且不大于 1e18")

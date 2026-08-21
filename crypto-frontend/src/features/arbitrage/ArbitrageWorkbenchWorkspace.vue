@@ -1,21 +1,29 @@
 <template>
   <PageShell>
-    <template #title>
-      <span class="page-title-with-status">
-        <span>套利监控</span>
-        <span
-          class="title-live-indicator"
-          :class="{ 'is-live': wsConnected }"
-          :aria-label="wsConnected ? '实时链路: LIVE' : '实时链路: OFFLINE'"
-        >
-          <span class="title-live-dot" />
-          <span>{{ wsConnected ? 'LIVE' : 'OFFLINE' }}</span>
-        </span>
-      </span>
+    <template #title> 套利监控 </template>
+
+    <template #actions>
+      <CopilotLaunchButton
+        :context="{
+          kind: 'ARBITRAGE',
+          symbol: queryForm.symbol || 'BTC-USDT',
+          sourceRoute: '/arbitrage',
+          label: `来自套利监控 · ${queryForm.symbol || '全市场'}`,
+          initialMessage:
+            '请结合跨所套利事件、K 线、资金费率和相关预警，评估当前机会与风险，仅提供只读建议。'
+        }"
+      />
     </template>
 
     <template #meta>
       <div class="stats-bar">
+        <RealtimeStatusCard
+          class="stat-card realtime-link-card"
+          :active="wsConnected"
+          :connected="fallbackAvailable"
+          variant="card"
+          compact
+        />
         <div class="stat-card">
           <div class="stat-label">24h 唯一机会</div>
           <div class="stat-value">
@@ -50,6 +58,11 @@
         </div>
       </div>
     </template>
+
+    <div v-if="loadError" class="workspace-load-error" role="alert">
+      <el-alert :title="loadError" type="error" :closable="false" show-icon />
+      <el-button type="primary" plain @click="loadData">重新加载</el-button>
+    </div>
 
     <el-row :gutter="16" class="top-panels">
       <el-col :xs="24" :lg="12">
@@ -107,6 +120,20 @@
         <div class="panel-header">
           <span>套利机会工作台</span>
           <div class="header-actions">
+            <div class="source-health" aria-label="套利数据来源状态">
+              <el-tag
+                size="small"
+                :type="sourceBreakdown.independentJobEnabled ? 'success' : 'info'"
+              >
+                独立作业 {{ formatCount(sourceBreakdown.independentJobCount) }}
+              </el-tag>
+              <el-tag
+                size="small"
+                :type="sourceBreakdown.mainlineAlertEnabled ? 'success' : 'info'"
+              >
+                主链预警 {{ formatCount(sourceBreakdown.mainlineAlertCount) }}
+              </el-tag>
+            </div>
             <span class="panel-hint"
               >最近实时事件：{{ liveEventAt ? formatTime(liveEventAt) : '暂无' }}</span
             >
@@ -120,7 +147,13 @@
           <SymbolSelector v-model="queryForm.symbol" width="150px" clearable placeholder="全部" />
         </el-form-item>
         <el-form-item label="交易所">
-          <el-select v-model="queryForm.exchange" clearable placeholder="全部" style="width: 130px">
+          <el-select
+            v-model="queryForm.exchange"
+            aria-label="交易所"
+            clearable
+            placeholder="全部"
+            style="width: 130px"
+          >
             <el-option label="Binance" value="Binance" />
             <el-option label="OKX" value="OKX" />
             <el-option label="Bybit" value="Bybit" />
@@ -129,6 +162,7 @@
         <el-form-item label="最小价差(%)">
           <el-input-number
             v-model="queryForm.minSpreadPct"
+            aria-label="最小价差百分比"
             :min="0"
             :max="10"
             :step="0.05"
@@ -137,7 +171,7 @@
           />
         </el-form-item>
         <el-form-item label="时间窗口">
-          <el-select v-model="queryForm.recentHours" style="width: 120px">
+          <el-select v-model="queryForm.recentHours" aria-label="时间窗口" style="width: 120px">
             <el-option label="6 小时" :value="6" />
             <el-option label="24 小时" :value="24" />
             <el-option label="72 小时" :value="72" />
@@ -168,7 +202,14 @@
         </el-tag>
       </div>
 
-      <el-table :data="items" stripe v-loading="loading" style="width: 100%">
+      <el-table
+        :data="items"
+        v-loading="loading"
+        :empty-text="
+          hasFilters ? '当前筛选条件没有匹配的套利机会' : '最近窗口内暂无可展示的套利机会'
+        "
+        style="width: 100%"
+      >
         <el-table-column prop="symbol" label="交易对" width="120">
           <template #default="{ row }">
             <el-tag>{{ row.symbol }}</el-tag>
@@ -207,12 +248,18 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="净价差" width="110" sortable :sort-method="sortByNetProfit">
+        <el-table-column
+          label="净价差"
+          width="110"
+          align="right"
+          sortable
+          :sort-method="sortByNetProfit"
+        >
           <template #default="{ row }">
             <span :class="getNetProfitClass(row)">{{ formatPercent(netPctOf(row)) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="置信度" width="100">
+        <el-table-column label="置信度" width="100" align="right">
           <template #default="{ row }">
             <span v-if="confidenceOf(row) !== null"
               >{{ (confidenceOf(row) * 100).toFixed(0) }}%</span
@@ -220,7 +267,7 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="duration_ms" label="持续时间" width="110">
+        <el-table-column prop="duration_ms" label="持续时间" width="110" align="right">
           <template #default="{ row }">
             {{ formatDuration(row.duration_ms) }}
           </template>
@@ -241,7 +288,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="exchange_count" label="参与交易所" width="110">
+        <el-table-column prop="exchange_count" label="参与交易所" width="110" align="right">
           <template #default="{ row }">
             {{ formatExchangeCount(row.exchange_count) }}
           </template>
@@ -260,6 +307,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { PageShell } from '@/components/layout'
+import RealtimeStatusCard from '@/components/RealtimeStatusCard.vue'
+import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import { getArbitrageOpportunities } from '@/api/arbitrage'
 import { getConnectionStatus, offWebSocketEvent, onWebSocketEvent } from '@/utils/websocket'
@@ -278,6 +327,7 @@ import {
 } from './arbitrageCost'
 
 const loading = ref(false)
+const loadError = ref('')
 const items = ref([])
 const topSymbols = ref([])
 const topRoutes = ref([])
@@ -292,6 +342,7 @@ const sourceBreakdown = ref({
 })
 const liveEventAt = ref(0)
 const wsConnected = ref(getConnectionStatus())
+const fallbackAvailable = ref(false)
 
 const queryForm = reactive({
   symbol: '',
@@ -358,6 +409,7 @@ const buildParams = () => {
 
 const loadData = async () => {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await getArbitrageOpportunities(buildParams())
     const data = res?.data || {}
@@ -373,8 +425,11 @@ const loadData = async () => {
       mainlineAlertEnabled: false
     }
     items.value = Array.isArray(data.items) ? data.items : []
+    fallbackAvailable.value = true
   } catch (error) {
+    fallbackAvailable.value = false
     devError('加载套利工作台失败:', error)
+    loadError.value = error?.message || '套利工作台加载失败，请检查服务状态后重试'
     ElMessage.error('加载套利工作台失败')
   } finally {
     loading.value = false
@@ -529,47 +584,9 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 /* PageShell 统一外边距；stats-bar 改为与全站 StatBar 一致的克制白底卡片 */
-.page-title-with-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-}
-
-.title-live-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  transform: translateY(2px);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.08em;
-  color: #64748b;
-  line-height: 1;
-}
-
-.title-live-indicator.is-live {
-  color: #059669;
-}
-
-.title-live-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #94a3b8;
-  box-shadow: 0 0 0 4px rgba(148, 163, 184, 0.14);
-}
-
-.title-live-indicator.is-live .title-live-dot {
-  background: #10b981;
-  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16);
-}
-
 .stats-bar {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -585,34 +602,41 @@ onUnmounted(() => {
   box-shadow: var(--shadow-xs);
 }
 
+.stat-card.realtime-link-card {
+  flex-direction: row;
+  align-items: center;
+}
+
 .stat-card.highlight {
-  background: linear-gradient(135deg, #fefce8, #fef3c7);
+  background: var(--color-warning-bg);
+  border-color: color-mix(in srgb, var(--color-warning) 28%, var(--color-border-light));
 }
 
 .stat-card.warning {
-  background: linear-gradient(135deg, #fff7ed, #fed7aa);
+  background: var(--color-danger-bg);
+  border-color: color-mix(in srgb, var(--color-danger) 24%, var(--color-border-light));
 }
 
 .stat-card.subtle {
-  background: linear-gradient(135deg, #f8fafc, #eef2ff);
+  background: var(--color-bg-elevated);
 }
 
 .stat-label {
-  font-size: 12px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
 .stat-value {
   margin-top: 4px;
-  font-size: 22px;
-  font-weight: 700;
-  color: #1e293b;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
   white-space: nowrap;
 }
 
 .stat-value.compact {
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.35;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -620,8 +644,8 @@ onUnmounted(() => {
 
 .stat-subtle {
   margin-top: 4px;
-  font-size: 11px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
@@ -632,17 +656,12 @@ onUnmounted(() => {
 }
 
 @media (max-width: 768px) {
-  .page-title-with-status {
-    align-items: flex-end;
-    gap: 12px;
-  }
-
   .stats-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   .stats-bar {
     grid-template-columns: 1fr;
   }
@@ -664,14 +683,20 @@ onUnmounted(() => {
 }
 
 .panel-hint {
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 
 .header-actions {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.source-health {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .route-list,
@@ -683,20 +708,21 @@ onUnmounted(() => {
 
 .route-chip,
 .symbol-chip {
-  border: 1px solid #dbe7f5;
-  border-radius: 12px;
-  background: #f8fbff;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-card);
   padding: 12px 14px;
   cursor: pointer;
   text-align: left;
-  transition: all 0.2s ease;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
 
 .route-chip:hover,
 .symbol-chip:hover {
-  border-color: #93c5fd;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.12);
+  border-color: var(--color-border-focus);
+  background: var(--color-bg-hover);
 }
 
 .route-name,
@@ -708,19 +734,19 @@ onUnmounted(() => {
 
 .route-name,
 .symbol-chip strong {
-  color: #1e293b;
-  font-weight: 700;
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-bold);
 }
 
 .route-meta,
 .symbol-chip span {
   margin-top: 4px;
-  font-size: 12px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .route-meta.strong {
-  color: #b45309;
+  color: var(--color-warning-hover);
 }
 
 .table-card {
@@ -730,8 +756,9 @@ onUnmounted(() => {
 .filter-form {
   margin-bottom: 18px;
   padding: 14px 16px 2px;
-  background: #f8fafc;
-  border-radius: 12px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
 }
 
 .active-filters {
@@ -743,12 +770,12 @@ onUnmounted(() => {
 }
 
 .filter-label {
-  font-size: 12px;
-  color: #64748b;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .spread-value {
-  color: #b45309;
+  color: var(--color-warning-hover);
   font-weight: 700;
 }
 
@@ -759,33 +786,44 @@ onUnmounted(() => {
 }
 
 .price-leg strong {
-  color: #1e293b;
+  color: var(--color-text-primary);
 }
 
 .price-leg span {
-  color: #64748b;
-  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
 .empty-state {
-  color: #94a3b8;
-  font-size: 13px;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
   padding: 6px 0;
 }
 
+.workspace-load-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+
+  :deep(.el-alert) {
+    flex: 1;
+  }
+}
+
 .profit-high {
-  color: #16a34a;
-  font-weight: 700;
+  color: var(--color-up);
+  font-weight: var(--font-weight-bold);
 }
 
 .profit-low {
-  color: #b45309;
-  font-weight: 600;
+  color: var(--color-warning-hover);
+  font-weight: var(--font-weight-semibold);
 }
 
 .profit-negative {
-  color: #94a3b8;
-  font-weight: 400;
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-normal);
 }
 
 .cost-waterfall {
@@ -793,39 +831,39 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .cost-waterfall .wf-gross {
-  color: #0369a1;
-  font-weight: 600;
+  color: var(--color-info-hover);
+  font-weight: var(--font-weight-semibold);
 }
 
 .cost-waterfall .wf-cost {
-  color: #b45309;
+  color: var(--color-warning-hover);
   cursor: help;
-  border-bottom: 1px dashed #d6b48a;
+  border-bottom: 1px dashed var(--color-warning);
 }
 
 .cost-waterfall .wf-op {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
 }
 
 .cost-waterfall .wf-net {
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
 }
 
 .cost-waterfall.is-estimated .wf-tag {
-  font-size: 11px;
-  color: #94a3b8;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-sm);
   padding: 0 4px;
 }
 
 .muted {
-  color: #cbd5e1;
+  color: var(--color-text-disabled);
 }
 
 @media (max-width: 768px) {

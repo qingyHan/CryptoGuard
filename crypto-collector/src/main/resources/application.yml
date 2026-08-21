@@ -9,6 +9,8 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    properties:
+      security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -26,6 +28,8 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
       database: 0
       timeout: 3000ms
       jedis:
@@ -197,6 +201,7 @@ lakehouse:
   buffer-size: ${LAKEHOUSE_BUFFER_SIZE:2000}
   parquet-enabled: ${LAKEHOUSE_PARQUET_ENABLED:false}
   parquet-path: ${LAKEHOUSE_PARQUET_PATH:lakehouse/parquet}
+  dlq-path: ${LAKEHOUSE_DLQ_PATH:lakehouse/dlq}
   parquet-batch-size: ${LAKEHOUSE_PARQUET_BATCH_SIZE:1000}
   parquet-flush-interval-ms: ${LAKEHOUSE_PARQUET_FLUSH_INTERVAL_MS:10000}
 

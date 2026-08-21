@@ -2,13 +2,13 @@
   "crypto-api-service": {
     "BX_UNBOXING_IMMEDIATELY_REBOXED": 11,
     "CT_CONSTRUCTOR_THROW": 3,
-    "EI_EXPOSE_REP": 112,
-    "EI_EXPOSE_REP2": 251
+    "EI_EXPOSE_REP": 106,
+    "EI_EXPOSE_REP2": 250
   },
   "crypto-cognition": {
-    "EI_EXPOSE_REP": 29,
-    "EI_EXPOSE_REP2": 87,
-    "VA_FORMAT_STRING_USES_NEWLINE": 5
+    "EI_EXPOSE_REP": 24,
+    "EI_EXPOSE_REP2": 79,
+    "VA_FORMAT_STRING_USES_NEWLINE": 4
   },
   "crypto-collector": {
     "BX_UNBOXING_IMMEDIATELY_REBOXED": 2,

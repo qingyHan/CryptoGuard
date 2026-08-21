@@ -123,13 +123,33 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 模型治理：`/model/signals` `/model/drift` `/model/outcomes` `/model/scorecard` `/model/gate` `/model/governance`，
 `POST /model/registry/{register|approve|promote|rollback}`（需 ADMIN/OPS）
 
+受控训练与只读影子验证（均需 `ADMIN`/`OPS`）：
+
+- `POST /api/analysis/model/training/runs`：人工显式发起固定入口的 ClickHouse 真实标签训练。该请求在受控 lifecycle deadline 内同步返回终态；候选注册事务失败会显式收口为 `FAILED/TRAINING_REGISTRATION_FAILED` 并清理该 run 的部分产物，不会遗留可复用候选。请求仅可给出
+  `modelName`、`modelVersion`、`timeframe`、`symbols`、`lookbackDays`、`horizonMinutes` 与
+  `sampleLimit`；不接受 shell 命令、脚本/产物路径、数据源、模型角色/状态或操作者。功能默认关闭，
+  必须由部署配置 `crypto.model.training.enabled=true` 启用。成功只登记为 `CANDIDATE`，不会审批、
+  激活或发布模型；synthetic/bootstrap 数据、样本不足、哈希或 scorecard 不合法均失败关闭。
+- `GET /api/analysis/model/training/runs?limit=20`：只读返回不可变训练运行及候选登记/失败审计。
+- `POST /api/analysis/model/training/shadow-comparisons`：对受治理 baseline 与已验证候选，在同一只读
+  `ads_feature_snapshot_1m` 时间窗口执行受控比较。请求仅可给出 `trainingRunId`、baseline 名称/版本、
+  `symbols`、`timeframe`、`start`、`end`、`snapshotLimit`。响应和审计记录覆盖率、差异率、失败率、
+  输入快照引用与候选 artifact hash；不写模型信号、active routing、告警、模拟盘、发布状态或模型生命周期。
+- `GET /api/analysis/model/training/shadow-comparisons?limit=20`：只读返回影子比较审计。无自动调度、分数触发晋升或
+  promotion API；候选仍必须经过人工 `APPROVED → ACTIVE` 路径。
+
+以上训练与影子比较接口完成的是离线受控实现；真实 5,000+ 标签、ClickHouse/ONNX 运行资源、长期
+shadow 观测和人工审批仍为 `RUNTIME_PENDING`。
+
 `/model/outcomes` 是当前决策质量 KPI 的首个观测闭环：返回命中/失误/中性、收益 bps、方向对齐收益、最大不利波动 bps、
 `sampleCount`、`observedOutcomeCount`、`outcomeCoverage`、`syntheticExposure`、`metricScope`、`provenance`。
 其中 `metricScope=OBSERVED_OUTCOME` 表示来自 ClickHouse outcome 事实表的观测结果，不是 Agent 推断解释。
 
 ### 回测 `BacktestRunController`（base `/api/backtests`）
 
-`POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /strategies`
+`POST /runs`、`GET /runs/{runId}`、`GET /runs/{runId}/trades`、`GET /runs/{runId}/equity`、`GET /strategies`。
+
+`POST /api/backtests/runs/{runId}/paper-trading-account` 只接受已认证调用者可访问、状态为 `SUCCESS` 且已持久化的回测运行 ID；服务端从持久化参数快照复制策略配置，创建或幂等返回一份新的 `REALTIME` 模拟盘账户。请求体不得携带策略、费用、回测结果、交易明细或数据版本。新账户不回放历史成交、权益曲线或仓位，仅返回 `accountId` 与安全来源披露字段 `sourceBacktestRunId`、`sourceDataVersion`、`sourceCodeVersion`。仅模拟；历史回测不代表未来表现；不会发送真实交易指令。
 
 ### 模拟盘 `PaperTradingController`（base `/api/paper-trading`）
 
@@ -191,14 +211,44 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 | POST | `/feedback` | 反馈 |
 | GET | `/kpi` ・ POST `/kpi/event` | KPI / 埋点 |
 | POST | `/chat` | 智能对话（ReAct 原生 function-calling）|
+| POST | `/chat/stream` | 已认证 Agent 进度 SSE（`text/event-stream`；见下文协议）|
 | GET | `/chat/sessions` ・ GET `/chat/sessions/{sessionId}/messages` ・ DELETE `/chat/sessions/{sessionId}` | 会话（按 userId 隔离）|
 | POST | `/cep/compile` ・ `/cep/dryrun` | 自然语言 → CEP 规则；dry-run 为 1–2 步 K 线确定性近似器，非 Flink CEP 等价执行 |
 | POST | `/sandbox/replay` ・ `/sandbox/share` ・ GET `/sandbox/gallery` ・ POST `/sandbox/gallery/{id}/like` | 反事实敏感性分析（synthetic scenario，非因果声明）与分享 |
 | POST | `/diagnose` ・ `/ops/diagnose` ・ `/scaling/suggestions` | 运维/模型诊断 |
-| POST/GET | `/dashboard/save` `/dashboard/load/{id}` `/dashboard/share` `/dashboard/share/{shareCode}` `/dashboard/gallery` | 自定义看板 |
 | POST | `/report/monthly` | 月度决策复盘；反馈指标仅为全局 ACCEPT 占比及样本状态，不是个人胜率/收益/认知评分 |
 
 > `CognitionController` 是公开门面；其中对话/会话类请求由它**转发到 Python 推理 Sidecar**（见 §7）。
+
+#### Agent 对话进度 SSE：`POST /api/cognition/chat/stream`
+
+- 端点要求普通登录鉴权。浏览器必须使用带 `Authorization: Bearer <access-token>` header 的 `fetch` 读取
+  `text/event-stream`；不得将 JWT、内部 token 或任何凭据放入 URL、query string、`sessionId`、`requestId` 或 SSE event data。
+- 请求体与 `POST /api/cognition/chat` 共用 `ChatRequest`：`message` 必填，`symbol` 缺省为
+  `BTC-USDT`；`requestId` 必填，并须是本轮长度为 8–64 的稳定标识；新会话应由客户端预先创建稳定的
+  `sessionId`。在首个有效 SSE 事件到达前需要降级到 JSON 时，两个字段必须原样复用。
+- 每个事件使用 UTF-8 SSE `event:` + `data:` 帧；`data` 是版本化 envelope：
+
+  ```json
+  {"version":1,"sequence":1,"event":"session","payload":{}}
+  ```
+
+  允许的 event 为 `session`、`step`、`delta`、`final`、`error`、`done`。`sequence` 在单次连接内严格递增；
+  单帧 JSON 不超过 64 KiB；`done` 最多一次且为唯一终态。最终答案只由一个或多个
+  `delta.payload.text` 按序承载，`final.payload` 只携带除 `answer` 外的结构化 `AgentResponse` metadata，
+  避免在终态重复大文本；客户端为兼容旧协议可在 `final.payload.answer` 存在时优先采用旧字段。`error` 后仍会尝试发送 `done`。
+- 当前 `session`/`step` 展示实际编排进度，`delta` 在完整证据门禁和编排结束后携带最终答案文本；因此这是
+  **进度 SSE**，而不是逐 token LLM 输出或可恢复 token 日志。没有持久事件日志，不支持任意 event-token
+  断点续传。
+- `(sessionId, requestId)` 在 Sidecar 持久 turn ledger 中原子 claim：已完成重试返回不可变的既有结果，
+  正在执行的重复请求在 SSE 建连前返回 HTTP `409`，并通过 `X-Cognition-Error: chat_turn_in_progress`
+  和数据库 lease 计算出的数字 `Retry-After` 秒数告知稳定原因与重试时机。公开 Java 网关只允许格式受控的
+  Sidecar `detail` 穿过该 header，不会把任意上游正文或堆栈暴露给浏览器。前端仅在尚未收到任何有效
+  `sequence` 时回退 JSON；一旦收到 `session` 或后续事件后断流，不得重放该请求，而应保留会话并让用户从历史中查看或显式提交新问题。
+- 用户取消通过 `AbortController` 关闭浏览器请求；Java 网关关闭上游输入流，Python 取消未完成 Agent task，
+  该 turn 不会标为完成；Sidecar 会清理其部分消息和 `RUNNING` claim。请求在 Sidecar 打开流之前失败时，公开网关返回 HTTP `503`；流已经开始后，客户端应按
+  `error`/`done` 处理失败。真实反向代理缓冲、慢客户端背压、连接阈值、长链路超时和真实 LLM 行为均为
+  `RUNTIME_PENDING`，不得据此宣称线上流式能力已经验收。
 
 `/api/cognition/kpi` 返回 Why/告警追因反馈的决策质量聚合：`mttdMs`、`totalDecisions`、
 `acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及
@@ -503,5 +553,5 @@ SYNTHETIC 暴露率，避免派生或模拟结果被误读为同等可信的真�
 - analysis：`/api/analysis/anomaly`、`/api/analysis/anomaly/{symbol}`、`/api/analysis/attribution/{runId}`、`/api/analysis/backtest/runs/recent`、`/api/analysis/correlation`、`/api/analysis/dq/quarantine`、`/api/analysis/drift`、`/api/analysis/factors`、`/api/analysis/indicators/{symbol}`、`/api/analysis/levels/{symbol}`、`/api/analysis/model/drift`、`/api/analysis/model/gate`、`/api/analysis/model/governance`、`/api/analysis/model/outcomes`、`/api/analysis/model/registry/approve`、`/api/analysis/model/registry/promote`、`/api/analysis/model/registry/register`、`/api/analysis/model/registry/rollback`、`/api/analysis/model/scorecard`、`/api/analysis/model/signals`、`/api/analysis/onchain/exchange-flow`、`/api/analysis/overview`、`/api/analysis/quality-report`、`/api/analysis/report/{symbol}`、`/api/analysis/risk/decision`、`/api/analysis/sentiment/{symbol}`、`/api/analysis/timeframe/confluence`、`/api/analysis/trend/{symbol}`、`/api/analysis/volatility/{symbol}`
 - backtests：`/api/backtests/runs`、`/api/backtests/runs/{runId}`、`/api/backtests/runs/{runId}/equity`、`/api/backtests/runs/{runId}/trades`、`/api/backtests/strategies`
 - paper-trading：`/api/paper-trading/accounts`、`/api/paper-trading/accounts/{accountId}`、`/api/paper-trading/accounts/{accountId}/bars`、`/api/paper-trading/accounts/{accountId}/feed/realtime`、`/api/paper-trading/accounts/{accountId}/performance`、`/api/paper-trading/accounts/{accountId}/trades`
-- cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/dashboard/gallery`、`/api/cognition/dashboard/load/{id}`、`/api/cognition/dashboard/save`、`/api/cognition/dashboard/share`、`/api/cognition/dashboard/share/{shareCode}`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
+- cognition：`/api/cognition/cep/compile`、`/api/cognition/cep/dryrun`、`/api/cognition/chat`、`/api/cognition/chat/stream`、`/api/cognition/chat/sessions`、`/api/cognition/chat/sessions/{sessionId}`、`/api/cognition/chat/sessions/{sessionId}/messages`、`/api/cognition/diagnose`、`/api/cognition/feedback`、`/api/cognition/kpi`、`/api/cognition/kpi/event`、`/api/cognition/ops/diagnose`、`/api/cognition/report/monthly`、`/api/cognition/sandbox/gallery`、`/api/cognition/sandbox/gallery/{id}/like`、`/api/cognition/sandbox/replay`、`/api/cognition/sandbox/share`、`/api/cognition/scaling/suggestions`、`/api/cognition/why/{alertId}`
 - monitor：`/api/monitor/clickhouse/stats`、`/api/monitor/dq`、`/api/monitor/dq/autonomy`、`/api/monitor/dq/incident`、`/api/monitor/dq/incident/ack`、`/api/monitor/dq/incident/ack/history`、`/api/monitor/dq/incident/lifecycle/history`、`/api/monitor/dq/remediation`、`/api/monitor/dq/remediation/history`、`/api/monitor/dq/remediation/manual`、`/api/monitor/dq/remediation/manual/history`、`/api/monitor/dq/remediation/manual/release`、`/api/monitor/dq/suspect`、`/api/monitor/dq/trend`、`/api/monitor/flink/jobs`、`/api/monitor/freshness`、`/api/monitor/kafka/stats`、`/api/monitor/latency`、`/api/monitor/overview`、`/api/monitor/pipeline`、`/api/monitor/redis/stats`、`/api/monitor/release-gate`、`/api/monitor/scheduler`、`/api/monitor/scheduler/stats`、`/api/monitor/sources`、`/api/monitor/sources/trend`、`/api/monitor/throughput`、`/api/monitor/update`

@@ -2,26 +2,48 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: crypto-config
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
 data:
   MYSQL_HOST: mysql
   MYSQL_PORT: "3306"
+  MYSQL_DATABASE: crypto_analysis
   MYSQL_USER: crypto_app  # Use a dedicated app user; avoid root in production
+  CRYPTO_MYSQL_SCHEMA_EXPECTED_MIGRATION_DEFINER: crypto_migrator@%
+  FLYWAY_URL: jdbc:mysql://mysql:3306/crypto_analysis?useSSL=false&allowPublicKeyRetrieval=true
   CLICKHOUSE_HOST: clickhouse
   CLICKHOUSE_PORT: "8123"
   CLICKHOUSE_USER: default
+  CLICKHOUSE_HTTP_URL: http://clickhouse:8123
+  CLICKHOUSE_JDBC_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
+  CRYPTO_MODEL_TRAINING_ENABLED: "false"
+  CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE: /usr/local/bin/python3
+  CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT: var/model-training
+  CRYPTO_MODEL_TRAINING_TIMEOUT_MS: "300000"
   REDIS_HOST: redis
   REDIS_PORT: "6379"
-  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
   COGNITION_PY_BASE_URL: http://crypto-cognition-py:8090
   COGNITION_PY_ENABLED: "true"
+  COGNITION_PY_TIMEOUT_MS: "60000"
+  COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: "180000"
+  # StreamingResponseBody 必须覆盖 Sidecar stream idle budget。
+  SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS: "240000"
+  # 必须与 Secret materializer 的旧 JWT 退役等待窗口保持一致。
+  JWT_REFRESH_EXPIRATION: "604800000"
   ENV: dev
   LOG_LEVEL: info
   WORKERS: "2"
-  JAVA_API_BASE_URL: http://crypto-api:8080
+  JAVA_API_BASE_URL: http://crypto-api
+  SYMBOL_MAPPING_API_URL: http://crypto-api/api/market/mappings
+  SYMBOL_MAPPING_AUTH_URL: http://crypto-api/api/auth/login
+  SYMBOL_MAPPING_AUTH_USERNAME: admin
   PG_HOST: postgres
   PG_PORT: "5432"
   PG_DATABASE: crypto_analysis
   PG_USER: postgres
+  COGNITION_CASELIB_DATASOURCE_URL: jdbc:postgresql://postgres:5432/crypto_analysis
+  COGNITION_CASELIB_DATASOURCE_USERNAME: postgres
   REDIS_DB: "2"
   CLICKHOUSE_DATABASE: crypto_data
   PROMETHEUS_ENABLED: "true"

@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.api.dto.PaperTradingBarRequest;
 import com.crypto.api.dto.PaperTradingRealtimeFeedRequest;
+import com.crypto.api.service.support.BacktestRunPersistenceService;
 import com.crypto.api.service.support.PaperTradingEngine;
 import com.crypto.api.service.support.PaperTradingPersistenceService;
 import com.crypto.api.service.support.PaperTradingRealtimeFeedSource;
@@ -17,8 +18,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,6 +35,9 @@ class PaperTradingServiceTest {
 
     @Mock
     private PaperTradingRealtimeFeedSource realtimeFeedSource;
+
+    @Mock
+    private BacktestRunPersistenceService backtestRunPersistenceService;
 
     @Test
     @DisplayName("实时 feed 从只读行情源构造 Bar，并只保存 advisory 模拟快照")
@@ -52,7 +59,8 @@ class PaperTradingServiceTest {
                         .dataFreshnessMs(250L)
                         .build());
 
-        PaperTradingService service = new PaperTradingService(persistenceService, realtimeFeedSource);
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
         PaperTradingSnapshot snapshot = service.feedRealtime(
                 "paper-realtime",
                 PaperTradingRealtimeFeedRequest.builder().interval("1m").build());
@@ -68,6 +76,83 @@ class PaperTradingServiceTest {
         ArgumentCaptor<PaperTradingSnapshot> snapshotCaptor = ArgumentCaptor.forClass(PaperTradingSnapshot.class);
         verify(persistenceService).saveSnapshot(snapshotCaptor.capture());
         assertThat(snapshotCaptor.getValue()).isSameAs(snapshot);
+    }
+
+    @Test
+    @DisplayName("从受权持久化回测复制参数创建实时模拟账户，不注入历史成交")
+    void startFromBacktestRun_shouldUsePersistedSourceAndKeepRealtimeStateEmpty() {
+        BacktestParams sourceParams = params();
+        sourceParams.setStrategyParams(java.util.Map.of("fastPeriod", 12));
+        when(backtestRunPersistenceService.loadAccessibleSuccessfulSource("a".repeat(32)))
+                .thenReturn(new BacktestRunPersistenceService.BacktestRunSource(
+                        "a".repeat(32), sourceParams, "canonical-v1", "build-123"));
+
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+        PaperTradingSnapshot snapshot = service.startFromBacktestRun("a".repeat(32));
+
+        assertThat(snapshot.isAdvisoryOnly()).isTrue();
+        assertThat(snapshot.getFeedMode()).isEqualTo("REALTIME");
+        assertThat(snapshot.getLastBarTimestamp()).isNull();
+        assertThat(snapshot.getResult().getTrades()).isEmpty();
+        assertThat(snapshot.getSourceBacktestRunId()).isEqualTo("a".repeat(32));
+        assertThat(snapshot.getSourceDataVersion()).isEqualTo("canonical-v1");
+        assertThat(snapshot.getSourceCodeVersion()).isEqualTo("build-123");
+        assertThat(snapshot.getParams().getStartTime()).isEqualTo(snapshot.getParams().getEndTime());
+        verify(persistenceService).saveSnapshot(snapshot);
+    }
+
+    @Test
+    @DisplayName("来源回测不可访问或未成功持久化时拒绝创建模拟盘")
+    void startFromBacktestRun_shouldRejectUnavailableSource() {
+        when(backtestRunPersistenceService.loadAccessibleSuccessfulSource("d".repeat(32))).thenReturn(null);
+
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThatThrownBy(() -> service.startFromBacktestRun("d".repeat(32)))
+                .isInstanceOf(com.crypto.api.exception.BusinessException.class)
+                .hasMessage("persisted backtest run not found or inaccessible");
+        verify(persistenceService, never()).saveSnapshot(any());
+    }
+
+    @Test
+    @DisplayName("来源账户并发创建命中唯一约束时复用已持久化账户")
+    void startFromBacktestRun_shouldReuseAccountAfterDuplicateKeyRace() {
+        String runId = "c".repeat(32);
+        BacktestParams sourceParams = params();
+        PaperTradingSnapshot existing = PaperTradingSnapshot.builder()
+                .accountId("paper-concurrent")
+                .sourceBacktestRunId(runId)
+                .build();
+        when(backtestRunPersistenceService.loadAccessibleSuccessfulSource(runId))
+                .thenReturn(new BacktestRunPersistenceService.BacktestRunSource(
+                        runId, sourceParams, "canonical-v1", "build-123"));
+        when(persistenceService.findAccessibleSnapshotBySourceRun(runId))
+                .thenReturn(null, existing);
+        doThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate source run"))
+                .when(persistenceService).saveSnapshot(any(PaperTradingSnapshot.class));
+
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThat(service.startFromBacktestRun(runId)).isSameAs(existing);
+        verify(persistenceService).saveSnapshot(any(PaperTradingSnapshot.class));
+        verify(persistenceService, org.mockito.Mockito.times(2)).findAccessibleSnapshotBySourceRun(runId);
+    }
+
+    @Test
+    @DisplayName("同一回测来源已有账户时复用快照，不重新读取或写入")
+    void startFromBacktestRun_shouldReuseExistingSourceAccount() {
+        PaperTradingSnapshot existing = PaperTradingSnapshot.builder().accountId("paper-existing").build();
+        when(persistenceService.findAccessibleSnapshotBySourceRun("b".repeat(32))).thenReturn(existing);
+
+        PaperTradingService service = new PaperTradingService(
+                persistenceService, realtimeFeedSource, backtestRunPersistenceService);
+
+        assertThat(service.startFromBacktestRun("b".repeat(32))).isSameAs(existing);
+        verify(backtestRunPersistenceService, never()).loadAccessibleSuccessfulSource(any());
+        verify(persistenceService, never()).saveSnapshot(any());
     }
 
     private BacktestParams params() {

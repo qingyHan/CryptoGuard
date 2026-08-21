@@ -7,10 +7,13 @@ import com.crypto.api.exception.BizCode;
 import com.crypto.api.exception.BusinessException;
 import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.repository.OnChainAnalyticsRepository;
+import com.crypto.api.security.CurrentUserContext;
 import com.crypto.api.service.AnalysisService;
 import com.crypto.api.service.BacktestRunStore;
 import com.crypto.api.service.DqIncidentMonitorService;
 import com.crypto.api.service.ModelGateMonitorService;
+import com.crypto.api.service.ModelTrainingGovernanceService;
+import com.crypto.api.service.ModelTrainingPersistenceService;
 import com.crypto.api.service.ModelOutcomeRecommendationService;
 import com.crypto.api.service.ModelVersionRegistry;
 import com.crypto.api.service.support.BacktestRunPersistenceService;
@@ -48,6 +51,9 @@ public class AnalysisAdvancedController {
     private final DqIncidentMonitorService dqIncidentMonitorService;
     private final ModelOutcomeRecommendationService modelOutcomeRecommendationService;
     private final ModelGateMonitorService modelGateMonitorService;
+
+    @Autowired(required = false)
+    private ModelTrainingGovernanceService modelTrainingGovernanceService;
 
     @Autowired
     public AnalysisAdvancedController(AnalysisService analysisService,
@@ -510,11 +516,55 @@ public class AnalysisAdvancedController {
         return ApiResponse.success(data);
     }
 
+    @PostMapping("/model/training/runs")
+    public ApiResponse<ModelTrainingGovernanceService.TrainingRunSnapshot> startControlledModelTraining(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(trainingGovernance().startTraining(
+                    toTrainingRequest(payload), currentModelRegistryOperator()));
+        } catch (ModelTrainingGovernanceService.TrainingLeaseLostException ex) {
+            throw BusinessException.conflict(ex.getMessage());
+        } catch (ModelTrainingGovernanceService.TrainingRenewalInconclusiveException ex) {
+            throw new BusinessException(com.crypto.api.exception.BizCode.SERVICE_UNAVAILABLE, ex.getMessage(), ex);
+        } catch (IllegalStateException ex) {
+            if (ModelTrainingPersistenceService.ACTIVE_RUN_CONFLICT.equals(ex.getMessage())) {
+                throw BusinessException.conflict(ex.getMessage());
+            }
+            throw BusinessException.badRequest(ex.getMessage());
+        } catch (IllegalArgumentException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @GetMapping("/model/training/runs")
+    public ApiResponse<List<ModelTrainingGovernanceService.TrainingRunSnapshot>> recentControlledModelTrainingRuns(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(trainingGovernance().recentTrainingRuns(limit));
+    }
+
+    @PostMapping("/model/training/shadow-comparisons")
+    public ApiResponse<ModelTrainingGovernanceService.ShadowComparisonSnapshot> executeModelShadowComparison(
+            @RequestBody Map<String, Object> payload) {
+        try {
+            return ApiResponse.success(trainingGovernance().executeReadOnlyShadowComparison(
+                    toShadowExecutionRequest(payload), currentModelRegistryOperator()));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            throw BusinessException.badRequest(ex.getMessage());
+        }
+    }
+
+    @GetMapping("/model/training/shadow-comparisons")
+    public ApiResponse<List<ModelTrainingGovernanceService.ShadowComparisonSnapshot>> recentModelShadowComparisons(
+            @RequestParam(defaultValue = "20") int limit) {
+        return ApiResponse.success(trainingGovernance().recentShadowComparisons(limit));
+    }
+
     @PostMapping("/model/registry/register")
     public ApiResponse<ModelVersionRegistry.PhysicalModelRegistryEntry> registerModelArtifact(
             @RequestBody Map<String, Object> payload) {
         try {
-            return ApiResponse.success(modelGateMonitorService.registerModelArtifact(toModelRegistryRegistration(payload)));
+            return ApiResponse.success(modelGateMonitorService.registerModelArtifact(
+                    toModelRegistryRegistration(payload, currentModelRegistryOperator())));
         } catch (IllegalArgumentException | IllegalStateException ex) {
             throw BusinessException.badRequest(ex.getMessage());
         }
@@ -525,7 +575,8 @@ public class AnalysisAdvancedController {
             @RequestBody Map<String, Object> payload) {
         try {
             return ApiResponse.success(modelGateMonitorService.approveModelArtifact(
-                    toModelRegistryTransitionRequest(payload, "model artifact approved by operator")));
+                    toModelRegistryTransitionRequest(
+                            payload, currentModelRegistryOperator(), "model artifact approved by operator")));
         } catch (IllegalArgumentException | IllegalStateException ex) {
             throw BusinessException.badRequest(ex.getMessage());
         }
@@ -536,7 +587,8 @@ public class AnalysisAdvancedController {
             @RequestBody Map<String, Object> payload) {
         try {
             return ApiResponse.success(modelGateMonitorService.promoteModelArtifact(
-                    toModelRegistryTransitionRequest(payload, "model artifact promoted by operator")));
+                    toModelRegistryTransitionRequest(
+                            payload, currentModelRegistryOperator(), "model artifact promoted by operator")));
         } catch (IllegalArgumentException | IllegalStateException ex) {
             throw BusinessException.badRequest(ex.getMessage());
         }
@@ -547,7 +599,8 @@ public class AnalysisAdvancedController {
             @RequestBody Map<String, Object> payload) {
         try {
             return ApiResponse.success(modelGateMonitorService.rollbackModelArtifact(
-                    toModelRegistryTransitionRequest(payload, "model artifact rolled back by operator")));
+                    toModelRegistryTransitionRequest(
+                            payload, currentModelRegistryOperator(), "model artifact rolled back by operator")));
         } catch (IllegalArgumentException | IllegalStateException ex) {
             throw BusinessException.badRequest(ex.getMessage());
         }
@@ -733,7 +786,72 @@ public class AnalysisAdvancedController {
         return recommended == null ? "" : String.valueOf(recommended).trim();
     }
 
-    private ModelVersionRegistry.ModelRegistryRegistration toModelRegistryRegistration(Map<String, Object> payload) {
+    private ModelTrainingGovernanceService trainingGovernance() {
+        if (modelTrainingGovernanceService == null) {
+            throw new IllegalStateException("controlled training governance service is unavailable");
+        }
+        return modelTrainingGovernanceService;
+    }
+
+    private ModelTrainingGovernanceService.TrainingRequest toTrainingRequest(Map<String, Object> payload) {
+        Map<String, Object> safe = payload == null ? Map.of() : payload;
+        return new ModelTrainingGovernanceService.TrainingRequest(
+                stringValue(safe.get("modelName")),
+                stringValue(safe.get("modelVersion")),
+                stringValue(safe.get("timeframe")),
+                stringListValue(safe.get("symbols")),
+                intValue(safe.get("lookbackDays")),
+                intValue(safe.get("horizonMinutes")),
+                intValue(safe.get("sampleLimit")));
+    }
+
+    private ModelTrainingGovernanceService.ShadowExecutionRequest toShadowExecutionRequest(
+            Map<String, Object> payload) {
+        Map<String, Object> safe = payload == null ? Map.of() : payload;
+        return new ModelTrainingGovernanceService.ShadowExecutionRequest(
+                stringValue(safe.get("trainingRunId")),
+                stringValue(safe.get("baselineModelName")),
+                stringValue(safe.get("baselineModelVersion")),
+                stringListValue(safe.get("symbols")),
+                stringValue(safe.get("timeframe")),
+                localDateTimeValue(safe.get("start")),
+                localDateTimeValue(safe.get("end")),
+                intValue(safe.get("snapshotLimit")));
+    }
+
+    private List<String> stringListValue(Object value) {
+        if (!(value instanceof List<?> values)) {
+            return List.of();
+        }
+        return values.stream().map(this::stringValue).toList();
+    }
+
+    private java.time.LocalDateTime localDateTimeValue(Object value) {
+        String text = stringValue(value);
+        if (text.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.LocalDateTime.parse(text);
+        } catch (java.time.format.DateTimeParseException ex) {
+            return null;
+        }
+    }
+
+    private int intValue(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(stringValue(value));
+        } catch (Exception ex) {
+            return 0;
+        }
+    }
+
+    private ModelVersionRegistry.ModelRegistryRegistration toModelRegistryRegistration(
+            Map<String, Object> payload,
+            String operator) {
         Map<String, Object> safePayload = payload == null ? Map.of() : payload;
         Map<String, Object> artifacts = mapValue(safePayload.get("artifacts"));
         String metricsJson = stringValue(safePayload.get("metricsJson"));
@@ -757,15 +875,13 @@ public class AnalysisAdvancedController {
                 stringValue(safePayload.get("trainingDataset")),
                 metricsJson,
                 stringOrDefault(safePayload.get("status"), "REGISTERED"),
-                firstNonBlank(
-                        stringValue(safePayload.get("operator")),
-                        stringValue(safePayload.get("registeredBy")),
-                        "api"),
+                operator,
                 stringOrDefault(safePayload.get("reason"), "model registry api registration"));
     }
 
     private ModelVersionRegistry.ModelRegistryTransitionRequest toModelRegistryTransitionRequest(
             Map<String, Object> payload,
+            String operator,
             String defaultReason) {
         Map<String, Object> safePayload = payload == null ? Map.of() : payload;
         return new ModelVersionRegistry.ModelRegistryTransitionRequest(
@@ -776,12 +892,12 @@ public class AnalysisAdvancedController {
                 firstNonBlank(
                         stringValue(safePayload.get("modelVersion")),
                         stringValue(safePayload.get("version"))),
-                firstNonBlank(
-                        stringValue(safePayload.get("operator")),
-                        stringValue(safePayload.get("approvedBy")),
-                        stringValue(safePayload.get("promotedBy")),
-                        "api"),
+                operator,
                 stringOrDefault(safePayload.get("reason"), defaultReason));
+    }
+
+    private String currentModelRegistryOperator() {
+        return CurrentUserContext.usernameOrDefault("system");
     }
 
     private Map<String, Object> mapValue(Object value) {

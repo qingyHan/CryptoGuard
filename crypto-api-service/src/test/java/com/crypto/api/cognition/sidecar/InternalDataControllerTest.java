@@ -299,7 +299,7 @@ class InternalDataControllerTest {
                 .thenThrow(sensitiveFailure("dws_fused_ticker_1s"));
 
         ResponseEntity<?> response = captureControllerLogs(() ->
-                (ResponseEntity<?>) controller.getOrderbookSnapshot("BTC-USDT", "2026-06-19T00:00:00"));
+                (ResponseEntity<?>) controller.getOrderbookSnapshot("BTC-USDT"));
 
         assertEquals(500, response.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) response.getBody();
@@ -318,7 +318,7 @@ class InternalDataControllerTest {
                 "bids", List.of(List.of(64000.0, 1.2)),
                 "asks", List.of(List.of(64001.0, 0.8))));
 
-        Object response = controller.getOrderbookSnapshot("BTC-USDT", "2026-06-19T00:00:00Z");
+        Object response = controller.getOrderbookSnapshot("BTC-USDT");
 
         assertTrue(response instanceof Map<?, ?>);
         Map<?, ?> body = (Map<?, ?>) response;

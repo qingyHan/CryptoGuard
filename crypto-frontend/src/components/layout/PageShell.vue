@@ -82,7 +82,9 @@ const resolvedDescription = computed(() => props.description || route?.meta?.des
   background: var(--color-bg-page);
   /* 路由切换入场淡入：纯 CSS animation，挂载即播放，与路由/Vue transition 解耦，
      不会阻塞视图挂载（替代此前会假死的 <transition mode="out-in">）。 */
-  animation: page-shell-in 0.26s var(--ease-out, ease) both;
+  /* 不保留末帧 transform：否则 fixed Drawer/Dialog 会把 PageShell 当作包含块，
+     高页面中的遮罩与输入区将错误地跟随文档高度。 */
+  animation: page-shell-in var(--duration-page) var(--ease-out);
 }
 
 @keyframes page-shell-in {

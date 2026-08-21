@@ -20,13 +20,16 @@ const bootstrapSession = async (page) => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
     localStorage.setItem('refresh_token', 'e2e-refresh-token')
-    localStorage.setItem('user_profile', JSON.stringify({
-      userId: 3001,
-      tenantId: 1,
-      username: 'backtest-e2e',
-      displayName: 'Backtest E2E',
-      roles: ['ROLE_USER']
-    }))
+    localStorage.setItem(
+      'user_profile',
+      JSON.stringify({
+        userId: 3001,
+        tenantId: 1,
+        username: 'backtest-e2e',
+        displayName: 'Backtest E2E',
+        roles: ['ROLE_USER']
+      })
+    )
   })
 }
 
@@ -75,7 +78,8 @@ const refreshTokenData = {
 }
 
 /** Mock run-ID returned for every POST /api/backtests/runs */
-const MOCK_RUN_ID = 'e2e-run-abc123'
+const MOCK_RUN_ID = 'e2e0abc123def4567890abc123def456'
+const MOCK_PAPER_ACCOUNT_ID = 'paper-source-e2e-123'
 
 /** Equity curve data (20 points) */
 const mockEquity = Array.from({ length: 20 }).map((_, i) => ({
@@ -86,9 +90,30 @@ const mockEquity = Array.from({ length: 20 }).map((_, i) => ({
 
 /** Trade list (3 trades) */
 const mockTrades = [
-  { openTime: Date.now() - 5_000, closeTime: Date.now() - 4_000, symbol: 'BTC-USDT', side: 'BUY', pnl: 150, returnRate: 0.015 },
-  { openTime: Date.now() - 3_000, closeTime: Date.now() - 2_000, symbol: 'BTC-USDT', side: 'SELL', pnl: -50, returnRate: -0.005 },
-  { openTime: Date.now() - 1_000, closeTime: Date.now() - 500, symbol: 'BTC-USDT', side: 'BUY', pnl: 200, returnRate: 0.02 }
+  {
+    openTime: Date.now() - 5_000,
+    closeTime: Date.now() - 4_000,
+    symbol: 'BTC-USDT',
+    side: 'BUY',
+    pnl: 150,
+    returnRate: 0.015
+  },
+  {
+    openTime: Date.now() - 3_000,
+    closeTime: Date.now() - 2_000,
+    symbol: 'BTC-USDT',
+    side: 'SELL',
+    pnl: -50,
+    returnRate: -0.005
+  },
+  {
+    openTime: Date.now() - 1_000,
+    closeTime: Date.now() - 500,
+    symbol: 'BTC-USDT',
+    side: 'BUY',
+    pnl: 200,
+    returnRate: 0.02
+  }
 ]
 
 const mockBacktestResult = {
@@ -148,14 +173,25 @@ const setupBacktestMocks = async (page) => {
     }
 
     if (path.endsWith('/api/auth/refresh')) return ok(route, refreshTokenData)
-    if (path.endsWith('/api/auth/me')) return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
+    if (path.endsWith('/api/auth/me'))
+      return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
     if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 2 })
     if (path.endsWith('/api/user/symbols') || path.endsWith('/api/user/preferences/symbols')) {
       return ok(route, {
         selectedSymbols: ['BTC-USDT', 'ETH-USDT'],
         availableSymbols: [
-          { symbol: 'BTC-USDT', displayName: 'BTC-USDT', baseCurrency: 'BTC', quoteCurrency: 'USDT' },
-          { symbol: 'ETH-USDT', displayName: 'ETH-USDT', baseCurrency: 'ETH', quoteCurrency: 'USDT' }
+          {
+            symbol: 'BTC-USDT',
+            displayName: 'BTC-USDT',
+            baseCurrency: 'BTC',
+            quoteCurrency: 'USDT'
+          },
+          {
+            symbol: 'ETH-USDT',
+            displayName: 'ETH-USDT',
+            baseCurrency: 'ETH',
+            quoteCurrency: 'USDT'
+          }
         ],
         maxSelectable: 20
       })
@@ -178,6 +214,43 @@ const setupBacktestMocks = async (page) => {
         engineMode: 'BAR',
         dataSource: 'KLINE',
         dataVersion: 'v2'
+      })
+    }
+    if (
+      path.endsWith(`/api/backtests/runs/${MOCK_RUN_ID}/paper-trading-account`) &&
+      method === 'POST'
+    ) {
+      const payload = route.request().postData()
+      if (payload) {
+        throw new Error('source-account creation must not send a browser-controlled payload')
+      }
+      return ok(route, {
+        accountId: MOCK_PAPER_ACCOUNT_ID,
+        advisoryOnly: true,
+        feedMode: 'REALTIME',
+        sourceBacktestRunId: MOCK_RUN_ID,
+        sourceDataVersion: 'canonical-v1',
+        sourceCodeVersion: 'build-e2e',
+        symbol: 'BTC-USDT',
+        strategyType: 'MACD',
+        interval: '1m',
+        initialCash: 10000,
+        result: { totalReturn: 0, finalCapital: 10000, trades: [] }
+      })
+    }
+    if (path.endsWith(`/api/paper-trading/accounts/${MOCK_PAPER_ACCOUNT_ID}`) && method === 'GET') {
+      return ok(route, {
+        accountId: MOCK_PAPER_ACCOUNT_ID,
+        advisoryOnly: true,
+        feedMode: 'REALTIME',
+        sourceBacktestRunId: MOCK_RUN_ID,
+        sourceDataVersion: 'canonical-v1',
+        sourceCodeVersion: 'build-e2e',
+        symbol: 'BTC-USDT',
+        strategyType: 'MACD',
+        interval: '1m',
+        initialCash: 10000,
+        result: { totalReturn: 0, finalCapital: 10000, trades: [] }
       })
     }
     // GET /api/backtests/runs/:runId
@@ -246,9 +319,42 @@ test('submitting backtest POST request shows result card with key metrics', asyn
 
   // After a successful backtest, the result section (total return or sharpe) should appear.
   // The front-end typically renders totalReturn as a percentage string like "3.00%" or the metric header.
-  await expect(page.locator('.card-title').filter({ hasText: '回测结果统计' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.card-title').filter({ hasText: '回测结果统计' })).toBeVisible({
+    timeout: 15_000
+  })
   await expect(page.locator('.stat-label').filter({ hasText: '总收益率' })).toBeVisible()
   await expect(page.locator('.stat-label').filter({ hasText: '夏普比率' })).toBeVisible()
+})
+
+test('backtest result creates a server-backed paper account and shows source disclosure', async ({
+  page
+}) => {
+  await bootstrapSession(page)
+  await setupBacktestMocks(page)
+
+  await page.goto('/backtest')
+  const runButton = page.getByRole('button', { name: /回测|运行|开始/i })
+  await expect(runButton).toBeVisible({ timeout: 8_000 })
+  await runButton.click()
+  await expect(page.getByRole('button', { name: '在模拟盘中继续观察' })).toBeVisible({
+    timeout: 15_000
+  })
+
+  const sourceAccountRequest = page.waitForRequest(
+    (request) =>
+      request.url().includes(`/api/backtests/runs/${MOCK_RUN_ID}/paper-trading-account`) &&
+      request.method() === 'POST'
+  )
+  await page.getByRole('button', { name: '在模拟盘中继续观察' }).click()
+  const request = await sourceAccountRequest
+
+  expect(request.postData()).toBeNull()
+  await expect(page).toHaveURL(new RegExp(`/paper-trading\\?accountId=${MOCK_PAPER_ACCOUNT_ID}$`))
+  await expect(page.getByText(`来源回测 ${MOCK_RUN_ID.slice(0, 12)}`)).toBeVisible()
+  await expect(page.getByText('数据版本 canonical-v1')).toBeVisible()
+  await expect(
+    page.getByText('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
+  ).toBeVisible()
 })
 
 test('backtest result equity chart section is rendered after run', async ({ page }) => {

@@ -55,7 +55,7 @@ public class DepthLiquidityJob {
         int redisPort = params.getInt("redis.port", 6379);
 
         BigDecimal bandRatio = decimal(params, "depth.band.ratio", "0.01");
-        DepthLiquidityAlertFunction alertFunction = new DepthLiquidityAlertFunction(
+        DepthLiquidityAlertFunction alertFunction = DepthLiquidityAlertFunction.create(
                 decimal(params, "alert.imbalance.warning", "0.65"),
                 decimal(params, "alert.imbalance.critical", "0.85"),
                 decimal(params, "alert.spread.warning", "0.003"),
@@ -94,7 +94,7 @@ public class DepthLiquidityJob {
                 .keyBy(DepthLiquidityJob::metricKey)
                 .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
                 .aggregate(
-                        new DepthLiquidityAggregateFunction(bandRatio),
+                        DepthLiquidityAggregateFunction.create(bandRatio),
                         new DepthLiquidityWindowFunction())
                 .returns(TypeInformation.of(DepthLiquidityMetrics.class))
                 .name("一分钟盘口流动性聚合")

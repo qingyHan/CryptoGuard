@@ -4,11 +4,19 @@ param(
     [string]$Topic = "crypto-trades-stress",
     [int]$RecordSize = 128,
     [string]$OutputDir = "deploy/reports",
-    [double]$TimeoutFactor = 3.0
+    [double]$TimeoutFactor = 3.0,
+    [string]$ApiBaseUrl = "http://localhost:18080",
+    [string]$AuthToken = $env:KAFKA_STRESS_AUTH_TOKEN
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($AuthToken)) {
+    throw "Kafka stress monitoring requires -AuthToken or KAFKA_STRESS_AUTH_TOKEN. Refusing to produce an unauthenticated report."
+}
+
+$script:KafkaStressHeaders = @{ Authorization = "Bearer $AuthToken" }
 
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
@@ -23,23 +31,25 @@ $jsonPath = Join-Path $OutputDir "stress-test-result-$timestamp.json"
 $mdPath = Join-Path $OutputDir "stress-test-report-$timestamp.md"
 
 function Invoke-ApiData {
-    param([string]$Url)
+    param([string]$Path)
+    $url = "$ApiBaseUrl$Path"
     try {
-        $resp = Invoke-RestMethod -Uri $Url -TimeoutSec 20
+        $resp = Invoke-RestMethod -Uri $url -TimeoutSec 20 -Headers $script:KafkaStressHeaders
+        if ($null -eq $resp -or $null -eq $resp.PSObject.Properties["data"]) {
+            throw "API response is missing the data envelope"
+        }
         return $resp.data
     } catch {
-        return @{
-            error = $_.Exception.Message
-        }
+        throw "Monitoring request failed: $url :: $($_.Exception.Message)"
     }
 }
 
 function Get-Snapshot {
     return @{
         time = (Get-Date).ToString("o")
-        latency = Invoke-ApiData -Url "http://localhost:18080/api/v2/monitor/latency"
-        dq = Invoke-ApiData -Url "http://localhost:18080/api/v2/monitor/dq"
-        pipeline = Invoke-ApiData -Url "http://localhost:18080/api/v2/monitor/pipeline"
+        latency = Invoke-ApiData -Path "/api/monitor/latency"
+        dq = Invoke-ApiData -Path "/api/monitor/dq"
+        pipeline = Invoke-ApiData -Path "/api/monitor/pipeline"
     }
 }
 

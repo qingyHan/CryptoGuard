@@ -1,7 +1,7 @@
 <template>
-  <PaperTradingPage />
+  <PaperTradingWorkspace />
 </template>
 
 <script setup>
-import PaperTradingPage from '@/features/paper-trading/PaperTradingPage.vue'
+import PaperTradingWorkspace from '@/features/paper-trading/PaperTradingWorkspace.vue'
 </script>

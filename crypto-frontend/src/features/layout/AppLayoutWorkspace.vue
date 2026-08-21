@@ -1,21 +1,25 @@
 <template>
   <el-container class="layout-container">
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+
     <!-- 侧边栏 -->
-    <el-aside :width="isCollapsed ? '64px' : '200px'" class="layout-aside">
-      <div class="logo" :class="{ collapsed: isCollapsed }">
+    <el-aside
+      id="primary-navigation"
+      :width="asideWidth"
+      class="layout-aside"
+      :class="{ 'is-mobile': isMobile, 'is-mobile-open': mobileNavOpen }"
+      :aria-hidden="isMobile && !mobileNavOpen"
+      :inert="isMobile && !mobileNavOpen"
+      @keydown.esc="closeMobileNav(true)"
+    >
+      <div class="logo" :class="{ collapsed: navigationCollapsed }">
         <div class="logo-icon">
           <svg viewBox="0 0 40 40" width="24" height="24" fill="none">
-            <defs>
-              <linearGradient id="logoMarkGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#60a5fa" />
-                <stop offset="1" stop-color="#f5a524" />
-              </linearGradient>
-            </defs>
             <!-- 盾牌（Guard）轮廓 -->
             <path
               d="M20 3 L33 9.5 V20 C33 28.4 27.2 34.7 20 37 C12.8 34.7 7 28.4 7 20 V9.5 Z"
               fill="none"
-              stroke="url(#logoMarkGrad)"
+              stroke="currentColor"
               stroke-width="2"
               stroke-linejoin="round"
             />
@@ -23,32 +27,49 @@
             <polyline
               points="11,22.5 15,22.5 17.5,15 21,26 24,19.5 29,19.5"
               fill="none"
-              stroke="url(#logoMarkGrad)"
+              stroke="currentColor"
               stroke-width="2.2"
               stroke-linejoin="round"
               stroke-linecap="round"
             />
             <!-- 异常检测节点（琥珀） -->
-            <circle cx="17.5" cy="15" r="2" fill="#f5a524" />
+            <circle class="logo-alert-node" cx="17.5" cy="15" r="2" />
           </svg>
         </div>
         <transition name="fade">
-          <div v-if="!isCollapsed" class="logo-text">
+          <div v-if="!navigationCollapsed" class="logo-text">
             <span class="logo-title">CryptoGuard</span>
             <span class="logo-subtitle">智能预警平台</span>
           </div>
         </transition>
+        <button
+          v-if="isMobile"
+          ref="mobileCloseButton"
+          type="button"
+          class="mobile-close-button"
+          aria-label="关闭侧边导航"
+          @click="closeMobileNav(true)"
+        >
+          <el-icon :size="18"><CloseBold /></el-icon>
+        </button>
       </div>
 
-      <div class="menu-section">
+      <div
+        class="menu-section"
+        :class="{ 'is-collapsed': navigationCollapsed }"
+        tabindex="0"
+        aria-label="可滚动主导航区域"
+      >
         <el-menu
           :default-active="activeMenu"
           :router="true"
-          :collapse="isCollapsed"
+          :collapse="navigationCollapsed"
+          aria-label="主导航"
           background-color="transparent"
-          text-color="rgba(255,255,255,0.65)"
-          active-text-color="#fff"
+          text-color="var(--color-nav-text)"
+          active-text-color="var(--color-nav-text-strong)"
           :collapse-transition="false"
+          @select="handleMenuSelect"
         >
           <el-menu-item
             v-for="item in menuRoutes"
@@ -65,20 +86,41 @@
       </div>
 
       <!-- 系统状态指示 -->
-      <div v-if="!isCollapsed" class="system-status">
+      <div v-if="!navigationCollapsed" class="system-status" role="status">
         <div class="status-dot" :class="systemHealthClass" />
         <span class="status-text">{{ systemHealthText }}</span>
       </div>
     </el-aside>
 
+    <button
+      v-if="isMobile && mobileNavOpen"
+      type="button"
+      class="mobile-nav-backdrop"
+      tabindex="-1"
+      aria-hidden="true"
+      @click="closeMobileNav(true)"
+    />
+
     <!-- 主内容区 -->
-    <el-container class="main-container">
+    <el-container
+      class="main-container"
+      :aria-hidden="isMobile && mobileNavOpen"
+      :inert="isMobile && mobileNavOpen"
+    >
       <!-- 头部 -->
       <el-header class="layout-header">
         <div class="header-left">
-          <el-button class="collapse-btn" text @click="toggleCollapse">
+          <el-button
+            ref="navigationToggleButton"
+            class="collapse-btn"
+            text
+            :aria-label="navigationToggleLabel"
+            :aria-expanded="navigationExpanded"
+            aria-controls="primary-navigation"
+            @click="toggleCollapse"
+          >
             <el-icon :size="20">
-              <component :is="isCollapsed ? Expand : Fold" />
+              <component :is="navigationToggleIcon" />
             </el-icon>
           </el-button>
           <!-- 全局上下文 breadcrumb：保留模块标识（英文 eyebrow），
@@ -89,31 +131,33 @@
           </div>
         </div>
         <div class="header-right">
-          <LinkHealthIndicator />
+          <LinkHealthIndicator class="header-health" />
+          <ThemeSwitcher class="header-theme" />
           <div class="header-time">
             <el-icon><Clock /></el-icon>
             <span>{{ currentTime }}</span>
           </div>
           <el-tooltip content="预警消息" placement="bottom">
             <el-badge :value="unreadCount" :hidden="unreadCount === 0" class="badge-item">
-              <div class="icon-btn" @click="goToAlerts">
+              <button type="button" class="icon-btn" aria-label="查看预警消息" @click="goToAlerts">
                 <el-icon :size="18">
                   <BellFilled />
                 </el-icon>
-              </div>
+              </button>
             </el-badge>
           </el-tooltip>
           <div class="user-info">
+            <span v-if="developmentDemo" class="demo-session-badge">LOCAL DEMO</span>
             <el-avatar :size="36" class="user-avatar">
               <el-icon><User /></el-icon>
             </el-avatar>
             <span class="user-name">{{ userName }}</span>
             <el-tooltip content="退出登录" placement="bottom">
-              <div class="icon-btn" @click="handleLogout">
+              <button type="button" class="icon-btn" aria-label="退出登录" @click="handleLogout">
                 <el-icon :size="16">
                   <SwitchButton />
                 </el-icon>
-              </div>
+              </button>
             </el-tooltip>
           </div>
         </div>
@@ -126,7 +170,7 @@
            之前包了 <transition mode="out-in">，在异步路由组件下会出现“离场过渡未完成→
            新视图永不挂载”的假死（点击导航右侧不刷新，仅刷新页面才生效）。入场淡入改为
            PageShell 自身的 CSS animation 实现，与路由切换解耦，不会再阻塞视图挂载。 -->
-      <el-main class="layout-main">
+      <el-main id="main-content" ref="mainContent" class="layout-main" tabindex="-1">
         <router-view />
       </el-main>
     </el-container>
@@ -134,26 +178,29 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { canAccessRouteMeta } from '@/router/routeAccess'
-import GlobalRealtimeBanner from '@/components/GlobalRealtimeBanner.vue'
-import LinkHealthIndicator from '@/components/LinkHealthIndicator.vue'
+import GlobalRealtimeBanner from '@/components/layout/GlobalRealtimeBanner.vue'
+import LinkHealthIndicator from '@/components/layout/LinkHealthIndicator.vue'
+import ThemeSwitcher from '@/components/layout/ThemeSwitcher.vue'
 import { useAppStore } from '@/stores'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { getUnreadCount } from '@/api/alert'
-import { logout, fetchMe, getUserProfile } from '@/api/auth'
+import { logout, fetchMe, getUserProfile, isDevelopmentDemoSession } from '@/api/auth'
 import { formatMonthDayTime } from '@/utils/datetime'
 import { devError } from '@/utils/devLog'
 import {
   BellFilled,
   Clock,
   Coin,
+  Cpu,
   DataAnalysis,
   DataLine,
   Expand,
   Fold,
+  CloseBold,
   Histogram,
   PieChart,
   Share,
@@ -168,70 +215,70 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const { connect: wsConnect, disconnect: wsDisconnect } = useWebSocket()
+const mainContent = ref(null)
 
 // Use Pinia store as single source of truth
 const unreadCount = computed(() => appStore.unreadAlertCount)
 const systemHealth = computed(() => appStore.systemHealth)
 
 const isCollapsed = ref(false)
+const isMobile = ref(false)
+const mobileNavOpen = ref(false)
+const mobileCloseButton = ref(null)
+const navigationToggleButton = ref(null)
 const currentTime = ref('')
 const userName = ref('Admin')
 const userRoles = ref([])
+const developmentDemo = isDevelopmentDemoSession()
 
-const allMenuRoutes = [
-  {
-    path: '/dashboard',
-    meta: { title: '仪表盘', icon: DataAnalysis }
-  },
-  {
-    path: '/market',
-    meta: { title: '市场数据', icon: TrendCharts }
-  },
-  {
-    path: '/alerts',
-    meta: { title: '预警管理', icon: BellFilled }
-  },
-  {
-    path: '/arbitrage',
-    meta: { title: '套利监控', icon: TrendCharts }
-  },
-  {
-    path: '/strategies',
-    meta: { title: '策略配置', icon: Setting }
-  },
-  {
-    path: '/analysis',
-    meta: { title: '深度分析', icon: PieChart }
-  },
-  {
-    path: '/dq-quarantine',
-    meta: { title: 'DQ隔离', icon: WarningFilled }
-  },
-  {
-    path: '/backtest',
-    meta: { title: '策略回测', icon: Histogram }
-  },
-  {
-    path: '/paper-trading',
-    meta: { title: '模拟盘', icon: Histogram }
-  },
-  {
-    path: '/symbol-management',
-    meta: { title: '交易对管理', icon: Coin, roles: ['ROLE_ADMIN'] }
-  },
-  {
-    path: '/storage-governance',
-    meta: { title: '存储治理', icon: DataLine, roles: ['ROLE_ADMIN', 'ROLE_OPS'] }
-  },
-  {
-    path: '/data-lineage',
-    meta: { title: '数据血缘', icon: Share }
-  }
-]
-
-const menuRoutes = computed(() =>
-  allMenuRoutes.filter((item) => canAccessRouteMeta(item.meta, userRoles.value))
+const navigationCollapsed = computed(() => !isMobile.value && isCollapsed.value)
+const asideWidth = computed(() => {
+  if (isMobile.value) return '240px'
+  return isCollapsed.value ? '64px' : '216px'
+})
+const navigationExpanded = computed(() =>
+  isMobile.value ? mobileNavOpen.value : !isCollapsed.value
 )
+const navigationToggleLabel = computed(() => {
+  if (isMobile.value) return mobileNavOpen.value ? '关闭侧边导航' : '打开侧边导航'
+  return isCollapsed.value ? '展开侧边导航' : '折叠侧边导航'
+})
+const navigationToggleIcon = computed(() => {
+  if (isMobile.value) return mobileNavOpen.value ? CloseBold : Expand
+  return isCollapsed.value ? Expand : Fold
+})
+
+// [P0-1 修复] 菜单不再硬编码——从 router meta 单源派生，彻底消除
+// 侧栏与页面标题漂移（历史：路由"运行总览/行情中心" vs 菜单"仪表盘/市场数据"）。
+// icon 由 meta.icon 字符串映射到组件；roles 复用 meta.roles 做 UX 级过滤。
+const iconMap = {
+  DataAnalysis,
+  TrendCharts,
+  BellFilled,
+  Cpu,
+  Setting,
+  PieChart,
+  WarningFilled,
+  Histogram,
+  Coin,
+  DataLine,
+  Share
+}
+
+const menuRoutes = computed(() => {
+  const layoutRoute = router.options?.routes?.find((r) => r.name === 'Layout')
+  const children = Array.isArray(layoutRoute?.children) ? layoutRoute.children : []
+  return children
+    .filter((item) => canAccessRouteMeta(item.meta, userRoles.value))
+    .map((item) => ({
+      path: `/${item.path}`,
+      meta: {
+        title: item.meta?.title || item.path,
+        icon: iconMap[item.meta?.icon] || DataAnalysis,
+        roles: item.meta?.roles
+      }
+    }))
+})
 
 const activeMenu = computed(() => route.path)
 const currentPageTitle = computed(() => route.meta?.title || '概览')
@@ -255,7 +302,27 @@ const systemHealthText = computed(() => {
 })
 
 const toggleCollapse = () => {
+  if (isMobile.value) {
+    if (mobileNavOpen.value) {
+      closeMobileNav(true)
+    } else {
+      mobileNavOpen.value = true
+      nextTick(() => mobileCloseButton.value?.focus?.())
+    }
+    return
+  }
   isCollapsed.value = !isCollapsed.value
+}
+
+const closeMobileNav = (restoreFocus = false) => {
+  mobileNavOpen.value = false
+  if (restoreFocus) {
+    nextTick(() => navigationToggleButton.value?.$el?.focus?.())
+  }
+}
+
+const handleMenuSelect = () => {
+  closeMobileNav()
 }
 
 const goToAlerts = () => {
@@ -301,8 +368,8 @@ const fetchUnreadCount = async () => {
 }
 
 const loadCurrentUser = async () => {
+  const cached = getUserProfile()
   try {
-    const cached = getUserProfile()
     if (cached?.displayName || cached?.username) {
       userName.value = cached.displayName || cached.username
       userRoles.value = Array.isArray(cached.roles) ? cached.roles : []
@@ -312,15 +379,51 @@ const loadCurrentUser = async () => {
     userName.value = profile?.displayName || profile?.username || 'Admin'
     userRoles.value = Array.isArray(profile?.roles) ? profile.roles : userRoles.value
   } catch (error) {
-    userName.value = 'Admin'
-    userRoles.value = []
+    // 后端不可达时保留已经通过登录或本地演示建立的可信 UI 上下文。
+    userName.value = cached?.displayName || cached?.username || 'Admin'
+    userRoles.value = Array.isArray(cached?.roles) ? cached.roles : []
   }
 }
 
 let timeInterval = null
 let refreshInterval = null
+let mobileMediaQuery = null
+
+const syncViewportMode = (event) => {
+  const matches = typeof event?.matches === 'boolean' ? event.matches : window.innerWidth <= 768
+  isMobile.value = matches
+  if (!matches) closeMobileNav()
+}
+
+const resetMainScroll = () => {
+  // Element Plus owns the inner scroll container, so vue-router's window
+  // scrollBehavior cannot reset it. Without this, a long workbench can leave
+  // the next route partially scrolled and make page headers appear unstable.
+  nextTick(() => {
+    const element = mainContent.value?.$el ?? mainContent.value
+    if (!element) return
+    const reset = () => {
+      element.scrollTop = 0
+      element.scrollLeft = 0
+    }
+    reset()
+    requestAnimationFrame(reset)
+  })
+}
+
+watch(
+  () => route.path,
+  () => {
+    closeMobileNav()
+    resetMainScroll()
+  },
+  { immediate: true, flush: 'post' }
+)
 
 onMounted(() => {
+  mobileMediaQuery = window.matchMedia?.('(max-width: 768px)') || null
+  syncViewportMode(mobileMediaQuery)
+  mobileMediaQuery?.addEventListener?.('change', syncViewportMode)
   loadCurrentUser()
   updateTime()
   fetchUnreadCount()
@@ -330,6 +433,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  mobileMediaQuery?.removeEventListener?.('change', syncViewportMode)
   if (timeInterval) clearInterval(timeInterval)
   if (refreshInterval) clearInterval(refreshInterval)
   wsDisconnect()
@@ -339,33 +443,53 @@ onUnmounted(() => {
 <style scoped lang="scss">
 .layout-container {
   height: 100vh;
-  background: #0f1419;
+  background: var(--color-nav-bg);
+}
+
+.skip-link {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--z-notification);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+  color: var(--color-brand-600);
+  box-shadow: var(--shadow-md);
+  transform: translateY(calc(-100% - var(--space-4)));
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
 }
 
 .layout-aside {
-  background: #1a1f2e;
-  overflow: hidden !important;
-  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  background: var(--color-nav-bg);
+  overflow: hidden;
+  transition:
+    width var(--duration-slow) var(--ease-in-out),
+    transform var(--duration-drawer) var(--ease-out);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
+  border-right: 1px solid var(--color-nav-border);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 
   &::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   * {
-    scrollbar-width: none !important;
-    -ms-overflow-style: none !important;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 
     &::-webkit-scrollbar {
-      display: none !important;
-      width: 0 !important;
-      height: 0 !important;
+      display: none;
+      width: 0;
+      height: 0;
     }
   }
 }
@@ -376,8 +500,27 @@ onUnmounted(() => {
   align-items: center;
   padding: 0 16px;
   gap: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  transition: all 0.3s ease;
+  border-bottom: 1px solid var(--color-nav-border);
+  transition: all var(--duration-slow) ease;
+}
+
+.mobile-close-button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-nav-text);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.mobile-close-button:hover {
+  background: var(--color-nav-hover);
 }
 
 .logo.collapsed {
@@ -389,35 +532,24 @@ onUnmounted(() => {
   width: 40px;
   height: 40px;
   min-width: 40px;
-  border-radius: 11px;
-  /* 玻璃质感托盘：深色渐变 + 蓝→琥珀描边，衬托渐变盾牌标 */
-  background:
-    radial-gradient(120% 120% at 30% 20%, rgba(96, 165, 250, 0.22), transparent 60%),
-    linear-gradient(135deg, rgba(37, 99, 235, 0.18), rgba(245, 165, 36, 0.1));
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-lg);
+  background: var(--color-nav-surface);
+  border: 1px solid var(--color-nav-border);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow:
-    0 4px 14px rgba(37, 99, 235, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition:
-    box-shadow 0.3s ease,
-    transform 0.3s ease;
-}
-
-.logo:hover .logo-icon {
-  transform: translateY(-1px);
-  box-shadow:
-    0 6px 18px rgba(245, 165, 36, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--color-nav-accent);
+  box-shadow: var(--shadow-inner);
 }
 
 .logo-icon svg {
   width: 26px;
   height: 26px;
-  filter: drop-shadow(0 0 5px rgba(96, 165, 250, 0.35));
+}
+
+.logo-alert-node {
+  fill: var(--color-warning);
 }
 
 .logo-text {
@@ -431,13 +563,13 @@ onUnmounted(() => {
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--color-nav-text-strong);
   letter-spacing: 0.3px;
 }
 
 .logo-subtitle {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--color-nav-text);
   margin-top: 2px;
 }
 
@@ -455,38 +587,38 @@ onUnmounted(() => {
 }
 
 /* 收起时菜单居中 */
-.el-menu--collapse {
-  width: 100% !important;
+.el-menu--collapse.el-menu--collapse {
+  width: 100%;
 }
 
-.el-menu--collapse .el-menu-item {
-  justify-content: center !important;
-  padding: 0 !important;
+.el-menu--collapse .el-menu-item.el-menu-item {
+  justify-content: center;
+  padding: 0;
 }
 
-.el-menu--collapse .el-menu-item .el-icon {
-  margin: 0 !important;
+.el-menu--collapse .el-menu-item.el-menu-item .el-icon {
+  margin: 0;
 }
 
 .menu-item-custom {
   margin-bottom: 4px;
   border-radius: 8px;
-  transition: all 0.3s;
+  transition: all var(--duration-slow);
 }
 
-.menu-item-custom:hover {
-  background: rgba(59, 130, 246, 0.1) !important;
+.menu-item-custom.menu-item-custom:hover {
+  background: var(--color-nav-hover);
 }
 
-.menu-item-custom.is-active {
-  background: rgba(59, 130, 246, 0.15) !important;
-  color: #fff !important;
-  border-left: 3px solid #3b82f6;
+.menu-item-custom.menu-item-custom.is-active {
+  background: var(--color-nav-active);
+  color: var(--color-nav-text-strong);
+  box-shadow: inset 3px 0 0 var(--color-nav-accent);
 }
 
 .system-status {
   padding: 16px 20px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--color-nav-border);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -496,27 +628,27 @@ onUnmounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  animation: pulse 2s infinite;
+  animation: pulse var(--duration-pulse-slow) var(--ease-in-out) infinite;
 }
 
 .status-dot.healthy {
-  background: #10b981;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.6);
+  background: var(--color-success);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-success) 60%, transparent);
 }
 
 .status-dot.warning {
-  background: #f59e0b;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
+  background: var(--color-warning);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-warning) 60%, transparent);
 }
 
 .status-dot.error {
-  background: #ef4444;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.6);
+  background: var(--color-danger);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-danger) 60%, transparent);
 }
 
 .status-text {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--color-nav-text);
 }
 
 @keyframes pulse {
@@ -530,19 +662,23 @@ onUnmounted(() => {
 }
 
 .main-container {
-  background: #f8fafc;
+  background: var(--color-bg-page);
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .layout-header {
-  background: #fff;
+  background: var(--color-bg-card);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 24px;
   height: 64px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-  border-bottom: 1px solid #e2e8f0;
+  flex: 0 0 64px;
+  box-shadow: var(--shadow-xs);
+  border-bottom: 1px solid var(--color-border-base);
 }
 
 .header-left {
@@ -558,13 +694,13 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #64748b;
-  transition: all 0.2s;
+  color: var(--color-text-secondary);
+  transition: all var(--duration-base);
 }
 
 .collapse-btn:hover {
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .breadcrumb {
@@ -604,65 +740,80 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  background: #f1f5f9;
+  background: var(--color-bg-hover);
   border-radius: 8px;
   font-size: 13px;
-  color: #64748b;
-  font-family: 'SF Mono', Monaco, monospace;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
 }
 
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
   border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: #64748b;
-  transition: all 0.2s;
-  background: #f8fafc;
+  font: inherit;
+  color: var(--color-text-secondary);
+  transition: all var(--duration-base);
+  background: var(--color-bg-page);
 }
 
 .icon-btn:hover {
-  background: #f1f5f9;
-  color: #3b82f6;
+  background: var(--color-bg-hover);
+  color: var(--color-brand-500);
 }
 
 .user-info {
   display: flex;
   align-items: center;
   gap: 10px;
-  cursor: pointer;
   padding: 6px 12px 6px 6px;
   border-radius: 10px;
-  transition: all 0.2s;
+  transition: all var(--duration-base);
 }
 
 .user-info:hover {
-  background: #f1f5f9;
+  background: var(--color-bg-hover);
+}
+
+.demo-session-badge {
+  padding: 3px 7px;
+  border: 1px solid var(--color-brand-300);
+  border-radius: var(--radius-sm);
+  background: var(--color-brand-50);
+  color: var(--color-brand-700);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
 }
 
 .user-avatar {
-  background: #3b82f6;
+  background: var(--color-brand-500);
 }
 
 .user-name {
   font-size: 14px;
   font-weight: 500;
-  color: #334155;
+  color: var(--color-text-primary);
 }
 
 .layout-main {
-  background: #f5f7fa;
+  background: var(--color-bg-page);
   padding: 24px;
   overflow: auto;
+  min-height: 0;
 }
 
 /* 动画 */
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.3s ease;
+  transition: opacity var(--duration-slow) ease;
 }
 
 .fade-enter-from,
@@ -675,8 +826,10 @@ onUnmounted(() => {
   border: none;
 }
 
-:deep(.el-menu--collapse) {
-  width: 64px;
+.menu-section.is-collapsed :deep(.el-menu--collapse) {
+  /* The menu lives inside a section with 12px horizontal padding. A fixed 64px width
+     overflowed that 40px content box and moved every icon 12-15px to the right. */
+  width: 100%;
 }
 
 :deep(.el-menu-item) {
@@ -685,14 +838,21 @@ onUnmounted(() => {
   font-size: 14px;
 }
 
-:deep(.el-menu--collapse .el-menu-item) {
-  padding: 0 !important;
+.menu-section.is-collapsed :deep(.el-menu-item) {
   justify-content: center;
+}
+
+.menu-section.is-collapsed :deep(.el-menu-tooltip__trigger) {
+  /* Element Plus positions the collapsed tooltip trigger against the padded menu
+     content box. Move that internal trigger back to the rail origin; its own 20px
+     icon inset then lands exactly on the 32px center line without !important. */
+  inset-inline-start: -12px;
+  inset-inline-end: auto;
 }
 
 /* Badge样式 */
 :deep(.el-badge__content) {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  background: var(--color-danger);
   border: none;
 }
 
@@ -703,24 +863,8 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* 响应式 */
-@media (max-width: 768px) {
-  .layout-aside {
-    position: fixed;
-    z-index: 1000;
-    height: 100vh;
-  }
-
-  .header-time {
-    display: none;
-  }
-
-  .user-name {
-    display: none;
-  }
-}
-
-@media (max-width: 1200px) {
+/* 响应式：宽规则在前，避免覆盖更窄视口的专用布局。 */
+@media (max-width: 1280px) {
   .layout-header {
     padding: 0 14px;
   }
@@ -731,6 +875,62 @@ onUnmounted(() => {
 
   .header-right {
     gap: 10px;
+  }
+}
+
+@media (max-width: 768px) {
+  .layout-aside {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: var(--z-fixed);
+    height: 100vh;
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-xl);
+  }
+
+  .layout-aside.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .mobile-nav-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-fixed) - 1);
+    padding: 0;
+    border: 0;
+    background: var(--color-bg-overlay);
+    cursor: pointer;
+  }
+
+  .layout-header {
+    height: 56px;
+    flex-basis: 56px;
+    padding: 0 var(--space-2);
+  }
+
+  .header-left,
+  .header-right {
+    gap: var(--space-1);
+  }
+
+  .header-time {
+    display: none;
+  }
+
+  .header-health,
+  .demo-session-badge,
+  .user-avatar,
+  .user-name {
+    display: none;
+  }
+
+  .user-info {
+    gap: 0;
+    padding: 0;
+  }
+
+  .layout-main {
+    padding: var(--space-4);
   }
 }
 </style>

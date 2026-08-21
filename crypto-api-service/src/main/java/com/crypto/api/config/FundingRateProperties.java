@@ -41,6 +41,14 @@ public class FundingRateProperties {
     private List<@NotBlank String> symbols =
             new ArrayList<>(List.of("BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"));
 
+    public List<String> getSymbols() {
+        return List.copyOf(symbols);
+    }
+
+    public void setSymbols(List<String> symbols) {
+        this.symbols = symbols == null ? new ArrayList<>() : new ArrayList<>(symbols);
+    }
+
     /** 当前数据源标的采用的结算间隔；用于计算不复利的简单年化费率。 */
     @Min(1)
     @Max(24)

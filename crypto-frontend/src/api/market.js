@@ -114,6 +114,18 @@ export const getKlineData = async (symbol, interval, params) => {
   }
 }
 
+export const getFundingRateHistory = (symbol, params = {}) => {
+  return request({
+    url: `/market/funding-rates/${encodeURIComponent(symbol)}`,
+    method: 'get',
+    params: {
+      hours: 720,
+      limit: 720,
+      ...params
+    }
+  })
+}
+
 /**
  * 获取24小时统计数据
  */
@@ -145,11 +157,6 @@ export const getMarketOverviewFused = () => {
 }
 
 /**
- * 获取市场整体统计 - 别名，兼容旧版
- */
-export const getMarketStatistics = getMarketOverview
-
-/**
  * 获取交易对列表
  */
 export const getSymbolList = () => {
@@ -168,11 +175,6 @@ export const getRealTimePrice = (symbol) => {
     method: 'get'
   })
 }
-
-/**
- * 获取实时价格 (别名，兼容Dashboard)
- */
-export const getRealtimePrice = getRealTimePrice
 
 /**
  * 获取多源价格

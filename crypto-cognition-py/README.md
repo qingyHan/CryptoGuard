@@ -1,8 +1,9 @@
 # crypto-cognition-py
 
-CryptoGuard 的内部 AI 编排 Sidecar。Java API 是唯一公共入口和业务数据所有者；Sidecar 负责
+CryptoGuard 的内部 AI 编排 Sidecar。Java API 是唯一公共入口和主要业务数据所有者；Sidecar 负责
 Agent、Prompt、LLM Gateway、Why/CEP 生成、受约束诊断与报告叙事，通过受控的
-`/api/internal/**` 端口读取 Java 业务事实。
+`/api/internal/**` 端口读取 Java 业务事实。对话会话是明确的例外：由 Sidecar 独占写入 PostgreSQL，
+Java 只负责认证并透传服务端派生的用户身份。
 
 架构决策见 [`docs/adr/0002-python-sidecar.md`](../docs/adr/0002-python-sidecar.md)。
 
@@ -25,7 +26,8 @@ src/crypto_cognition_sidecar/
 └── main.py              # FastAPI 装配与生命周期
 ```
 
-案例库表和读写生命周期由 Java 拥有；Sidecar 的 `recall_cases` 工具只能通过 Java 内部召回端口读取，
+案例库表和读写生命周期由 Java 拥有；Sidecar 的 `recall_cases` 工具只能通过 Java 内部召回端口读取。
+对话表 `cog_chat_session/message` 由 Sidecar 独占，并在继续对话、查询和删除三条路径上统一校验所有者；
 不得恢复 Python 直连案例库或重复建表。公共 Python SDK 位于 `crypto-cognition-sdk`，它只调用 Java
 公共 API，不属于 Sidecar 包。
 
@@ -53,8 +55,10 @@ Sidecar 进程内的 `COGNITION_LLM_*`；本目录 `.env.example` 只用于脱�
 不得把两套变量名直接合并。
 
 `COGNITION_PY_INTERNAL_TOKEN` 用于 Java → Sidecar 入站鉴权；`JAVA_API_INTERNAL_TOKEN` 用于
-Sidecar → Java 内部数据端口，两者职责不同且不得复用。除 `/health` 和 `/metrics` 外，Sidecar 路由
-需携带 `X-Internal-Token`，网络层仍应限制为内部可达。
+Sidecar → Java 内部数据端口，两者职责不同且不得复用。轮换期间，接收方同时校验 active 与对应
+`*_ROTATION`，发送方始终只发送 active；临时 overlap 只能按
+`deploy/releases/prod/README.md` 的 prepare → activate → finalize 协议建立和清除。除 `/health` 和
+`/metrics` 外，Sidecar 路由需携带 `X-Internal-Token`，网络层仍应限制为内部可达。
 
 ## 内部端点
 

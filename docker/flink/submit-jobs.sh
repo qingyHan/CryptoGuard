@@ -15,6 +15,7 @@ FEATURE_TIMEFRAMES="${FEATURE_TIMEFRAMES:-1m}"
 FEATURE_LOOKBACK_BARS="${FEATURE_LOOKBACK_BARS:-120}"
 FEATURE_VERSION="${FEATURE_VERSION:-technical-1m-v1}"
 FEATURE_SNAPSHOT_PARALLELISM="${FEATURE_SNAPSHOT_PARALLELISM:-2}"
+KLINE_AGGREGATION_PARALLELISM="${KLINE_AGGREGATION_PARALLELISM:-2}"
 DQ_DIAGNOSTIC_PARALLELISM="${DQ_DIAGNOSTIC_PARALLELISM:-2}"
 TRUST_SCORE_PARALLELISM="${TRUST_SCORE_PARALLELISM:-2}"
 CROSS_SOURCE_VALIDATOR_PARALLELISM="${CROSS_SOURCE_VALIDATOR_PARALLELISM:-2}"
@@ -36,11 +37,15 @@ DEPTH_ALERT_DROP_WARNING="${DEPTH_ALERT_DROP_WARNING:-0.50}"
 DEPTH_ALERT_DROP_CRITICAL="${DEPTH_ALERT_DROP_CRITICAL:-0.75}"
 DEPTH_ALERT_MIN_SAMPLES="${DEPTH_ALERT_MIN_SAMPLES:-10}"
 FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB="$(printf '%s' "${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
+FLINK_INCLUDE_CEP_JOB="$(printf '%s' "${FLINK_INCLUDE_CEP_JOB:-false}" | tr '[:upper:]' '[:lower:]')"
+CEP_RULE_FILE="${CEP_RULE_FILE:-/opt/flink/rules/active-rule.json}"
+CEP_PARALLELISM="${CEP_PARALLELISM:-2}"
 CLICKHOUSE_URL="${CLICKHOUSE_URL:-jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC}"
 CLICKHOUSE_PASSWORD="${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in environment}"
 REDIS_HOST="${REDIS_HOST:-redis}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 DEBUG_PRINT_ENABLED="${DEBUG_PRINT_ENABLED:-false}"
+LEGACY_KLINE_SINK_ENABLED="$(printf '%s' "${LEGACY_KLINE_SINK_ENABLED:-true}" | tr '[:upper:]' '[:lower:]')"
 KAFKA_STARTING_OFFSETS="${KAFKA_STARTING_OFFSETS:-latest}"
 FLINK_STATE_BACKEND="${FLINK_STATE_BACKEND:-hashmap}"
 FLINK_CHECKPOINTS_DIR="${FLINK_CHECKPOINTS_DIR:-file:///opt/flink/checkpoints}"
@@ -58,6 +63,9 @@ if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
   FLINK_EXPECTED_RUNNING_JOBS=$((FLINK_EXPECTED_RUNNING_JOBS + 1))
 fi
 if [[ "${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB}" == "true" ]]; then
+  FLINK_EXPECTED_RUNNING_JOBS=$((FLINK_EXPECTED_RUNNING_JOBS + 1))
+fi
+if [[ "${FLINK_INCLUDE_CEP_JOB}" == "true" ]]; then
   FLINK_EXPECTED_RUNNING_JOBS=$((FLINK_EXPECTED_RUNNING_JOBS + 1))
 fi
 
@@ -204,12 +212,7 @@ submit_all_jobs_once() {
     --clickhouse.password "${CLICKHOUSE_PASSWORD}" \
     --redis.host "${REDIS_HOST}" \
     --redis.port "${REDIS_PORT}" \
-    --parallelism 2 \
-    --arbitrage.taker-fee.default "${ARBITRAGE_TAKER_FEE_DEFAULT:-0.001}" \
-    --arbitrage.taker-fee.BINANCE "${ARBITRAGE_TAKER_FEE_BINANCE:-0.001}" \
-    --arbitrage.taker-fee.OKX "${ARBITRAGE_TAKER_FEE_OKX:-0.001}" \
-    --arbitrage.slippage-buffer "${ARBITRAGE_SLIPPAGE_BUFFER:-0.0005}" \
-    --arbitrage.high-severity-net-spread "${ARBITRAGE_HIGH_SEVERITY_NET_SPREAD:-0.005}" \
+    --parallelism "${KLINE_AGGREGATION_PARALLELISM}" \
     --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
     --state.backend "${FLINK_STATE_BACKEND}" \
     --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
@@ -218,7 +221,8 @@ submit_all_jobs_once() {
     --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
     --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
     --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}" \
-    --debug.print.enabled "${DEBUG_PRINT_ENABLED}"
+    --debug.print.enabled "${DEBUG_PRINT_ENABLED}" \
+    --legacy.kline.sink.enabled "${LEGACY_KLINE_SINK_ENABLED}"
 
   # 2. Realtime ADS feature snapshots. Consumes the Kline topic emitted by
   #    KlineAggregationJob and writes ads_feature_snapshot_1m.
@@ -406,17 +410,40 @@ submit_all_jobs_once() {
     log "Skip optional job: Cross-Exchange Arbitrage Job disabled by FLINK_INCLUDE_ARBITRAGE_JOB=${FLINK_INCLUDE_ARBITRAGE_JOB}"
   fi
 
+  # 10. 受版本控制的真实 Flink CEP NFA 作业。规则变更走 savepoint + 重提交，不做伪热更新。
+  if [[ "${FLINK_INCLUDE_CEP_JOB}" == "true" ]]; then
+    if [[ ! -r "${CEP_RULE_FILE}" ]]; then
+      log "CEP rule file is not readable: ${CEP_RULE_FILE}"
+      return 1
+    fi
+    submit_job_if_needed "CEP Rule Runtime" \
+      --class com.crypto.flink.job.CepRuleRuntimeJob \
+      "${FLINK_JAR_PATH}" \
+      --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS}" \
+      --kafka.starting.offsets "${KAFKA_STARTING_OFFSETS}" \
+      --kline.source.topic "${FEATURE_KLINE_TOPIC}" \
+      --cep.rule.file "${CEP_RULE_FILE}" \
+      --redis.host "${REDIS_HOST}" \
+      --redis.port "${REDIS_PORT}" \
+      --parallelism "${CEP_PARALLELISM}" \
+      --state.backend "${FLINK_STATE_BACKEND}" \
+      --state.checkpoints.dir "${FLINK_CHECKPOINTS_DIR}" \
+      --state.savepoints.dir "${FLINK_SAVEPOINTS_DIR}" \
+      --checkpoint.interval "${FLINK_CHECKPOINT_INTERVAL_MS}" \
+      --checkpoint.timeout "${FLINK_CHECKPOINT_TIMEOUT_MS}" \
+      --checkpoint.min-pause "${FLINK_CHECKPOINT_MIN_PAUSE_MS}" \
+      --checkpoint.max-concurrent "${FLINK_CHECKPOINT_MAX_CONCURRENT}"
+  else
+    log "Skip optional job: CEP Rule Runtime disabled by FLINK_INCLUDE_CEP_JOB=${FLINK_INCLUDE_CEP_JOB}"
+  fi
+
   # ===================================================================
   # 已停用作业（勿取消注释，功能已被核心作业覆盖或非必要）
   # ===================================================================
 
-  # ❌ DwdToKlineAggJob          — 批量补偿作业，不应常驻。需要时手动执行:
-  #      flink run --class com.crypto.flink.job.DwdToKlineAggJob \
-  #        crypto-flink-jobs-1.0.0-shaded.jar \
-  #        --clickhouse.url "..." --clickhouse.password "..." --lookback.minutes 60
-  # ❌ HistoryBackfillJob        — 一次性历史回填，手动执行
+  # ❌ HistoryBackfillJob        — 一次性历史回填，按有界时间窗手动执行
 
-  log "Submit workflow completed. (${FLINK_EXPECTED_CORE_JOBS} core jobs + depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB} + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB})"
+  log "Submit workflow completed. (${FLINK_EXPECTED_CORE_JOBS} core jobs + depth=${FLINK_INCLUDE_DEPTH_LIQUIDITY_JOB} + arbitrage=${FLINK_INCLUDE_ARBITRAGE_JOB} + cep=${FLINK_INCLUDE_CEP_JOB})"
   log "Current jobs:"
   fetch_jobs_json || true
 }

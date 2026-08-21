@@ -70,6 +70,22 @@ public class PaperTradingPosition implements Serializable {
     @TableField("data_freshness_ms")
     private Long dataFreshnessMs;
 
+    /** 创建账户的受权回测来源；手工创建账户为空。 */
+    @TableField("source_backtest_run_id")
+    private String sourceBacktestRunId;
+
+    /** 来源回测所使用的数据版本，仅作可追溯披露。 */
+    @TableField("source_data_version")
+    private String sourceDataVersion;
+
+    /** 来源回测的构建版本，仅作可追溯披露。 */
+    @TableField("source_code_version")
+    private String sourceCodeVersion;
+
+    /** 来源账户的规范化归属键，仅用于并发幂等约束，不对外暴露。 */
+    @TableField("source_owner_key")
+    private String sourceOwnerKey;
+
     @TableField("params_json")
     private String paramsJson;
 

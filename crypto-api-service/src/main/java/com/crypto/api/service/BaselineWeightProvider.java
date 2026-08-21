@@ -1,13 +1,17 @@
 package com.crypto.api.service;
 
+import com.crypto.api.config.ModelProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 /**
  * 基线模型权重提供者 — 从 JSON 文件加载训练权重，替代硬编码。
@@ -15,7 +19,7 @@ import java.io.InputStream;
  * <p>加载 {@code models/baseline_weights.json}（由 Python 训练脚本生成），
  * 为 {@link RuleBasedSignalScheduler#computeBaselineScore} 提供数据驱动的权重。</p>
  *
- * <p>如果文件缺失或解析失败，自动回退到硬编码默认权重。</p>
+ * <p>资源缺失、哈希不匹配或元数据不兼容时启动失败关闭；不会回退到未受治理的默认身份。</p>
  *
  * @author Qingyang Han
  * @since 2.1.0
@@ -33,6 +37,8 @@ public class BaselineWeightProvider {
     private static final double DEFAULT_TREND = 1.0;
     private static final double DEFAULT_BIAS = 0.0;
 
+    private final ModelProperties modelProperties;
+
     private volatile double wRsi = DEFAULT_RSI;
     private volatile double wMacd = DEFAULT_MACD;
     private volatile double wVol = DEFAULT_VOL;
@@ -40,25 +46,49 @@ public class BaselineWeightProvider {
     private volatile double bias = DEFAULT_BIAS;
     private volatile String version = "v1-hardcoded";
     private volatile String featurePreprocessingVersion = SignalFeaturePreprocessor.SCHEMA_VERSION;
+    private volatile String artifactSha256 = "";
+    private volatile boolean verified;
+
+    public BaselineWeightProvider() {
+        this(new ModelProperties());
+    }
+
+    @Autowired
+    public BaselineWeightProvider(ModelProperties modelProperties) {
+        this.modelProperties = modelProperties;
+    }
 
     @PostConstruct
     public void init() {
         ClassPathResource resource = new ClassPathResource(WEIGHTS_PATH);
         if (!resource.exists()) {
-            log.info("权重文件不存在 ({}), 使用默认硬编码权重 v1", WEIGHTS_PATH);
-            return;
+            throw new IllegalStateException("packaged baseline artifact is unavailable: " + WEIGHTS_PATH);
         }
         try (InputStream is = resource.getInputStream()) {
-            ObjectMapper mapper = new ObjectMapper();
-            JsonNode root = mapper.readTree(is);
-            if (!applyWeights(root)) {
-                return;
+            byte[] bytes = is.readAllBytes();
+            String actualSha256 = HexFormat.of()
+                    .formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            String expectedSha256 = modelProperties.getBaselineArtifactSha256();
+            if (expectedSha256 == null || !actualSha256.equalsIgnoreCase(expectedSha256.trim())) {
+                throw new IllegalStateException(
+                        "baseline artifact sha256 mismatch: expected=" + expectedSha256 + ", actual=" + actualSha256);
             }
+            ObjectMapper mapper = new ObjectMapper();
+            JsonNode root = mapper.readTree(bytes);
+            if (!applyWeights(root)) {
+                throw new IllegalStateException("packaged baseline artifact metadata is incompatible");
+            }
+            artifactSha256 = actualSha256;
+            verified = true;
 
-            log.info("加载训练权重 {} (featurePreprocessing={}): rsi={}, macd={}, vol={}, trend={}, bias={}",
+            log.info("加载并验证训练权重 {} (featurePreprocessing={}): rsi={}, macd={}, vol={}, trend={}, bias={}",
                     version, featurePreprocessingVersion, wRsi, wMacd, wVol, wTrend, bias);
-        } catch (Exception e) {
-            log.warn("加载权重文件失败, 使用默认权重: {}", e.getMessage());
+        } catch (IllegalStateException ex) {
+            verified = false;
+            throw ex;
+        } catch (Exception ex) {
+            verified = false;
+            throw new IllegalStateException("packaged baseline artifact could not be verified", ex);
         }
     }
 
@@ -101,4 +131,13 @@ public class BaselineWeightProvider {
     public double getBias()        { return bias; }
     public String getVersion()     { return version; }
     public String getFeaturePreprocessingVersion() { return featurePreprocessingVersion; }
+
+    public BaselineIdentity identity() {
+        return new BaselineIdentity(modelProperties.getBaselineModelName(), modelProperties.getBaselineModelVersion(),
+                modelProperties.getBaselineArtifactUri(), artifactSha256, featurePreprocessingVersion, version, verified);
+    }
+
+    public record BaselineIdentity(String modelName, String modelVersion, String artifactUri, String artifactSha256,
+            String featurePreprocessingVersion, String weightsVersion, boolean verified) {
+    }
 }

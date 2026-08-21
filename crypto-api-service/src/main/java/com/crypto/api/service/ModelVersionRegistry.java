@@ -18,10 +18,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Centralizes model/feature version metadata used when persisting model signals.
+ * 统一管理模型信号持久化所需的模型版本、特征版本与物理产物生命周期。
  */
 @Slf4j
 @Service
@@ -29,6 +30,8 @@ public class ModelVersionRegistry {
 
     private static final Pattern SAFE_TIMEFRAME = Pattern.compile("^[0-9]+[mhd]$");
     private static final String PHYSICAL_REGISTRY_READ_FAILED_REASON = "physicalRegistry.readFailed";
+    private static final Set<String> REGISTRATION_STATUSES = Set.of("REGISTERED", "TRAINED", "CANDIDATE");
+    private static final Set<String> APPROVABLE_STATUSES = Set.of("CANDIDATE");
 
     private final ModelProperties properties;
     private final ModelRegistryEntryMapper registryEntryMapper;
@@ -227,10 +230,29 @@ public class ModelVersionRegistry {
 
     @Transactional(rollbackFor = Exception.class)
     public PhysicalModelRegistryEntry registerModelArtifact(ModelRegistryRegistration registration) {
+        ModelRegistryRegistration safe = sanitizeRegistration(registration);
+        if ("CANDIDATE".equals(safe.status()) || "candidate".equals(safe.role())) {
+            throw new IllegalArgumentException(
+                    "candidate registration requires a validated controlled training run");
+        }
+        return registerSanitized(safe);
+    }
+
+    PhysicalModelRegistryEntry registerControlledCandidate(ModelRegistryRegistration registration, String trainingRunId) {
+        ModelRegistryRegistration safe = sanitizeRegistration(registration);
+        if (!"CANDIDATE".equals(safe.status()) || !"candidate".equals(safe.role()) || isBlank(trainingRunId)) {
+            throw new IllegalArgumentException("controlled candidate registration requires its training run id");
+        }
+        return registerSanitized(new ModelRegistryRegistration(
+                safe.role(), safe.modelName(), safe.modelVersion(), safe.featureVersion(), safe.trainingWindow(),
+                safe.artifactUri(), safe.artifactSha256(), safe.trainingDataset(), safe.metricsJson(), safe.status(),
+                safe.operator(), safe.reason() + "; trainingRunId=" + trainingRunId.trim()));
+    }
+
+    private PhysicalModelRegistryEntry registerSanitized(ModelRegistryRegistration safe) {
         if (registryEntryMapper == null) {
             throw new IllegalStateException("physical model registry mapper unavailable");
         }
-        ModelRegistryRegistration safe = sanitizeRegistration(registration);
         LocalDateTime now = LocalDateTime.now();
         ModelRegistryEntryEntity existing = registryEntryMapper.selectOne(
                 new QueryWrapper<ModelRegistryEntryEntity>()
@@ -238,14 +260,23 @@ public class ModelVersionRegistry {
                         .eq("model_name", safe.modelName())
                         .eq("model_version", safe.modelVersion())
                         .last("LIMIT 1 FOR UPDATE"));
-        ModelRegistryEntryEntity entry = existing == null
-                ? ModelRegistryEntryEntity.builder()
-                        .role(safe.role())
-                        .modelName(safe.modelName())
-                        .modelVersion(safe.modelVersion())
-                        .createdAt(now)
-                        .build()
-                : existing;
+        if (existing != null) {
+            if (!REGISTRATION_STATUSES.contains(normalizeStatus(existing.getStatus()))) {
+                throw new IllegalStateException("model registry entry cannot be changed through registration from status "
+                        + normalizeStatus(existing.getStatus()));
+            }
+            if (!sameRegistration(existing, safe)) {
+                throw new IllegalStateException(
+                        "model registry version is immutable; use a new modelVersion for different artifact or provenance");
+            }
+            return toPhysicalEntry(existing);
+        }
+        ModelRegistryEntryEntity entry = ModelRegistryEntryEntity.builder()
+                .role(safe.role())
+                .modelName(safe.modelName())
+                .modelVersion(safe.modelVersion())
+                .createdAt(now)
+                .build();
         entry.setFeatureVersion(safe.featureVersion());
         entry.setTrainingWindow(safe.trainingWindow());
         entry.setArtifactUri(safe.artifactUri());
@@ -254,18 +285,11 @@ public class ModelVersionRegistry {
         entry.setMetricsJson(safe.metricsJson());
         entry.setStatus(safe.status());
         entry.setRegisteredBy(safe.operator());
-        entry.setPromotedAt(same(safe.status(), "ACTIVE") ? now : entry.getPromotedAt());
+        entry.setPromotedAt(null);
         entry.setUpdatedAt(now);
-        if (same(safe.status(), "ACTIVE")) {
-            retireActivePeers(entry, safe.reason(), safe.operator(), now);
-        }
-        if (existing == null) {
-            registryEntryMapper.insert(entry);
-            persistAudit(entry, "REGISTERED", safe.reason(), safe.operator());
-        } else {
-            registryEntryMapper.updateById(entry);
-            persistAudit(entry, "UPDATED", safe.reason(), safe.operator());
-        }
+        int inserted = registryEntryMapper.insert(entry);
+        requireRegistryMutation(inserted, "model registry entry could not be persisted");
+        persistAudit(entry, "REGISTERED", safe.reason(), safe.operator());
         return toPhysicalEntry(entry);
     }
 
@@ -275,10 +299,10 @@ public class ModelVersionRegistry {
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact approved");
         LocalDateTime now = LocalDateTime.now();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        requireStatus(entry, "approve", APPROVABLE_STATUSES);
         entry.setStatus("APPROVED");
-        entry.setRegisteredBy(safe.operator());
         entry.setUpdatedAt(now);
-        registryEntryMapper.updateById(entry);
+        requireRegistryMutation(registryEntryMapper.updateById(entry), "model registry approval could not be persisted");
         persistAudit(entry, "APPROVED", safe.reason(), safe.operator());
         return new ModelRegistryTransitionResult(
                 "APPROVE",
@@ -295,12 +319,12 @@ public class ModelVersionRegistry {
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact promoted");
         LocalDateTime now = LocalDateTime.now();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        requireStatus(entry, "promote", Set.of("APPROVED"));
         List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
         entry.setStatus("ACTIVE");
-        entry.setRegisteredBy(safe.operator());
         entry.setPromotedAt(now);
         entry.setUpdatedAt(now);
-        registryEntryMapper.updateById(entry);
+        requireRegistryMutation(registryEntryMapper.updateById(entry), "model registry promotion could not be persisted");
         persistAudit(entry, "PROMOTED", safe.reason(), safe.operator());
         return new ModelRegistryTransitionResult(
                 "PROMOTE",
@@ -317,12 +341,12 @@ public class ModelVersionRegistry {
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact rollback");
         LocalDateTime now = LocalDateTime.now();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
+        requireStatus(entry, "rollback", Set.of("RETIRED"));
         List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
         entry.setStatus("ACTIVE");
-        entry.setRegisteredBy(safe.operator());
         entry.setPromotedAt(now);
         entry.setUpdatedAt(now);
-        registryEntryMapper.updateById(entry);
+        requireRegistryMutation(registryEntryMapper.updateById(entry), "model registry rollback could not be persisted");
         persistAudit(entry, "ROLLED_BACK", safe.reason(), safe.operator());
         return new ModelRegistryTransitionResult(
                 "ROLLBACK",
@@ -331,6 +355,22 @@ public class ModelVersionRegistry {
                 safe.reason(),
                 safe.operator(),
                 now);
+    }
+
+    /** 只允许热加载已经完成审批并处于 ACTIVE 状态的不可变制品。 */
+    public PhysicalModelRegistryEntry requireActiveArtifact(String artifactUri) {
+        ensurePhysicalRegistryAvailable();
+        String safeUri = required(artifactUri, "artifactUri");
+        ModelRegistryEntryEntity entry = registryEntryMapper.selectOne(
+                new QueryWrapper<ModelRegistryEntryEntity>()
+                        .eq("artifact_uri", safeUri)
+                        .eq("status", "ACTIVE")
+                        .orderByDesc("promoted_at")
+                        .last("LIMIT 1"));
+        if (entry == null) {
+            throw new IllegalStateException("model artifact is not ACTIVE in the physical registry");
+        }
+        return toPhysicalEntry(entry);
     }
 
     private ModelRegistryRegistration sanitizeRegistration(ModelRegistryRegistration registration) {
@@ -349,6 +389,9 @@ public class ModelVersionRegistry {
         String artifactSha256 = required(registration.artifactSha256(), "artifactSha256");
         String trainingDataset = required(registration.trainingDataset(), "trainingDataset");
         String status = blankTo(registration.status(), "REGISTERED").toUpperCase(Locale.ROOT);
+        if (!REGISTRATION_STATUSES.contains(status)) {
+            throw new IllegalArgumentException("unsupported model registry registration status: " + status);
+        }
         String operator = blankTo(registration.operator(), "system");
         String metricsJson = blankTo(registration.metricsJson(), "{}");
         String reason = blankTo(registration.reason(), "model artifact registration");
@@ -399,6 +442,18 @@ public class ModelVersionRegistry {
         return rows.get(0);
     }
 
+    private void requireStatus(ModelRegistryEntryEntity entry, String action, Set<String> allowedStatuses) {
+        String currentStatus = normalizeStatus(entry == null ? null : entry.getStatus());
+        if (!allowedStatuses.contains(currentStatus)) {
+            throw new IllegalStateException("model registry action " + action + " requires status "
+                    + allowedStatuses + " but was " + currentStatus);
+        }
+    }
+
+    private String normalizeStatus(String status) {
+        return blankTo(status, "UNKNOWN").toUpperCase(Locale.ROOT);
+    }
+
     private List<PhysicalModelRegistryEntry> retireActivePeers(ModelRegistryEntryEntity target,
             String reason,
             String operator,
@@ -422,7 +477,8 @@ public class ModelVersionRegistry {
             }
             peer.setStatus("RETIRED");
             peer.setUpdatedAt(now);
-            registryEntryMapper.updateById(peer);
+            requireRegistryMutation(registryEntryMapper.updateById(peer),
+                    "active model registry peer could not be retired");
             persistAudit(peer, "RETIRED",
                     "superseded by " + target.getModelName() + "/" + target.getModelVersion()
                             + "; " + blankTo(reason, "model promotion"),
@@ -469,8 +525,15 @@ public class ModelVersionRegistry {
             return;
         }
         for (ModelRegistryEntryEntity seed : configSeedEntities()) {
-            registryEntryMapper.insert(seed);
+            requireRegistryMutation(registryEntryMapper.insert(seed),
+                    "bootstrap model registry entry could not be persisted");
             persistAudit(seed, "BOOTSTRAPPED", "configuration bootstrap");
+        }
+    }
+
+    private void requireRegistryMutation(int affected, String message) {
+        if (affected != 1) {
+            throw new IllegalStateException(message);
         }
     }
 
@@ -521,25 +584,40 @@ public class ModelVersionRegistry {
     }
 
     private void persistAudit(ModelRegistryEntryEntity entry, String changeType, String reason, String operator) {
-        if (registryAuditMapper == null || entry == null) {
-            return;
+        if (registryAuditMapper == null) {
+            throw new IllegalStateException("physical model registry audit mapper unavailable");
         }
-        try {
-            registryAuditMapper.insert(ModelRegistryAudit.builder()
-                    .modelRegistryId(entry.getId())
-                    .modelName(entry.getModelName())
-                    .modelVersion(entry.getModelVersion())
-                    .changeType(changeType)
-                    .status(entry.getStatus())
-                    .artifactUri(entry.getArtifactUri())
-                    .artifactSha256(entry.getArtifactSha256())
-                    .reason(reason)
-                    .operator(blankTo(operator, "system"))
-                    .createdAt(LocalDateTime.now())
-                    .build());
-        } catch (Exception ex) {
-            log.warn("Persist model registry audit failed: {}", ex.getMessage());
+        if (entry == null) {
+            throw new IllegalArgumentException("model registry audit entry is required");
         }
+        int affected = registryAuditMapper.insert(ModelRegistryAudit.builder()
+                .modelRegistryId(entry.getId())
+                .modelName(entry.getModelName())
+                .modelVersion(entry.getModelVersion())
+                .changeType(changeType)
+                .status(entry.getStatus())
+                .artifactUri(entry.getArtifactUri())
+                .artifactSha256(entry.getArtifactSha256())
+                .reason(reason)
+                .operator(blankTo(operator, "system"))
+                .createdAt(LocalDateTime.now())
+                .build());
+        if (affected != 1) {
+            throw new IllegalStateException("model registry audit could not be persisted");
+        }
+    }
+
+    private boolean sameRegistration(ModelRegistryEntryEntity existing, ModelRegistryRegistration registration) {
+        return same(existing.getRole(), registration.role())
+                && same(existing.getModelName(), registration.modelName())
+                && same(existing.getModelVersion(), registration.modelVersion())
+                && same(existing.getFeatureVersion(), registration.featureVersion())
+                && same(existing.getTrainingWindow(), registration.trainingWindow())
+                && same(existing.getArtifactUri(), registration.artifactUri())
+                && same(existing.getArtifactSha256(), registration.artifactSha256())
+                && same(existing.getTrainingDataset(), registration.trainingDataset())
+                && same(existing.getMetricsJson(), registration.metricsJson())
+                && same(normalizeStatus(existing.getStatus()), registration.status());
     }
 
     private ModelRegistryEntryEntity findPhysicalEntry(String modelName) {
@@ -550,6 +628,8 @@ public class ModelVersionRegistry {
             return registryEntryMapper.selectOne(
                     new QueryWrapper<ModelRegistryEntryEntity>()
                             .eq("model_name", modelName.trim())
+                            .eq("status", "ACTIVE")
+                            .orderByDesc("promoted_at")
                             .orderByDesc("updated_at")
                             .last("LIMIT 1"));
         } catch (Exception ex) {

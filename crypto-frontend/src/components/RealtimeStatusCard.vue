@@ -30,7 +30,7 @@ const props = defineProps({
   liveLabel: { type: String, default: 'LIVE' },
   standbyLabel: { type: String, default: 'POLLING' },
   offlineLabel: { type: String, default: 'OFFLINE' },
-  reconnectingLabel: { type: String, default: 'RECONNECTING' },
+  reconnectingLabel: { type: String, default: 'RECONNECT' },
   liveMeta: { type: String, default: '' },
   standbyMeta: { type: String, default: '' },
   offlineMeta: { type: String, default: '' },
@@ -78,7 +78,7 @@ const metaText = computed(() => {
   }
 })
 
-const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabel.value}`)
+const ariaLabel = computed(() => `${props.title || '实时链路'}: ${statusLabel.value}`)
 </script>
 
 <style scoped>
@@ -87,7 +87,7 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
   align-items: center;
   gap: 10px;
   min-width: 0;
-  color: #1f2937;
+  color: var(--color-text-primary);
 }
 
 .realtime-status-card.card,
@@ -99,8 +99,8 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
 .realtime-status-card.inline {
   gap: 8px;
   padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.55);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-bg-elevated) 82%, transparent);
 }
 
 .realtime-status-card.stat {
@@ -112,25 +112,30 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
   height: 9px;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: #94a3b8;
-  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.16);
+  background: var(--color-text-tertiary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-text-tertiary) 16%, transparent);
 }
 
 .realtime-status-card.live .realtime-dot {
-  background: #10b981;
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
-  animation: realtimePulse 1.6s ease-in-out infinite;
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 18%, transparent);
+  animation: realtimePulse var(--duration-pulse) var(--ease-in-out) infinite;
 }
 
 .realtime-status-card.standby .realtime-dot {
-  background: #f59e0b;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+  background: var(--color-warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warning) 18%, transparent);
+}
+
+.realtime-status-card.offline .realtime-dot {
+  background: var(--color-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 18%, transparent);
 }
 
 .realtime-status-card.reconnecting .realtime-dot {
-  background: #3b82f6;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
-  animation: realtimePulse 1.2s ease-in-out infinite;
+  background: var(--color-brand-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-500) 18%, transparent);
+  animation: realtimePulse var(--duration-pulse-fast) var(--ease-in-out) infinite;
 }
 
 .realtime-copy {
@@ -139,7 +144,7 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
 
 .stat-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   line-height: 1.2;
 }
 
@@ -148,7 +153,7 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
   font-size: 18px;
   font-weight: 700;
   line-height: 1.1;
-  color: #334155;
+  color: var(--color-text-primary);
 }
 
 .stat-value.compact,
@@ -159,25 +164,25 @@ const ariaLabel = computed(() => `${props.title || '实时状态'}: ${statusLabe
 }
 
 .realtime-status-card.live .stat-value {
-  color: #059669;
+  color: var(--color-success-text);
 }
 
 .realtime-status-card.standby .stat-value {
-  color: #d97706;
+  color: var(--color-warning-text);
 }
 
 .realtime-status-card.offline .stat-value {
-  color: #64748b;
+  color: var(--color-danger-text);
 }
 
 .realtime-status-card.reconnecting .stat-value {
-  color: #2563eb;
+  color: var(--color-accent-text);
 }
 
 .stat-subtle {
   margin-top: 4px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

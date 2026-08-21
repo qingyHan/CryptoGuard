@@ -95,7 +95,13 @@ const matchKlineIndex = (klineOpenTimes, signalTs) => {
  *
  * <p>BUY → 绿色向上箭头落在 K线 low 位置；SELL → 红色向下箭头落在 K线 high 位置。</p>
  */
-const buildMarkPointData = (signals, klineOpenTimes, candlestickData, klineCategoryLabels) => {
+const buildMarkPointData = (
+  signals,
+  klineOpenTimes,
+  candlestickData,
+  klineCategoryLabels,
+  colors
+) => {
   if (!Array.isArray(signals) || signals.length === 0) return []
   if (!Array.isArray(klineOpenTimes) || klineOpenTimes.length === 0) return []
   const points = []
@@ -116,15 +122,15 @@ const buildMarkPointData = (signals, klineOpenTimes, candlestickData, klineCateg
       symbolRotate: isBuy ? 0 : 180,
       symbolSize: 18,
       itemStyle: {
-        color: isBuy ? '#10b981' : '#ef4444',
-        borderColor: '#fff',
+        color: isBuy ? colors['color-up'] : colors['color-down'],
+        borderColor: colors['color-bg-elevated'],
         borderWidth: 1
       },
       label: {
         show: true,
         position: isBuy ? 'bottom' : 'top',
         fontSize: 10,
-        color: isBuy ? '#10b981' : '#ef4444',
+        color: isBuy ? colors['color-up'] : colors['color-down'],
         fontWeight: 600,
         formatter: signal
       },
@@ -143,7 +149,7 @@ const buildMarkPointData = (signals, klineOpenTimes, candlestickData, klineCateg
 /**
  * 构造支撑压力位水平线数据。
  */
-const buildMarkLineData = (levels) => {
+const buildMarkLineData = (levels, colors) => {
   if (!levels || typeof levels !== 'object') return []
   const lines = []
   const safeNum = (v) => {
@@ -174,11 +180,11 @@ const buildMarkLineData = (levels) => {
       }
     })
   }
-  pushLine(r2, `R2 ${r2}`, '#ef4444')
-  pushLine(r1, `R1 ${r1}`, '#f59e0b', 1.5)
-  pushLine(pp, `PP ${pp}`, '#6366f1', 1.5)
-  pushLine(s1, `S1 ${s1}`, '#10b981', 1.5)
-  pushLine(s2, `S2 ${s2}`, '#059669')
+  pushLine(r2, `R2 ${r2}`, colors['color-down'])
+  pushLine(r1, `R1 ${r1}`, colors['color-warning'], 1.5)
+  pushLine(pp, `PP ${pp}`, colors['color-cognition'], 1.5)
+  pushLine(s1, `S1 ${s1}`, colors['color-up'], 1.5)
+  pushLine(s2, `S2 ${s2}`, colors['color-success-hover'])
   return lines
 }
 
@@ -190,10 +196,18 @@ const buildMarkLineData = (levels) => {
  * @param {import('vue').Ref<string>} options.timeframe — 当前 K 线周期
  * @param {() => { times: string[], openTimes: number[], candlesticks: number[][] }} options.getKlineSnapshot
  *   返回当前 K 线的 X 轴标签、开盘时间 epoch、candlestick 数据
+ * @param {() => Object} options.getChartColors
+ *   返回当前主题的已解析颜色；canvas 不能直接使用 CSS var
  * @param {(option: Object) => void} options.applyOverlays
  *   把构造出的 markPoint/markLine 注入到目标 chartOption
  */
-export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOverlays }) {
+export function useKlineOverlays({
+  symbol,
+  timeframe,
+  getKlineSnapshot,
+  getChartColors = () => ({}),
+  applyOverlays
+}) {
   const showSignals = ref(readToggle(STORAGE_KEY_SIGNALS, true))
   const showLevels = ref(readToggle(STORAGE_KEY_LEVELS, true))
   const signals = ref([])
@@ -224,15 +238,27 @@ export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOve
    * 拉取当前 symbol 的最新信号 + 支撑压力位。
    * 不强制依赖 K 线本身的加载完成，因为 applyOverlays 会在每次 K 线刷新时再注入。
    */
+  let overlayRequestSequence = 0
+
   const fetchOverlays = async () => {
     if (!symbol.value) return
+    const requestSequence = ++overlayRequestSequence
+    const requestedSymbol = symbol.value
+    const requestedTimeframe = timeframe.value || '1m'
     overlayLoading.value = true
     try {
       const [signalRes, levelRes] = await Promise.allSettled([
         // 不传 model 走 active-write-path（gate 选中信号）
-        getModelSignals(symbol.value, '', SIGNAL_LIMIT, timeframe.value || '1m'),
-        getSupportResistanceLevels(symbol.value, LEVELS_WINDOW_HOURS)
+        getModelSignals(requestedSymbol, '', SIGNAL_LIMIT, requestedTimeframe),
+        getSupportResistanceLevels(requestedSymbol, LEVELS_WINDOW_HOURS)
       ])
+      if (
+        requestSequence !== overlayRequestSequence ||
+        symbol.value !== requestedSymbol ||
+        (timeframe.value || '1m') !== requestedTimeframe
+      ) {
+        return
+      }
       if (signalRes.status === 'fulfilled') {
         const items = signalRes.value?.items || signalRes.value?.data?.items || []
         signals.value = Array.isArray(items) ? items : []
@@ -246,8 +272,10 @@ export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOve
         levels.value = null
       }
     } finally {
-      overlayLoading.value = false
-      applyAndForward()
+      if (requestSequence === overlayRequestSequence) {
+        overlayLoading.value = false
+        applyAndForward()
+      }
     }
   }
 
@@ -265,10 +293,17 @@ export function useKlineOverlays({ symbol, timeframe, getKlineSnapshot, applyOve
         })
       return
     }
+    const colors = getChartColors()
     const markPointData = showSignals.value
-      ? buildMarkPointData(signals.value, snapshot.openTimes, snapshot.candlesticks, snapshot.times)
+      ? buildMarkPointData(
+          signals.value,
+          snapshot.openTimes,
+          snapshot.candlesticks,
+          snapshot.times,
+          colors
+        )
       : []
-    const markLineData = showLevels.value ? buildMarkLineData(levels.value) : []
+    const markLineData = showLevels.value ? buildMarkLineData(levels.value, colors) : []
     applyOverlays &&
       applyOverlays({
         markPoint: {

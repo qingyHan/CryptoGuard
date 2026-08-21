@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { useRoute } from 'vue-router'
 import PaperTradingWorkspace from './PaperTradingWorkspace.vue'
 
 const paperTradingApi = vi.hoisted(() => ({
   startPaperTradingAccount: vi.fn(),
+  getPaperTradingAccount: vi.fn(),
   feedPaperTradingBar: vi.fn(),
   feedPaperTradingRealtimeBar: vi.fn()
 }))
@@ -13,6 +15,9 @@ const cognitionApi = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/paperTrading', () => paperTradingApi)
+vi.mock('vue-router', () => ({
+  useRoute: vi.fn()
+}))
 vi.mock('@/api/cognition', () => cognitionApi)
 
 const makeComponent = (name) => ({
@@ -23,7 +28,7 @@ const makeComponent = (name) => ({
 const stubs = {
   PageShell: makeComponent('PageShell'),
   BacktestResultPanel: {
-    props: ['title', 'result', 'currentRunId'],
+    props: ['title', 'result', 'currentRunId', 'canContinueInPaperTrading'],
     template: '<div>{{ title }} {{ currentRunId }} {{ result?.totalReturn }}</div>'
   },
   SymbolSelector: makeComponent('SymbolSelector'),
@@ -41,6 +46,7 @@ const stubs = {
 describe('PaperTradingWorkspace', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useRoute.mockReturnValue({ query: {} })
     cognitionApi.trackKpiEvent.mockResolvedValue({ data: null })
     paperTradingApi.startPaperTradingAccount.mockResolvedValue({
       data: {
@@ -84,6 +90,39 @@ describe('PaperTradingWorkspace', () => {
         }
       }
     })
+  })
+
+  it('loads a source-created account from the route and discloses its backtest provenance', async () => {
+    useRoute.mockReturnValue({ query: { accountId: 'paper-source-123' } })
+    paperTradingApi.getPaperTradingAccount.mockResolvedValue({
+      data: {
+        accountId: 'paper-source-123',
+        advisoryOnly: true,
+        symbol: 'BTC-USDT',
+        strategyType: 'MACD',
+        interval: '5m',
+        initialCash: 12000,
+        sourceBacktestRunId: 'a'.repeat(32),
+        sourceDataVersion: 'canonical-v1',
+        sourceCodeVersion: 'build-123',
+        result: { totalReturn: 0, finalCapital: 12000, trades: [] }
+      }
+    })
+
+    const wrapper = shallowMount(PaperTradingWorkspace, { global: { stubs } })
+    await flushPromises()
+
+    expect(paperTradingApi.getPaperTradingAccount).toHaveBeenCalledWith('paper-source-123')
+    expect(wrapper.vm.accountId).toBe('paper-source-123')
+    expect(wrapper.vm.accountForm).toMatchObject({
+      symbol: 'BTC-USDT',
+      strategyType: 'MACD',
+      interval: '5m',
+      initialCash: 12000
+    })
+    expect(wrapper.text()).toContain('来源回测 aaaaaaaaaaaa')
+    expect(wrapper.text()).toContain('数据版本 canonical-v1')
+    expect(wrapper.text()).toContain('仅模拟；历史回测不代表未来表现；不会发送真实交易指令。')
   })
 
   it('starts a paper trading session and reuses backtest result presentation', async () => {
@@ -151,12 +190,15 @@ describe('PaperTradingWorkspace', () => {
 
     await wrapper.vm.startAccount()
     await flushPromises()
+    wrapper.vm.accountForm.symbol = 'ETH-USDT'
+    wrapper.vm.accountForm.interval = '15m'
     await wrapper.vm.feedRealtimeBar()
     await flushPromises()
 
     expect(paperTradingApi.feedPaperTradingRealtimeBar).toHaveBeenCalledWith(
       'paper-1234567890',
       expect.objectContaining({
+        // 活跃会话使用启动时快照，后续表单编辑只影响下一次启动。
         interval: '1m'
       })
     )

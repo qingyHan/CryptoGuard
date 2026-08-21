@@ -13,9 +13,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -27,8 +24,8 @@ import java.util.UUID;
 /**
  * 认知反事实回放匿名共享画廊服务 (ReplayShareService)。
  * <p>
- * 主要负责将用户私有的反事实 What-If 回放进行严格脱敏处理（剥离用户 ID、特有订单识别码及未公开策略参数），
- * 生成匿名 SHA-256 混淆哈希，保存至 MySQL 公共画廊表 `shared_replays` 中。
+ * 主要负责将用户私有的反事实 What-If 回放进行结构化脱敏（递归剥离用户 ID、订单标识与凭据字段），
+ * 为每条分享生成不可回推用户身份的随机贡献者标识，并保存至 MySQL 公共画廊表 `shared_replays` 中。
  * 此外还提供了公共回放画廊的高效检索、排序（点赞量、时间维度）以及点赞交互服务。
  * </p>
  *
@@ -39,7 +36,11 @@ import java.util.UUID;
 @Service
 public class ReplayShareService {
 
-    private static final String SHARED_SALT = "CRYPTO_SANDBOX_ANONYMIZATION_SALT_2026";
+    private static final int MAX_GALLERY_LIMIT = 100;
+    private static final java.util.Set<String> SENSITIVE_FIELDS = java.util.Set.of(
+            "userid", "username", "email", "apikey", "secret", "token", "accesstoken",
+            "refreshtoken", "authorization", "password",
+            "uuid", "orderid", "clientorderid", "ip", "ipaddress");
     
     private final JdbcTemplate mysqlJdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -53,7 +54,6 @@ public class ReplayShareService {
     /**
      * 脱敏并匿名分享一条反事实回放数据至公共画廊。
      *
-     * @param userId               原始分享用户 ID
      * @param title                分享标题
      * @param description          分享背景说明
      * @param symbol               交易对
@@ -62,12 +62,21 @@ public class ReplayShareService {
      * @param postOutcomeAnalysis  后市冲击诊断文本/Markdown
      * @return 分享成功的记录 ID
      */
-    public String shareReplay(long userId, String title, String description, String symbol,
+    public String shareReplay(String title, String description, String symbol,
                               LocalDateTime eventTime, String rawMutationSpec, String postOutcomeAnalysis) {
-        log.info("启动反事实回跑脱敏分享: userId={}, symbol={}, title={}", userId, symbol, title);
+        if (title == null || title.isBlank() || title.length() > 128) {
+            throw new IllegalArgumentException("分享标题必须为 1–128 个字符");
+        }
+        if (symbol == null || symbol.isBlank() || symbol.length() > 16) {
+            throw new IllegalArgumentException("交易对必须为 1–16 个字符");
+        }
+        if (eventTime == null) {
+            throw new IllegalArgumentException("事件时间不能为空");
+        }
+        log.info("启动反事实回跑脱敏分享: symbol={}, title={}", symbol, title);
 
-        // 1. 生成混淆的用户唯一匿名哈希值: SHA-256(userId + SALT)
-        String originalUserIdHash = generateUserIdHash(userId);
+        // 每条分享使用独立随机贡献者标识，不使用可枚举用户 ID 与仓库内固定盐生成稳定指纹。
+        String anonymousContributorId = UUID.randomUUID().toString().replace("-", "");
 
         // 2. 强力脱敏：解析并剥离 mutationSpec 中任何可能泄露个人私有订单或密钥的敏感字段
         String anonymizedMutationSpec = anonymizeMutationSpec(rawMutationSpec);
@@ -83,13 +92,13 @@ public class ReplayShareService {
                     id,
                     title,
                     description,
-                    originalUserIdHash,
+                    anonymousContributorId,
                     Timestamp.valueOf(eventTime),
                     symbol,
                     anonymizedMutationSpec,
                     postOutcomeAnalysis
             );
-            log.info("成功匿名持久化反事实回放至 MySQL 画廊: id={}, hash={}", id, originalUserIdHash);
+            log.info("成功匿名持久化反事实回放至 MySQL 画廊: id={}", id);
             return id;
         } catch (Exception e) {
             log.error("保存共享回放到 MySQL 失败: {}", e.getMessage(), e);
@@ -109,7 +118,7 @@ public class ReplayShareService {
         log.info("拉取公共回放画廊列表: symbol={}, sortBy={}, limit={}", symbol, sortBy, limit);
 
         StringBuilder sql = new StringBuilder(
-                "SELECT id, title, description, original_user_id_hash, event_time, symbol, mutation_spec, post_outcome_analysis, likes, downloads, created_at " +
+                "SELECT id, title, description, event_time, symbol, mutation_spec, post_outcome_analysis, likes, downloads, created_at " +
                 "FROM shared_replays "
         );
 
@@ -126,7 +135,7 @@ public class ReplayShareService {
         }
 
         sql.append("LIMIT ?");
-        params.add(limit);
+        params.add(Math.max(1, Math.min(limit, MAX_GALLERY_LIMIT)));
 
         try {
             return mysqlJdbcTemplate.query(sql.toString(), new SharedReplayRowMapper(), params.toArray());
@@ -162,45 +171,35 @@ public class ReplayShareService {
         }
         try {
             JsonNode root = objectMapper.readTree(json);
-            if (root.isObject()) {
-                ObjectNode obj = (ObjectNode) root;
-                // 深度剔除敏感字段
-                obj.remove("userId");
-                obj.remove("user_id");
-                obj.remove("apiKey");
-                obj.remove("api_key");
-                obj.remove("uuid");
-                obj.remove("orderId");
-                obj.remove("order_id");
-                obj.remove("secret");
-                obj.remove("ip");
-                obj.remove("ipAddress");
-                return objectMapper.writeValueAsString(obj);
-            }
-            return json;
+            removeSensitiveFields(root);
+            return objectMapper.writeValueAsString(root);
         } catch (Exception e) {
             log.warn("mutationSpec 格式化或脱敏失败，返回基础安全降级载荷: {}", e.getMessage());
             return "{\"anonymized\":true}";
         }
     }
 
-    /**
-     * 对原始 UserID 计算带有随机扰动 Salt 的 SHA-256 哈希作为匿名 ID。
-     */
-    private String generateUserIdHash(long userId) {
-        String input = userId + SHARED_SALT;
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) hexString.append('0');
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 不支持", e);
+    private void removeSensitiveFields(JsonNode node) {
+        if (node == null) {
+            return;
+        }
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            List<String> toRemove = new ArrayList<>();
+            object.fields().forEachRemaining(entry -> {
+                String normalized = entry.getKey().replace("_", "").replace("-", "")
+                        .toLowerCase(java.util.Locale.ROOT);
+                if (SENSITIVE_FIELDS.contains(normalized)) {
+                    toRemove.add(entry.getKey());
+                } else {
+                    removeSensitiveFields(entry.getValue());
+                }
+            });
+            object.remove(toRemove);
+            return;
+        }
+        if (node.isArray()) {
+            node.forEach(this::removeSensitiveFields);
         }
     }
 
@@ -212,7 +211,6 @@ public class ReplayShareService {
         private String id;
         private String title;
         private String description;
-        private String originalUserIdHash;
         private LocalDateTime eventTime;
         private String symbol;
         private String mutationSpec;
@@ -232,7 +230,6 @@ public class ReplayShareService {
                     .id(rs.getString("id"))
                     .title(rs.getString("title"))
                     .description(rs.getString("description"))
-                    .originalUserIdHash(rs.getString("original_user_id_hash"))
                     .eventTime(eventTimeTs != null ? eventTimeTs.toLocalDateTime() : null)
                     .symbol(rs.getString("symbol"))
                     .mutationSpec(rs.getString("mutation_spec"))

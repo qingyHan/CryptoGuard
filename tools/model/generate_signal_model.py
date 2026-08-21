@@ -53,7 +53,11 @@ BOOTSTRAP_MODEL_NAME = "stat-v1"
 BOOTSTRAP_MODEL_VERSION = "stat-v1.bootstrap-v1"
 
 
-def build_onnx_model(weights: dict[str, float], bias: float) -> onnx.ModelProto:
+def build_onnx_model(
+    weights: dict[str, float],
+    bias: float,
+    model_version: str = BOOTSTRAP_MODEL_VERSION,
+) -> onnx.ModelProto:
     """构造与 train_signal_model.build_onnx_model 输出兼容的最小 ONNX 图。"""
     w_vals = [float(weights[name]) for name in FEATURE_NAMES]
 
@@ -75,7 +79,9 @@ def build_onnx_model(weights: dict[str, float], bias: float) -> onnx.ModelProto:
 
     graph = helper.make_graph(
         [
-            helper.make_node("MatMul", ["features", "linear_weight"], ["linear_output"]),
+            helper.make_node(
+                "MatMul", ["features", "linear_weight"], ["linear_output"]
+            ),
             helper.make_node("Add", ["linear_output", "linear_bias"], ["logit"]),
             helper.make_node("Sigmoid", ["logit"], ["score"]),
         ],
@@ -92,11 +98,16 @@ def build_onnx_model(weights: dict[str, float], bias: float) -> onnx.ModelProto:
     )
     model.ir_version = 9
 
-    helper.set_model_props(model, {
-        "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
-        "featureNames": ",".join(FEATURE_NAMES),
-        "modelVersion": BOOTSTRAP_MODEL_VERSION,
-    })
+    helper.set_model_props(
+        model,
+        {
+            "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
+            # ONNX metadata values只能是字符串；特征列表统一编码为 JSON，
+            # 与训练脚本、Java 推理端和严格验证器使用同一份契约。
+            "featureNames": json.dumps(FEATURE_NAMES, separators=(",", ":")),
+            "modelVersion": model_version,
+        },
+    )
     onnx.checker.check_model(model)
     return model
 
@@ -115,7 +126,9 @@ def write_baseline_weights(
         # bootstrap 模型没有 importance / 标准化权重信息，但保留字段供契约一致
         "featureImportances": {name: 0.25 for name in FEATURE_NAMES},
         "normalizedWeights": {name: 0.25 for name in FEATURE_NAMES},
-        "linearWeights": {name: round(float(weights[name]), 6) for name in FEATURE_NAMES},
+        "linearWeights": {
+            name: round(float(weights[name]), 6) for name in FEATURE_NAMES
+        },
         "bias": float(bias),
         "metadata": {
             "source": "bootstrap",
@@ -128,7 +141,9 @@ def write_baseline_weights(
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"wrote {output_path}")
     return weights_data
 
@@ -159,7 +174,7 @@ def write_registry_manifest(
         "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
         "trainingWindow": "bootstrap-no-historical-data",
         "trainingDataset": "bootstrap://generate-signal-model.py",
-        "status": "TRAINED",
+        "status": "BOOTSTRAP",
         "registeredBy": "bootstrap-script",
         "artifacts": {
             "onnx": str(onnx_path),
@@ -168,7 +183,9 @@ def write_registry_manifest(
             "weightsSha256": sha256_file(weights_path),
         },
         "metrics": {
-            "source": "bootstrap",
+            "provenance": "BOOTSTRAP",
+            "metricModel": "NOT_EVALUATED_BOOTSTRAP",
+            "deploymentModelFamily": "LINEAR_SIGMOID_RULE_OF_THUMB",
             "accuracy": None,
             "trainSamples": 0,
             "testSamples": 0,
@@ -177,10 +194,13 @@ def write_registry_manifest(
             "source": "bootstrap",
             "trainingDataset": "bootstrap://generate-signal-model.py",
             "sampleCount": 0,
+            "promotionEligible": False,
         },
         "generatedAt": datetime.now(timezone.utc).isoformat(),
     }
-    output_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"wrote {output_path}")
     return manifest
 
@@ -190,7 +210,9 @@ def parse_args() -> argparse.Namespace:
     # 默认写入 tools/model/output/ 而不是 src/main/resources/models/，避免覆盖
     # 已有的生产模型产物。如需替换 classpath 模型，使用 --output-dir 显式指定。
     default_output = repo_root / "tools" / "model" / "output"
-    parser = argparse.ArgumentParser(description="Generate bootstrap signal model artifacts.")
+    parser = argparse.ArgumentParser(
+        description="Generate bootstrap signal model artifacts."
+    )
     parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
     parser.add_argument("--model-name", default=BOOTSTRAP_MODEL_NAME)
     parser.add_argument("--model-version", default=BOOTSTRAP_MODEL_VERSION)
@@ -211,10 +233,19 @@ def main():
     weights_path = output_dir / "baseline_weights.json"
     manifest_path = output_dir / "model_registry_manifest.json"
 
-    onnx.save(build_onnx_model(BOOTSTRAP_LINEAR_WEIGHTS, BOOTSTRAP_BIAS), onnx_path)
+    onnx.save(
+        build_onnx_model(
+            BOOTSTRAP_LINEAR_WEIGHTS,
+            BOOTSTRAP_BIAS,
+            args.model_version,
+        ),
+        onnx_path,
+    )
     print(f"wrote {onnx_path}")
 
-    write_baseline_weights(weights_path, args.model_version, BOOTSTRAP_LINEAR_WEIGHTS, BOOTSTRAP_BIAS)
+    write_baseline_weights(
+        weights_path, args.model_version, BOOTSTRAP_LINEAR_WEIGHTS, BOOTSTRAP_BIAS
+    )
     write_registry_manifest(
         manifest_path,
         weights_path,

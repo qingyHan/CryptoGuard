@@ -362,4 +362,26 @@ describe('Dashboard view', () => {
     expect(wrapper.text()).toContain('releaseGateDqQuarantine=missing')
     expect(wrapper.text()).toContain('发布门禁')
   })
+
+  it('distinguishes partial source degradation from total dashboard failure', async () => {
+    const { wrapper } = await mountDashboard()
+
+    marketApi.getMarketList.mockRejectedValue(new Error('market unavailable'))
+    await wrapper.vm.retryLoad()
+    await flushPromises()
+    expect(wrapper.vm.loadError).toBe('')
+    expect(wrapper.vm.loadWarning).toContain('市场价格')
+    expect(wrapper.vm.loadWarning).toContain('其余可用数据仍保留展示')
+
+    marketApi.getMarketKline.mockRejectedValue(new Error('kline unavailable'))
+    alertApi.getAlerts.mockRejectedValue(new Error('alerts unavailable'))
+    monitorApi.getDataFlowOverview.mockRejectedValue(new Error('pipeline unavailable'))
+    monitorApi.getDqTrend.mockRejectedValue(new Error('dq trend unavailable'))
+    monitorApi.getSourceTrend.mockRejectedValue(new Error('source trend unavailable'))
+    await wrapper.vm.retryLoad()
+    await flushPromises()
+
+    expect(wrapper.vm.loadError).toBe('仪表盘数据源均不可用，请检查核心服务后重试')
+    expect(wrapper.vm.loadWarning).toBe('')
+  })
 })

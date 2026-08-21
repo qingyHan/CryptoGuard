@@ -13,9 +13,13 @@
           :key="session.sessionId"
           class="session-item"
           :class="{ 'is-active': activeSessionId === session.sessionId }"
-          @click="$emit('select', session.sessionId)"
         >
-          <div class="session-item-body">
+          <button
+            type="button"
+            class="session-item-body session-select-button"
+            :aria-current="activeSessionId === session.sessionId ? 'true' : undefined"
+            @click="$emit('select', session.sessionId)"
+          >
             <div class="session-item-title">
               <el-icon class="icon"><ChatLineRound /></el-icon>
               <span class="session-title-text">{{
@@ -31,11 +35,12 @@
                 formatDateTime(session.updatedAt || session.createdAt)
               }}</span>
             </div>
-          </div>
+          </button>
           <el-button
-            type="text"
+            link
             :icon="Delete"
             class="delete-session-btn"
+            :aria-label="`删除会话 ${session.title || session.symbol || 'BTC-USDT'}`"
             @click.stop="$emit('delete', session.sessionId)"
           />
         </div>
@@ -71,31 +76,32 @@ const formatDateTime = (timestamp) => {
 
 <style scoped lang="scss">
 .session-sidebar {
-  background: rgba(15, 23, 42, 0.65);
-  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--color-bg-card);
+  border-right: 1px solid var(--color-border-light);
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
 
   .sidebar-header {
     padding: 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--color-border-light);
 
     .new-session-btn {
       width: 100%;
-      background: linear-gradient(135deg, #8b5cf6, #c084fc);
+      background: var(--color-cognition-solid);
       border: none;
       font-weight: 700;
 
       &:hover {
         opacity: 0.9;
-        box-shadow: 0 0 12px rgba(139, 92, 246, 0.4);
       }
     }
   }
 
   .session-list-scroll {
     flex: 1;
+    min-height: 0;
   }
 
   .session-list {
@@ -110,24 +116,22 @@ const formatDateTime = (timestamp) => {
     justify-content: space-between;
     align-items: center;
     padding: 10px 12px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.03);
-    cursor: pointer;
-    transition: all 0.2s ease;
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-card);
+    border: 1px solid var(--color-border-light);
+    transition: all var(--duration-base) ease;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.05);
-      border-color: rgba(139, 92, 246, 0.2);
+      background: var(--color-bg-hover);
+      border-color: var(--color-cognition-border);
     }
 
     &.is-active {
-      background: rgba(139, 92, 246, 0.12);
-      border-color: rgba(139, 92, 246, 0.4);
-      box-shadow: 0 0 10px rgba(139, 92, 246, 0.15);
+      background: var(--color-cognition-bg);
+      border-color: var(--color-cognition-border);
 
       .symbol-badge {
-        color: #e879f9;
+        color: var(--color-cognition);
       }
     }
 
@@ -142,7 +146,7 @@ const formatDateTime = (timestamp) => {
         display: flex;
         align-items: center;
         gap: 6px;
-        color: #e2e8f0;
+        color: var(--color-text-primary);
 
         .icon {
           font-size: 14px;
@@ -167,33 +171,44 @@ const formatDateTime = (timestamp) => {
         .symbol-badge {
           font-size: 10px;
           font-weight: 700;
-          color: #a78bfa;
+          color: var(--color-cognition);
         }
 
         .msg-count {
           font-size: 10px;
-          color: #64748b;
+          color: var(--color-text-secondary);
         }
 
         .session-item-time {
           font-size: 10px;
-          color: #64748b;
-          font-family: monospace;
+          color: var(--color-text-secondary);
+          font-family: var(--font-mono);
         }
       }
     }
 
+    .session-select-button {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
     .delete-session-btn {
-      color: #64748b;
+      color: var(--color-text-secondary);
       padding: 4px;
       display: none;
 
       &:hover {
-        color: #ef4444;
+        color: var(--color-danger);
       }
     }
 
-    &:hover .delete-session-btn {
+    &:hover .delete-session-btn,
+    &:focus-within .delete-session-btn {
       display: inline-block;
     }
   }
@@ -201,7 +216,7 @@ const formatDateTime = (timestamp) => {
   .empty-sessions {
     text-align: center;
     font-size: 11px;
-    color: #64748b;
+    color: var(--color-text-secondary);
     padding-top: 32px;
   }
 }

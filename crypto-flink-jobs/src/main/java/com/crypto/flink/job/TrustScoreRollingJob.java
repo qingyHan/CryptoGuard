@@ -360,9 +360,5 @@ public class TrustScoreRollingJob {
             }
             super.close();
         }
-
-        private static String safe(String val) {
-            return val == null ? "" : val;
-        }
     }
 }

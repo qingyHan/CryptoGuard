@@ -1,7 +1,7 @@
 <template>
-  <BacktestPage />
+  <BacktestWorkspace />
 </template>
 
 <script setup>
-import BacktestPage from '@/features/backtest/BacktestPage.vue'
+import BacktestWorkspace from '@/features/backtest/BacktestWorkspace.vue'
 </script>

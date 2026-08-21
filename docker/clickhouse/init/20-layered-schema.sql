@@ -1037,7 +1037,10 @@ INNER JOIN (
             outcome_mode AS source_outcome_mode,
             risk_metric_type AS source_risk_metric_type,
             outcome_provenance AS source_outcome_provenance,
-            toInt64(toUnixTimestamp64Milli(evaluated_at)) AS source_outcome_evaluated_at_ms
+            -- evaluated_at is DateTime in this view under ClickHouse 24.11; the
+            -- DateTime64-only helper rejects it. Keep the established second-to-ms
+            -- conversion used by the sibling decision-quality view above.
+            toInt64(toUnixTimestamp(evaluated_at) * 1000) AS source_outcome_evaluated_at_ms
         FROM ads_paper_trading_fixed_horizon_outcome_1m
         WHERE horizon_minutes > 0
     ) horizon_events

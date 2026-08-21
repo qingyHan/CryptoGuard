@@ -25,6 +25,7 @@ from crypto_cognition_sidecar.agent.tools.query_dq_suspect_events import QueryDq
 from crypto_cognition_sidecar.agent.tools.query_funding_rate import QueryFundingRateTool
 from crypto_cognition_sidecar.agent.tools.query_kline import QueryKlineTool
 from crypto_cognition_sidecar.agent.tools.query_ops_runtime import QueryOpsRuntimeTool
+from crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot import QueryOrderbookSnapshotTool
 from crypto_cognition_sidecar.agent.tools.recall_cases import RecallSimilarCasesTool
 from crypto_cognition_sidecar.observability.metrics import record_agent_tool_invocation
 
@@ -46,6 +47,7 @@ class ToolRegistry:
             QueryOpsRuntimeTool(),
             QueryDqSuspectEventsTool(),
             QueryFundingRateTool(),
+            QueryOrderbookSnapshotTool(),
             FetchOnChainNearTool(),
             RecallSimilarCasesTool(),
             BuildEvidenceGraphTool(),

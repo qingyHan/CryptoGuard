@@ -6,22 +6,43 @@
 # ============================================================
 
 jobmanager:
+  bind-host: 0.0.0.0
   rpc:
     address: flink-jobmanager
+    port: 6123
+  execution:
+    failover-strategy: region
   memory:
     process:
       size: 768m
+    jvm-metaspace:
+      size: 192m
+    jvm-overhead:
+      min: 128m
+      max: 128m
 
 taskmanager:
-  numberOfTaskSlots: 16
+  bind-host: 0.0.0.0
+  numberOfTaskSlots: 8
   memory:
     process:
-      size: 2048m
+      size: 1152m
     jvm-metaspace:
-      size: 384m
+      size: 192m
 
 parallelism:
   default: 1
+
+rest:
+  address: 0.0.0.0
+
+# The mounted unified config replaces the image's default config completely.
+# Keep Flink's Java 21 module opens or exception enrichment and serializers can
+# fail with InaccessibleObjectException and hide the original runtime error.
+env:
+  java:
+    opts:
+      all: --add-exports=java.base/sun.net.util=ALL-UNNAMED --add-exports=java.rmi/sun.rmi.registry=ALL-UNNAMED --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.locks=ALL-UNNAMED
 
 state:
   backend:

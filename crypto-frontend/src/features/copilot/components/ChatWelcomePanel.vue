@@ -9,9 +9,10 @@
       链上数据进行多轮分析与追因。
     </p>
     <div class="quick-commands">
-      <div
+      <button
         v-for="item in quickCommands"
         :key="item.command"
+        type="button"
         class="command-card"
         @click="$emit('apply-command', item.command)"
       >
@@ -19,7 +20,7 @@
           <component :is="resolveIcon(item.icon)" />
         </el-icon>
         <span>{{ item.label }}</span>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -50,28 +51,26 @@ const resolveIcon = (name) => iconMap[name] || Cpu
   max-width: 520px;
   margin: 60px auto 0 auto;
   text-align: center;
-  background: rgba(30, 41, 59, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  border-radius: 16px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-2xl);
   padding: 32px;
-  backdrop-filter: blur(8px);
 
   .welcome-icon {
     font-size: 40px;
-    color: #a78bfa;
+    color: var(--color-cognition);
     margin-bottom: 16px;
-    text-shadow: 0 0 20px rgba(167, 139, 250, 0.3);
   }
 
   h3 {
     margin: 0 0 10px 0;
-    color: #f1f5f9;
+    color: var(--color-text-primary);
     font-size: 18px;
   }
 
   p {
     font-size: 12px;
-    color: #94a3b8;
+    color: var(--color-text-tertiary);
     margin: 0 0 24px 0;
     line-height: 1.5;
   }
@@ -82,23 +81,25 @@ const resolveIcon = (name) => iconMap[name] || Cpu
     gap: 10px;
 
     .command-card {
-      background: rgba(15, 23, 42, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 8px;
+      width: 100%;
+      background: var(--color-bg-hover);
+      border: 1px solid var(--color-border-light);
+      border-radius: var(--radius-lg);
       padding: 10px 16px;
       cursor: pointer;
       display: flex;
       align-items: center;
       gap: 10px;
       font-size: 12px;
-      color: #cbd5e1;
-      transition: all 0.2s ease;
+      color: var(--color-text-secondary);
+      transition: all var(--duration-base) ease;
+      font-family: inherit;
+      text-align: left;
 
       &:hover {
-        border-color: rgba(167, 139, 250, 0.4);
-        background: rgba(167, 139, 250, 0.05);
-        color: #a78bfa;
-        transform: translateY(-2px);
+        border-color: var(--color-cognition-border);
+        background: var(--color-cognition-bg);
+        color: var(--color-cognition);
       }
     }
   }

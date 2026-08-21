@@ -32,6 +32,7 @@
     "trainingWindow": "synthetic-samples-10000",
     "trainSamples": 8000,
     "testSamples": 2000,
+    "metricModel": "XGBOOST_SOURCE_MODEL_NOT_DEPLOYED",
     "accuracy": 0.9065,
     "nEstimators": 100,
     "maxDepth": 4

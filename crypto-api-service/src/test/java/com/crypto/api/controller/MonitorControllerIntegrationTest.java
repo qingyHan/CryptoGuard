@@ -323,7 +323,7 @@ class MonitorControllerIntegrationTest {
                         "PASS",
                         List.of(new ReleaseGateService.TopicContractItem(
                                 "crypto-trades-dwd",
-                                "v1.trade-event.dwd",
+                                "trade-event",
                                 "TradeEvent JSON",
                                 "realtime",
                                 List.of("DwdEtlJob"),

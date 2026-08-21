@@ -22,11 +22,105 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+
       - name: Java reactor tests, packages, coverage reports and ratcheted coverage floors
         run: mvn clean install
 
+      - name: MySQL versioned migration integration gate
+        run: mvn -pl crypto-api-service -Pintegration-tests -Dtest=MysqlMigrationIntegrationTest test
+
+      - name: MySQL migrator image build and hardened Flyway execution
+        run: |
+          set -euo pipefail
+          MYSQL_IMAGE='mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b'
+          docker build -f docker/mysql/Dockerfile.migrator -t crypto-mysql-migrator:ci .
+          docker network create migration-test
+          docker run -d --name migration-mysql --network migration-test \
+            -e MYSQL_ROOT_PASSWORD=migration-test-password \
+            -e MYSQL_DATABASE=crypto_analysis \
+            "$MYSQL_IMAGE"
+          cleanup() {
+            docker rm -f migration-mysql >/dev/null 2>&1 || true
+            docker network rm migration-test >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            if docker exec migration-mysql mysqladmin ping \
+              -uroot -pmigration-test-password --silent; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              docker logs migration-mysql
+              exit 1
+            fi
+            sleep 2
+          done
+          docker exec -i \
+            -e MYSQL_PWD=migration-test-password \
+            migration-mysql mysql -uroot <<'SQL'
+          CREATE USER 'migration_runner'@'%' IDENTIFIED BY 'migration-test-ddl-password';
+          GRANT ALL PRIVILEGES ON crypto_analysis.* TO 'migration_runner'@'%';
+          SQL
+          for command in migrate validate; do
+            docker run --rm --network migration-test \
+              --user 10001:10001 \
+              --read-only \
+              --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+              --cap-drop ALL \
+              --security-opt no-new-privileges \
+              -e 'FLYWAY_URL=jdbc:mysql://migration-mysql:3306/crypto_analysis?useSSL=false' \
+              -e FLYWAY_USER=migration_runner \
+              -e FLYWAY_PASSWORD=migration-test-ddl-password \
+              crypto-mysql-migrator:ci "$command"
+          done
+
+      - name: MySQL migrator multi-architecture OCI layout
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file docker/mysql/Dockerfile.migrator \
+            --output type=oci,dest="$RUNNER_TEMP/mysql-migrator.oci.tar" \
+            .
+          python3 - <<'PY'
+          import json
+          import os
+          import tarfile
+
+          archive = os.path.join(os.environ["RUNNER_TEMP"], "mysql-migrator.oci.tar")
+          with tarfile.open(archive) as tar:
+              index = json.load(tar.extractfile("index.json"))
+
+              def collect_platforms(descriptors):
+                  platforms = set()
+                  for descriptor in descriptors:
+                      platform = descriptor.get("platform", {})
+                      if platform.get("os") == "linux" and platform.get("architecture"):
+                          platforms.add((platform["os"], platform["architecture"]))
+                          continue
+                      digest = descriptor["digest"].removeprefix("sha256:")
+                      child = json.load(tar.extractfile(f"blobs/sha256/{digest}"))
+                      platforms.update(collect_platforms(child.get("manifests", [])))
+                  return platforms
+
+              platforms = collect_platforms(index["manifests"])
+          assert platforms == {("linux", "amd64"), ("linux", "arm64")}, platforms
+          PY
+
       - name: Bootstrap model artifact contract
-        run: python3 tools/model/verify_signal_model.py --models-dir crypto-api-service/src/main/resources/models
+        run: |
+          python3 -m pip install --requirement tools/model/requirements-runtime.lock
+          python3 tools/model/verify_signal_model.py --strict --models-dir crypto-api-service/src/main/resources/models
+
+      - name: API image build and packaged trainer smoke
+        run: |
+          docker build --target api-runtime -f crypto-api-service/Dockerfile -t crypto-api:runtime-ci .
+          docker run --rm --entrypoint sh crypto-api:runtime-ci -c '! command -v python3'
+          docker build --target model-training-runtime -f crypto-api-service/Dockerfile -t crypto-api:model-training-ci .
+          docker run --rm --entrypoint /usr/local/bin/python3 crypto-api:model-training-ci /app/tools/model/train_signal_model.py --help
 
       - name: SpotBugs priority and warning-count ratchet
         run: |
@@ -135,9 +229,28 @@ jobs:
       - name: Core Playwright e2e smoke
         run: npm run test:e2e:core
 
+      - name: Critical journey Playwright e2e
+        run: npm run test:e2e:journeys
+
   cognition-py:
     name: Cognition Python sidecar tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_DB: crypto_analysis_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crypto_analysis_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_POSTGRES_DSN: postgresql://postgres:postgres@127.0.0.1:5432/crypto_analysis_test
     defaults:
       run:
         working-directory: crypto-cognition-py
@@ -179,11 +292,231 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: Azure/setup-kubectl@c0c8b32d33a5244f1e5947304550403b63930415
+        with:
+          version: 'v1.33.3'
+
+      - name: Assert pinned kubectl version
+        shell: pwsh
+        run: |
+          $version = kubectl version --client -o json | ConvertFrom-Json
+          if ($version.clientVersion.gitVersion -cne "v1.33.3") {
+            throw "unexpected kubectl version: $($version.clientVersion.gitVersion)"
+          }
+
       - name: Install governance test dependencies
-        run: python -m pip install pytest
+        run: python -m pip install pytest PyYAML
 
       - name: Repository governance tests
-        run: python -m pytest tests -q
+        run: >-
+          python -m pytest tests -q
+          --ignore=tests/test_production_powershell_behavior.py
+          --ignore=tests/test_production_readiness_powershell_behavior.py
+
+      - name: Production Secret materializer behavior
+        env:
+          CRYPTO_REQUIRE_PWSH: '1'
+        run: python -m pytest tests/test_production_powershell_behavior.py -q
+
+      - name: Production release readiness behavior
+        env:
+          CRYPTO_REQUIRE_PWSH: '1'
+        run: python -m pytest tests/test_production_readiness_powershell_behavior.py -q
+
+      - name: Pinned kubectl production overlay render
+        shell: pwsh
+        run: |
+          $port = 18080
+          $readyFile = Join-Path $env:RUNNER_TEMP 'offline-kube-discovery.ready'
+          $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-kubeconfig.yaml'
+          $discovery = Start-Process python -PassThru -NoNewWindow `
+            -ArgumentList @(
+              'tests/fake_kubernetes_discovery_server.py',
+              '--port', "$port",
+              '--ready-file', $readyFile
+            )
+          try {
+            for ($attempt = 1; $attempt -le 100; $attempt++) {
+              if (Test-Path $readyFile) { break }
+              if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not (Test-Path $readyFile)) {
+              throw 'offline Kubernetes discovery server did not become ready'
+            }
+            @"
+          apiVersion: v1
+          kind: Config
+          clusters:
+            - name: offline
+              cluster:
+                server: http://127.0.0.1:$port
+          users:
+            - name: offline
+              user: {}
+          contexts:
+            - name: offline
+              context:
+                cluster: offline
+                user: offline
+                namespace: crypto
+          current-context: offline
+          "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
+            $env:KUBECONFIG = $kubeconfig
+            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-schema-probe.yaml'
+            @"
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: strict-schema-probe
+            namespace: crypto
+          unknownFieldMustBeRejected: true
+          "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
+            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
+            if ($LASTEXITCODE -eq 0) {
+              throw "strict validation accepted an unknown Kubernetes field"
+            }
+
+            ./deploy/scripts/Test-K8sProductionReadiness.ps1 `
+              -MaterializeOnly `
+              -OutputDir $env:RUNNER_TEMP `
+              -ImageRegistry "registry.prod.invalid/platform" `
+              -ApiImageDigest ("sha256:" + ("1" * 64)) `
+              -CollectorImageDigest ("sha256:" + ("2" * 64)) `
+              -FrontendImageDigest ("sha256:" + ("3" * 64)) `
+              -CognitionPyImageDigest ("sha256:" + ("4" * 64)) `
+              -MysqlMigratorImageDigest ("sha256:" + ("5" * 64)) `
+              -MysqlJdbcUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
+              -FlywayUrl "jdbc:mysql://mysql.prod.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY" `
+              -MysqlEgressCidr "10.20.30.0/24" `
+              -MysqlMigrationUser "migration_runner" `
+              -MysqlMigrationDefiner "migration_runner@%" `
+              -ClickHouseHost "clickhouse.prod.invalid" `
+              -ClickHouseEgressCidr "10.21.0.0/24" `
+              -RedisHost "redis.prod.invalid" `
+              -RedisEgressCidr "10.22.0.0/24" `
+              -KafkaBootstrapServers "kafka.prod.invalid:9093" `
+              -KafkaEgressCidr "10.23.0.0/24" `
+              -PostgresHost "postgres.prod.invalid" `
+              -PostgresEgressCidr "10.24.0.0/24" `
+              -IngressHost "crypto.prod.invalid" `
+              -ModelArtifactsRwxStorageClass "prod-rwx" `
+              -CorsAllowedOrigins "https://crypto.prod.invalid" `
+              -CollectorCorsAllowedOrigins "https://collector.prod.invalid" `
+              -MysqlUseSsl "true"
+            if (-not (Test-Path deploy/releases/prod/manifests.yaml)) {
+              throw "materializer did not produce the production bundle"
+            }
+          } finally {
+            if ($null -ne $discovery -and -not $discovery.HasExited) {
+              Stop-Process -Id $discovery.Id -Force
+              $discovery.WaitForExit()
+            }
+            Remove-Item deploy/releases/prod/manifests.yaml -ErrorAction SilentlyContinue
+            Remove-Item $readyFile, $kubeconfig, $invalidManifest -ErrorAction SilentlyContinue
+          }
+
+      - name: Pinned kubectl stage overlay render
+        shell: pwsh
+        run: |
+          $port = 18081
+          $readyFile = Join-Path $env:RUNNER_TEMP 'offline-stage-kube-discovery.ready'
+          $kubeconfig = Join-Path $env:RUNNER_TEMP 'offline-stage-kubeconfig.yaml'
+          $discovery = Start-Process python -PassThru -NoNewWindow `
+            -ArgumentList @(
+              'tests/fake_kubernetes_discovery_server.py',
+              '--port', "$port",
+              '--ready-file', $readyFile
+            )
+          try {
+            for ($attempt = 1; $attempt -le 100; $attempt++) {
+              if (Test-Path $readyFile) { break }
+              if ($discovery.HasExited) { throw 'offline Kubernetes discovery server exited' }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not (Test-Path $readyFile)) {
+              throw 'offline Kubernetes discovery server did not become ready'
+            }
+            @"
+          apiVersion: v1
+          kind: Config
+          clusters:
+            - name: offline
+              cluster:
+                server: http://127.0.0.1:$port
+          users:
+            - name: offline
+              user: {}
+          contexts:
+            - name: offline
+              context:
+                cluster: offline
+                user: offline
+                namespace: crypto
+          current-context: offline
+          "@ | Set-Content -LiteralPath $kubeconfig -Encoding utf8NoBOM
+            $env:KUBECONFIG = $kubeconfig
+            $invalidManifest = Join-Path $env:RUNNER_TEMP 'invalid-stage-schema-probe.yaml'
+            @"
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: strict-stage-schema-probe
+            namespace: crypto
+          unknownFieldMustBeRejected: true
+          "@ | Set-Content -LiteralPath $invalidManifest -Encoding utf8NoBOM
+            kubectl apply --dry-run=client --validate=strict -f $invalidManifest *> $null
+            if ($LASTEXITCODE -eq 0) {
+              throw "strict validation accepted an unknown Kubernetes field"
+            }
+
+            $rendered = (kubectl kustomize deploy/k8s/overlays/stage) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "stage kustomize render failed" }
+            $replacements = [ordered]@{
+              '${CRYPTO_STAGE_IMAGE_REGISTRY}' = 'registry.stage.invalid/platform'
+              '${CRYPTO_STAGE_API_IMAGE_DIGEST}' = 'sha256:' + ('1' * 64)
+              '${CRYPTO_STAGE_COLLECTOR_IMAGE_DIGEST}' = 'sha256:' + ('2' * 64)
+              '${CRYPTO_STAGE_FRONTEND_IMAGE_DIGEST}' = 'sha256:' + ('3' * 64)
+              '${CRYPTO_STAGE_COGNITION_PY_IMAGE_DIGEST}' = 'sha256:' + ('4' * 64)
+              '${CRYPTO_STAGE_MYSQL_MIGRATOR_IMAGE_DIGEST}' = 'sha256:' + ('5' * 64)
+              '${STAGE_MYSQL_JDBC_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
+              '${STAGE_FLYWAY_URL}' = 'jdbc:mysql://mysql.stage.invalid:3306/crypto_analysis?sslMode=VERIFY_IDENTITY'
+              '${STAGE_CORS_ALLOWED_ORIGINS}' = 'https://crypto.stage.invalid'
+              '${STAGE_COLLECTOR_CORS_ALLOWED_ORIGINS}' = 'https://collector.stage.invalid'
+              '${STAGE_INGRESS_HOST}' = 'crypto.stage.invalid'
+              '${STAGE_MYSQL_EGRESS_CIDR}' = '10.30.40.0/24'
+              '${STAGE_MYSQL_MIGRATION_DEFINER}' = 'stage_migration_runner@%'
+              '${STAGE_CLICKHOUSE_HOST}' = 'clickhouse.stage.invalid'
+              '${STAGE_CLICKHOUSE_EGRESS_CIDR}' = '10.31.0.0/24'
+              '${STAGE_REDIS_HOST}' = 'redis.stage.invalid'
+              '${STAGE_REDIS_EGRESS_CIDR}' = '10.32.0.0/24'
+              '${STAGE_KAFKA_BOOTSTRAP_SERVERS}' = 'kafka.stage.invalid:9093'
+              '${STAGE_KAFKA_EGRESS_CIDR}' = '10.33.0.0/24'
+              '${STAGE_POSTGRES_HOST}' = 'postgres.stage.invalid'
+              '${STAGE_POSTGRES_EGRESS_CIDR}' = '10.34.0.0/24'
+              '${STAGE_MODEL_ARTIFACTS_RWX_STORAGE_CLASS}' = 'stage-rwx'
+            }
+            foreach ($entry in $replacements.GetEnumerator()) {
+              $rendered = $rendered.Replace($entry.Key, $entry.Value)
+            }
+            if ($rendered -match '\$\{[A-Z0-9_]+\}') {
+              throw "stage render contains unresolved placeholders"
+            }
+            $manifest = Join-Path $env:RUNNER_TEMP 'stage-manifests.yaml'
+            [System.IO.File]::WriteAllText(
+              $manifest,
+              $rendered + "`n",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            kubectl apply --dry-run=client --validate=strict -f $manifest
+            if ($LASTEXITCODE -ne 0) { throw "stage client dry-run failed" }
+          } finally {
+            if ($null -ne $discovery -and -not $discovery.HasExited) {
+              Stop-Process -Id $discovery.Id -Force
+              $discovery.WaitForExit()
+            }
+            Remove-Item $readyFile, $kubeconfig, $invalidManifest -ErrorAction SilentlyContinue
+          }
 
       - name: Source naming and comment conventions
         run: python tools/quality/source_conventions.py
@@ -191,17 +524,9 @@ jobs:
       - name: PowerShell syntax validation
         shell: pwsh
         run: |
-          $scripts = @(
-            "deploy/scripts/Run-LocalRuntimeGate.ps1",
-            "deploy/scripts/Run-FaultInjectionDrill.ps1",
-            "deploy/scripts/Run-DqAutonomyDrill.ps1",
-            "deploy/scripts/Run-ReplayIdempotenceDrill.ps1",
-            "deploy/scripts/Run-ModelTrainingPipeline.ps1",
-            "deploy/scripts/Run-ModelRollbackDrill.ps1",
-            "deploy/scripts/Test-K8sProductionReadiness.ps1"
-          )
+          $scripts = Get-ChildItem -LiteralPath "deploy/scripts" -Filter "*.ps1" -File
           foreach ($script in $scripts) {
-            [scriptblock]::Create((Get-Content -Raw -LiteralPath $script)) | Out-Null
+            [scriptblock]::Create((Get-Content -Raw -LiteralPath $script.FullName)) | Out-Null
           }
 
       - name: Training script syntax

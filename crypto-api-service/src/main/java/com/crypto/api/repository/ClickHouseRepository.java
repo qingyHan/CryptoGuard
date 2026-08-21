@@ -2,6 +2,8 @@ package com.crypto.api.repository;
 
 import com.crypto.common.entity.KlineData;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -40,7 +42,14 @@ public class ClickHouseRepository {
     private final ClickHouseSourceHealthRepository sourceHealthRepository;
 
     public ClickHouseRepository(@Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate) {
-        this.klineRepository = new ClickHouseKlineRepository(clickHouseJdbcTemplate);
+        this(clickHouseJdbcTemplate, false);
+    }
+
+    @Autowired
+    public ClickHouseRepository(
+            @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            @Value("${crypto.kline.canonical-strict-mode:false}") boolean canonicalStrictMode) {
+        this.klineRepository = new ClickHouseKlineRepository(clickHouseJdbcTemplate, canonicalStrictMode);
         this.metadataRepository = new ClickHouseMetadataRepository(clickHouseJdbcTemplate);
         this.dqRepository = new ClickHouseDqRepository(clickHouseJdbcTemplate);
         this.arbitrageRepository = new ClickHouseArbitrageRepository(clickHouseJdbcTemplate);

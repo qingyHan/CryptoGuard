@@ -31,20 +31,111 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: model-training-artifacts
+              mountPath: /app/var/model-training
+            - name: logs
+              mountPath: /app/logs
+          env:
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: MYSQL_PASSWORD
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: CLICKHOUSE_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: REDIS_PASSWORD
+            - name: COGNITION_CASELIB_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: POSTGRES_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: JWT_SECRET
+            - name: JWT_SECRET_ROTATION
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: JWT_SECRET_ROTATION
+                  optional: true
+            - name: COGNITION_PY_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PY_INTERNAL_TOKEN
+            - name: JAVA_API_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: JAVA_API_INTERNAL_TOKEN
+            - name: JAVA_API_INTERNAL_TOKEN_ROTATION
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: JAVA_API_INTERNAL_TOKEN_ROTATION
+                  optional: true
+            - name: APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD
+            - name: ALERT_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_WEBHOOK_URL
+                  optional: true
+            - name: ALERT_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_WEBHOOK_SECRET
+                  optional: true
+            - name: ALERT_EMAIL_PROVIDER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_EMAIL_PROVIDER_URL
+                  optional: true
+            - name: ALERT_EMAIL_PROVIDER_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_EMAIL_PROVIDER_SECRET
+                  optional: true
+            - name: ALERT_TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_TELEGRAM_BOT_TOKEN
+                  optional: true
+            - name: ALERT_TELEGRAM_CHAT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: ALERT_TELEGRAM_CHAT_ID
+                  optional: true
           envFrom:
             - configMapRef:
                 name: crypto-config
-            - secretRef:
-                name: crypto-secrets
           readinessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/readiness
               port: 8080
             initialDelaySeconds: 30
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/liveness
               port: 8080
             initialDelaySeconds: 60
             periodSeconds: 20
@@ -57,4 +148,9 @@ spec:
               memory: "2Gi"
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: model-training-artifacts
+          persistentVolumeClaim:
+            claimName: model-training-artifacts
+        - name: logs
           emptyDir: {}

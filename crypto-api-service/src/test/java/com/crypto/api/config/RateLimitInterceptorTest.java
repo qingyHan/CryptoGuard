@@ -102,6 +102,20 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    void shouldClassifyCognitionStreamAsHeavyEndpoint() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/cognition/chat/stream");
+        request.setRemoteAddr("10.0.0.8");
+
+        for (int i = 0; i < 20; i++) {
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        }
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(429, response.getStatus());
+    }
+
+    @Test
     void shouldClassifyUnversionedBacktestsRunsAsHeavyEndpoint() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/backtests/runs");
         request.setRemoteAddr("10.0.0.2");

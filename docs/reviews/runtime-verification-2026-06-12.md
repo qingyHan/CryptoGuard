@@ -185,7 +185,7 @@ ERROR 1064 (42000) ... near 'signal VARCHAR(128)'
 
 修复：
 
-- `docker/mysql/init/init.sql` 将 `paper_trading_trade.signal` 改为反引号转义字段。
+- 当时的 MySQL 初始化 DDL 将 `paper_trading_trade.signal` 改为反引号转义字段；当前等价的全新安装 schema 已迁移至不可变基线 `docker/mysql/migrations/B20260810_99__baseline_schema.sql`。
 - `PaperTradingTrade` 的 MyBatis `@TableField` 同步使用反引号映射。
 - 新增 `MysqlInitSchemaContractTest`，固定初始化 DDL 与实体映射约束。
 

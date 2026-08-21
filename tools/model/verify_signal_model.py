@@ -13,6 +13,8 @@ Signal model 产物校验脚本（部署前 / CI gate）。
   4. model_registry_manifest.json 中的 SHA-256 与文件实际 hash 匹配
   5. ONNX 模型结构正常（onnx.checker.check_model 通过）
   6. ONNX 输入/输出 shape 与预期一致（[1,4] -> [1,1]）
+  7. 合成制品必须标记为 BOOTSTRAP 且不可晋级
+  8. 非合成训练的 accuracy 必须来自实际部署模型
 
 退出码:
   0 — 全部通过
@@ -34,7 +36,12 @@ import sys
 
 # 必须与 SignalFeaturePreprocessor.SCHEMA_VERSION (Java) 严格一致
 EXPECTED_SCHEMA_VERSION = "signal-feature-preprocess-v2"
-EXPECTED_FEATURE_NAMES = ["normalizedRsi", "normalizedMacd", "normalizedVol", "trendBias"]
+EXPECTED_FEATURE_NAMES = [
+    "normalizedRsi",
+    "normalizedMacd",
+    "normalizedVol",
+    "trendBias",
+]
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -78,16 +85,22 @@ def check_weights(models_dir: pathlib.Path) -> tuple[bool, list[str]]:
         if name not in linear_weights:
             failures.append(f"linearWeights missing feature: {name}")
         elif not isinstance(linear_weights[name], (int, float)):
-            failures.append(f"linearWeights[{name}] not numeric: {linear_weights[name]!r}")
+            failures.append(
+                f"linearWeights[{name}] not numeric: {linear_weights[name]!r}"
+            )
 
     feature_names = weights.get("featureNames")
     if feature_names != EXPECTED_FEATURE_NAMES:
-        failures.append(f"featureNames mismatch: expected={EXPECTED_FEATURE_NAMES}, actual={feature_names}")
+        failures.append(
+            f"featureNames mismatch: expected={EXPECTED_FEATURE_NAMES}, actual={feature_names}"
+        )
 
     return (not failures), failures
 
 
-def check_manifest_consistency(models_dir: pathlib.Path, strict: bool) -> tuple[bool, list[str]]:
+def check_manifest_consistency(
+    models_dir: pathlib.Path, strict: bool
+) -> tuple[bool, list[str]]:
     failures: list[str] = []
     manifest_path = models_dir / "model_registry_manifest.json"
     if not manifest_path.exists():
@@ -107,6 +120,23 @@ def check_manifest_consistency(models_dir: pathlib.Path, strict: bool) -> tuple[
             f"manifest featurePreprocessingVersion mismatch: expected={EXPECTED_SCHEMA_VERSION}, actual={schema_version}"
         )
 
+    dataset = manifest.get("dataset") or {}
+    metrics = manifest.get("metrics") or {}
+    synthetic = str(dataset.get("source", "")).lower() in {"synthetic", "bootstrap"}
+    if synthetic:
+        if manifest.get("status") != "BOOTSTRAP":
+            failures.append("synthetic artifact status must be BOOTSTRAP")
+        if dataset.get("promotionEligible") is not False:
+            failures.append(
+                "synthetic artifact must set dataset.promotionEligible=false"
+            )
+    else:
+        algorithm = str(metrics.get("algorithm", ""))
+        if algorithm != "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE":
+            failures.append(
+                "non-synthetic metrics must describe the deployed ONNX model algorithm"
+            )
+
     artifacts = manifest.get("artifacts") or {}
     for kind in ("onnx", "weights"):
         artifact_path_str = artifacts.get(kind)
@@ -121,7 +151,9 @@ def check_manifest_consistency(models_dir: pathlib.Path, strict: bool) -> tuple[
         # 但更可信的做法是按 models_dir 下同名文件重新计算 hash 并比对。
         target_path = models_dir / pathlib.Path(artifact_path_str).name
         if not target_path.exists():
-            failures.append(f"manifest artifacts.{kind} points to non-existent file: {target_path}")
+            failures.append(
+                f"manifest artifacts.{kind} points to non-existent file: {target_path}"
+            )
             continue
         actual_sha = sha256_file(target_path)
         if actual_sha != artifact_sha:
@@ -150,9 +182,13 @@ def check_onnx_structure(models_dir: pathlib.Path) -> tuple[bool, list[str]]:
     inputs = list(model.graph.input)
     outputs = list(model.graph.output)
     if len(inputs) != 1 or inputs[0].name != "features":
-        failures.append(f"expected single input named 'features', got {[i.name for i in inputs]}")
+        failures.append(
+            f"expected single input named 'features', got {[i.name for i in inputs]}"
+        )
     if len(outputs) != 1 or outputs[0].name != "score":
-        failures.append(f"expected single output named 'score', got {[o.name for o in outputs]}")
+        failures.append(
+            f"expected single output named 'score', got {[o.name for o in outputs]}"
+        )
 
     if inputs:
         shape = inputs[0].type.tensor_type.shape.dim
@@ -167,13 +203,40 @@ def check_onnx_structure(models_dir: pathlib.Path) -> tuple[bool, list[str]]:
                 f"output shape mismatch: expected [batch,1], got {[d.dim_value for d in shape]}"
             )
 
+    metadata = {entry.key: entry.value for entry in model.metadata_props}
+    actual_preprocessing = metadata.get("featurePreprocessingVersion", "")
+    if actual_preprocessing != EXPECTED_SCHEMA_VERSION:
+        failures.append(
+            "ONNX featurePreprocessingVersion mismatch: "
+            f"expected={EXPECTED_SCHEMA_VERSION}, actual={actual_preprocessing or '<missing>'}"
+        )
+
+    raw_feature_names = metadata.get("featureNames", "")
+    try:
+        actual_feature_names = json.loads(raw_feature_names)
+    except (json.JSONDecodeError, TypeError):
+        actual_feature_names = [part for part in raw_feature_names.split(",") if part]
+    if actual_feature_names != EXPECTED_FEATURE_NAMES:
+        failures.append(
+            f"ONNX featureNames mismatch: expected={EXPECTED_FEATURE_NAMES}, "
+            f"actual={actual_feature_names or '<missing>'}"
+        )
+
+    model_version = metadata.get("modelVersion", "")
+    if not model_version:
+        failures.append("ONNX modelVersion metadata missing")
+
     return (not failures), failures
 
 
 def main():
     repo_root = pathlib.Path(__file__).resolve().parents[2]
-    default_models_dir = repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
-    parser = argparse.ArgumentParser(description="Verify signal model artifacts consistency.")
+    default_models_dir = (
+        repo_root / "crypto-api-service" / "src" / "main" / "resources" / "models"
+    )
+    parser = argparse.ArgumentParser(
+        description="Verify signal model artifacts consistency."
+    )
     parser.add_argument("--models-dir", type=pathlib.Path, default=default_models_dir)
     parser.add_argument(
         "--strict",
@@ -182,7 +245,10 @@ def main():
     )
     args = parser.parse_args()
 
-    print(f"Verifying model artifacts in {args.models_dir}" + (" (strict)" if args.strict else ""))
+    print(
+        f"Verifying model artifacts in {args.models_dir}"
+        + (" (strict)" if args.strict else "")
+    )
 
     all_failures: list[str] = []
     all_warnings: list[str] = []
@@ -190,7 +256,10 @@ def main():
     for name, fn in [
         ("files exist", lambda d: check_files_exist(d, args.strict)),
         ("baseline_weights.json", check_weights),
-        ("model_registry_manifest.json", lambda d: check_manifest_consistency(d, args.strict)),
+        (
+            "model_registry_manifest.json",
+            lambda d: check_manifest_consistency(d, args.strict),
+        ),
         ("ONNX structure", check_onnx_structure),
     ]:
         ok, messages = fn(args.models_dir)
@@ -210,7 +279,10 @@ def main():
         print(f"\nFAIL — {len(all_failures)} issue(s) found")
         sys.exit(1)
 
-    print(f"\nPASS — all artifacts consistent" + (f" ({len(all_warnings)} warning(s))" if all_warnings else ""))
+    print(
+        "\nPASS — all artifacts consistent"
+        + (f" ({len(all_warnings)} warning(s))" if all_warnings else "")
+    )
 
 
 if __name__ == "__main__":

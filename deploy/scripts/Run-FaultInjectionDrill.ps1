@@ -133,7 +133,7 @@ function Ensure-FaultDrillAuth {
         username = $resolvedUsername
         password = $resolvedPassword
     } | ConvertTo-Json
-    $loginUri = "$ApiBaseUrl/api/v2/auth/login"
+    $loginUri = "$ApiBaseUrl/api/auth/login"
     $response = Invoke-RestMethod `
         -Method Post `
         -Uri $loginUri `
@@ -212,7 +212,7 @@ function Get-DockerState {
 function Get-Snapshot {
     return @{
         time = (Get-Date).ToString("o")
-        pipeline = Invoke-Api -Path "/api/v2/monitor/pipeline"
+        pipeline = Invoke-Api -Path "/api/monitor/pipeline"
         kafka = Invoke-Api -Path "/api/monitor/kafka/stats"
         clickhouse = Invoke-Api -Path "/api/monitor/clickhouse/stats"
         redis = Invoke-Api -Path "/api/monitor/redis/stats"
@@ -354,7 +354,7 @@ function Test-KafkaRecovered {
 }
 
 function Test-PipelineRecovered {
-    $pipeline = Invoke-Api -Path "/api/v2/monitor/pipeline"
+    $pipeline = Invoke-Api -Path "/api/monitor/pipeline"
     return (Get-StatusValue -Object $pipeline) -eq "HEALTHY"
 }
 

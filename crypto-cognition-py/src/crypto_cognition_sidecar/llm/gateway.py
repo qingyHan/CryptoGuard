@@ -2,8 +2,8 @@
 
 降级链顺序：
 1. Cache hit          → 直接返回
-2. Primary client     → Anthropic Claude（或 OpenAI 主）
-3. Secondary client   → Haiku / GPT-4o-mini
+2. Primary client     → 配置的 OpenAI-compatible 主 provider/model
+3. Secondary client   → 配置的 OpenAI-compatible 备用 provider/model
 4. Template fallback  → 由调用方提供的 fallback_text（不是 None 时启用）
 
 预算超限直接走 4（不消费 LLM）。

@@ -70,7 +70,7 @@ def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():
 
 
 def test_paper_trading_persists_the_applied_signal_for_outcome_replay():
-    mysql_schema = read("docker/mysql/init/init.sql")
+    mysql_schema = read("docker/mysql/migrations/B20260810_99__baseline_schema.sql")
 
     assert "last_signal VARCHAR(16)" in mysql_schema
     assert "sp_add_column_if_missing('paper_trading_position', 'last_signal'" in mysql_schema
@@ -138,34 +138,43 @@ def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
     assert "JAVA_INTERNAL_TOKEN" not in env_example
 
 
-def test_k8s_prod_overlay_declares_p4_required_runtime_secrets():
-    secret_patch = read("deploy/k8s/overlays/prod/secret-patch.yaml")
+def test_k8s_prod_excludes_secrets_and_materializer_declares_p4_runtime_values():
+    materializer = read("deploy/scripts/Set-K8sProductionSecrets.ps1")
+    prod_overlay = read("deploy/k8s/overlays/prod/kustomization.yaml")
+    secret_deletions = read("deploy/k8s/overlays/prod/secret-delete-patch.yaml")
 
     required_terms = [
-        "JWT_SECRET: ${JWT_SECRET}",
-        "MYSQL_PASSWORD: ${MYSQL_PASSWORD}",
-        "CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}",
-        "REDIS_PASSWORD: ${REDIS_PASSWORD}",
-        "COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN}",
-        "JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN}",
-        "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD: ${APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD}",
-        "COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL}",
-        "COGNITION_LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL}",
-        "COGNITION_LLM_PRIMARY_KEY: ${LLM_PRIMARY_API_KEY}",
+        "JWT_SECRET",
+        "MYSQL_PASSWORD",
+        "CLICKHOUSE_PASSWORD",
+        "REDIS_PASSWORD",
+        "COGNITION_PY_INTERNAL_TOKEN",
+        "JAVA_API_INTERNAL_TOKEN",
+        "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",
+        "LLM_PRIMARY_BASE_URL",
+        "LLM_PRIMARY_MODEL",
+        "LLM_PRIMARY_API_KEY",
     ]
-    missing = [term for term in required_terms if term not in secret_patch]
+    missing = [term for term in required_terms if term not in materializer]
 
-    assert not missing, "prod k8s secret patch must declare P4 required runtime secrets; missing: " + ", ".join(
+    assert not missing, "prod Secret materializer must declare P4 runtime values; missing: " + ", ".join(
         missing
     )
-    assert "JAVA_INTERNAL_TOKEN" not in secret_patch
+    assert "- path: secret-delete-patch.yaml" in prod_overlay
+    assert secret_deletions.count("$patch: delete") == 2
+    assert "name: crypto-secrets" in secret_deletions
+    assert "name: crypto-migration-secrets" in secret_deletions
+    assert not (ROOT / "deploy/k8s/overlays/prod/secret-patch.yaml").exists()
+    assert "JAVA_INTERNAL_TOKEN" not in materializer
 
 
 def test_k8s_secret_template_documents_no_blank_prod_secrets():
     secret_template = read("deploy/k8s/base/secret.yaml")
 
     required_terms = [
-        "production overlays must replace every blank value",
+        "Non-production placeholder schema",
+        "production overlay deletes this object",
+        "out-of-band materializer",
         "COGNITION_PY_INTERNAL_TOKEN",
         "JAVA_API_INTERNAL_TOKEN",
         "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD",

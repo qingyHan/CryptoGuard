@@ -29,6 +29,16 @@
       <el-button type="primary" :icon="Refresh" :loading="loading" @click="loadAnalysisData">
         刷新
       </el-button>
+      <CopilotLaunchButton
+        :context="{
+          kind: 'ANALYSIS',
+          symbol: selectedSymbol,
+          sourceRoute: '/analysis',
+          label: `来自深度分析 · ${selectedSymbol}`,
+          initialMessage:
+            '请复核当前技术指标、模型信号、数据质量和市场上下文，给出证据约束的只读研判。'
+        }"
+      />
     </template>
 
     <LoadErrorPlaceholder
@@ -36,7 +46,11 @@
       :error="loadError"
       :empty="!initialLoading && !loadError && !marketStore.symbols.length"
       :rows="8"
+      skeleton-variant="chart"
+      empty-text="尚未配置可分析的交易对"
+      empty-action-text="重新加载交易对"
       @retry="loadAnalysisData"
+      @empty-action="loadAnalysisData"
     >
       <el-row :gutter="16" class="ops-section">
         <el-col :xs="24" :lg="12">
@@ -134,7 +148,7 @@
       </el-row>
 
       <!-- 多周期共振与实时风控 -->
-      <el-row :gutter="16" style="margin-top: 16px">
+      <el-row :gutter="16" class="analysis-section">
         <el-col :xs="24" :lg="12">
           <MultiTimeframeConfluencePanel :data="timeframeConfluence" />
         </el-col>
@@ -143,14 +157,14 @@
         </el-col>
       </el-row>
 
-      <el-row :gutter="16" style="margin-top: 16px">
+      <el-row :gutter="16" class="analysis-section">
         <el-col :xs="24" :lg="24">
           <OnChainExchangeFlowPanel :flow="onChainExchangeFlow" />
         </el-col>
       </el-row>
 
       <!-- 技术指标详情 -->
-      <div style="margin-top: 16px">
+      <div class="analysis-section">
         <TechnicalIndicatorsPanel :indicators="indicators" :current-price="currentPrice" />
       </div>
 
@@ -165,13 +179,13 @@
       />
 
       <!-- 模型信号与漂移监控 -->
-      <el-row :gutter="16" style="margin-top: 16px">
+      <el-row :gutter="16" class="analysis-section">
         <el-col :xs="24" :lg="24">
           <ModelSignalDriftPanel :signals="modelSignals" :drifts="modelDrifts" />
         </el-col>
       </el-row>
 
-      <el-row :gutter="16" style="margin-top: 16px">
+      <el-row :gutter="16" class="analysis-section">
         <el-col :xs="24" :lg="24">
           <ModelOutcomePanel
             :summary="modelOutcomeSummary"
@@ -189,7 +203,7 @@
       </el-row>
 
       <!-- 回测归因分析 -->
-      <el-row :gutter="16" style="margin-top: 16px">
+      <el-row :gutter="16" class="analysis-section">
         <el-col :xs="24" :lg="24">
           <BacktestAttributionPanel
             :data="attributionData"
@@ -205,19 +219,20 @@
 <script setup>
 import { Refresh } from '@element-plus/icons-vue'
 import { PageShell } from '@/components/layout'
+import CopilotLaunchButton from '@/features/copilot/components/CopilotLaunchButton.vue'
 import SymbolSelector from '@/components/SymbolSelector.vue'
 import LoadErrorPlaceholder from '@/components/LoadErrorPlaceholder.vue'
-import AnalysisReportCard from '@/components/AnalysisReportCard.vue'
-import TechnicalIndicatorsPanel from '@/components/TechnicalIndicatorsPanel.vue'
-import ModelSignalDriftPanel from '@/components/ModelSignalDriftPanel.vue'
-import ModelOutcomePanel from '@/components/ModelOutcomePanel.vue'
-import MultiTimeframeConfluencePanel from '@/components/MultiTimeframeConfluencePanel.vue'
-import RiskDecisionPanel from '@/components/RiskDecisionPanel.vue'
-import OnChainExchangeFlowPanel from '@/components/OnChainExchangeFlowPanel.vue'
-import SentimentDriversPanel from '@/components/SentimentDriversPanel.vue'
-import BacktestAttributionPanel from '@/components/BacktestAttributionPanel.vue'
-import DataQualityPanel from '@/components/DataQualityPanel.vue'
-import AnalysisMarketContextSection from '@/components/analysis/AnalysisMarketContextSection.vue'
+import AnalysisReportCard from '@/features/analysis/components/AnalysisReportCard.vue'
+import TechnicalIndicatorsPanel from '@/features/analysis/components/TechnicalIndicatorsPanel.vue'
+import ModelSignalDriftPanel from '@/features/analysis/components/ModelSignalDriftPanel.vue'
+import ModelOutcomePanel from '@/features/analysis/components/ModelOutcomePanel.vue'
+import MultiTimeframeConfluencePanel from '@/features/analysis/components/MultiTimeframeConfluencePanel.vue'
+import RiskDecisionPanel from '@/features/analysis/components/RiskDecisionPanel.vue'
+import OnChainExchangeFlowPanel from '@/features/analysis/components/OnChainExchangeFlowPanel.vue'
+import SentimentDriversPanel from '@/features/analysis/components/SentimentDriversPanel.vue'
+import BacktestAttributionPanel from '@/features/analysis/components/BacktestAttributionPanel.vue'
+import DataQualityPanel from '@/features/dashboard/components/DataQualityPanel.vue'
+import AnalysisMarketContextSection from '@/features/analysis/components/AnalysisMarketContextSection.vue'
 import { useAnalysisWorkbench } from '@/composables/useAnalysisWorkbench'
 
 const {
@@ -291,12 +306,12 @@ const {
 .card-title {
   font-size: 16px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--color-text-primary);
 }
 
 .update-time {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
 }
 
 .ops-section {
@@ -314,8 +329,9 @@ const {
 }
 
 .pipeline-item {
-  background: #f8fafc;
-  border-radius: 8px;
+  background: var(--color-bg-hover);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -324,14 +340,16 @@ const {
 
 .pipeline-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   font-weight: 600;
 }
 
 .pipeline-value {
   font-size: 22px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .pipeline-meta {
@@ -340,7 +358,11 @@ const {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-secondary);
+}
+
+.analysis-section {
+  margin-top: 16px;
 }
 
 /* 综合报告: now owned by AnalysisReportCard */

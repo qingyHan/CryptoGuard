@@ -31,6 +31,10 @@ const stubs = {
   Delete: { template: '<span />' },
   Refresh: { template: '<span />' },
   RealtimeStatusCard: { template: '<section>预警监控</section>' },
+  ProvenanceBadge: {
+    props: ['value'],
+    template: '<span class="provenance-badge">{{ value }}</span>'
+  },
   SymbolSelector: { template: '<div />' }
 }
 

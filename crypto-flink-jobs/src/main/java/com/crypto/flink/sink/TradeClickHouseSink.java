@@ -13,27 +13,23 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
 /**
- * TradeEvent -> ClickHouse (ODS + trade_details)
+ * TradeEvent 写入 canonical {@code ods_trade_raw}，并在主写成功后 best-effort 投影到
+ * legacy {@code trade_details}。主表失败会让 Flink task 失败并恢复；legacy 失败只记录
+ * 指标/日志，不得回滚或重放已经提交的主表批次。
  */
 @Slf4j
 public class TradeClickHouseSink implements Sink<TradeEvent> {
 
     private static final long serialVersionUID = 1L;
     private static final int BATCH_SIZE = 200;
-    private static final long FLUSH_INTERVAL_MS = 5000;
-    // ClickHouse JDBC Decimal64SerDe: scaled value must be in (-1e18, 1e18)
-    // Decimal(18,8): max unscaled = 10^18 - 1 → max value ≈ 9999999999.99999999 (10 integer digits)
-    // Decimal(20,8): despite 20 precision, JDBC still uses Decimal64 → same 1e18 limit
-    //   max safe value = (10^18 - 1) / 10^8 ≈ 9999999999.99999999 (same as 18,8)
-    private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
-    private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("9999999999.99999999");
+    private static final long FLUSH_INTERVAL_MS = 5000L;
 
     private final String clickhouseUrl;
     private final String password;
@@ -45,201 +41,164 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
     @Override
     public SinkWriter<TradeEvent> createWriter(WriterInitContext context) throws IOException {
-        return new TradeClickHouseSinkWriter(clickhouseUrl, password);
+        return new TradeClickHouseSinkWriter(clickhouseUrl, password,
+                context.getProcessingTimeService());
     }
 
-    private static class TradeClickHouseSinkWriter implements SinkWriter<TradeEvent> {
+    static final class TradeClickHouseSinkWriter extends AbstractClickHouseSinkWriter<TradeEvent> {
+
+        private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
+        private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("9999999999.99999999");
+        private static final String ODS_INSERT_SQL = "INSERT INTO ods_trade_raw "
+                + "(exchange, source_symbol, std_symbol, event_time, ingest_time, trade_id, side, "
+                + "price, qty, quote_qty, latency_ms, dq_score, raw_json) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        private static final String LEGACY_INSERT_SQL = "INSERT INTO trade_details "
+                + "(event_time, symbol, trade_id, price, quantity, amount, is_buyer_maker, insert_time) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
         private final String clickhouseUrl;
         private final String password;
-        private Connection connection;
-        private PreparedStatement tradeDetailsStmt;
-        private PreparedStatement odsStmt;
-        private final List<TradeEvent> buffer = new ArrayList<>(BATCH_SIZE);
-        private long lastFlushTime = System.currentTimeMillis();
+        private transient Connection legacyConnection;
+        private transient PreparedStatement legacyStatement;
 
-        public TradeClickHouseSinkWriter(String clickhouseUrl, String password) {
+        TradeClickHouseSinkWriter(String clickhouseUrl, String password,
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+            super(clickhouseUrl, password, BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
             this.clickhouseUrl = clickhouseUrl;
             this.password = password;
-            // Lazy init: 延迟到首次 flush() 时建立连接
-            // 避免构造函数抛 RuntimeException 导致 Flink Task 永久 RESTARTING
-            log.info("TradeClickHouseSinkWriter 初始化完成 (lazy connect): {}", clickhouseUrl);
         }
 
         @Override
-        public void write(TradeEvent element, Context context) throws IOException {
-            if (element == null || !element.isValid()) {
+        public void write(TradeEvent event, Context context) throws IOException, InterruptedException {
+            if (event == null || !event.isValid() || !isPersistable(event)) {
                 return;
             }
-            buffer.add(element);
-            long now = System.currentTimeMillis();
-            if (buffer.size() >= BATCH_SIZE || (now - lastFlushTime) >= FLUSH_INTERVAL_MS) {
-                flush();
-            }
+            super.write(event, context);
         }
 
         @Override
-        public void flush(boolean endOfInput) throws IOException {
-            flush();
+        protected String getInsertSql() {
+            return ODS_INSERT_SQL;
         }
 
-        private void flush() throws IOException {
-            if (buffer.isEmpty()) {
-                lastFlushTime = System.currentTimeMillis();
-                return;
-            }
-            try {
-                establishConnection();
-                List<TradeEvent> persistableEvents = new ArrayList<>(buffer.size());
-                for (TradeEvent event : buffer) {
-                    if (!isPersistable(event)) {
-                        continue;
-                    }
-                    persistableEvents.add(event);
-                    appendOds(event);
-                }
-                odsStmt.executeBatch();
-                appendTradeDetailsBestEffort(persistableEvents);
-                // ClickHouse 不支持事务，无需 commit/rollback
-                buffer.clear();
-                lastFlushTime = System.currentTimeMillis();
-            } catch (Exception e) {
-                closeQuietly();
-                throw new IOException("批量写入 trade 数据到 ClickHouse 失败，已中止当前 sink 以触发恢复", e);
-            }
+        @Override
+        protected String getTableName() {
+            return "ods_trade_raw";
         }
 
-        private void appendTradeDetailsBestEffort(List<TradeEvent> events) {
-            if (events == null || events.isEmpty()) {
-                return;
-            }
-            try {
-                for (TradeEvent event : events) {
-                    appendTradeDetails(event);
-                }
-                tradeDetailsStmt.executeBatch();
-            } catch (Exception ex) {
-                log.warn("trade_details best-effort batch skipped, ods_trade_raw already persisted: size={}, err={}",
-                        events.size(), ex.getMessage());
-                try {
-                    if (tradeDetailsStmt != null) {
-                        tradeDetailsStmt.clearBatch();
-                    }
-                } catch (Exception ignore) {
-                    // ignore cleanup failure
-                }
-            }
-        }
-
-        private void appendTradeDetails(TradeEvent event) throws Exception {
-            LocalDateTime eventTime = toDateTime(event.getEventTime());
-            BigDecimal amount = event.getPrice().multiply(event.getQuantity());
-            tradeDetailsStmt.setTimestamp(1, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
-            tradeDetailsStmt.setString(2, event.getSymbol());
-            tradeDetailsStmt.setLong(3, event.getTradeId() == null ? 0L : event.getTradeId());
-            tradeDetailsStmt.setBigDecimal(4, event.getPrice());
-            tradeDetailsStmt.setBigDecimal(5, event.getQuantity());
-            tradeDetailsStmt.setBigDecimal(6, amount);
-            tradeDetailsStmt.setInt(7, event.getIsBuyerMaker() != null && event.getIsBuyerMaker() ? 1 : 0);
-            tradeDetailsStmt.setTimestamp(8, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(DateTimeUtil.nowUtc())));
-            tradeDetailsStmt.addBatch();
-        }
-
-        private void appendOds(TradeEvent event) throws Exception {
+        @Override
+        protected void bindRow(PreparedStatement statement, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toDateTime(event.getEventTime());
             LocalDateTime ingestTime = DateTimeUtil.nowUtc();
-            BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
-            odsStmt.setString(1, safe(event.getSourceExchange()));
-            odsStmt.setString(2, safe(event.getSourceSymbol()));
-            odsStmt.setString(3, event.getSymbol());
-            odsStmt.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
-            odsStmt.setTimestamp(5, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(ingestTime)));
-            odsStmt.setString(6, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
-            odsStmt.setString(7, event.getIsBuyerMaker() != null && event.getIsBuyerMaker() ? "SELL" : "BUY");
-            odsStmt.setBigDecimal(8, event.getPrice());
-            odsStmt.setBigDecimal(9, event.getQuantity());
-            odsStmt.setBigDecimal(10, quoteQty);
-            odsStmt.setInt(11, event.getLatencyMs() == null ? 0 : event.getLatencyMs().intValue());
-            odsStmt.setBigDecimal(12, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
-            odsStmt.setString(13, JsonUtil.toJson(event));
-            odsStmt.addBatch();
+            BigDecimal quoteQuantity = event.getPrice().multiply(event.getQuantity());
+            statement.setString(1, safe(event.getSourceExchange()));
+            statement.setString(2, safe(event.getSourceSymbol()));
+            statement.setString(3, event.getSymbol());
+            statement.setTimestamp(4, toTimestamp(eventTime));
+            statement.setTimestamp(5, toTimestamp(ingestTime));
+            statement.setString(6, event.getTradeId() == null ? "" : event.getTradeId().toString());
+            statement.setString(7,
+                    Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
+            statement.setBigDecimal(8, event.getPrice());
+            statement.setBigDecimal(9, event.getQuantity());
+            statement.setBigDecimal(10, quoteQuantity);
+            statement.setInt(11, event.getLatencyMs() == null ? 0 : event.getLatencyMs().intValue());
+            statement.setBigDecimal(12, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
+            statement.setString(13, JsonUtil.toJson(event));
         }
 
-        private void establishConnection() throws Exception {
-            if (connection != null && !connection.isClosed()) {
+        @Override
+        protected void writeSecondaryProjection(List<TradeEvent> committedRows) {
+            if (committedRows.isEmpty()) {
                 return;
             }
-            Properties props = new Properties();
-            props.setProperty("user", "default");
-            if (password != null && !password.isBlank()) {
-                props.setProperty("password", password);
+            try {
+                ensureLegacyConnection();
+                for (TradeEvent event : committedRows) {
+                    bindLegacyRow(event);
+                    legacyStatement.addBatch();
+                }
+                legacyStatement.executeBatch();
+            } catch (Exception legacyFailure) {
+                resetLegacyConnection();
+                log.warn("Legacy trade_details projection skipped after canonical commit: size={}, error={}",
+                        committedRows.size(), legacyFailure.getMessage());
             }
-            connection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, props);
-            // ClickHouse 不支持事务，保持 autoCommit = true
-
-            String tradeSql = "INSERT INTO trade_details " +
-                    "(event_time, symbol, trade_id, price, quantity, amount, is_buyer_maker, insert_time) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
-            tradeDetailsStmt = connection.prepareStatement(tradeSql);
-
-            String odsSql = "INSERT INTO ods_trade_raw " +
-                    "(exchange, source_symbol, std_symbol, event_time, ingest_time, trade_id, side, price, qty, quote_qty, latency_ms, dq_score, raw_json) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-            odsStmt = connection.prepareStatement(odsSql);
         }
 
-        private LocalDateTime toDateTime(Long ts) {
-            if (ts == null || ts <= 0) {
-                return DateTimeUtil.nowUtc();
+        @Override
+        public void close() throws Exception {
+            Exception primaryFailure = null;
+            try {
+                super.close();
+            } catch (Exception failure) {
+                primaryFailure = failure;
+            } finally {
+                resetLegacyConnection();
             }
-            return DateTimeUtil.timestampToUtcDateTime(ts);
+            if (primaryFailure != null) {
+                throw primaryFailure;
+            }
         }
 
-        private String safe(String value) {
-            return value == null ? "" : value;
-        }
-
-        private boolean isPersistable(TradeEvent event) {
+        static boolean isPersistable(TradeEvent event) {
             if (event.getPrice() == null || event.getQuantity() == null) {
                 return false;
             }
             BigDecimal price = event.getPrice().abs();
             BigDecimal quantity = event.getQuantity().abs();
             BigDecimal amount = price.multiply(quantity);
-            if (price.compareTo(MAX_DECIMAL_18_8) > 0
-                    || quantity.compareTo(MAX_DECIMAL_18_8) > 0
-                    || amount.compareTo(MAX_DECIMAL_20_8) > 0) {
-                log.warn("Skip out-of-range trade event, symbol={}, tradeId={}, price={}, qty={}",
+            boolean inRange = price.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && quantity.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && amount.compareTo(MAX_DECIMAL_20_8) <= 0;
+            if (!inRange) {
+                log.warn("Out-of-range trade skipped: symbol={}, tradeId={}, price={}, quantity={}",
                         event.getSymbol(), event.getTradeId(), event.getPrice(), event.getQuantity());
-                return false;
             }
-            return true;
+            return inRange;
         }
 
-        @Override
-        public void close() throws Exception {
-            flush();
-            closeQuietly();
-        }
-
-        private void closeQuietly() {
-            closeResource(tradeDetailsStmt, "trade_details statement");
-            closeResource(odsStmt, "ods statement");
-            closeResource(connection, "ClickHouse connection");
-            tradeDetailsStmt = null;
-            odsStmt = null;
-            connection = null;
-        }
-
-        private void closeResource(AutoCloseable resource, String description) {
-            if (resource == null) {
+        private void ensureLegacyConnection() throws SQLException {
+            if (legacyConnection != null && !legacyConnection.isClosed()) {
                 return;
             }
-            try {
-                resource.close();
-            } catch (Exception closeError) {
-                log.warn("Failed to close {}: {}", description, closeError.getMessage());
+            Properties properties = new Properties();
+            properties.setProperty("user", "default");
+            if (password != null && !password.isBlank()) {
+                properties.setProperty("password", password);
             }
+            legacyConnection = ClickHouseJdbcUtils.openConnection(clickhouseUrl, properties);
+            legacyStatement = legacyConnection.prepareStatement(LEGACY_INSERT_SQL);
+        }
+
+        private void bindLegacyRow(TradeEvent event) throws SQLException {
+            LocalDateTime eventTime = toDateTime(event.getEventTime());
+            legacyStatement.setTimestamp(1, toTimestamp(eventTime));
+            legacyStatement.setString(2, event.getSymbol());
+            legacyStatement.setLong(3, event.getTradeId() == null ? 0L : event.getTradeId());
+            legacyStatement.setBigDecimal(4, event.getPrice());
+            legacyStatement.setBigDecimal(5, event.getQuantity());
+            legacyStatement.setBigDecimal(6, event.getPrice().multiply(event.getQuantity()));
+            legacyStatement.setInt(7, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? 1 : 0);
+            legacyStatement.setTimestamp(8, toTimestamp(DateTimeUtil.nowUtc()));
+        }
+
+        private void resetLegacyConnection() {
+            closeQuietly(legacyStatement);
+            closeQuietly(legacyConnection);
+            legacyStatement = null;
+            legacyConnection = null;
+        }
+
+        private static LocalDateTime toDateTime(Long timestamp) {
+            return timestamp == null || timestamp <= 0L
+                    ? DateTimeUtil.nowUtc()
+                    : DateTimeUtil.timestampToUtcDateTime(timestamp);
+        }
+
+        private static String safe(String value) {
+            return value == null ? "" : value;
         }
     }
 }

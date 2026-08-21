@@ -11,12 +11,7 @@
           {{ getNodeTypeName(node.nodeType) }}
         </el-tag>
         <span class="node-id">{{ node.nodeId }}</span>
-        <el-tooltip v-if="isSynthetic" :content="syntheticTooltip" placement="top">
-          <span class="provenance-badge" :title="syntheticTooltip" :aria-label="syntheticTooltip">
-            <span class="provenance-icon">⚠</span>
-            SYNTHETIC
-          </span>
-        </el-tooltip>
+        <ProvenanceBadge :value="provenance" />
       </div>
       <div class="header-right">
         <span class="score-label">相关度</span>
@@ -36,7 +31,7 @@
             区间变幅: {{ klineSummary.change >= 0 ? '+' : '' }}{{ klineSummary.change.toFixed(2) }}%
           </span>
         </div>
-        <v-chart :option="klineOption" style="height: 150px" autoresize />
+        <VChart :option="klineOption" style="height: 150px" autoresize />
       </div>
 
       <!-- 2. 盘口深度渲染 -->
@@ -48,7 +43,7 @@
             不平衡度: {{ (depthSummary.imbalance * 100).toFixed(1) }}%
           </span>
         </div>
-        <v-chart :option="orderbookOption" style="height: 150px" autoresize />
+        <VChart :option="orderbookOption" style="height: 150px" autoresize />
       </div>
 
       <!-- 3. 成交脉冲渲染 -->
@@ -152,7 +147,7 @@
           </div>
         </div>
         <div class="analogy-right">
-          <v-chart :option="similarityGaugeOption" style="height: 100px; width: 100px" autoresize />
+          <VChart :option="similarityGaugeOption" style="height: 100px; width: 100px" autoresize />
         </div>
       </div>
 
@@ -212,6 +207,11 @@ import { CandlestickChart, LineChart, BarChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import dayjs from 'dayjs'
 import { devWarn } from '@/utils/devLog'
+import { readChartTokens } from '@/assets/styles/chartTheme'
+import { useTheme } from '@/composables/useTheme'
+import ProvenanceBadge from '@/components/ProvenanceBadge.vue'
+import { buildKlineOption } from './dynamicViewKline'
+import { buildDepthOption } from './dynamicViewOrderbook'
 
 // 注册所需图表组件
 use([
@@ -235,7 +235,9 @@ const props = defineProps({
   }
 })
 
-const syntheticTooltip = '系统合成模拟数据，非真实观测'
+const { resolvedTheme } = useTheme()
+const chartColors = computed(() => readChartTokens(resolvedTheme.value))
+
 const provenance = computed(() => String(props.node.provenance || 'OBSERVED').toUpperCase())
 const isSynthetic = computed(() => provenance.value === 'SYNTHETIC')
 
@@ -321,51 +323,7 @@ const klineSummary = computed(() => {
 
 const klineOption = computed(() => {
   if (props.node.nodeType !== 'KLINE_SNAPSHOT') return {}
-  const list = parsedPayload.value
-  if (!Array.isArray(list)) return {}
-
-  const dates = list.map((item) => dayjs(item.openTime).format('HH:mm'))
-  // ECharts K线坐标数据: [open, close, low, high]
-  const data = list.map((item) => [
-    Number(item.open),
-    Number(item.close),
-    Number(item.low),
-    Number(item.high)
-  ])
-
-  return {
-    grid: { left: '10%', right: '5%', top: '10%', bottom: '20%' },
-    xAxis: {
-      type: 'category',
-      data: dates,
-      axisLine: { lineStyle: { color: '#475569' } },
-      axisLabel: { color: '#94a3b8', fontSize: 10 }
-    },
-    yAxis: {
-      type: 'value',
-      scale: true,
-      splitLine: { lineStyle: { color: '#334155' } },
-      axisLabel: { color: '#94a3b8', fontSize: 10 }
-    },
-    series: [
-      {
-        type: 'candlestick',
-        data: data,
-        itemStyle: {
-          color: '#ef4444', // 阴线 (下降) - 契合海外暗黑科技感绿涨红跌
-          color0: '#22c55e', // 阳线 (上升)
-          borderColor: '#ef4444',
-          borderColor0: '#22c55e'
-        }
-      }
-    ],
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#1e293b',
-      borderColor: '#334155',
-      textStyle: { color: '#f8fafc', fontSize: 11 }
-    }
-  }
+  return buildKlineOption(parsedPayload.value, chartColors.value)
 })
 
 // ── 2. 深度盘口配置 ──
@@ -390,70 +348,7 @@ const depthSummary = computed(() => {
 
 const orderbookOption = computed(() => {
   if (props.node.nodeType !== 'ORDERBOOK_SNAPSHOT') return {}
-  const data = parsedPayload.value
-  const bids = [...(data.bids || [])].reverse() // 买单升序
-  const asks = data.asks || [] // 卖单升序
-
-  const xAxisData = []
-  const bidDepths = []
-  const askDepths = []
-
-  let bidAcc = 0
-  bids.forEach((b) => {
-    xAxisData.push(Number(b[0]))
-    bidAcc += Number(b[1])
-    bidDepths.push(bidAcc)
-    askDepths.push(null)
-  })
-
-  let askAcc = 0
-  asks.forEach((a) => {
-    xAxisData.push(Number(a[0]))
-    askAcc += Number(a[1])
-    bidDepths.push(null)
-    askDepths.push(askAcc)
-  })
-
-  return {
-    grid: { left: '10%', right: '5%', top: '10%', bottom: '20%' },
-    xAxis: {
-      type: 'category',
-      data: xAxisData.map((v) => v.toFixed(2)),
-      axisLine: { lineStyle: { color: '#475569' } },
-      axisLabel: { color: '#94a3b8', fontSize: 9 }
-    },
-    yAxis: {
-      type: 'value',
-      axisLabel: { color: '#94a3b8', fontSize: 9 },
-      splitLine: { lineStyle: { color: '#334155' } }
-    },
-    series: [
-      {
-        name: 'Bids',
-        type: 'line',
-        data: bidDepths,
-        showSymbol: false,
-        smooth: true,
-        lineStyle: { color: '#22c55e', width: 2 },
-        areaStyle: { color: 'rgba(34, 197, 94, 0.2)' }
-      },
-      {
-        name: 'Asks',
-        type: 'line',
-        data: askDepths,
-        showSymbol: false,
-        smooth: true,
-        lineStyle: { color: '#ef4444', width: 2 },
-        areaStyle: { color: 'rgba(239, 68, 68, 0.2)' }
-      }
-    ],
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#1e293b',
-      borderColor: '#334155',
-      textStyle: { color: '#f8fafc', fontSize: 11 }
-    }
-  }
+  return buildDepthOption(parsedPayload.value, chartColors.value)
 })
 
 // ── 3. 成交脉冲统计 ──
@@ -498,30 +393,18 @@ const similarityGaugeOption = computed(() => {
           formatter: () => `${(similarity * 100).toFixed(0)}%`,
           fontSize: 16,
           fontWeight: 'bold',
-          color: '#f8fafc'
+          color: chartColors.value['color-text-primary']
         },
         data: [
           {
             value: similarity,
             name: 'Similarity',
-            itemStyle: {
-              color: {
-                type: 'linear',
-                x: 0,
-                y: 0,
-                x2: 0,
-                y2: 1,
-                colorStops: [
-                  { offset: 0, color: '#c084fc' }, // 紫粉色高亮
-                  { offset: 1, color: '#6366f1' }
-                ]
-              }
-            }
+            itemStyle: { color: chartColors.value['color-cognition'] }
           },
           {
             value: 1 - similarity,
             name: 'Remaining',
-            itemStyle: { color: '#1e293b' }
+            itemStyle: { color: chartColors.value['color-bg-hover'] }
           }
         ]
       }
@@ -532,15 +415,13 @@ const similarityGaugeOption = computed(() => {
 
 <style scoped lang="scss">
 .evidence-card {
-  border-radius: 12px;
-  background: rgba(30, 41, 59, 0.45);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   padding: 16px;
   margin-bottom: 14px;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.25);
+  transition: all var(--duration-slow) cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: var(--shadow-xs);
   position: relative;
   overflow: hidden;
 
@@ -552,36 +433,31 @@ const similarityGaugeOption = computed(() => {
     width: 3px;
     height: 100%;
     background: transparent;
-    transition: all 0.3s ease;
+    transition: all var(--duration-slow) ease;
   }
 
   &:hover {
-    transform: translateY(-2px);
-    border-color: rgba(255, 255, 255, 0.15);
-    background: rgba(30, 41, 59, 0.65);
-    box-shadow: 0 10px 30px -10px rgba(192, 132, 252, 0.15);
+    border-color: var(--color-border-strong);
+    background: var(--color-bg-hover);
   }
 
   &.is-active {
-    border-color: rgba(192, 132, 252, 0.5);
-    background: rgba(30, 41, 59, 0.8);
-    box-shadow: 0 10px 30px -5px rgba(192, 132, 252, 0.3);
+    border-color: var(--color-cognition-border);
+    background: var(--color-cognition-bg);
 
     &::before {
-      background: linear-gradient(180deg, #c084fc 0%, #6366f1 100%);
+      background: var(--color-cognition);
     }
   }
 
   &.is-synthetic {
-    background: rgba(30, 41, 59, 0.28);
-    border-color: rgba(148, 163, 184, 0.2);
-    box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.35);
+    background: var(--color-bg-hover);
+    border-color: var(--color-border-base);
     filter: grayscale(0.35);
 
     &:hover {
-      background: rgba(30, 41, 59, 0.4);
-      border-color: rgba(148, 163, 184, 0.32);
-      box-shadow: 0 8px 22px -12px rgba(148, 163, 184, 0.2);
+      background: var(--color-bg-elevated);
+      border-color: var(--color-border-strong);
     }
 
     .card-body {
@@ -601,7 +477,7 @@ const similarityGaugeOption = computed(() => {
   align-items: center;
   margin-bottom: 12px;
   padding-bottom: 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .header-left {
@@ -617,32 +493,8 @@ const similarityGaugeOption = computed(() => {
 
 .node-id {
   font-size: 11px;
-  color: #64748b;
-  font-family: monospace;
-}
-
-.provenance-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(148, 163, 184, 0.12);
-  color: #cbd5e1;
-  font-family: monospace;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1;
-  cursor: help;
-}
-
-.provenance-icon {
-  font-family: system-ui, sans-serif;
-  font-size: 11px;
-  line-height: 1;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
 }
 
 .header-right {
@@ -653,21 +505,21 @@ const similarityGaugeOption = computed(() => {
 }
 
 .score-label {
-  color: #64748b;
+  color: var(--color-text-secondary);
 }
 
 .score-value {
   font-weight: 700;
-  font-family: monospace;
+  font-family: var(--font-mono);
 
   &.score-high {
-    color: #f43f5e;
+    color: var(--color-danger);
   }
   &.score-medium {
-    color: #f59e0b;
+    color: var(--color-warning);
   }
   &.score-low {
-    color: #94a3b8;
+    color: var(--color-text-tertiary);
   }
 }
 
@@ -683,17 +535,17 @@ const similarityGaugeOption = computed(() => {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   margin-bottom: 8px;
   padding: 0 4px;
 }
 
-.text-up {
-  color: #22c55e !important;
+.text-up.text-up {
+  color: var(--color-up);
 }
 
-.text-down {
-  color: #ef4444 !important;
+.text-down.text-down {
+  color: var(--color-down);
 }
 
 .list-wrapper {
@@ -704,9 +556,9 @@ const similarityGaugeOption = computed(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  background: rgba(15, 23, 42, 0.3);
+  background: var(--color-bg-hover);
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   margin-bottom: 8px;
   font-size: 11px;
 
@@ -716,7 +568,7 @@ const similarityGaugeOption = computed(() => {
     gap: 2px;
 
     .label {
-      color: #64748b;
+      color: var(--color-text-secondary);
     }
     .value {
       font-weight: 700;
@@ -728,7 +580,7 @@ const similarityGaugeOption = computed(() => {
   width: 100%;
   border-collapse: collapse;
   font-size: 11px;
-  color: #cbd5e1;
+  color: var(--color-text-secondary);
 
   th,
   td {
@@ -737,34 +589,34 @@ const similarityGaugeOption = computed(() => {
   }
 
   th {
-    color: #64748b;
+    color: var(--color-text-secondary);
     font-weight: 600;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--color-border-light);
   }
 
   tbody tr {
-    transition: background 0.2s ease;
+    transition: background var(--duration-base) ease;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.03);
+      background: var(--color-bg-hover);
     }
   }
 
   .row-buy td {
-    color: #22c55e;
+    color: var(--color-up);
   }
 
   .row-sell td {
-    color: #ef4444;
+    color: var(--color-down);
   }
 }
 
 .tx-item {
-  background: rgba(15, 23, 42, 0.25);
-  border-radius: 8px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-lg);
   padding: 10px;
   margin-bottom: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--color-border-light);
 
   &:last-child {
     margin-bottom: 0;
@@ -780,7 +632,7 @@ const similarityGaugeOption = computed(() => {
   .tx-amount {
     font-size: 13px;
     font-weight: 700;
-    color: #f8fafc;
+    color: var(--color-text-primary);
   }
 }
 
@@ -791,12 +643,12 @@ const similarityGaugeOption = computed(() => {
   margin-bottom: 4px;
 
   .addr-label {
-    color: #64748b;
+    color: var(--color-text-secondary);
     width: 36px;
   }
   .addr-val {
-    color: #94a3b8;
-    font-family: monospace;
+    color: var(--color-text-tertiary);
+    font-family: var(--font-mono);
   }
 }
 
@@ -805,14 +657,14 @@ const similarityGaugeOption = computed(() => {
   justify-content: space-between;
   align-items: center;
   font-size: 10px;
-  color: #64748b;
+  color: var(--color-text-secondary);
   margin-top: 8px;
-  border-top: 1px dotted rgba(255, 255, 255, 0.05);
+  border-top: 1px dotted var(--color-border-light);
   padding-top: 6px;
 
   .hash-link {
     font-size: 10px;
-    font-family: monospace;
+    font-family: var(--font-mono);
   }
 }
 
@@ -836,11 +688,11 @@ const similarityGaugeOption = computed(() => {
   font-size: 11px;
 
   .label {
-    color: #64748b;
+    color: var(--color-text-secondary);
   }
   .value {
-    color: #cbd5e1;
-    font-family: monospace;
+    color: var(--color-text-secondary);
+    font-family: var(--font-mono);
   }
   .font-bold {
     font-weight: 700;
@@ -854,10 +706,10 @@ const similarityGaugeOption = computed(() => {
 }
 
 .prediction-wrapper {
-  background: rgba(15, 23, 42, 0.2);
-  border-radius: 8px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-lg);
   padding: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--color-border-light);
 }
 
 .pred-header {
@@ -867,10 +719,10 @@ const similarityGaugeOption = computed(() => {
   margin-bottom: 10px;
 
   .pred-title {
-    color: #64748b;
+    color: var(--color-text-secondary);
   }
   .pred-model-name {
-    color: #c084fc;
+    color: var(--color-cognition);
     font-weight: 600;
   }
 }
@@ -890,13 +742,13 @@ const similarityGaugeOption = computed(() => {
   border-radius: 8px;
 
   &.is-up {
-    background: rgba(34, 197, 94, 0.12);
-    color: #22c55e;
+    background: var(--color-up-bg);
+    color: var(--color-up);
   }
 
   &.is-down {
-    background: rgba(239, 68, 68, 0.12);
-    color: #ef4444;
+    background: var(--color-down-bg);
+    color: var(--color-down);
   }
 
   .arrow-icon {
@@ -922,26 +774,26 @@ const similarityGaugeOption = computed(() => {
     gap: 8px;
 
     .label {
-      color: #64748b;
+      color: var(--color-text-secondary);
     }
     .value {
       font-weight: 700;
-      color: #f8fafc;
+      color: var(--color-text-primary);
     }
   }
 }
 
 .generic-wrapper {
-  background: rgba(15, 23, 42, 0.4);
-  border-radius: 6px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-md);
   padding: 8px;
 }
 
 .json-code {
   margin: 0;
   font-size: 10px;
-  font-family: monospace;
-  color: #a7f3d0;
+  font-family: var(--font-code);
+  color: var(--color-success);
   white-space: pre-wrap;
   word-break: break-all;
 }

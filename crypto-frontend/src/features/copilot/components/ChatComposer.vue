@@ -4,15 +4,16 @@
       <div class="suggestion-header">
         <el-icon><Cpu /></el-icon> 快捷风控协作指令集
       </div>
-      <div
+      <button
         v-for="sug in suggestions"
         :key="sug.cmd"
+        type="button"
         class="suggestion-item"
         @click="$emit('select-suggestion', sug)"
       >
         <span class="cmd-text font-mono font-bold">{{ sug.cmd }}</span>
         <span class="cmd-desc">{{ sug.desc }}</span>
-      </div>
+      </button>
     </div>
 
     <div class="input-form">
@@ -27,8 +28,15 @@
       />
       <div class="input-actions">
         <span class="tips font-mono">Enter 发送 · Shift+Enter 换行</span>
-        <el-button v-if="loading" type="danger" plain @click="$emit('stop')" class="send-btn">
-          ⏹️ 中止
+        <el-button
+          v-if="loading"
+          type="danger"
+          plain
+          :icon="VideoPause"
+          class="send-btn"
+          @click="$emit('stop')"
+        >
+          中止生成
         </el-button>
         <el-button v-else type="primary" @click="$emit('send')" class="send-btn">
           发送指令
@@ -40,7 +48,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Cpu } from '@element-plus/icons-vue'
+import { Cpu, VideoPause } from '@element-plus/icons-vue'
 
 const props = defineProps({
   modelValue: {
@@ -75,31 +83,32 @@ const handleInput = (value) => {
 
 <style scoped lang="scss">
 .chat-input-area {
+  flex: 0 0 auto;
   padding: 16px 24px 24px 24px;
-  background: rgba(15, 23, 42, 0.45);
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--color-bg-card);
+  border-top: 1px solid var(--color-border-light);
   position: relative;
 
   .input-form {
-    background: rgba(15, 23, 42, 0.6);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
+    background: var(--color-bg-hover);
+    border: 1px solid var(--color-border-base);
+    border-radius: var(--radius-xl);
     overflow: hidden;
     padding: 6px 12px;
-    transition: all 0.3s ease;
+    transition: all var(--duration-slow) ease;
 
     &:focus-within {
-      border-color: rgba(139, 92, 246, 0.5);
-      box-shadow: 0 0 12px rgba(139, 92, 246, 0.25);
+      border-color: var(--color-cognition-border);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-cognition) 16%, transparent);
     }
   }
 
   .chat-input-field {
     :deep(.el-textarea__inner) {
-      background: transparent !important;
-      border: none !important;
-      box-shadow: none !important;
-      color: #f1f5f9;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      color: var(--color-text-primary);
       font-size: 13px;
       padding: 6px 0;
       resize: none;
@@ -110,17 +119,17 @@ const handleInput = (value) => {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid var(--color-border-light);
     padding-top: 6px;
     margin-top: 4px;
 
     .tips {
       font-size: 9px;
-      color: #64748b;
+      color: var(--color-text-secondary);
     }
 
     .send-btn {
-      background: linear-gradient(135deg, #8b5cf6, #c084fc);
+      background: var(--color-cognition-solid);
       border: none;
       font-weight: 700;
       height: 28px;
@@ -135,20 +144,19 @@ const handleInput = (value) => {
   bottom: 100%;
   left: 24px;
   right: 24px;
-  background: rgba(15, 23, 42, 0.95);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  border-radius: 12px;
-  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.4);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-cognition-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
   padding: 8px 0;
   margin-bottom: 8px;
   z-index: 10;
-  backdrop-filter: blur(12px);
 
   .suggestion-header {
     font-size: 10px;
-    color: #a78bfa;
+    color: var(--color-cognition);
     padding: 6px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--color-border-light);
     margin-bottom: 4px;
     display: flex;
     align-items: center;
@@ -157,24 +165,30 @@ const handleInput = (value) => {
   }
 
   .suggestion-item {
+    width: 100%;
     padding: 8px 16px;
+    border: 0;
+    background: transparent;
     cursor: pointer;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    transition: all 0.2s ease;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    transition: all var(--duration-base) ease;
 
     &:hover {
-      background: rgba(139, 92, 246, 0.15);
+      background: var(--color-cognition-bg);
     }
 
     .cmd-text {
-      color: #e879f9;
+      color: var(--color-cognition);
       font-size: 12px;
     }
 
     .cmd-desc {
-      color: #94a3b8;
+      color: var(--color-text-tertiary);
       font-size: 11px;
     }
   }

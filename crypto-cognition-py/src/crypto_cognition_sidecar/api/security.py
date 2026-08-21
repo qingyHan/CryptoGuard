@@ -24,15 +24,24 @@ def install_internal_auth_middleware(app: FastAPI) -> None:
         if not _requires_internal_auth(request.url.path):
             return await call_next(request)
 
-        expected = get_settings().security.internal_token.strip()
-        if not expected:
+        settings = get_settings().security
+        accepted = tuple(
+            token.strip()
+            for token in (settings.internal_token, settings.internal_token_rotation)
+            if token.strip()
+        )
+        if not accepted:
             return _reject("internal_token_not_configured")
 
         received = _extract_token(request)
         if not received:
             return _reject("internal_token_missing")
 
-        if not hmac.compare_digest(expected.encode("utf-8"), received.encode("utf-8")):
+        received_bytes = received.encode("utf-8")
+        valid = False
+        for expected in accepted:
+            valid |= hmac.compare_digest(expected.encode("utf-8"), received_bytes)
+        if not valid:
             return _reject("internal_token_invalid")
 
         return await call_next(request)

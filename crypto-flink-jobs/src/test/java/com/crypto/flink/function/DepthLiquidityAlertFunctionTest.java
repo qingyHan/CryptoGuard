@@ -19,7 +19,7 @@ class DepthLiquidityAlertFunctionTest {
 
     @BeforeEach
     void setUp() {
-        function = new DepthLiquidityAlertFunction(
+        function = DepthLiquidityAlertFunction.create(
                 decimal("0.65"), decimal("0.85"),
                 decimal("0.003"), decimal("0.01"),
                 decimal("0.50"), decimal("0.75"), 5L);

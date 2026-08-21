@@ -147,11 +147,17 @@ async def test_empty_java_history_falls_back_with_truthful_reason(monkeypatch):
             return None
 
         async def get(self, _path, params):
-            return httpx.Response(200, request=httpx.Request("GET", "https://funding.test"), json={
-                "symbol": "BTCUSDT", "markPrice": "60100", "indexPrice": "60000",
-                "lastFundingRate": "0.0001",
-                "time": 1716999000000,
-            })
+            return httpx.Response(
+                200,
+                request=httpx.Request("GET", "https://funding.test"),
+                json={
+                    "symbol": "BTCUSDT",
+                    "markPrice": "60100",
+                    "indexPrice": "60000",
+                    "lastFundingRate": "0.0001",
+                    "time": 1716999000000,
+                },
+            )
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: FakeClient())
 
@@ -163,10 +169,16 @@ async def test_empty_java_history_falls_back_with_truthful_reason(monkeypatch):
 @pytest.mark.asyncio
 async def test_public_source_symbol_mismatch_fails_closed():
     def handler(_request):
-        return httpx.Response(200, json={
-            "symbol": "ETHUSDT", "markPrice": "60100", "indexPrice": "60000",
-            "lastFundingRate": "0.0001", "time": 1716999000000,
-        })
+        return httpx.Response(
+            200,
+            json={
+                "symbol": "ETHUSDT",
+                "markPrice": "60100",
+                "indexPrice": "60000",
+                "lastFundingRate": "0.0001",
+                "time": 1716999000000,
+            },
+        )
 
     tool = QueryFundingRateTool(transport=httpx.MockTransport(handler))
 
