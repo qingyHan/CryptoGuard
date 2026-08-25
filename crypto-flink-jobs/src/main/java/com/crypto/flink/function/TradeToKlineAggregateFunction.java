@@ -6,6 +6,7 @@ import com.crypto.common.utils.DateTimeUtil;
 import org.apache.flink.api.common.functions.AggregateFunction;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 /**
  * 交易事件聚合为K线的聚合函数 - Flink窗口聚合核心逻辑
@@ -32,8 +33,8 @@ import java.math.BigDecimal;
  * 示例：假设1分钟内收到3笔交易
  * 交易1：价格92000，数量0.1 → 更新open=92000, close=92000, volume=0.1
  * 交易2：价格92500，数量0.2 → 更新high=92500, close=92500, volume=0.3
- * 交易3：价格92300，数量0.15 → 更新low=92300, close=92300, volume=0.45
- * 窗口结束时，生成K线：open=92000, high=92500, low=92300, close=92300, volume=0.45
+ * 交易3：价格92300，数量0.15 → 保持low=92000, close=92300, volume=0.45
+ * 窗口结束时，生成K线：open=92000, high=92500, low=92000, close=92300, volume=0.45
  *
  * @author Qingyang Han
  * @since 1.0.0
@@ -80,24 +81,33 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
             accumulator.symbol = trade.getSymbol();
             accumulator.openTime = DateTimeUtil.getUtcMinuteStart(trade.getEventTime());
 
-            // 初始化 Open/Close 相关的追踪时间戳
-            accumulator.firstTradeTime = trade.getEventTime();
-            accumulator.lastTradeTime = trade.getEventTime();
         }
 
         // ============ OHLC价格字段更新 ============
+        String orderKey = tradeOrderKey(trade);
 
-        // 开盘价逻辑：根据事件时间判断是否是“更早”的一笔交易
-        if (accumulator.open == null || trade.getEventTime() < accumulator.firstTradeTime) {
+        // 开盘价：相同毫秒按稳定业务键取最小值，避免依赖 Kafka 到达顺序。
+        if (accumulator.open == null
+                || isEarlier(
+                        trade.getEventTime(),
+                        orderKey,
+                        accumulator.firstTradeTime,
+                        accumulator.firstTradeOrderKey)) {
             accumulator.open = trade.getPrice();
             accumulator.firstTradeTime = trade.getEventTime();
+            accumulator.firstTradeOrderKey = orderKey;
         }
 
-        // 收盘价逻辑：根据事件时间判断是否是“更晚”的一笔交易
-        // 注意：即使是乱序到达的“晚”数据，只要它的发生时间比当前记录的lastTradeTime晚，它就是新的Close
-        if (accumulator.close == null || trade.getEventTime() >= accumulator.lastTradeTime) {
+        // 收盘价：相同毫秒按稳定业务键取最大值，保证重放和并行度变化后的确定性。
+        if (accumulator.close == null
+                || isLater(
+                        trade.getEventTime(),
+                        orderKey,
+                        accumulator.lastTradeTime,
+                        accumulator.lastTradeOrderKey)) {
             accumulator.close = trade.getPrice();
             accumulator.lastTradeTime = trade.getEventTime();
+            accumulator.lastTradeOrderKey = orderKey;
         }
 
         // 最高价：始终保留最大值
@@ -173,16 +183,24 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         } else if (a.firstTradeTime == null) {
             merged.open = b.open;
             merged.firstTradeTime = b.firstTradeTime;
+            merged.firstTradeOrderKey = b.firstTradeOrderKey;
         } else if (b.firstTradeTime == null) {
             merged.open = a.open;
             merged.firstTradeTime = a.firstTradeTime;
+            merged.firstTradeOrderKey = a.firstTradeOrderKey;
         } else {
-            if (a.firstTradeTime <= b.firstTradeTime) {
+            if (isEarlier(
+                    a.firstTradeTime,
+                    a.firstTradeOrderKey,
+                    b.firstTradeTime,
+                    b.firstTradeOrderKey)) {
                 merged.open = a.open;
                 merged.firstTradeTime = a.firstTradeTime;
+                merged.firstTradeOrderKey = a.firstTradeOrderKey;
             } else {
                 merged.open = b.open;
                 merged.firstTradeTime = b.firstTradeTime;
+                merged.firstTradeOrderKey = b.firstTradeOrderKey;
             }
         }
 
@@ -192,16 +210,24 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         } else if (a.lastTradeTime == null) {
             merged.close = b.close;
             merged.lastTradeTime = b.lastTradeTime;
+            merged.lastTradeOrderKey = b.lastTradeOrderKey;
         } else if (b.lastTradeTime == null) {
             merged.close = a.close;
             merged.lastTradeTime = a.lastTradeTime;
+            merged.lastTradeOrderKey = a.lastTradeOrderKey;
         } else {
-            if (a.lastTradeTime >= b.lastTradeTime) {
+            if (isLater(
+                    a.lastTradeTime,
+                    a.lastTradeOrderKey,
+                    b.lastTradeTime,
+                    b.lastTradeOrderKey)) {
                 merged.close = a.close;
                 merged.lastTradeTime = a.lastTradeTime;
+                merged.lastTradeOrderKey = a.lastTradeOrderKey;
             } else {
                 merged.close = b.close;
                 merged.lastTradeTime = b.lastTradeTime;
+                merged.lastTradeOrderKey = b.lastTradeOrderKey;
             }
         }
 
@@ -223,5 +249,41 @@ public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEve
         merged.trades = a.trades + b.trades;
 
         return merged;
+    }
+
+    static String tradeOrderKey(TradeEvent trade) {
+        String exchange = trade.getSourceExchange() == null
+                ? ""
+                : trade.getSourceExchange().trim().toUpperCase(Locale.ROOT);
+        String tradeId = trade.getTradeId() == null ? "" : trade.getTradeId().toString();
+        String price = trade.getPrice() == null
+                ? ""
+                : trade.getPrice().stripTrailingZeros().toPlainString();
+        String quantity = trade.getQuantity() == null
+                ? ""
+                : trade.getQuantity().stripTrailingZeros().toPlainString();
+        return String.join(
+                "|",
+                exchange,
+                tradeId,
+                price,
+                quantity,
+                String.valueOf(trade.getIsBuyerMaker()));
+    }
+
+    private static boolean isEarlier(long time, String key, Long otherTime, String otherKey) {
+        return otherTime == null
+                || time < otherTime
+                || (time == otherTime && compareOrderKeys(key, otherKey) < 0);
+    }
+
+    private static boolean isLater(long time, String key, Long otherTime, String otherKey) {
+        return otherTime == null
+                || time > otherTime
+                || (time == otherTime && compareOrderKeys(key, otherKey) > 0);
+    }
+
+    private static int compareOrderKeys(String left, String right) {
+        return String.valueOf(left).compareTo(String.valueOf(right));
     }
 }

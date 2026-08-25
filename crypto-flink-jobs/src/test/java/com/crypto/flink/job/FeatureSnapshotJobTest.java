@@ -54,6 +54,29 @@ class FeatureSnapshotJobTest {
     }
 
     @Test
+    void toFeatureSnapshotShouldRejectDiscontinuousRecentBars() {
+        List<KlineData> klines = risingKlines(32);
+        klines.remove(20);
+
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m-v1"));
+    }
+
+    @Test
+    void toFeatureSnapshotShouldRecoverAfterThirtyContinuousBarsFollowingGap() {
+        List<KlineData> klines = risingKlines(40);
+        klines.remove(5);
+
+        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(
+                klines,
+                40,
+                "technical-1m-v1");
+
+        assertNotNull(snapshot);
+        assertEquals(34, snapshot.getLookbackBars());
+        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 6), snapshot.getSourceWindowStart());
+    }
+
+    @Test
     void featureWindowShouldSortDeduplicateAndTrim() {
         FeatureSnapshotJob.FeatureWindow window = new FeatureSnapshotJob.FeatureWindow();
         List<KlineData> klines = risingKlines(35);

@@ -13,7 +13,7 @@ describe('useAppStore', () => {
   it('should have correct initial state', () => {
     expect(store.wsConnected).toBe(false)
     expect(store.wsReconnecting).toBe(false)
-    expect(store.systemHealth).toBe('healthy')
+    expect(store.systemHealth).toBe('checking')
     expect(store.lastDataUpdate).toBeNull()
     expect(store.latestAlerts).toEqual([])
     expect(store.unreadAlertCount).toBe(0)
@@ -35,7 +35,7 @@ describe('useAppStore', () => {
       store.setWsConnected(true)
       expect(store.wsConnected).toBe(true)
       expect(store.wsReconnecting).toBe(false)
-      expect(store.systemHealth).toBe('healthy')
+      expect(store.systemHealth).toBe('checking')
     })
 
     it('should set disconnected state', () => {
@@ -45,10 +45,10 @@ describe('useAppStore', () => {
   })
 
   describe('setWsReconnecting', () => {
-    it('should set reconnecting and degrade health', () => {
+    it('should set reconnecting without overwriting service health', () => {
       store.setWsReconnecting(true)
       expect(store.wsReconnecting).toBe(true)
-      expect(store.systemHealth).toBe('degraded')
+      expect(store.systemHealth).toBe('checking')
     })
   })
 
@@ -99,6 +99,20 @@ describe('useAppStore', () => {
     it('should update known service status', () => {
       store.updateServiceStatus('kafka', 'healthy')
       expect(store.serviceStatus.kafka).toBe('healthy')
+      expect(store.systemHealth).toBe('checking')
+    })
+
+    it('derives global health from all service states instead of websocket transport', () => {
+      store.setWsConnected(true)
+      expect(store.systemHealth).toBe('checking')
+
+      for (const service of ['api', 'flink', 'kafka', 'clickhouse']) {
+        store.updateServiceStatus(service, 'healthy')
+      }
+      expect(store.systemHealth).toBe('healthy')
+
+      store.updateServiceStatus('flink', 'warning')
+      expect(store.systemHealth).toBe('degraded')
     })
 
     it('should ignore unknown service keys', () => {

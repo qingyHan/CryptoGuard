@@ -173,6 +173,21 @@ class BacktestTradingEngineTest {
     }
 
     @Test
+    @DisplayName("满仓买入应预留手续费，现金账户不得为负")
+    void fullPositionWithFee_mustNotCreateNegativeCash() {
+        BigDecimal feeRate = new BigDecimal("0.001");
+        BacktestTradingEngine engine = new BacktestTradingEngine("TEST",
+                params(INITIAL_CASH, feeRate, 0, FULL_POSITION));
+
+        bar(engine, 1000L, "100", "BUY");
+        bar(engine, 2000L, "100", "HOLD");
+
+        assertThat(engine.getCash()).isGreaterThanOrEqualTo(BigDecimal.ZERO);
+        assertThat(engine.getCash()).isLessThan(new BigDecimal("0.00000001"));
+        assertThat(engine.getTotalFees()).isGreaterThan(BigDecimal.ZERO);
+    }
+
+    @Test
     @DisplayName("滑点计算：买入价格抬高，卖出价格压低")
     void slippageCalculation_reducesProfit() {
         BacktestTradingEngine engineNoSlip = new BacktestTradingEngine("NO_SLIP",

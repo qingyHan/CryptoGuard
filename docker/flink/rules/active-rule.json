@@ -1,0 +1,16 @@
+{
+  "ruleId": "btc-volume-spike",
+  "ruleVersion": "2026.08.1",
+  "ruleName": "BTC 1m 成交量三倍放大",
+  "symbol": "BTC-USDT",
+  "interval": "1m",
+  "windowSizeMinutes": 5,
+  "steps": [
+    {
+      "patternName": "current",
+      "conditionType": "VOLUME_ANOMALY",
+      "operator": "GREATER_THAN_OR_EQUAL",
+      "value": "3"
+    }
+  ]
+}

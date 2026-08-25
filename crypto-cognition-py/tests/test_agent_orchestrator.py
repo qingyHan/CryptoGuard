@@ -103,7 +103,7 @@ async def test_agent_fallback_collects_project_grounding_evidence():
     assert response.is_template_fallback is True
     assert "项目内数据工具" in response.answer
     assert response.grounded is True
-    assert response.evidence_count == 3
+    assert response.evidence_count == 2
     assert response.data_missing_reason is None
     assert "K线 1 条" in response.answer
     assert "套利事件 1 条" in response.answer
@@ -228,7 +228,7 @@ async def test_native_no_tool_calls_collects_grounding_instead_of_direct_answer(
     assert response.is_template_fallback is True
     assert response.fallback_reason == "missing_project_tool_call"
     assert response.grounded is True
-    assert response.evidence_count == 3
+    assert response.evidence_count == 2
     assert response.data_missing_reason is None
     assert "直接回答" not in response.answer
     assert "项目内数据工具" in response.answer
@@ -253,7 +253,7 @@ async def test_data_quality_query_fallback_collects_dq_suspect_evidence():
     assert response.is_template_fallback is True
     assert response.fallback_reason == "missing_project_tool_call"
     assert response.grounded is True
-    assert response.evidence_count == 3
+    assert response.evidence_count == 2
     assert response.data_missing_reason is None
     assert "直接回答" not in response.answer
     assert "运行态 releaseGate=PASS" in response.answer
@@ -502,9 +502,16 @@ async def test_tool_error_is_threaded_back_and_loop_continues():
 
     response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="行情")
 
-    assert response.is_template_fallback is False
-    assert response.answer == "K线源暂不可用，告警侧无新增。已说明。"
-    assert [name for name, _ in registry.calls] == ["query_kline", "query_alerts"]
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "final_answer_without_project_evidence"
+    assert response.grounded is False
+    assert [name for name, _ in registry.calls] == [
+        "query_kline",
+        "query_alerts",
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]
     # 失败工具的错误被记录进该步 observation
     failed_step = next(s for s in response.steps if s.action_name == "query_kline")
     assert isinstance(failed_step.observation, dict) and "error" in failed_step.observation
@@ -618,6 +625,44 @@ def test_orderbook_snapshot_counts_as_project_evidence():
 
     assert AgentOrchestrator._project_evidence_count(steps) == 1
     assert AgentOrchestrator._has_project_evidence(steps) is True
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {"count": 0, "klines": []},
+        {"available": False},
+        {"available": False, "symbol": "BTC-USDT", "message": "no sample"},
+        {"symbol": "BTC-USDT", "provenance": "OBSERVED"},
+    ],
+)
+def test_empty_or_metadata_only_observation_is_not_project_evidence(observation):
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
+
+    step = ChatStep(
+        step_index=0,
+        action_name="query_kline",
+        observation=observation,
+    )
+
+    assert AgentOrchestrator._project_evidence_count([step]) == 0
+    assert AgentOrchestrator._has_project_evidence([step]) is False
+
+
+def test_zero_numeric_measurement_is_still_usable_project_evidence():
+    from crypto_cognition_sidecar.agent.contracts import ChatStep
+
+    step = ChatStep(
+        step_index=0,
+        action_name="query_funding_rate",
+        observation={
+            "symbol": "BTC-USDT",
+            "funding_rate": 0.0,
+            "provenance": "OBSERVED",
+        },
+    )
+
+    assert AgentOrchestrator._project_evidence_count([step]) == 1
 
 
 class SlowRegistry:

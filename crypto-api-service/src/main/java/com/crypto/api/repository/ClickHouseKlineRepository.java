@@ -534,19 +534,19 @@ class ClickHouseKlineRepository {
     }
 
     /**
-     * ReplacingMergeTree 的后台合并是异步的。查询先按业务键和 updated_at 取最新版本，
+     * ReplacingMergeTree 的后台合并是异步的。查询先按业务键和单调 version 取最新版本，
      * 避免重放产生的旧行进入 latest、24h 聚合和开盘价计算；同时避免对大范围查询使用 FINAL。
      */
     private static String canonicalLatestVersionSubquery(String tableName, String whereClause) {
         return "SELECT std_symbol, open_time, " +
-                "argMax(close_time, updated_at) AS close_time, " +
-                "argMax(open, updated_at) AS open, " +
-                "argMax(high, updated_at) AS high, " +
-                "argMax(low, updated_at) AS low, " +
-                "argMax(close, updated_at) AS close, " +
-                "argMax(volume, updated_at) AS volume, " +
-                "argMax(quote_volume, updated_at) AS quote_volume, " +
-                "argMax(trades, updated_at) AS trades " +
+                "argMax(close_time, version) AS close_time, " +
+                "argMax(open, version) AS open, " +
+                "argMax(high, version) AS high, " +
+                "argMax(low, version) AS low, " +
+                "argMax(close, version) AS close, " +
+                "argMax(volume, version) AS volume, " +
+                "argMax(quote_volume, version) AS quote_volume, " +
+                "argMax(trades, version) AS trades " +
                 "FROM " + tableName + " " + whereClause + " " +
                 "GROUP BY std_symbol, open_time";
     }

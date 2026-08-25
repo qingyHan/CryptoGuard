@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CepRuleRuntimeJobTest {
@@ -78,6 +79,23 @@ class CepRuleRuntimeJobTest {
         assertEquals("first", tail.getPrevious().getName());
         assertEquals(Duration.ofMinutes(5), tail.getWindowSize().orElseThrow());
         assertTrue(tail.getCondition() instanceof com.crypto.flink.cep.CepRuleCondition);
+    }
+
+    @Test
+    void runtimeScopeShouldRejectOtherKlineIntervals() {
+        CepRuleDefinition rule = CepRuleDefinition.parse("""
+                {"ruleName":"one-minute-volume","symbol":"BTCUSDT","interval":"1m",
+                 "windowSizeMinutes":5,"steps":[
+                   {"patternName":"current","conditionType":"VOLUME_ANOMALY",
+                    "operator":"GREATER_THAN_OR_EQUAL","value":"3"}
+                 ]}
+                """);
+        KlineData oneMinute = kline("2026-08-20T10:01:59", "20");
+        KlineData fiveMinute = kline("2026-08-20T10:04:59", "20");
+        fiveMinute.setInterval("5m");
+
+        assertTrue(CepRuleRuntimeJob.matchesRuleScope(oneMinute, rule));
+        assertFalse(CepRuleRuntimeJob.matchesRuleScope(fiveMinute, rule));
     }
 
     private static KlineData kline(String closeTime, String volume) {

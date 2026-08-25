@@ -15,107 +15,124 @@
 
     <template #meta>
       <div class="stats-bar">
-        <RealtimeStatusCard
-          class="stat-card realtime-link-card"
-          :active="wsConnected"
-          :connected="fallbackAvailable"
-          variant="card"
-          compact
-        />
-        <div class="stat-card" :class="incidentCardClass">
-          <div class="stat-label">自动升级态</div>
-          <div class="stat-value compact">{{ dqZh(incident.status || 'STARTING') }}</div>
-          <div class="incident-meta">{{ incidentStatusText }}</div>
-        </div>
-        <div class="stat-card" :class="lifecycleCardClass">
-          <div class="stat-label">事件生命周期</div>
-          <div class="stat-value compact">{{ dqZh(incident.lifecycleStatus || 'OPEN') }}</div>
-          <div class="incident-meta">
-            {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
+        <section class="stats-group" aria-labelledby="dq-control-stats-title">
+          <h2 id="dq-control-stats-title" class="stats-group-title">链路与处置闭环</h2>
+          <div class="stats-group-grid">
+            <RealtimeStatusCard
+              class="stat-card realtime-link-card"
+              :active="wsConnected"
+              :connected="fallbackAvailable"
+              live-label="推送在线"
+              standby-label="定时刷新"
+              offline-label="链路离线"
+              reconnecting-label="正在重连"
+              variant="card"
+              compact
+            />
+            <div class="stat-card" :class="incidentCardClass">
+              <div class="stat-label">自动升级态</div>
+              <div class="stat-value compact">{{ dqZh(incident.status || 'STARTING') }}</div>
+              <div class="incident-meta">{{ incidentStatusText }}</div>
+            </div>
+            <div class="stat-card" :class="lifecycleCardClass">
+              <div class="stat-label">事件生命周期</div>
+              <div class="stat-value compact">{{ dqZh(incident.lifecycleStatus || 'OPEN') }}</div>
+              <div class="incident-meta">
+                {{ incident.operatorActionRequired ? '待确认/处置' : lifecycleReasonText }}
+              </div>
+            </div>
+            <div class="stat-card" :class="remediationCardClass">
+              <div class="stat-label">自动处置基线</div>
+              <div class="stat-value compact">
+                {{ remediation.active ? dqZh(remediation.action) : '无' }}
+              </div>
+              <div class="incident-meta">
+                {{
+                  remediation.active
+                    ? `${remediation.exchange || '未知'} / ${remediation.suppressedSymbolCount || 0} 对`
+                    : remediationReasonText
+                }}
+              </div>
+            </div>
+            <div class="stat-card" :class="autonomyCardClass">
+              <div class="stat-label">采集执行闭环</div>
+              <div class="stat-value compact">{{ dqZh(autonomy.status || 'UNKNOWN') }}</div>
+              <div class="incident-meta">
+                {{ autonomy.collectorCompliant ? '采集器已执行' : firstAutonomyReason }}
+              </div>
+            </div>
+            <div class="stat-card" :class="manualOverrideCardClass">
+              <div class="stat-label">人工接管态</div>
+              <div class="stat-value compact">
+                {{ manualOverride.active ? dqZh(manualOverride.action) : '自动' }}
+              </div>
+              <div class="incident-meta">
+                {{
+                  manualOverride.active
+                    ? `${manualOverride.exchange || '全局'} / ${manualOverride.operator || '人工'}`
+                    : '未接管'
+                }}
+              </div>
+            </div>
+            <div class="stat-card" :class="ackCardClass">
+              <div class="stat-label">事件确认态</div>
+              <div class="stat-value compact">
+                {{ acknowledgement.active ? '已确认' : '待确认' }}
+              </div>
+              <div class="incident-meta">
+                {{
+                  acknowledgement.active
+                    ? `${acknowledgement.operator || 'ops'} / ${acknowledgement.ticketId || 'no-ticket'}`
+                    : '待人工确认'
+                }}
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="stat-card" :class="remediationCardClass">
-          <div class="stat-label">自动处置基线</div>
-          <div class="stat-value compact">
-            {{ remediation.active ? dqZh(remediation.action) : '无' }}
+        </section>
+
+        <section class="stats-group" aria-labelledby="dq-volume-stats-title">
+          <h2 id="dq-volume-stats-title" class="stats-group-title">24 小时质量态势</h2>
+          <div class="stats-group-grid">
+            <div
+              class="stat-card"
+              :class="{ warning: toFiniteNumber(suspectSummary.total_events) > 0 }"
+            >
+              <div class="stat-label">24h 跨源可疑</div>
+              <div class="stat-value">{{ formatCount(suspectSummary.total_events) }}</div>
+              <div class="incident-meta">
+                {{
+                  toFiniteNumber(suspectSummary.total_events) > 0
+                    ? `峰值 ${formatSigma(suspectSummary.max_deviation_sigma)}`
+                    : '暂无交叉证伪告警'
+                }}
+              </div>
+            </div>
+            <div class="stat-card warning">
+              <div class="stat-label">24h 隔离事件</div>
+              <div class="stat-value">{{ formatCount(summary.quarantined_last_24h) }}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">累计隔离</div>
+              <div class="stat-value">{{ formatCount(summary.total_quarantined) }}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">影响交易对</div>
+              <div class="stat-value">{{ formatCount(summary.affected_symbols) }}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">影响来源</div>
+              <div class="stat-value">{{ formatCount(summary.affected_sources) }}</div>
+            </div>
+            <div class="stat-card highlight">
+              <div class="stat-label">平均被拒 DQ</div>
+              <div class="stat-value">{{ formatScore(summary.avg_rejected_dq_score) }}</div>
+            </div>
+            <div class="stat-card subtle">
+              <div class="stat-label">最近隔离</div>
+              <div class="stat-value compact">{{ formatTime(summary.latest_quarantined_at) }}</div>
+            </div>
           </div>
-          <div class="incident-meta">
-            {{
-              remediation.active
-                ? `${remediation.exchange || '未知'} / ${remediation.suppressedSymbolCount || 0} 对`
-                : remediationReasonText
-            }}
-          </div>
-        </div>
-        <div class="stat-card" :class="autonomyCardClass">
-          <div class="stat-label">采集执行闭环</div>
-          <div class="stat-value compact">{{ dqZh(autonomy.status || 'UNKNOWN') }}</div>
-          <div class="incident-meta">
-            {{ autonomy.collectorCompliant ? '采集器已执行' : firstAutonomyReason }}
-          </div>
-        </div>
-        <div class="stat-card" :class="manualOverrideCardClass">
-          <div class="stat-label">人工接管态</div>
-          <div class="stat-value compact">
-            {{ manualOverride.active ? dqZh(manualOverride.action) : '自动' }}
-          </div>
-          <div class="incident-meta">
-            {{
-              manualOverride.active
-                ? `${manualOverride.exchange || '全局'} / ${manualOverride.operator || '人工'}`
-                : '未接管'
-            }}
-          </div>
-        </div>
-        <div class="stat-card" :class="ackCardClass">
-          <div class="stat-label">事件确认态</div>
-          <div class="stat-value compact">{{ acknowledgement.active ? '已确认' : '待确认' }}</div>
-          <div class="incident-meta">
-            {{
-              acknowledgement.active
-                ? `${acknowledgement.operator || 'ops'} / ${acknowledgement.ticketId || 'no-ticket'}`
-                : '待人工确认'
-            }}
-          </div>
-        </div>
-        <div
-          class="stat-card"
-          :class="{ warning: toFiniteNumber(suspectSummary.total_events) > 0 }"
-        >
-          <div class="stat-label">24h 跨源可疑</div>
-          <div class="stat-value">{{ formatCount(suspectSummary.total_events) }}</div>
-          <div class="incident-meta">
-            {{
-              toFiniteNumber(suspectSummary.total_events) > 0
-                ? `峰值 ${formatSigma(suspectSummary.max_deviation_sigma)}`
-                : '暂无交叉证伪告警'
-            }}
-          </div>
-        </div>
-        <div class="stat-card warning">
-          <div class="stat-label">24h 隔离事件</div>
-          <div class="stat-value">{{ formatCount(summary.quarantined_last_24h) }}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">累计隔离</div>
-          <div class="stat-value">{{ formatCount(summary.total_quarantined) }}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">影响交易对</div>
-          <div class="stat-value">{{ formatCount(summary.affected_symbols) }}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">影响来源</div>
-          <div class="stat-value">{{ formatCount(summary.affected_sources) }}</div>
-        </div>
-        <div class="stat-card highlight">
-          <div class="stat-label">平均被拒 DQ</div>
-          <div class="stat-value">{{ formatScore(summary.avg_rejected_dq_score) }}</div>
-        </div>
-        <div class="stat-card subtle">
-          <div class="stat-label">最近隔离</div>
-          <div class="stat-value compact">{{ formatTime(summary.latest_quarantined_at) }}</div>
-        </div>
+        </section>
       </div>
     </template>
 

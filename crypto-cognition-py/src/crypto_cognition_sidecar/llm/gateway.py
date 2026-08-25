@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.budget import get_budget_controller
 from crypto_cognition_sidecar.llm.cache import compute_cache_key, get_response_cache
 from crypto_cognition_sidecar.llm.call_logger import get_llm_call_logger
@@ -56,8 +57,13 @@ class LlmGateway:
                                则用其作最终降级（不消费 LLM token）。
         """
         # 第一步：查询缓存。
-        primary = self._ensure_primary()
-        key = compute_cache_key(req, model_hint=primary.model_id)
+        llm_settings = get_settings().llm
+        model_hint = (
+            llm_settings.secondary_model
+            if req.fallback_strategy == FallbackStrategy.SECONDARY_ONLY
+            else llm_settings.primary_model
+        ) or "unconfigured-model"
+        key = compute_cache_key(req, model_hint=model_hint)
         cached = await self._cache.get(key)
         if cached:
             cached.cached = True
@@ -73,6 +79,7 @@ class LlmGateway:
 
         # 第三步：调用主模型。
         if req.fallback_strategy != FallbackStrategy.SECONDARY_ONLY:
+            primary = self._ensure_primary()
             try:
                 resp = await primary.complete(req)
                 await self._budget.record_spent(resp.total_tokens, resp.purpose)

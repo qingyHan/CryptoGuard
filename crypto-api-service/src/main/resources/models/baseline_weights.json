@@ -1,5 +1,5 @@
 {
-  "version": "v2-xgboost",
+  "version": "bootstrap-2026-08",
   "featurePreprocessingVersion": "signal-feature-preprocess-v2",
   "featureNames": [
     "normalizedRsi",
@@ -8,33 +8,31 @@
     "trendBias"
   ],
   "featureImportances": {
-    "normalizedRsi": 0.039822,
-    "normalizedMacd": 0.560451,
-    "normalizedVol": 0.029338,
-    "trendBias": 0.370389
+    "normalizedRsi": 0.25,
+    "normalizedMacd": 0.25,
+    "normalizedVol": 0.25,
+    "trendBias": 0.25
   },
   "normalizedWeights": {
-    "normalizedRsi": 0.039822,
-    "normalizedMacd": 0.560451,
-    "normalizedVol": 0.029338,
-    "trendBias": 0.370389
+    "normalizedRsi": 0.25,
+    "normalizedMacd": 0.25,
+    "normalizedVol": 0.25,
+    "trendBias": 0.25
   },
   "linearWeights": {
-    "normalizedRsi": 0.0796,
-    "normalizedMacd": 1.1209,
-    "normalizedVol": -0.0293,
-    "trendBias": 0.7408
+    "normalizedRsi": 0.6,
+    "normalizedMacd": 0.9,
+    "normalizedVol": -0.3,
+    "trendBias": 1.0
   },
   "bias": 0.0,
   "metadata": {
-    "provenance": "SYNTHETIC",
-    "trainingDataset": "synthetic://signal-model/bootstrap",
-    "trainingWindow": "synthetic-samples-10000",
-    "trainSamples": 8000,
-    "testSamples": 2000,
-    "metricModel": "XGBOOST_SOURCE_MODEL_NOT_DEPLOYED",
-    "accuracy": 0.9065,
-    "nEstimators": 100,
-    "maxDepth": 4
+    "source": "bootstrap",
+    "trainingDataset": "bootstrap://generate-signal-model.py",
+    "trainingWindow": "bootstrap-no-historical-data",
+    "sampleCount": 0,
+    "accuracy": null,
+    "labelRule": "rule-of-thumb-weights",
+    "generatedAt": "2026-08-25T10:37:37.826951+00:00"
   }
 }

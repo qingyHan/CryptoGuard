@@ -14,7 +14,12 @@ export const expectStableScreenshot = async (page, expect, name, options = {}) =
       main.scrollTop = 0
     }
   })
-  const dynamicRegions = [page.locator('.header-time'), page.locator('.banner-time')]
+  const dynamicRegions = [
+    page.locator('.header-time'),
+    page.locator('.banner-time'),
+    page.locator('.update-time'),
+    page.locator('.data-latency')
+  ]
   await expect(page).toHaveScreenshot(name, {
     fullPage: true,
     animations: 'disabled',

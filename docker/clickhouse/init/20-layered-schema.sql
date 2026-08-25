@@ -140,8 +140,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_1m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
-    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(updated_at)
+    version UInt64 CODEC(T64, ZSTD(3)),
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 90 DAY;
@@ -157,8 +158,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_5m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
-    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(updated_at)
+    version UInt64 CODEC(T64, ZSTD(3)),
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 180 DAY;
@@ -174,8 +176,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_15m (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
-    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(updated_at)
+    version UInt64 CODEC(T64, ZSTD(3)),
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 365 DAY;
@@ -191,8 +194,9 @@ CREATE TABLE IF NOT EXISTS dws_kline_1h (
     volume Decimal(28, 8) CODEC(ZSTD(3)),
     quote_volume Decimal(30, 8) CODEC(ZSTD(3)),
     trades UInt32 CODEC(T64, ZSTD(3)),
-    updated_at DateTime DEFAULT now() CODEC(DoubleDelta, ZSTD(3))
-) ENGINE = ReplacingMergeTree(updated_at)
+    version UInt64 CODEC(T64, ZSTD(3)),
+    updated_at DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3))
+) ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(open_time)
 ORDER BY (std_symbol, open_time)
 TTL open_time + INTERVAL 730 DAY;

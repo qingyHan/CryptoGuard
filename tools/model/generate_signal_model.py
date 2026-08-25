@@ -1,5 +1,5 @@
 """
-Bootstrap signal model 生成脚本（无需 XGBoost / sklearn）。
+Bootstrap signal model 生成脚本（无需 sklearn）。
 
 适用场景:
   - 全新仓库初始化: 在没有真实训练样本时，生成一个最小可用的线性 ONNX 模型，
@@ -7,7 +7,7 @@ Bootstrap signal model 生成脚本（无需 XGBoost / sklearn）。
   - CI 烟囱测试: 用最少依赖（只需要 onnx 包）验证 ONNX 编排链路。
 
 非适用场景:
-  - 生产模型训练 — 请使用 tools/model/train_signal_model.py（基于真实 ClickHouse 样本 + XGBoost）
+  - 生产模型训练 — 请使用 tools/model/train_signal_model.py（真实 ClickHouse 样本 + 时间隔离验证）
 
 输出与 train_signal_model.py 保持同样的"产物三件套"契约:
   1. signal_model.onnx          — ONNX 模型文件

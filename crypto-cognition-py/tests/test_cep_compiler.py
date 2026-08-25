@@ -15,6 +15,7 @@ async def test_cep_compiler():
     data = json.loads(res)
     assert "windowSizeMinutes" in data
     assert data["windowSizeMinutes"] <= 1440
+    assert data["interval"] == "1m"
 
 
 @pytest.mark.asyncio
@@ -71,3 +72,24 @@ async def test_cep_compiler_rejects_runtime_incompatible_rule(
 
     with pytest.raises(ValueError, match=expected):
         await CepRuleCompiler().compile("BTC 高于 2", "BTCUSDT")
+
+
+@pytest.mark.asyncio
+async def test_cep_compiler_rejects_unsupported_kline_interval(monkeypatch):
+    async def invalid_rule(**_kwargs):
+        class Response:
+            content = (
+                '{"ruleName":"bad interval","symbol":"BTCUSDT","interval":"30s",'
+                '"windowSizeMinutes":5,"steps":[{"patternName":"current",'
+                '"conditionType":"PRICE_ABOVE","operator":"GREATER_THAN","value":"2"}]}'
+            )
+
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.cep.compiler.complete_llm",
+        invalid_rule,
+    )
+
+    with pytest.raises(ValueError, match="interval"):
+        await CepRuleCompiler().compile("BTC 30 秒 K 线高于 2", "BTCUSDT")

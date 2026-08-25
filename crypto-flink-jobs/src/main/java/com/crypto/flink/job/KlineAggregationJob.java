@@ -12,6 +12,7 @@ import com.crypto.flink.analytics.RealTimeAnalyzer.AnalysisResult;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.config.KafkaSinkUtils;
+import com.crypto.flink.function.KlineWindowBoundaryFunction;
 import com.crypto.flink.function.TradeToKlineAggregateFunction;
 import com.crypto.flink.schema.TradeEventDeserializationSchema;
 import com.crypto.flink.sink.ClickHouseSink;
@@ -123,7 +124,7 @@ public class KlineAggregationJob {
                 .window(TumblingEventTimeWindows.of(Duration.ofMinutes(1)))
                 .allowedLateness(Duration.ofSeconds(30))
                 .sideOutputLateData(lateTradeTag)
-                .aggregate(new TradeToKlineAggregateFunction())
+                .aggregate(new TradeToKlineAggregateFunction(), new KlineWindowBoundaryFunction())
                 .returns(TypeInformation.of(KlineData.class))
                 .name("1m Aggregate");
         DataStream<TradeEvent> lateTrades = klineStream.getSideOutput(lateTradeTag);
@@ -309,7 +310,9 @@ public class KlineAggregationJob {
                     .window(TumblingEventTimeWindows.of(tf.duration))
                     .allowedLateness(Duration.ofSeconds(30))
                     .sideOutputLateData(lateCascadeTag)
-                    .aggregate(new com.crypto.flink.function.KlineToKlineAggregateFunction())
+                    .aggregate(
+                            new com.crypto.flink.function.KlineToKlineAggregateFunction(),
+                            new KlineWindowBoundaryFunction())
                     .returns(TypeInformation.of(KlineData.class));
             aggregated
                     .map(kline -> {

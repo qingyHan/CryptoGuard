@@ -237,7 +237,13 @@ public class BacktestTradingEngine {
     // ─── internal ──────────────────────────────────────────
 
     private void executeBuy(BigDecimal currentPrice, long timestamp, String signalLabel) {
-        BigDecimal buyAmount = cash.multiply(positionSize);
+        // positionSize 表示包含买入手续费在内的最大现金占用比例。
+        // 先预留手续费，避免 positionSize=1 时现金账户被扣成负数。
+        BigDecimal cashBudget = cash.multiply(positionSize);
+        BigDecimal buyAmount = cashBudget.divide(
+                BigDecimal.ONE.add(feeRate),
+                16,
+                RoundingMode.DOWN);
         BigDecimal effectivePrice = currentPrice.multiply(BigDecimal.ONE.add(slippageRate));
         quantity = buyAmount.divide(effectivePrice, 8, RoundingMode.HALF_UP);
         position = position.add(quantity);

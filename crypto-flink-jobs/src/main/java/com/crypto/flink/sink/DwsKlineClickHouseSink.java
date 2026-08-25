@@ -48,24 +48,27 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
     @Override
     public SinkWriter<KlineData> createWriter(WriterInitContext context) throws IOException {
         return new DwsKlineSinkWriter(clickhouseUrl, password, tableName,
-                context.getProcessingTimeService());
+                context.getProcessingTimeService(), context.getTaskInfo().getIndexOfThisSubtask());
     }
 
     private static class DwsKlineSinkWriter extends AbstractClickHouseSinkWriter<KlineData> {
 
         private final String tableName;
+        private final MonotonicRowVersionGenerator versionGenerator;
 
         DwsKlineSinkWriter(String clickhouseUrl, String password, String tableName,
-                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService) {
+                org.apache.flink.api.common.operators.ProcessingTimeService processingTimeService,
+                int subtaskIndex) {
             super(clickhouseUrl, password, BATCH_SIZE, processingTimeService, FLUSH_INTERVAL_MS);
             this.tableName = tableName;
+            this.versionGenerator = new MonotonicRowVersionGenerator(subtaskIndex);
         }
 
         @Override
         protected String getInsertSql() {
             return "INSERT INTO " + tableName +
-                   " (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades)" +
-                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                   " (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades, version)" +
+                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
 
         @Override
@@ -85,6 +88,7 @@ public class DwsKlineClickHouseSink implements Sink<KlineData> {
             ps.setBigDecimal(8, safeBD(kline.getVolume()));
             ps.setBigDecimal(9, safeBD(kline.getQuoteVolume()));
             ps.setInt(10, kline.getTrades() != null ? kline.getTrades() : 0);
+            ps.setLong(11, versionGenerator.nextVersion());
         }
 
         /** 避免科学计数法格式引发 ClickHouse JDBC 序列化异常。 */

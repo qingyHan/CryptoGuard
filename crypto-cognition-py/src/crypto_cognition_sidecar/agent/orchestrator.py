@@ -368,9 +368,61 @@ class AgentOrchestrator:
             step.action_name
             and step.action_name in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS
             and isinstance(step.observation, dict)
-            and step.observation
-            and "error" not in step.observation
+            and AgentOrchestrator._observation_has_usable_data(step.observation)
         )
+
+    @staticmethod
+    def _observation_has_usable_data(observation: dict[str, Any]) -> bool:
+        """拒绝成功但为空的工具结果，避免把元数据误计为项目证据。"""
+        if not observation or "error" in observation or observation.get("available") is False:
+            return False
+
+        count = observation.get("count")
+        if isinstance(count, (int, float)):
+            return count > 0
+
+        collection_keys = (
+            "klines",
+            "alerts",
+            "events",
+            "cases",
+            "bids",
+            "asks",
+            "history",
+            "nodes",
+            "edges",
+        )
+        if any(
+            isinstance(observation.get(key), (list, dict)) and observation[key]
+            for key in collection_keys
+        ):
+            return True
+
+        if isinstance(observation.get("event"), dict) and observation["event"]:
+            return True
+
+        metadata_keys = {
+            "available",
+            "count",
+            "history_count",
+            "symbol",
+            "source",
+            "requested_at",
+            "provenance",
+            "note",
+            "message",
+            "fallback_reason",
+        }
+        for key, value in observation.items():
+            if key in metadata_keys or value is None or isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                return True  # 0 也可能是有效的模型分数或资金费率
+            if isinstance(value, str) and value.strip():
+                return True
+            if isinstance(value, (list, dict)) and value:
+                return True
+        return False
 
     @staticmethod
     def _data_missing_reason(steps: list[ChatStep], fallback_reason: str) -> str | None:
@@ -512,20 +564,7 @@ class AgentOrchestrator:
 
     @staticmethod
     def _has_usable_project_data(steps: list[ChatStep]) -> bool:
-        for step in steps:
-            if step.action_name not in AgentOrchestrator.PROJECT_EVIDENCE_ACTIONS or not isinstance(
-                step.observation, dict
-            ):
-                continue
-            obs = step.observation
-            if "error" in obs:
-                continue
-            count = obs.get("count")
-            if isinstance(count, (int, float)) and count > 0:
-                return True
-            if count is None and any(value for value in obs.values()):
-                return True
-        return False
+        return any(AgentOrchestrator._is_successful_project_evidence(step) for step in steps)
 
     @staticmethod
     def _synthesize_view_spec(steps: list[ChatStep], symbol: str) -> dict[str, Any] | None:

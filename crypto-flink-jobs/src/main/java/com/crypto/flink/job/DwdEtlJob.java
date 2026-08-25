@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.dq.DqReasonCode;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.entity.TradeEvent;
 import com.crypto.common.utils.JsonUtil;
@@ -36,6 +37,7 @@ import org.apache.flink.util.OutputTag;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -64,9 +66,9 @@ public class DwdEtlJob {
     /** 数据质量评分最低阈值 — 低于此值的交易事件视为脏数据 */
     private static final BigDecimal DQ_SCORE_THRESHOLD = new BigDecimal("0.5000");
     private static final String DQ_STAGE_NAME = "DWD_ETL";
-    private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.30");
-    private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.20");
-    private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.10");
+    private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.60");
+    private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.35");
+    private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.15");
     static final String DQ_METRIC_GROUP = "dwd_quality_gate";
     static final String DQ_METRIC_INPUT_TOTAL = "input_total";
     static final String DQ_METRIC_PASSED_TOTAL = "passed_total";
@@ -174,16 +176,10 @@ public class DwdEtlJob {
         DataStream<DqRejectedTradeEvent> quarantineStream = routedStream.getSideOutput(quarantineTag);
 
         DataStream<TradeEvent> dwdStream = routedStream
-                // Step 2: 按 symbol + tradeId 去重（KeyedProcessFunction + ValueState TTL）
+                // Step 2: 按交易所 + symbol + tradeId 去重（tradeId 仅在单个交易所内唯一）
                 // [H-F6] tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
                 // 避免 1.0 与 1.00 的 hashCode 不同导致同一笔被认为不重复。
-                .keyBy(event -> event.getSymbol() + "|" +
-                        (event.getTradeId() == null
-                                ? "syn-" + event.getEventTime() + "-"
-                                        + (event.getPrice() == null
-                                                ? "0"
-                                                : event.getPrice().stripTrailingZeros().toPlainString())
-                                : event.getTradeId()))
+                .keyBy(DwdEtlJob::deduplicationKey)
                 .process(new TradeDeduplicator())
                 .name("Trade Deduplicator");
 
@@ -231,7 +227,7 @@ public class DwdEtlJob {
         if (event.getDqScore().compareTo(DQ_SCORE_THRESHOLD) < 0) {
             return buildRejectedEvent(
                     event,
-                    "LOW_DQ_SCORE",
+                    DqReasonCode.LOW_DQ_SCORE.wireCode(),
                     "dqScore=" + event.getDqScore() + " below threshold=" + DQ_SCORE_THRESHOLD);
         }
         return null;
@@ -248,6 +244,38 @@ public class DwdEtlJob {
             score = score.subtract(DQ_PENALTY_LOW);
         }
         return score.max(BigDecimal.ZERO).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 构建交易去重键。交易所成交编号只保证来源内唯一，因此来源必须是键的一部分。
+     * 无成交编号时使用稳定业务字段合成键，数值统一去除无意义尾零。
+     */
+    static String deduplicationKey(TradeEvent event) {
+        String exchange = normalizeKeyPart(event.getSourceExchange(), "UNKNOWN_EXCHANGE");
+        String symbol = normalizeKeyPart(event.getSymbol(), "UNKNOWN_SYMBOL");
+        if (event.getTradeId() != null) {
+            return exchange + "|" + symbol + "|id:" + event.getTradeId();
+        }
+        return String.join(
+                "|",
+                exchange,
+                symbol,
+                "synthetic",
+                String.valueOf(event.getEventTime()),
+                String.valueOf(event.getTradeTime()),
+                decimalKey(event.getPrice()),
+                decimalKey(event.getQuantity()),
+                String.valueOf(event.getIsBuyerMaker()));
+    }
+
+    private static String normalizeKeyPart(String value, String fallback) {
+        return value == null || value.isBlank()
+                ? fallback
+                : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String decimalKey(BigDecimal value) {
+        return value == null ? "0" : value.stripTrailingZeros().toPlainString();
     }
 
     private static DqRejectedTradeEvent buildRejectedEvent(TradeEvent event, String reasonCode, String reasonDetail) {
@@ -275,19 +303,19 @@ public class DwdEtlJob {
 
     private static String determineInvalidReasonCode(TradeEvent event) {
         if (event.getSymbol() == null || event.getSymbol().isBlank()) {
-            return "INVALID_SYMBOL";
+            return DqReasonCode.INVALID_SYMBOL.wireCode();
         }
         if (event.getPrice() == null || event.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
-            return "INVALID_PRICE";
+            return DqReasonCode.INVALID_PRICE.wireCode();
         }
         if (event.getQuantity() == null || event.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-            return "INVALID_QUANTITY";
+            return DqReasonCode.INVALID_QUANTITY.wireCode();
         }
         if (event.getEventTime() == null || event.getEventTime() <= 0) {
-            return "INVALID_EVENT_TIME";
+            return DqReasonCode.INVALID_EVENT_TIME.wireCode();
         }
         if (event.getTradeTime() == null || event.getTradeTime() <= 0) {
-            return "INVALID_TRADE_TIME";
+            return DqReasonCode.INVALID_TRADE_TIME.wireCode();
         }
         return "INVALID_TRADE_EVENT";
     }

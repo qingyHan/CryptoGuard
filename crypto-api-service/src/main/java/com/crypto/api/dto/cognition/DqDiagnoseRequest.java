@@ -13,6 +13,9 @@ public class DqDiagnoseRequest {
     private int clockSkewCount;
     private int latencySpikeCount;
     private int seqGapCount;
+    private int lowDqScoreCount;
+    private int invalidPayloadCount;
+    private int unknownReasonCount;
     private double avgDqScore;
     private List<String> reasonCodes;
     private List<String> reasonDetails;

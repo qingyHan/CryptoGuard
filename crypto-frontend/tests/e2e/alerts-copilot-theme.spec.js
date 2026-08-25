@@ -220,6 +220,9 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
   )
   await expect(page.locator('.chat-context-banner')).toContainText('告警 alert-e2e-1')
   await expect(page.getByText('已基于追因证据完成只读复核。')).toBeVisible()
+  const traceButton = page.getByRole('button', { name: '复制完整 Trace ID' })
+  await expect(traceButton).toBeVisible()
+  await expect(traceButton).toHaveAttribute('title', /session-e2e-context/)
   await expectNoAccessibilityViolations(page, expect)
   await expectStableScreenshot(page, expect, 'copilot-alert-context-dark.png')
 

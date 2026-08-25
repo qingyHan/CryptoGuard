@@ -4,7 +4,7 @@ Signal Model 训练与 ONNX 导出脚本。
 默认流程:
   1. 优先从 ClickHouse ads_feature_snapshot_1m + dws_kline_1m 生成真实历史训练样本
   2. 样本不足时可自动回退到 synthetic 数据（生产训练建议使用 --source clickhouse）
-  3. 训练 XGBoost 二分类模型
+  3. 采用带时间隔离区的顺序切分训练可直接部署的逻辑回归模型
   4. 导出 baseline_weights.json、signal_model.onnx 和 model_registry_manifest.json
 
 输出文件默认位于:
@@ -32,10 +32,9 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 import onnx
-import xgboost as xgb
 from onnx import TensorProto, helper
 from sklearn.metrics import accuracy_score, classification_report
-from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
 
 
 FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess-v2"
@@ -47,6 +46,7 @@ DEFAULT_SYMBOLS = ["BTC-USDT", "ETH-USDT", "BNB-USDT", "SOL-USDT"]
 class TrainingDataset:
     features: np.ndarray
     labels: np.ndarray
+    timestamps: np.ndarray
     metadata: dict
 
 
@@ -107,6 +107,7 @@ def generate_synthetic_training_data(
     return TrainingDataset(
         features=features,
         labels=labels,
+        timestamps=np.arange(n_samples, dtype=np.int64),
         metadata={
             "source": "synthetic",
             "trainingDataset": "synthetic://signal-model/bootstrap",
@@ -254,6 +255,9 @@ FORMAT JSONEachRow
     if not rows:
         raise RuntimeError("ClickHouse returned no labeled training samples")
 
+    # 查询为了快速 LIMIT 使用倒序，训练前必须恢复严格时间升序，防止未来样本进入训练集。
+    rows.sort(key=lambda row: str(row.get("featureTs") or ""))
+
     rsi = np.asarray([float(row["rsi"]) for row in rows], dtype=np.float32)
     macd = np.asarray([float(row["macd"]) for row in rows], dtype=np.float32)
     vol = np.asarray([float(row["vol"]) for row in rows], dtype=np.float32)
@@ -271,12 +275,13 @@ FORMAT JSONEachRow
     for row in rows:
         regime = str(row.get("marketRegime") or "UNKNOWN")
         regime_distribution[regime] = regime_distribution.get(regime, 0) + 1
-    first_ts = rows[-1].get("featureTs")
-    last_ts = rows[0].get("featureTs")
+    first_ts = rows[0].get("featureTs")
+    last_ts = rows[-1].get("featureTs")
 
     return TrainingDataset(
         features=features,
         labels=labels,
+        timestamps=np.asarray([str(row.get("featureTs") or "") for row in rows]),
         metadata={
             "source": "clickhouse",
             "trainingDataset": (
@@ -322,50 +327,87 @@ def resolve_training_dataset(args: argparse.Namespace) -> TrainingDataset:
     return generate_synthetic_training_data(args.samples, args.seed)
 
 
-def train_xgboost(X_train, y_train, X_test, y_test, seed: int) -> xgb.XGBClassifier:
-    model = xgb.XGBClassifier(
-        n_estimators=100,
-        max_depth=4,
-        learning_rate=0.1,
-        objective="binary:logistic",
-        eval_metric="logloss",
+def train_deployment_model(X_train, y_train, seed: int) -> LogisticRegression:
+    """训练与 ONNX 产物完全同构的线性模型，不再从树重要性猜测系数方向。"""
+    model = LogisticRegression(
+        solver="lbfgs",
+        class_weight="balanced",
+        max_iter=2000,
         random_state=seed,
-        n_jobs=max(1, min(4, os.cpu_count() or 1)),
     )
-    model.fit(X_train, y_train, eval_set=[(X_test, y_test)], verbose=False)
+    model.fit(X_train, y_train)
     return model
 
 
-def split_dataset(dataset: TrainingDataset, seed: int):
-    labels = dataset.labels
-    stratify = (
-        labels
-        if len(set(labels.tolist())) == 2 and min(np.bincount(labels)) >= 2
-        else None
-    )
-    return train_test_split(
-        dataset.features, labels, test_size=0.2, random_state=seed, stratify=stratify
-    )
+def split_dataset(dataset: TrainingDataset, seed: int | None = None):
+    """按时间顺序切分，并在训练集与测试集之间清除标签窗口重叠样本。"""
+    del seed  # 保留旧调用签名；时间序列切分不允许随机种子改变样本顺序。
+    sample_count = len(dataset.labels)
+    if sample_count < 10:
+        raise ValueError("At least 10 chronological samples are required")
+
+    timestamps = np.asarray(dataset.timestamps)
+    unique_timestamps = np.unique(timestamps)
+    if len(unique_timestamps) < 10:
+        raise ValueError("At least 10 distinct timestamps are required")
+
+    test_group_start = max(1, int(len(unique_timestamps) * 0.8))
+    horizon_minutes = int(dataset.metadata.get("horizonMinutes", 1) or 1)
+    timeframe_minutes = _timeframe_minutes(dataset.metadata.get("timeframe", "1m"))
+    purge_groups = max(1, int(np.ceil(horizon_minutes / timeframe_minutes)))
+    train_last_group = test_group_start - purge_groups - 1
+    if train_last_group < 1 or test_group_start >= len(unique_timestamps):
+        raise ValueError("Dataset is too small for chronological purged split")
+
+    train_end_timestamp = unique_timestamps[train_last_group]
+    test_start_timestamp = unique_timestamps[test_group_start]
+    train_mask = timestamps <= train_end_timestamp
+    test_mask = timestamps >= test_start_timestamp
+    X_train = dataset.features[train_mask]
+    y_train = dataset.labels[train_mask]
+    X_test = dataset.features[test_mask]
+    y_test = dataset.labels[test_mask]
+    if len(np.unique(y_train)) < 2 or len(np.unique(y_test)) < 2:
+        raise ValueError(
+            "Chronological train/test partitions must both contain two classes"
+        )
+
+    dataset.metadata["validation"] = {
+        "method": "CHRONOLOGICAL_PURGED_HOLDOUT",
+        "trainSamples": int(len(X_train)),
+        "purgedTimeGroups": int(purge_groups),
+        "testSamples": int(len(X_test)),
+        "trainEndTimestamp": str(train_end_timestamp),
+        "testStartTimestamp": str(test_start_timestamp),
+    }
+    return X_train, X_test, y_train, y_test
 
 
-def model_metrics(model: xgb.XGBClassifier, X_train, y_train, X_test, y_test) -> dict:
+def _timeframe_minutes(value: str) -> int:
+    normalized = str(value or "1m").strip().lower()
+    if normalized.endswith("m"):
+        return max(1, int(normalized[:-1]))
+    if normalized.endswith("h"):
+        return max(1, int(normalized[:-1]) * 60)
+    raise ValueError(f"Unsupported training timeframe: {value}")
+
+
+def model_metrics(model: LogisticRegression, X_train, y_train, X_test, y_test) -> dict:
     y_pred = model.predict(X_test)
     accuracy = accuracy_score(y_test, y_pred)
     report = classification_report(
         y_test, y_pred, target_names=["DOWN", "UP"], output_dict=True, zero_division=0
     )
-    print("\n=== XGBoost 来源模型评估（不直接部署） ===")
+    print("\n=== 可部署逻辑回归模型评估 ===")
     print(f"  准确率: {accuracy:.4f}")
-    print(
-        f"  特征重要性: {dict(zip(['rsi', 'macd', 'vol', 'trend'], model.feature_importances_.tolist()))}"
-    )
+    print(f"  模型系数: {dict(zip(FEATURE_NAMES, model.coef_[0].tolist()))}")
     print(
         classification_report(
             y_test, y_pred, target_names=["DOWN", "UP"], zero_division=0
         )
     )
     return {
-        "algorithm": "XGBOOST_SOURCE_MODEL",
+        "algorithm": "LOGISTIC_REGRESSION_ONNX",
         "trainSamples": int(len(X_train)),
         "testSamples": int(len(X_test)),
         "accuracy": round(float(accuracy), 4),
@@ -373,43 +415,46 @@ def model_metrics(model: xgb.XGBClassifier, X_train, y_train, X_test, y_test) ->
         "upPrecision": round(float(report["UP"]["precision"]), 4),
         "downRecall": round(float(report["DOWN"]["recall"]), 4),
         "upRecall": round(float(report["UP"]["recall"]), 4),
-        "nEstimators": int(model.n_estimators),
-        "maxDepth": int(model.max_depth),
+        "validationMethod": "CHRONOLOGICAL_PURGED_HOLDOUT",
     }
 
 
 def export_weights_json(
-    model: xgb.XGBClassifier,
+    model: LogisticRegression,
     output_path: pathlib.Path,
     model_version: str,
     metrics: dict,
     dataset_metadata: dict,
 ) -> dict:
-    importances = model.feature_importances_.tolist()
-    total = sum(importances)
-    normalized = [imp / total for imp in importances] if total > 0 else [0.25] * 4
+    coefficients = model.coef_[0].astype(float).tolist()
+    absolute_coefficients = [abs(value) for value in coefficients]
+    total = sum(absolute_coefficients)
+    normalized = (
+        [value / total for value in absolute_coefficients]
+        if total > 0
+        else [0.25] * len(FEATURE_NAMES)
+    )
 
     weights_data = {
         "version": model_version,
         "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
         "featureNames": FEATURE_NAMES,
         "featureImportances": {
-            name: round(float(imp), 6) for name, imp in zip(FEATURE_NAMES, importances)
+            name: round(float(value), 6)
+            for name, value in zip(FEATURE_NAMES, normalized)
         },
         "normalizedWeights": {
             name: round(float(weight), 6)
             for name, weight in zip(FEATURE_NAMES, normalized)
         },
         "linearWeights": {
-            "normalizedRsi": round(float(normalized[0] * 2.0), 4),
-            "normalizedMacd": round(float(normalized[1] * 2.0), 4),
-            "normalizedVol": round(float(-normalized[2] * 1.0), 4),
-            "trendBias": round(float(normalized[3] * 2.0), 4),
+            name: round(float(coefficient), 8)
+            for name, coefficient in zip(FEATURE_NAMES, coefficients)
         },
-        "bias": 0.0,
+        "bias": round(float(model.intercept_[0]), 8),
         "metadata": {
-            "deploymentModelFamily": "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE",
-            "sourceModelMetrics": metrics,
+            "deploymentModelFamily": "LOGISTIC_REGRESSION_ONNX",
+            "deployedModelMetrics": metrics,
             "dataset": dataset_metadata,
             "generatedAt": datetime.now(timezone.utc).isoformat(),
         },
@@ -426,7 +471,7 @@ def export_weights_json(
 def deployed_model_metrics(
     weights_data: dict, X_train, y_train, X_test, y_test
 ) -> dict:
-    """评估真正写入 ONNX 的线性 Sigmoid 模型，而不是来源 XGBoost 模型。"""
+    """独立复算真正写入 ONNX 的逻辑回归模型指标。"""
     weights = np.asarray(
         [weights_data["linearWeights"][name] for name in FEATURE_NAMES],
         dtype=np.float32,
@@ -450,7 +495,7 @@ def deployed_model_metrics(
         )
     )
     return {
-        "algorithm": "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE",
+        "algorithm": "LOGISTIC_REGRESSION_ONNX",
         "trainSamples": int(len(X_train)),
         "testSamples": int(len(X_test)),
         "accuracy": round(float(accuracy), 4),
@@ -523,7 +568,6 @@ def write_registry_manifest(
     weights_path: pathlib.Path,
     onnx_path: pathlib.Path,
     metrics: dict,
-    source_model_metrics: dict,
 ) -> dict:
     manifest = {
         "role": args.role,
@@ -547,7 +591,7 @@ def write_registry_manifest(
             "weightsSha256": sha256_file(weights_path),
         },
         "metrics": metrics,
-        "sourceModelMetrics": source_model_metrics,
+        "validation": dataset_metadata.get("validation", {}),
         "dataset": dataset_metadata,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
     }
@@ -559,14 +603,26 @@ def write_registry_manifest(
 
 
 def verify_onnx(onnx_path: pathlib.Path, features: np.ndarray) -> None:
-    import onnxruntime as ort
-
-    sess = ort.InferenceSession(str(onnx_path))
     test_input = features[:5].astype(np.float32)
-    scores = [
-        float(sess.run(["score"], {"features": feature.reshape(1, 4)})[0][0][0])
-        for feature in test_input
-    ]
+    try:
+        import onnxruntime as ort
+
+        sess = ort.InferenceSession(str(onnx_path))
+        scores = [
+            float(sess.run(["score"], {"features": feature.reshape(1, 4)})[0][0][0])
+            for feature in test_input
+        ]
+    except ModuleNotFoundError:
+        # 训练环境未安装原生 onnxruntime 时，仍使用 ONNX 官方参考执行器验证图语义。
+        from onnx.reference import ReferenceEvaluator
+
+        evaluator = ReferenceEvaluator(onnx.load(str(onnx_path)))
+        scores = [
+            float(
+                evaluator.run(["score"], {"features": feature.reshape(1, 4)})[0][0][0]
+            )
+            for feature in test_input
+        ]
     print("\n=== ONNX 推断验证（前 5 条） ===")
     for i, (feat, score) in enumerate(zip(test_input, scores)):
         print(f"  [{i}] features={feat.tolist()} -> score={score:.4f}")
@@ -671,8 +727,8 @@ def main() -> None:
     )
     print(f"  训练窗口: {dataset.metadata.get('trainingWindow')}")
 
-    model = train_xgboost(X_train, y_train, X_test, y_test, args.seed)
-    source_model_metrics = model_metrics(model, X_train, y_train, X_test, y_test)
+    model = train_deployment_model(X_train, y_train, args.seed)
+    metrics = model_metrics(model, X_train, y_train, X_test, y_test)
 
     output_dir = args.output_dir
     weights_path = output_dir / "baseline_weights.json"
@@ -683,10 +739,17 @@ def main() -> None:
         model,
         weights_path,
         args.model_version,
-        source_model_metrics,
+        metrics,
         dataset.metadata,
     )
-    metrics = deployed_model_metrics(weights_data, X_train, y_train, X_test, y_test)
+    exported_metrics = deployed_model_metrics(
+        weights_data, X_train, y_train, X_test, y_test
+    )
+    if exported_metrics["accuracy"] != metrics["accuracy"]:
+        raise RuntimeError(
+            "Exported ONNX-equivalent model metrics diverge from trained model"
+        )
+    metrics = exported_metrics
     weights_data["metadata"]["deployedModelMetrics"] = metrics
     weights_path.write_text(
         json.dumps(weights_data, indent=2, ensure_ascii=False),
@@ -706,7 +769,6 @@ def main() -> None:
         weights_path,
         onnx_path,
         metrics,
-        source_model_metrics,
     )
 
     print(f"\n训练完成。产物目录: {output_dir}")

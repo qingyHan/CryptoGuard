@@ -110,7 +110,7 @@ public class BacktestResult implements Serializable {
     /**
      * Profit Factor
      */
-    private double profitFactor;
+    private Double profitFactor;
 
     // [N4 修复] informationRatio 已删除：原实现无基准收益、与 Sharpe 同构，
     // 输出两个名字不同值相近的指标会误导使用者。待引入基准（标的 buy-and-hold）后以真口径恢复。

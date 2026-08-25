@@ -89,6 +89,26 @@ async def test_dispatch_unknown_tool():
 
 
 @pytest.mark.asyncio
+async def test_dispatch_rejects_missing_required_argument_before_execution():
+    reg = ToolRegistry()
+
+    obs = await reg.dispatch("query_kline", {})
+
+    assert obs.success is False
+    assert obs.error == "invalid_tool_arguments:missing_required:symbol"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_rejects_wrong_argument_type_before_execution():
+    reg = ToolRegistry()
+
+    obs = await reg.dispatch("query_kline", {"symbol": 42})
+
+    assert obs.success is False
+    assert obs.error == "invalid_tool_arguments:invalid_type:symbol"
+
+
+@pytest.mark.asyncio
 async def test_describe_for_prompt_contains_all_tools():
     reg = ToolRegistry()
     desc = reg.describe_for_prompt()

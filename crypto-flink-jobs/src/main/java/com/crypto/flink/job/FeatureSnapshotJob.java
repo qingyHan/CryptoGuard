@@ -124,15 +124,22 @@ public class FeatureSnapshotJob {
             return null;
         }
 
-        int safeLookback = Math.max(MIN_REQUIRED_BARS, lookbackBars);
-        List<KlineData> window = ordered.subList(Math.max(0, ordered.size() - safeLookback), ordered.size());
-        KlineData latest = window.get(window.size() - 1);
+        KlineData latest = ordered.get(ordered.size() - 1);
         String stdSymbol = SymbolUtils.normalizeSymbol(latest.getSymbol());
         if (stdSymbol == null || stdSymbol.isBlank()) {
             return null;
         }
 
         String timeframe = normalizeTimeframe(latest.getInterval());
+        List<KlineData> continuous = continuousSuffix(ordered, timeframe);
+        if (continuous.size() < MIN_REQUIRED_BARS) {
+            return null;
+        }
+        int safeLookback = Math.max(MIN_REQUIRED_BARS, lookbackBars);
+        List<KlineData> window = continuous.subList(
+                Math.max(0, continuous.size() - safeLookback),
+                continuous.size());
+        latest = window.get(window.size() - 1);
         LocalDateTime ts = normalizedOpenTime(latest);
         List<BigDecimal> closes = window.stream()
                 .map(KlineData::getClose)
@@ -207,6 +214,44 @@ public class FeatureSnapshotJob {
     static LocalDateTime normalizedOpenTime(KlineData kline) {
         LocalDateTime ts = kline.getOpenTime() != null ? kline.getOpenTime() : kline.getCloseTime();
         return ts == null ? null : ts.withSecond(0).withNano(0);
+    }
+
+    static List<KlineData> continuousSuffix(List<KlineData> ordered, String timeframe) {
+        if (ordered == null || ordered.isEmpty()) {
+            return List.of();
+        }
+        Duration interval = timeframeDuration(timeframe);
+        if (interval == null || interval.isZero() || interval.isNegative()) {
+            return List.of();
+        }
+        int start = ordered.size() - 1;
+        for (int i = ordered.size() - 1; i > 0; i--) {
+            LocalDateTime current = normalizedOpenTime(ordered.get(i));
+            LocalDateTime previous = normalizedOpenTime(ordered.get(i - 1));
+            if (current == null || previous == null || !previous.plus(interval).equals(current)) {
+                break;
+            }
+            start = i - 1;
+        }
+        return ordered.subList(start, ordered.size());
+    }
+
+    private static Duration timeframeDuration(String timeframe) {
+        String normalized = normalizeTimeframe(timeframe).toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (normalized.endsWith("m")) {
+                return Duration.ofMinutes(Long.parseLong(normalized.substring(0, normalized.length() - 1)));
+            }
+            if (normalized.endsWith("h")) {
+                return Duration.ofHours(Long.parseLong(normalized.substring(0, normalized.length() - 1)));
+            }
+            if (normalized.endsWith("d")) {
+                return Duration.ofDays(Long.parseLong(normalized.substring(0, normalized.length() - 1)));
+            }
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+        return null;
     }
 
     private static boolean isUsableKline(KlineData kline) {

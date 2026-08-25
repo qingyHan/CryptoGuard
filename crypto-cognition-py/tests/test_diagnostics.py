@@ -70,6 +70,44 @@ async def test_data_quality_diagnosis_rejects_uncontrolled_model_action(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_data_quality_diagnosis_accepts_producer_reason_categories(monkeypatch):
+    captured: dict = {}
+
+    class Response:
+        content = (
+            '{"cause":"invalid_payload","confidence":0.95,'
+            '"suggestedAction":"quarantine","reason":"价格字段无效。"}'
+        )
+
+    async def fake_complete(**kwargs):
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.diagnostics.data_quality.complete_llm", fake_complete
+    )
+    request = DqDiagnoseRequest(
+        symbol="BTC-USDT",
+        source="OKX",
+        eventTime=1,
+        totalCount=2,
+        clockSkewCount=0,
+        latencySpikeCount=0,
+        seqGapCount=0,
+        lowDqScoreCount=0,
+        invalidPayloadCount=2,
+        unknownReasonCount=0,
+        avgDqScore=0.0,
+        reasonCodes=["INVALID_PRICE"],
+    )
+
+    response = await DataQualityDiagnoser().diagnose(request)
+
+    assert response.cause == "invalid_payload"
+    assert "非法载荷=2" in captured["user_message"]
+
+
+@pytest.mark.asyncio
 async def test_operations_diagnosis_uses_runtime_evidence(monkeypatch):
     captured: dict = {}
 

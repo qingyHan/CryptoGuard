@@ -67,7 +67,7 @@ public class ModelProperties {
     /**
      * 基线模型训练/校准窗口描述。
      */
-    private String baselineTrainingWindow = "synthetic-samples-10000";
+    private String baselineTrainingWindow = "bootstrap-no-historical-data";
 
     /**
      * 基线模型产物 URI。
@@ -77,12 +77,12 @@ public class ModelProperties {
     /**
      * 基线模型产物校验指纹。
      */
-    private String baselineArtifactSha256 = "529d671090abd42e14ab5bb9e5c1cef08b9b2a54892142edbc763aed7d1f012e";
+    private String baselineArtifactSha256 = "7f13fc5dc576a2ac108ea396d71d94f0d85da78f6e50f2f97f01073244cdb962";
 
     /**
      * 基线模型训练数据集描述。
      */
-    private String baselineTrainingDataset = "synthetic://signal-model/bootstrap";
+    private String baselineTrainingDataset = "bootstrap://generate-signal-model.py";
 
     /**
      * Canary模型名称
@@ -107,7 +107,7 @@ public class ModelProperties {
     /**
      * Canary模型产物校验指纹。
      */
-    private String canaryArtifactSha256 = "453313ffe44d04d19b745d44098277def3a3e033503ce0d038f69136838f1f9d";
+    private String canaryArtifactSha256 = "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3";
 
     /**
      * Canary模型训练数据集描述。

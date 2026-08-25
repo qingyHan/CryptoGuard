@@ -99,6 +99,40 @@ class TradeToKlineAggregateFunctionTest {
     }
 
     @Test
+    void sameMillisecondTradesProduceDeterministicOpenAndClose() {
+        TradeEvent okx = TradeEvent.builder()
+                .symbol("BTC_USDT")
+                .sourceExchange("OKX")
+                .tradeId(20L)
+                .price(new BigDecimal("92000"))
+                .quantity(new BigDecimal("0.1"))
+                .eventTime(BASE_TIME)
+                .tradeTime(BASE_TIME)
+                .build();
+        TradeEvent binance = TradeEvent.builder()
+                .symbol("BTC_USDT")
+                .sourceExchange("BINANCE")
+                .tradeId(10L)
+                .price(new BigDecimal("91000"))
+                .quantity(new BigDecimal("0.1"))
+                .eventTime(BASE_TIME)
+                .tradeTime(BASE_TIME)
+                .build();
+
+        KlineAccumulator firstOrder = fn.createAccumulator();
+        firstOrder = fn.add(okx, firstOrder);
+        firstOrder = fn.add(binance, firstOrder);
+        KlineAccumulator reverseOrder = fn.createAccumulator();
+        reverseOrder = fn.add(binance, reverseOrder);
+        reverseOrder = fn.add(okx, reverseOrder);
+
+        assertEquals(firstOrder.getOpen(), reverseOrder.getOpen());
+        assertEquals(firstOrder.getClose(), reverseOrder.getClose());
+        assertEquals(new BigDecimal("91000"), firstOrder.getOpen());
+        assertEquals(new BigDecimal("92000"), firstOrder.getClose());
+    }
+
+    @Test
     void getResult_emptyAccumulator_returnsZeroFields() {
         KlineData result = fn.getResult(fn.createAccumulator());
         assertEquals(BigDecimal.ZERO, result.getOpen());

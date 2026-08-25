@@ -14,6 +14,7 @@ const cognitionApi = vi.hoisted(() => ({
   dryRunCepRule: vi.fn(),
   replaySandbox: vi.fn()
 }))
+const clipboardWrite = vi.fn()
 
 vi.mock('@/api/cognition', () => cognitionApi)
 
@@ -143,7 +144,9 @@ function installMemoryStorage() {
 describe('ChatPanel characterization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clipboardWrite.mockResolvedValue(undefined)
     installMemoryStorage()
+    vi.stubGlobal('navigator', { clipboard: { writeText: clipboardWrite } })
     localStorage.clear()
     cognitionApi.listChatSessions.mockResolvedValue([])
     cognitionApi.getChatSessionMessages.mockResolvedValue([])
@@ -183,7 +186,7 @@ describe('ChatPanel characterization', () => {
   it('loads sessions when opened and renders selected conversation details', async () => {
     cognitionApi.listChatSessions.mockResolvedValue([
       {
-        sessionId: 'session-abc12345',
+        sessionId: 'session-abc12345-long',
         title: 'BTC 诊断',
         symbol: 'BTC-USDT',
         messageCount: 2,
@@ -236,7 +239,7 @@ describe('ChatPanel characterization', () => {
     expect(sessionList.exists()).toBe(true)
     expect(sessionList.props('sessions')).toEqual([
       {
-        sessionId: 'session-abc12345',
+        sessionId: 'session-abc12345-long',
         title: 'BTC 诊断',
         symbol: 'BTC-USDT',
         messageCount: 2,
@@ -245,13 +248,17 @@ describe('ChatPanel characterization', () => {
     ])
     expect(sessionList.props('activeSessionId')).toBe('')
 
-    await sessionList.vm.$emit('select', 'session-abc12345')
+    await sessionList.vm.$emit('select', 'session-abc12345-long')
     await flushPromises()
     await nextTick()
 
-    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledWith('session-abc12345')
-    expect(sessionList.props('activeSessionId')).toBe('session-abc12345')
-    expect(wrapper.text()).toContain('Trace ID: session-...')
+    expect(cognitionApi.getChatSessionMessages).toHaveBeenCalledWith('session-abc12345-long')
+    expect(sessionList.props('activeSessionId')).toBe('session-abc12345-long')
+    expect(wrapper.text()).toContain('Trace session-…long')
+    const traceButton = wrapper.find('.trace-button')
+    expect(traceButton.attributes('title')).toContain('session-abc12345-long')
+    await traceButton.trigger('click')
+    expect(clipboardWrite).toHaveBeenCalledWith('session-abc12345-long')
     expect(wrapper.text()).toContain('看一下 BTC')
     const messageList = wrapper.findComponent({ name: 'ChatMessageList' })
     expect(messageList.exists()).toBe(true)
@@ -313,7 +320,7 @@ describe('ChatPanel characterization', () => {
     expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请诊断当前行情')
     expect(wrapper.text()).toContain('已完成诊断')
-    expect(wrapper.text()).toContain('Trace ID: session-...')
+    expect(wrapper.text()).toContain('Trace session-new')
     expect(cognitionApi.listChatSessions).toHaveBeenCalledTimes(2)
     expect(cognitionApi.trackKpiEvent).toHaveBeenCalledWith({
       eventType: 'agent_chat_response',
@@ -574,7 +581,7 @@ describe('ChatPanel characterization', () => {
 
     expect(cognitionApi.sendChatMessage).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('推理流已中断')
-    expect(wrapper.text()).toContain('Trace ID: session-...')
+    expect(wrapper.text()).toContain('Trace session-streamed')
   })
 
   it('passes loading stage and elapsed seconds to the loading bubble while waiting', async () => {

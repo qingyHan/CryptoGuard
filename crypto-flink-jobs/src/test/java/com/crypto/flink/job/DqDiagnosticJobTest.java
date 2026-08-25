@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,6 +50,9 @@ class DqDiagnosticJobTest {
         assertEquals(0, accum.clockSkewCount);
         assertEquals(0, accum.latencySpikeCount);
         assertEquals(0, accum.seqGapCount);
+        assertEquals(0, accum.lowDqScoreCount);
+        assertEquals(0, accum.invalidPayloadCount);
+        assertEquals(0, accum.unknownReasonCount);
         assertEquals(0.0, accum.sumDqScore, 0.0001);
         assertTrue(accum.reasonCodes.isEmpty());
         assertTrue(accum.reasonDetails.isEmpty());
@@ -116,6 +120,78 @@ class DqDiagnosticJobTest {
         assertEquals(1.80, accum.sumDqScore, 0.0001);
         assertEquals(3, accum.reasonCodes.size());
         assertTrue(accum.reasonCodes.containsAll(Arrays.asList("clock_skew", "latency_spike", "seq_gap")));
+    }
+
+    @Test
+    void producerReasonCodesShouldMapToDiagnosticCategories() {
+        DqAggregateAccumulator accum = aggregator.createAccumulator();
+        DqRejectedTradeEvent lowScore = DqRejectedTradeEvent.builder()
+                .stdSymbol("BTC-USDT")
+                .sourceExchange("OKX")
+                .reasonCode("LOW_DQ_SCORE")
+                .dqScore(new BigDecimal("0.40"))
+                .build();
+        DqRejectedTradeEvent invalidPrice = DqRejectedTradeEvent.builder()
+                .stdSymbol("BTC-USDT")
+                .sourceExchange("OKX")
+                .reasonCode("INVALID_PRICE")
+                .dqScore(BigDecimal.ZERO)
+                .build();
+
+        aggregator.add(lowScore, accum);
+        aggregator.add(invalidPrice, accum);
+
+        DqAggregateResult result = aggregator.getResult(accum);
+        assertEquals(1, result.getLowDqScoreCount());
+        assertEquals(1, result.getInvalidPayloadCount());
+        assertEquals(0, result.getUnknownReasonCount());
+    }
+
+    @Test
+    void unknownReasonCodeShouldBeCountedExplicitly() {
+        DqAggregateAccumulator accum = aggregator.createAccumulator();
+        aggregator.add(DqRejectedTradeEvent.builder()
+                .stdSymbol("BTC-USDT")
+                .sourceExchange("OKX")
+                .reasonCode("SOMETHING_NEW")
+                .build(), accum);
+
+        assertEquals(1, aggregator.getResult(accum).getUnknownReasonCount());
+    }
+
+    @Test
+    void invalidProducerPayloadShouldProduceQuarantineDiagnosis() throws Exception {
+        DqAggregateResult result = DqAggregateResult.builder()
+                .symbol("BTC-USDT")
+                .source("OKX")
+                .windowEnd(1_710_000_000_000L)
+                .totalCount(3)
+                .invalidPayloadCount(3)
+                .reasonCodes(List.of("INVALID_PRICE"))
+                .build();
+
+        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
+
+        assertEquals("invalid_payload", record.getCause());
+        assertEquals("quarantine", record.getSuggestedAction());
+        assertEquals(0.95f, record.getConfidence());
+    }
+
+    @Test
+    void lowDqScoreShouldProduceQuarantineDiagnosis() throws Exception {
+        DqAggregateResult result = DqAggregateResult.builder()
+                .symbol("BTC-USDT")
+                .source("OKX")
+                .windowEnd(1_710_000_000_000L)
+                .totalCount(2)
+                .lowDqScoreCount(2)
+                .reasonCodes(List.of("LOW_DQ_SCORE"))
+                .build();
+
+        DqDiagnosisRecord record = invokeRuleBasedDiagnostics(result);
+
+        assertEquals("low_dq_score", record.getCause());
+        assertEquals("quarantine", record.getSuggestedAction());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.crypto.flink.job;
 
 import com.crypto.common.constants.KafkaTopics;
+import com.crypto.common.dq.DqReasonCode;
 import com.crypto.common.entity.DqRejectedTradeEvent;
 import com.crypto.common.utils.JsonUtil;
 import com.crypto.flink.config.FlinkCheckpointUtils;
@@ -130,6 +131,9 @@ public class DqDiagnosticJob {
         int clockSkewCount = 0;
         int latencySpikeCount = 0;
         int seqGapCount = 0;
+        int lowDqScoreCount = 0;
+        int invalidPayloadCount = 0;
+        int unknownReasonCount = 0;
         double sumDqScore = 0.0;
         Set<String> reasonCodes = new HashSet<>();
         Set<String> reasonDetails = new HashSet<>();
@@ -156,15 +160,13 @@ public class DqDiagnosticJob {
             accum.sumDqScore += value.getDqScore() != null ? value.getDqScore().doubleValue() : 0.0;
 
             String code = value.getReasonCode();
-            if (code != null) {
+            if (code != null && !code.isBlank()) {
                 accum.reasonCodes.add(code);
-                if ("clock_skew".equalsIgnoreCase(code)) {
-                    accum.clockSkewCount++;
-                } else if ("latency_spike".equalsIgnoreCase(code)) {
-                    accum.latencySpikeCount++;
-                } else if ("seq_gap".equalsIgnoreCase(code)) {
-                    accum.seqGapCount++;
-                }
+                DqReasonCode.fromWireCode(code).ifPresentOrElse(
+                        reason -> incrementReasonCategory(accum, reason.category()),
+                        () -> accum.unknownReasonCount++);
+            } else {
+                accum.unknownReasonCount++;
             }
 
             if (value.getReasonDetail() != null) {
@@ -183,6 +185,9 @@ public class DqDiagnosticJob {
                     .clockSkewCount(accum.clockSkewCount)
                     .latencySpikeCount(accum.latencySpikeCount)
                     .seqGapCount(accum.seqGapCount)
+                    .lowDqScoreCount(accum.lowDqScoreCount)
+                    .invalidPayloadCount(accum.invalidPayloadCount)
+                    .unknownReasonCount(accum.unknownReasonCount)
                     .avgDqScore(avgScore)
                     .reasonCodes(new ArrayList<>(accum.reasonCodes))
                     .reasonDetails(new ArrayList<>(accum.reasonDetails))
@@ -197,10 +202,25 @@ public class DqDiagnosticJob {
             a.clockSkewCount += b.clockSkewCount;
             a.latencySpikeCount += b.latencySpikeCount;
             a.seqGapCount += b.seqGapCount;
+            a.lowDqScoreCount += b.lowDqScoreCount;
+            a.invalidPayloadCount += b.invalidPayloadCount;
+            a.unknownReasonCount += b.unknownReasonCount;
             a.sumDqScore += b.sumDqScore;
             a.reasonCodes.addAll(b.reasonCodes);
             a.reasonDetails.addAll(b.reasonDetails);
             return a;
+        }
+
+        private static void incrementReasonCategory(
+                DqAggregateAccumulator accum,
+                DqReasonCode.Category category) {
+            switch (category) {
+                case CLOCK_SKEW -> accum.clockSkewCount++;
+                case LATENCY_SPIKE -> accum.latencySpikeCount++;
+                case SEQ_GAP -> accum.seqGapCount++;
+                case LOW_DQ_SCORE -> accum.lowDqScoreCount++;
+                case INVALID_PAYLOAD -> accum.invalidPayloadCount++;
+            }
         }
     }
 
@@ -256,6 +276,9 @@ public class DqDiagnosticJob {
             requestMap.put("clockSkewCount", input.getClockSkewCount());
             requestMap.put("latencySpikeCount", input.getLatencySpikeCount());
             requestMap.put("seqGapCount", input.getSeqGapCount());
+            requestMap.put("lowDqScoreCount", input.getLowDqScoreCount());
+            requestMap.put("invalidPayloadCount", input.getInvalidPayloadCount());
+            requestMap.put("unknownReasonCount", input.getUnknownReasonCount());
             requestMap.put("avgDqScore", input.getAvgDqScore());
             requestMap.put("reasonCodes", input.getReasonCodes());
             requestMap.put("reasonDetails", input.getReasonDetails());
@@ -331,8 +354,25 @@ public class DqDiagnosticJob {
             int skew = input.getClockSkewCount();
             int latency = input.getLatencySpikeCount();
             int gap = input.getSeqGapCount();
+            int lowScore = input.getLowDqScoreCount();
+            int invalidPayload = input.getInvalidPayloadCount();
 
-            if (skew > 0 && skew >= latency && skew >= gap) {
+            if (invalidPayload > 0
+                    && invalidPayload >= skew
+                    && invalidPayload >= latency
+                    && invalidPayload >= gap
+                    && invalidPayload >= lowScore) {
+                cause = "invalid_payload";
+                confidence = 0.95f;
+                suggestedAction = "quarantine";
+            } else if (lowScore > 0
+                    && lowScore >= skew
+                    && lowScore >= latency
+                    && lowScore >= gap) {
+                cause = "low_dq_score";
+                confidence = 0.85f;
+                suggestedAction = "quarantine";
+            } else if (skew > 0 && skew >= latency && skew >= gap) {
                 cause = "clock_skew";
                 confidence = 0.90f;
                 suggestedAction = "throttle";

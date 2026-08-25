@@ -36,4 +36,21 @@ class DqDiagnosisServiceTest {
                 CognitionSidecarOutcomeRecorder.ExecutionPath.DETERMINISTIC_FALLBACK,
                 CognitionSidecarOutcomeRecorder.Reason.INVALID_RESPONSE);
     }
+
+    @Test
+    void invalidPayloadMustBeDiagnosedFromProducerReasonCategory() {
+        CognitionSidecarGateway gateway = mock(CognitionSidecarGateway.class);
+        CognitionSidecarOutcomeRecorder outcomeRecorder = mock(CognitionSidecarOutcomeRecorder.class);
+        when(gateway.post(any(), any(), any())).thenThrow(new IllegalStateException("sidecar unavailable"));
+
+        DqDiagnoseRequest request = new DqDiagnoseRequest();
+        request.setInvalidPayloadCount(4);
+        request.setLowDqScoreCount(1);
+
+        DqDiagnoseResponse response = new DqDiagnosisService(gateway, outcomeRecorder).diagnose(request);
+
+        assertEquals("invalid_payload", response.getCause());
+        assertEquals(0.95f, response.getConfidence());
+        assertEquals("quarantine", response.getSuggestedAction());
+    }
 }

@@ -100,7 +100,7 @@ public final class CepRuleRuntimeJob {
                         "CEP Kline Kafka Source")
                 .filter(Objects::nonNull)
                 .filter(KlineData::isValid)
-                .filter(kline -> rule.symbol().equals(SymbolUtils.normalizeSymbol(kline.getSymbol())))
+                .filter(kline -> matchesRuleScope(kline, rule))
                 .name("CEP Rule Symbol Filter");
 
         SingleOutputStreamOperator<CepKlineEvent> enriched = klines
@@ -146,8 +146,8 @@ public final class CepRuleRuntimeJob {
                 .name("CEP Late Kline Topic Monitor")
                 .uid("cep-late-monitor-" + rule.ruleId());
 
-        log.info("Starting real Flink CEP runtime: ruleId={}, version={}, definitionHash={}, symbol={}, steps={}, window={}m",
-                rule.ruleId(), rule.ruleVersion(), rule.definitionHash(), rule.symbol(),
+        log.info("Starting real Flink CEP runtime: ruleId={}, version={}, definitionHash={}, symbol={}, interval={}, steps={}, window={}m",
+                rule.ruleId(), rule.ruleVersion(), rule.definitionHash(), rule.symbol(), rule.interval(),
                 rule.steps().size(), rule.windowSizeMinutes());
         env.execute("CEP Rule Runtime " + rule.ruleId() + "@" + rule.ruleVersion());
     }
@@ -185,6 +185,13 @@ public final class CepRuleRuntimeJob {
             tail = pattern.followedBy(second.patternName()).where(new CepRuleCondition(second));
         }
         return tail.within(Duration.ofMinutes(rule.windowSizeMinutes()));
+    }
+
+    static boolean matchesRuleScope(KlineData kline, CepRuleDefinition rule) {
+        return kline != null
+                && rule != null
+                && rule.symbol().equals(SymbolUtils.normalizeSymbol(kline.getSymbol()))
+                && rule.interval().equalsIgnoreCase(kline.getInterval());
     }
 
     private static KafkaSink<String> jsonSink(String servers, String topic, String transactionPrefix) {
@@ -273,6 +280,7 @@ public final class CepRuleRuntimeJob {
             metadata.put("ruleVersion", rule.ruleVersion());
             metadata.put("definitionHash", rule.definitionHash());
             metadata.put("ruleName", rule.ruleName());
+            metadata.put("interval", rule.interval());
             metadata.put("windowSizeMinutes", rule.windowSizeMinutes());
             metadata.put("matchedPatternNames", rule.steps().stream()
                     .map(CepRuleDefinition.Step::patternName).toList());

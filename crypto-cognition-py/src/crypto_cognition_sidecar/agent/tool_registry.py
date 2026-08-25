@@ -32,6 +32,49 @@ from crypto_cognition_sidecar.observability.metrics import record_agent_tool_inv
 logger = logging.getLogger("crypto_cognition_sidecar.agent.tool_registry")
 
 
+def _validate_tool_args(schema: dict[str, Any], args: Any) -> str | None:
+    """校验工具使用的 JSON Schema 子集，返回稳定且不泄露参数值的错误码。"""
+    if not isinstance(args, dict):
+        return "expected_object"
+    required = schema.get("required", [])
+    for name in required:
+        if name not in args:
+            return f"missing_required:{name}"
+
+    properties = schema.get("properties", {})
+    for name, value in args.items():
+        rule = properties.get(name)
+        if not isinstance(rule, dict):
+            continue
+        expected = rule.get("type")
+        if expected and not _matches_json_type(value, expected):
+            return f"invalid_type:{name}"
+        if "enum" in rule and value not in rule["enum"]:
+            return f"invalid_enum:{name}"
+        if isinstance(value, str) and "minLength" in rule and len(value) < rule["minLength"]:
+            return f"below_min_length:{name}"
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if "minimum" in rule and value < rule["minimum"]:
+                return f"below_minimum:{name}"
+            if "maximum" in rule and value > rule["maximum"]:
+                return f"above_maximum:{name}"
+    return None
+
+
+def _matches_json_type(value: Any, expected: str | list[str]) -> bool:
+    expected_types = [expected] if isinstance(expected, str) else expected
+    checks = {
+        "object": lambda item: isinstance(item, dict),
+        "array": lambda item: isinstance(item, list),
+        "string": lambda item: isinstance(item, str),
+        "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+        "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+        "boolean": lambda item: isinstance(item, bool),
+        "null": lambda item: item is None,
+    }
+    return any(checks.get(kind, lambda _: True)(value) for kind in expected_types)
+
+
 class ToolRegistry:
     """工具注册中心（单例）。"""
 
@@ -123,6 +166,14 @@ class ToolRegistry:
                 tool_name=tool_name,
                 success=False,
                 error=f"tool_not_registered: {tool_name}",
+            )
+        validation_error = _validate_tool_args(tool.schema().input_schema, args)
+        if validation_error:
+            record_agent_tool_invocation(tool_name, "failure")
+            return Observation(
+                tool_name=tool_name,
+                success=False,
+                error=f"invalid_tool_arguments:{validation_error}",
             )
         observation = await tool.execute(args)
         record_agent_tool_invocation(tool_name, "success" if observation.success else "failure")

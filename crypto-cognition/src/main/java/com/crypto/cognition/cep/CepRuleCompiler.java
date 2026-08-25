@@ -196,6 +196,7 @@ public class CepRuleCompiler {
             ObjectNode rootNode = objectMapper.createObjectNode();
             rootNode.put("ruleName", "本地正则规则引擎编译: " + naturalLanguage);
             rootNode.put("symbol", symbol);
+            rootNode.put("interval", "1m");
             rootNode.put("windowSizeMinutes", windowSizeMinutes);
 
             ArrayNode stepsNode = objectMapper.createArrayNode();
@@ -287,7 +288,7 @@ public class CepRuleCompiler {
 
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             log.error("本地正则编译 Flink CEP 规则发生严重异常: {}", e.getMessage(), e);
-            return "{\"ruleName\":\"Fallback\",\"symbol\":\"" + defaultSymbol + "\",\"windowSizeMinutes\":10,\"steps\":[{\"patternName\":\"prev\",\"conditionType\":\"PRICE_SPIKE\",\"operator\":\"GREATER_THAN\",\"value\":\"2.0\"}]}";
+            return "{\"ruleName\":\"Fallback\",\"symbol\":\"" + defaultSymbol + "\",\"interval\":\"1m\",\"windowSizeMinutes\":10,\"steps\":[{\"patternName\":\"prev\",\"conditionType\":\"PRICE_SPIKE\",\"operator\":\"GREATER_THAN\",\"value\":\"2.0\"}]}";
         }
     }
 

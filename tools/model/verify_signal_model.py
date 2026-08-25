@@ -132,9 +132,14 @@ def check_manifest_consistency(
             )
     else:
         algorithm = str(metrics.get("algorithm", ""))
-        if algorithm != "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE":
+        if algorithm != "LOGISTIC_REGRESSION_ONNX":
             failures.append(
                 "non-synthetic metrics must describe the deployed ONNX model algorithm"
+            )
+        validation = manifest.get("validation") or dataset.get("validation") or {}
+        if validation.get("method") != "CHRONOLOGICAL_PURGED_HOLDOUT":
+            failures.append(
+                "non-synthetic artifacts require chronological purged holdout validation"
             )
 
     artifacts = manifest.get("artifacts") or {}

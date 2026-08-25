@@ -19,13 +19,16 @@ class DataQualityDiagnoser:
         response = await complete_llm(
             system_prompt=(
                 "你是加密市场数据质量诊断引擎。只返回 JSON；cause 只能是 clock_skew、"
-                "latency_spike、seq_gap、unknown，suggestedAction 只能是 quarantine、"
+                "latency_spike、seq_gap、low_dq_score、invalid_payload、unknown，"
+                "suggestedAction 只能是 quarantine、"
                 "throttle、warn、ignore，confidence 必须在 0 到 1 之间。"
             ),
             user_message=(
                 f"交易对={request.symbol}\n来源={request.source}\n事件时间={request.event_time}\n"
                 f"总数={request.total_count}\n时钟偏移={request.clock_skew_count}\n"
                 f"延迟尖峰={request.latency_spike_count}\n序列缺口={request.seq_gap_count}\n"
+                f"低质量分={request.low_dq_score_count}\n非法载荷={request.invalid_payload_count}\n"
+                f"未知原因={request.unknown_reason_count}\n"
                 f"平均质量分={request.avg_dq_score:.4f}\n原因码={request.reason_codes or []}\n"
                 f"原因详情={request.reason_details or []}"
             ),

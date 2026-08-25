@@ -28,14 +28,24 @@
               <el-option v-for="sym in symbolOptions" :key="sym" :label="sym" :value="sym" />
             </el-select>
           </div>
-          <div class="header-right font-mono" v-if="activeSessionId">
-            Trace ID: {{ activeSessionId.substring(0, 8) }}...
-          </div>
+          <button
+            v-if="activeSessionId"
+            type="button"
+            class="header-right trace-button font-mono"
+            :title="`复制完整 Trace ID：${activeSessionId}`"
+            aria-label="复制完整 Trace ID"
+            @click="copyTraceId"
+          >
+            Trace {{ abbreviatedTraceId }}
+            <span class="trace-copy-hint">复制</span>
+          </button>
         </div>
 
         <div v-if="normalizedContext.label" class="chat-context-banner">
           <span class="chat-context-eyebrow">CONTEXT</span>
-          <span>{{ normalizedContext.label }}</span>
+          <span class="chat-context-label" :title="normalizedContext.label">
+            {{ normalizedContext.label }}
+          </span>
           <span v-if="normalizedContext.alertId" class="chat-context-alert"
             >告警 {{ normalizedContext.alertId }}</span
           >
@@ -108,6 +118,24 @@ const currentSymbol = ref('BTC-USDT')
 const messages = ref([])
 const inputMessage = ref('')
 const messagesContainer = ref(null)
+const abbreviatedTraceId = computed(() => {
+  if (!activeSessionId.value) return ''
+  if (activeSessionId.value.length <= 16) return activeSessionId.value
+  return `${activeSessionId.value.slice(0, 8)}…${activeSessionId.value.slice(-4)}`
+})
+
+const copyTraceId = () => {
+  if (!activeSessionId.value) return
+  const clipboard = navigator.clipboard
+  if (!clipboard?.writeText) {
+    ElMessage.error('当前浏览器不支持自动复制，请手动选择 Trace ID')
+    return
+  }
+  clipboard
+    .writeText(activeSessionId.value)
+    .then(() => ElMessage.success('Trace ID 已复制'))
+    .catch(() => ElMessage.error('复制失败，请手动选择 Trace ID'))
+}
 // F8：长时 ReAct 推理的中止控制器 + 输入草稿持久化
 const chatAbort = ref(null)
 const DRAFT_KEY = 'copilot:chat:draft'

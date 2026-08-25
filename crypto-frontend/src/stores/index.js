@@ -10,7 +10,7 @@ export const useAppStore = defineStore('app', () => {
   const wsReconnecting = ref(false)
 
   // 系统状态
-  const systemHealth = ref('healthy') // healthy, degraded, offline
+  const systemHealth = ref('checking') // checking, healthy, degraded, offline
   const lastDataUpdate = ref(null)
 
   // 服务状态
@@ -36,15 +36,11 @@ export const useAppStore = defineStore('app', () => {
     wsConnected.value = status
     if (status) {
       wsReconnecting.value = false
-      systemHealth.value = 'healthy'
     }
   }
 
   const setWsReconnecting = (status) => {
     wsReconnecting.value = status
-    if (status) {
-      systemHealth.value = 'degraded'
-    }
   }
 
   const updatePrice = (symbol, priceData) => {
@@ -77,6 +73,16 @@ export const useAppStore = defineStore('app', () => {
   const updateServiceStatus = (service, status) => {
     if (serviceStatus.value[service] !== undefined) {
       serviceStatus.value[service] = status
+      const values = Object.values(serviceStatus.value)
+      if (values.some((value) => value === 'error' || value === 'offline')) {
+        systemHealth.value = 'degraded'
+      } else if (values.some((value) => value === 'warning' || value === 'degraded')) {
+        systemHealth.value = 'degraded'
+      } else if (values.every((value) => value === 'healthy')) {
+        systemHealth.value = 'healthy'
+      } else {
+        systemHealth.value = 'checking'
+      }
     }
   }
 

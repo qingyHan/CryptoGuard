@@ -22,6 +22,7 @@ public record CepRuleDefinition(
         String definitionHash,
         String ruleName,
         String symbol,
+        String interval,
         int windowSizeMinutes,
         List<Step> steps) implements Serializable {
 
@@ -52,6 +53,7 @@ public record CepRuleDefinition(
             }
             String ruleName = requiredText(root, "ruleName");
             String symbol = SymbolUtils.normalizeSymbol(requiredText(root, "symbol"));
+            String interval = optionalText(root, "interval", "1m").toLowerCase();
             int window = root.path("windowSizeMinutes").asInt(-1);
             JsonNode stepNodes = root.path("steps");
             List<Step> steps = new ArrayList<>();
@@ -64,12 +66,12 @@ public record CepRuleDefinition(
                             decimal(step, "value")));
                 }
             }
-            String canonicalIdentity = symbol + "|" + window + "|" + JsonUtil.toJson(steps);
+            String canonicalIdentity = symbol + "|" + interval + "|" + window + "|" + JsonUtil.toJson(steps);
             String digest = sha256(canonicalIdentity).substring(0, 16);
             String ruleId = optionalText(root, "ruleId", "cep-" + digest);
             String ruleVersion = optionalText(root, "ruleVersion", digest);
             CepRuleDefinition definition = new CepRuleDefinition(
-                    ruleId, ruleVersion, digest, ruleName, symbol, window, steps);
+                    ruleId, ruleVersion, digest, ruleName, symbol, interval, window, steps);
             definition.validate();
             return definition;
         } catch (IllegalArgumentException exception) {
@@ -94,6 +96,9 @@ public record CepRuleDefinition(
         }
         if (symbol == null || !symbol.matches("[A-Z0-9]{1,20}-[A-Z0-9]{1,20}")) {
             throw new IllegalArgumentException("rule symbol must use normalized BASE-QUOTE format");
+        }
+        if (interval == null || !Set.of("1m", "5m", "15m", "1h").contains(interval)) {
+            throw new IllegalArgumentException("rule interval must be one of 1m, 5m, 15m or 1h");
         }
         if (windowSizeMinutes < 1 || windowSizeMinutes > 1440) {
             throw new IllegalArgumentException("windowSizeMinutes must be between 1 and 1440");

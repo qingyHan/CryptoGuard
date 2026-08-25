@@ -6,6 +6,10 @@
         :connected="fallbackAvailable"
         :reconnecting="wsReconnecting"
         title=""
+        live-label="实时推送"
+        standby-label="定时刷新"
+        offline-label="链路离线"
+        reconnecting-label="正在重连"
         variant="inline"
         compact
       />
@@ -45,10 +49,6 @@ defineOptions({ name: 'MarketRealtimeToolbar' })
 
 defineProps({
   isLive: {
-    type: Boolean,
-    default: false
-  },
-  wsConnected: {
     type: Boolean,
     default: false
   },

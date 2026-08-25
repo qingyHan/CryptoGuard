@@ -74,6 +74,17 @@ class TechnicalIndicatorsTest {
         assertTrue(rsi > 70, "RSI for uptrend should be > 70, got: " + rsi);
     }
 
+    @Test
+    @DisplayName("calculateRSI: 完全横盘应为中性 50")
+    void calculateRsiFlatSeriesReturnsNeutral() {
+        List<KlineData> klines = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            klines.add(kline(100, 100, 100, 100, 1000));
+        }
+
+        assertEquals(50.0, TechnicalIndicators.calculateRSI(klines, 14));
+    }
+
     // ========== SMA ==========
 
     @Test

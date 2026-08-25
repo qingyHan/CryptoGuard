@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+import asyncpg
+import httpx
+import redis.asyncio as redis
 from fastapi import APIRouter
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
@@ -26,17 +30,91 @@ async def ready() -> dict:
     生产环境推荐 Java 侧通过本端点判定是否流量切入。
     """
     s = get_settings()
+    probe_results = await asyncio.gather(
+        _probe_redis(s.redis),
+        _probe_postgres(s.postgres),
+        _probe_clickhouse(s.clickhouse),
+        return_exceptions=True,
+    )
+    redis_reachable, postgres_reachable, clickhouse_reachable = (
+        result is True for result in probe_results
+    )
+    llm_configured = bool(s.llm.primary_api_key and s.llm.primary_base_url and s.llm.primary_model)
+    llm_required = s.service.env == "prod"
     checks = {
         "config_loaded": True,
-        "has_llm_key": bool(s.llm.primary_api_key),
-        "has_llm_url": bool(s.llm.primary_base_url),
-        "has_llm_model": bool(s.llm.primary_model),
-        "redis_configured": bool(s.redis.redis_host),
-        "postgres_configured": bool(s.postgres.pg_host),
-        "clickhouse_configured": bool(s.clickhouse.clickhouse_host),
+        "llm_configured": llm_configured,
+        "redis_reachable": redis_reachable,
+        "postgres_reachable": postgres_reachable,
+        "clickhouse_reachable": clickhouse_reachable,
     }
-    all_ok = all(checks.values())
-    return {"ready": all_ok, "checks": checks, "env": s.service.env}
+    dependencies_ready = redis_reachable and postgres_reachable and clickhouse_reachable
+    all_ok = dependencies_ready and (llm_configured or not llm_required)
+    return {
+        "ready": all_ok,
+        "degraded": not llm_configured,
+        "inferenceMode": "llm" if llm_configured else "deterministic",
+        "checks": checks,
+        "env": s.service.env,
+    }
+
+
+async def _probe_redis(settings) -> bool:
+    client = redis.Redis.from_url(
+        settings.url,
+        socket_connect_timeout=0.75,
+        socket_timeout=0.75,
+    )
+    try:
+        return bool(await asyncio.wait_for(client.ping(), timeout=1.0))
+    except Exception as exc:  # noqa: BLE001 - readiness 必须把依赖异常折叠为 false
+        logger.debug("Redis readiness probe failed: %s", type(exc).__name__)
+        return False
+    finally:
+        try:
+            await client.aclose()
+        except Exception as exc:  # noqa: BLE001 - 关闭失败不能覆盖真实探针结果
+            logger.debug("Redis readiness client close failed: %s", type(exc).__name__)
+
+
+async def _probe_postgres(settings) -> bool:
+    connection = None
+    try:
+        connection = await asyncpg.connect(
+            host=settings.pg_host,
+            port=settings.pg_port,
+            database=settings.pg_database,
+            user=settings.pg_user,
+            password=settings.pg_password or None,
+            ssl=False if settings.pg_sslmode == "disable" else settings.pg_sslmode,
+            timeout=1.0,
+        )
+        return await connection.fetchval("SELECT 1") == 1
+    except Exception as exc:  # noqa: BLE001 - readiness 必须把依赖异常折叠为 false
+        logger.debug("PostgreSQL readiness probe failed: %s", type(exc).__name__)
+        return False
+    finally:
+        if connection is not None:
+            try:
+                await connection.close(timeout=1.0)
+            except Exception as exc:  # noqa: BLE001 - 关闭失败不能把 ready 端点变成 500
+                logger.debug("PostgreSQL readiness connection close failed: %s", type(exc).__name__)
+
+
+async def _probe_clickhouse(settings) -> bool:
+    scheme = "https" if settings.clickhouse_secure else "http"
+    auth = None
+    if settings.clickhouse_user:
+        auth = httpx.BasicAuth(settings.clickhouse_user, settings.clickhouse_password)
+    try:
+        async with httpx.AsyncClient(timeout=1.0, auth=auth) as client:
+            response = await client.get(
+                f"{scheme}://{settings.clickhouse_host}:{settings.clickhouse_port}/ping"
+            )
+            return response.status_code == 200 and response.text.strip() == "Ok."
+    except Exception as exc:  # noqa: BLE001 - readiness 必须把依赖异常折叠为 false
+        logger.debug("ClickHouse readiness probe failed: %s", type(exc).__name__)
+        return False
 
 
 @router.get("/metrics")

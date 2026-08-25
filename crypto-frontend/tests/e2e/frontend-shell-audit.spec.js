@@ -3,7 +3,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { installBackendFreeBrowserMocks } from './support/backend-free-browser.js'
 
-const auditOutputDir = path.resolve('output/playwright/frontend-shell-audit-2026-08-21')
+const auditOutputDir = path.resolve('output/playwright/frontend-shell-audit-2026-08-25')
 
 const ok = (route, data) =>
   route.fulfill({
@@ -201,5 +201,79 @@ test.describe('应用外壳视觉与交互审查', () => {
     await dialog.getByRole('button', { name: '取消' }).click()
     await expect(dialog).toBeHidden()
     await expect(page).toHaveURL(/\/alerts$/)
+  })
+
+  test('移动侧栏品牌完整、可关闭且焦点返回触发按钮', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/login?redirect=/dashboard')
+    await page.getByRole('button', { name: /进入本地演示/ }).click()
+    await expect(page).toHaveURL(/\/dashboard$/)
+
+    const toggle = page.getByRole('button', { name: '打开侧边导航' })
+    await toggle.click()
+    const aside = page.locator('#primary-navigation')
+    await expect(aside).toHaveClass(/is-mobile-open/)
+    await expect(page.getByText('CryptoGuard', { exact: true })).toBeVisible()
+    await page.waitForTimeout(300)
+    await expect(page.locator('.el-message')).toHaveCount(0, { timeout: 5_000 })
+
+    const geometry = await page.evaluate(() => {
+      const aside = document.querySelector('#primary-navigation').getBoundingClientRect()
+      const title = document.querySelector('.logo-title').getBoundingClientRect()
+      const close = document.querySelector('.mobile-close-button').getBoundingClientRect()
+      return {
+        asideLeft: aside.left,
+        asideRight: aside.right,
+        titleRight: title.right,
+        closeLeft: close.left,
+        viewportWidth: window.innerWidth
+      }
+    })
+    expect(geometry.asideLeft).toBe(0)
+    expect(geometry.asideRight).toBeLessThanOrEqual(geometry.viewportWidth)
+    expect(geometry.titleRight).toBeLessThanOrEqual(geometry.closeLeft)
+
+    await page.screenshot({
+      path: path.join(auditOutputDir, '05-dashboard-mobile-navigation.png'),
+      fullPage: true
+    })
+
+    await page.getByRole('button', { name: '关闭侧边导航' }).click()
+    await expect(aside).not.toHaveClass(/is-mobile-open/)
+    await expect(toggle).toBeFocused()
+  })
+
+  test('低高度桌面保留品牌、导航与系统状态，并区分全局和页面刷新语义', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.goto('/login?redirect=/dashboard')
+    await page.getByRole('button', { name: /进入本地演示/ }).click()
+    await expect(page).toHaveURL(/\/dashboard$/)
+
+    await expect(page.locator('.logo')).toBeVisible()
+    await expect(page.locator('.system-status')).toBeVisible()
+    const shellGeometry = await page.evaluate(() => {
+      const aside = document.querySelector('#primary-navigation').getBoundingClientRect()
+      const logo = document.querySelector('.logo').getBoundingClientRect()
+      const status = document.querySelector('.system-status').getBoundingClientRect()
+      return {
+        asideTop: aside.top,
+        asideBottom: aside.bottom,
+        logoTop: logo.top,
+        statusBottom: status.bottom
+      }
+    })
+    expect(shellGeometry.logoTop).toBeGreaterThanOrEqual(shellGeometry.asideTop)
+    expect(shellGeometry.statusBottom).toBeLessThanOrEqual(shellGeometry.asideBottom)
+
+    await page.getByRole('menuitem', { name: '行情中心' }).click()
+    await expect(page).toHaveURL(/\/market$/)
+    const localRefreshState = page.locator('.realtime-status-bar .stat-value')
+    await expect(localRefreshState).toHaveText(/实时推送|定时刷新|链路离线|正在重连/)
+    await expect(localRefreshState).not.toHaveText('POLLING')
+    expect(await page.getByText('POLLING', { exact: true }).count()).toBeLessThanOrEqual(1)
+    await page.screenshot({
+      path: path.join(auditOutputDir, '06-market-low-height-polling.png'),
+      fullPage: true
+    })
   })
 })

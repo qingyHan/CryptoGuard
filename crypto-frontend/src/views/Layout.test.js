@@ -250,7 +250,7 @@ describe('Layout view', () => {
     const appStore = useAppStore()
 
     expect(appStore.unreadAlertCount).toBe(0)
-    expect(appStore.systemHealth).toBe('warning')
+    expect(appStore.systemHealth).toBe('degraded')
     expect(devLog.devError).toHaveBeenCalledWith('Failed to fetch unread count:', error)
 
     wrapper.unmount()
@@ -273,6 +273,7 @@ describe('Layout view', () => {
     const aside = wrapper.find('.layout-aside')
 
     expect(aside.classes()).toContain('is-mobile')
+    expect(aside.attributes('width')).toBe('min(280px, calc(100vw - 32px))')
     expect(aside.classes()).not.toContain('is-mobile-open')
     expect(wrapper.find('.mobile-nav-backdrop').exists()).toBe(false)
 

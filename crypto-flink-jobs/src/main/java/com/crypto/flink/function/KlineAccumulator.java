@@ -34,4 +34,6 @@ public class KlineAccumulator implements Serializable {
      */
     Long firstTradeTime;
     Long lastTradeTime;
+    String firstTradeOrderKey;
+    String lastTradeOrderKey;
 }

@@ -312,47 +312,9 @@ public class TechnicalIndicators {
         if (klines == null || klines.size() < period + 1) {
             return 50.0;
         }
-
-        BigDecimal periodBD = BigDecimal.valueOf(period);
-        BigDecimal periodMinus1 = BigDecimal.valueOf(period - 1);
-
-        // Step 1: 计算初始 SMA（前 period 根 K 线）
-        BigDecimal gainSum = BigDecimal.ZERO;
-        BigDecimal lossSum = BigDecimal.ZERO;
-        int startIdx = 1; // 从第二根开始，因为需要与前一根比较
-        for (int i = startIdx; i <= period; i++) {
-            BigDecimal change = klines.get(i).getClose()
-                    .subtract(klines.get(i - 1).getClose());
-            if (change.compareTo(BigDecimal.ZERO) > 0) {
-                gainSum = gainSum.add(change);
-            } else {
-                lossSum = lossSum.add(change.abs());
-            }
-        }
-
-        BigDecimal avgGain = gainSum.divide(periodBD, SCALE, ROUNDING);
-        BigDecimal avgLoss = lossSum.divide(periodBD, SCALE, ROUNDING);
-
-        // Step 2: Wilder's 指数平滑递推
-        for (int i = period + 1; i < klines.size(); i++) {
-            BigDecimal change = klines.get(i).getClose()
-                    .subtract(klines.get(i - 1).getClose());
-            BigDecimal currentGain = change.compareTo(BigDecimal.ZERO) > 0 ? change : BigDecimal.ZERO;
-            BigDecimal currentLoss = change.compareTo(BigDecimal.ZERO) < 0 ? change.abs() : BigDecimal.ZERO;
-
-            // Wilder's smoothing: avg = (prev * (period-1) + current) / period
-            avgGain = avgGain.multiply(periodMinus1).add(currentGain).divide(periodBD, SCALE, ROUNDING);
-            avgLoss = avgLoss.multiply(periodMinus1).add(currentLoss).divide(periodBD, SCALE, ROUNDING);
-        }
-
-        if (avgLoss.compareTo(BigDecimal.ZERO) == 0) return 100.0;
-
-        BigDecimal rs = avgGain.divide(avgLoss, SCALE, ROUNDING);
-
-        return BigDecimal.valueOf(100)
-                .subtract(BigDecimal.valueOf(100)
-                        .divide(BigDecimal.ONE.add(rs), SCALE, ROUNDING))
-                .doubleValue();
+        List<BigDecimal> closes = klines.stream().map(KlineData::getClose).toList();
+        BigDecimal rsi = TechnicalFeatureSnapshotCalculator.calculateRsi(closes, period);
+        return rsi == null ? 50.0 : rsi.doubleValue();
     }
 
     // ========== VWAP ==========

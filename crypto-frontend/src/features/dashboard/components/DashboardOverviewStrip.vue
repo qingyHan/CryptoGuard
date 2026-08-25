@@ -96,7 +96,10 @@
           </div>
           <div class="stat-item">
             <span class="stat-label">延迟</span>
-            <span class="stat-value" :class="coreData.dataLatency > 100 ? 'warning' : ''">
+            <span
+              class="stat-value data-latency"
+              :class="coreData.dataLatency > 100 ? 'warning' : ''"
+            >
               <AnimatedNumber :value="coreData.dataLatency" :formatter="formatNumber" />
               <small>ms</small>
             </span>

@@ -17,7 +17,7 @@ class HistoryBackfillJobTest {
     @Test
     void insertSqlShouldTargetCanonicalSchemas() {
         assertEquals(
-                "INSERT INTO dws_kline_1m (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO dws_kline_1m (std_symbol, open_time, close_time, open, high, low, close, volume, quote_volume, trades, version) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 HistoryBackfillJob.INSERT_DWS_SQL);
         assertEquals(
                 "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) VALUES (?,?,?,?,?,?)",

@@ -110,13 +110,23 @@ class DqDiagnoseRequest(BaseSchema):
     clock_skew_count: int
     latency_spike_count: int
     seq_gap_count: int
+    low_dq_score_count: int = 0
+    invalid_payload_count: int = 0
+    unknown_reason_count: int = 0
     avg_dq_score: float
     reason_codes: list[str] | None = None
     reason_details: list[str] | None = None
 
 
 class DqDiagnoseResponse(BaseSchema):
-    cause: Literal["clock_skew", "latency_spike", "seq_gap", "unknown"]
+    cause: Literal[
+        "clock_skew",
+        "latency_spike",
+        "seq_gap",
+        "low_dq_score",
+        "invalid_payload",
+        "unknown",
+    ]
     confidence: float = Field(ge=0.0, le=1.0)
     suggested_action: Literal["quarantine", "throttle", "warn", "ignore"]
     reason: str = Field(min_length=1, max_length=1000)

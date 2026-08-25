@@ -63,7 +63,7 @@ class BaselineWeightProviderTest {
         BaselineWeightProvider.BaselineIdentity identity = provider.identity();
         assertTrue(identity.verified());
         assertEquals(properties.getBaselineArtifactSha256(), identity.artifactSha256());
-        assertEquals("v2-xgboost", identity.weightsVersion());
+        assertEquals("bootstrap-2026-08", identity.weightsVersion());
     }
 
     @Test

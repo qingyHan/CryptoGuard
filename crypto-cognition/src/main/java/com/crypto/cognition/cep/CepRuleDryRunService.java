@@ -19,13 +19,14 @@ import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * CEP 规则 30 天历史数据确定性近似回放服务。
  * <p>
- * 从 ClickHouse 加载指定交易对过去 30 天的 1m 极细粒度 K 线数据（约 43200 条记录），
- * 当前只支持一到两步、分钟 K 线顺序匹配；它不是 Flink CEP NFA 的等价执行器，也不单独构成发布准入。
+ * 从 ClickHouse 加载规则指定周期的 K 线数据，当前只支持一到两步顺序匹配；
+ * 它不是 Flink CEP NFA 的等价执行器，也不单独构成发布准入。
  * 返回值会显式携带引擎类型、覆盖窗口和限制，避免把近似结果误解为线上等价性证明。
  * </p>
  *
@@ -40,6 +41,16 @@ public class CepRuleDryRunService {
             "PRICE_ABOVE", "PRICE_BELOW", "VOLATILITY_ANOMALY", "VOLUME_ANOMALY", "PRICE_SPIKE", "PRICE_DROP");
     private static final Set<String> SUPPORTED_OPERATORS = Set.of(
             "GREATER_THAN", "LESS_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN_OR_EQUAL");
+    private static final Map<String, String> INTERVAL_TABLES = Map.of(
+            "1m", "dws_kline_1m",
+            "5m", "dws_kline_5m",
+            "15m", "dws_kline_15m",
+            "1h", "dws_kline_1h");
+    private static final Map<String, Integer> INTERVAL_MINUTES = Map.of(
+            "1m", 1,
+            "5m", 5,
+            "15m", 15,
+            "1h", 60);
 
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -57,6 +68,7 @@ public class CepRuleDryRunService {
     public static class CepDryRunResult {
         private String ruleName;
         private String symbol;
+        private String interval;
         private int totalTriggers;
         private double triggerFrequencyPerDay;
         private List<String> matchedTimes;
@@ -94,15 +106,17 @@ public class CepRuleDryRunService {
             JsonNode root = objectMapper.readTree(compiledRuleJson);
             String ruleName = root.has("ruleName") ? root.get("ruleName").asText() : "未命名 CEP 规则";
             String symbol = root.has("symbol") ? root.get("symbol").asText() : "";
+            String interval = root.has("interval") ? root.get("interval").asText() : "1m";
             int windowSizeMinutes = root.has("windowSizeMinutes") ? root.get("windowSizeMinutes").asInt() : 10;
-            JsonNode stepsNode = validateRule(root, symbol, windowSizeMinutes);
+            JsonNode stepsNode = validateRule(root, symbol, interval, windowSizeMinutes);
 
-            // 1. 从 ClickHouse 拉取过去 30 天的 1分钟 K 线数据
+            // 1. 从 ClickHouse 拉取规则周期对应的过去 30 天 K 线数据。
             LocalDateTime endTime = DateTimeUtil.nowUtc();
             LocalDateTime startTime = endTime.minusDays(30);
 
+            String table = INTERVAL_TABLES.get(interval);
             String sql = "SELECT std_symbol AS symbol, open_time, open, high, low, close, volume " +
-                    "FROM dws_kline_1m " +
+                    "FROM " + table + " " +
                     "WHERE std_symbol = ? AND open_time >= ? AND open_time <= ? " +
                     "ORDER BY open_time ASC";
 
@@ -145,7 +159,10 @@ public class CepRuleDryRunService {
                     for (int i = 0; i < klines.size(); i++) {
                         if (matchStep(klines, i, stepA)) {
                             // 在后续的 windowSizeMinutes 窗口内寻找 stepB
-                            int maxLookAhead = Math.min(klines.size(), i + windowSizeMinutes + 1);
+                            int intervalMinutes = INTERVAL_MINUTES.get(interval);
+                            int lookAheadBars = Math.max(1,
+                                    (windowSizeMinutes + intervalMinutes - 1) / intervalMinutes);
+                            int maxLookAhead = Math.min(klines.size(), i + lookAheadBars + 1);
                             for (int j = i + 1; j < maxLookAhead; j++) {
                                 if (matchStep(klines, j, stepB)) {
                                     if (j > lastMatchedIndex) {
@@ -186,6 +203,7 @@ public class CepRuleDryRunService {
             return CepDryRunResult.builder()
                     .ruleName(ruleName)
                     .symbol(symbol)
+                    .interval(interval)
                     .totalTriggers(totalTriggers)
                     .triggerFrequencyPerDay(frequency)
                     .matchedTimes(matchedTimes)
@@ -196,7 +214,7 @@ public class CepRuleDryRunService {
                     .observedDays(observedDays)
                     .limitations(List.of(
                             "supports one or two ordered steps only",
-                            "uses 1m kline rows rather than the production event stream",
+                            "uses " + interval + " kline rows rather than the production event stream",
                             "does not reproduce Flink CEP contiguity, after-match skip, watermark or late-event semantics"))
                     .build();
 
@@ -208,12 +226,15 @@ public class CepRuleDryRunService {
         }
     }
 
-    private JsonNode validateRule(JsonNode root, String symbol, int windowSizeMinutes) {
+    private JsonNode validateRule(JsonNode root, String symbol, String interval, int windowSizeMinutes) {
         if (symbol == null || symbol.isBlank()) {
             throw new IllegalArgumentException("rule symbol is required");
         }
         if (windowSizeMinutes < 1 || windowSizeMinutes > 1_440) {
             throw new IllegalArgumentException("windowSizeMinutes must be between 1 and 1440");
+        }
+        if (!INTERVAL_TABLES.containsKey(interval)) {
+            throw new IllegalArgumentException("rule interval must be one of 1m, 5m, 15m or 1h");
         }
         JsonNode steps = root.get("steps");
         if (steps == null || !steps.isArray() || steps.isEmpty() || steps.size() > 2) {

@@ -17,7 +17,7 @@ import java.util.Set;
 public class DqDiagnosisService {
 
     private static final Set<String> ALLOWED_CAUSES =
-            Set.of("clock_skew", "latency_spike", "seq_gap", "unknown");
+            Set.of("clock_skew", "latency_spike", "seq_gap", "low_dq_score", "invalid_payload", "unknown");
     private static final Set<String> ALLOWED_ACTIONS =
             Set.of("quarantine", "throttle", "warn", "ignore");
 
@@ -82,7 +82,20 @@ public class DqDiagnosisService {
 
     private static DqDiagnoseResponse deterministicFallback(DqDiagnoseRequest request) {
         DqDiagnoseResponse response = new DqDiagnoseResponse();
-        if (request.getClockSkewCount() > 0
+        if (request.getInvalidPayloadCount() > 0
+                && request.getInvalidPayloadCount() >= request.getLowDqScoreCount()
+                && request.getInvalidPayloadCount() >= request.getClockSkewCount()
+                && request.getInvalidPayloadCount() >= request.getLatencySpikeCount()
+                && request.getInvalidPayloadCount() >= request.getSeqGapCount()) {
+            populate(response, "invalid_payload", 0.95f, "quarantine",
+                    "规则自愈退避防线：检测到字段或时间戳不合法的数据。");
+        } else if (request.getLowDqScoreCount() > 0
+                && request.getLowDqScoreCount() >= request.getClockSkewCount()
+                && request.getLowDqScoreCount() >= request.getLatencySpikeCount()
+                && request.getLowDqScoreCount() >= request.getSeqGapCount()) {
+            populate(response, "low_dq_score", 0.85f, "quarantine",
+                    "规则自愈退避防线：检测到质量评分低于准入阈值的数据。");
+        } else if (request.getClockSkewCount() > 0
                 && request.getClockSkewCount() >= request.getLatencySpikeCount()
                 && request.getClockSkewCount() >= request.getSeqGapCount()) {
             populate(response, "clock_skew", 0.90f, "throttle",

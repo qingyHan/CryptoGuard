@@ -28,10 +28,11 @@ public final class TechnicalFeatureSnapshotCalculator {
             return null;
         }
 
-        int start = safeCloses.size() - period;
+        BigDecimal periodValue = BigDecimal.valueOf(period);
+        BigDecimal periodMinusOne = BigDecimal.valueOf(period - 1L);
         BigDecimal gain = BigDecimal.ZERO;
         BigDecimal loss = BigDecimal.ZERO;
-        for (int i = start; i < safeCloses.size(); i++) {
+        for (int i = 1; i <= period; i++) {
             BigDecimal current = safeCloses.get(i);
             BigDecimal previous = safeCloses.get(i - 1);
             BigDecimal delta = current.subtract(previous);
@@ -42,8 +43,22 @@ public final class TechnicalFeatureSnapshotCalculator {
             }
         }
 
-        BigDecimal avgGain = gain.divide(BigDecimal.valueOf(period), 12, RoundingMode.HALF_UP);
-        BigDecimal avgLoss = loss.divide(BigDecimal.valueOf(period), 12, RoundingMode.HALF_UP);
+        BigDecimal avgGain = gain.divide(periodValue, 12, RoundingMode.HALF_UP);
+        BigDecimal avgLoss = loss.divide(periodValue, 12, RoundingMode.HALF_UP);
+        for (int i = period + 1; i < safeCloses.size(); i++) {
+            BigDecimal delta = safeCloses.get(i).subtract(safeCloses.get(i - 1));
+            BigDecimal currentGain = delta.signum() > 0 ? delta : BigDecimal.ZERO;
+            BigDecimal currentLoss = delta.signum() < 0 ? delta.abs() : BigDecimal.ZERO;
+            avgGain = avgGain.multiply(periodMinusOne)
+                    .add(currentGain)
+                    .divide(periodValue, 12, RoundingMode.HALF_UP);
+            avgLoss = avgLoss.multiply(periodMinusOne)
+                    .add(currentLoss)
+                    .divide(periodValue, 12, RoundingMode.HALF_UP);
+        }
+        if (avgGain.signum() == 0 && avgLoss.signum() == 0) {
+            return new BigDecimal("50.0000");
+        }
         if (avgLoss.compareTo(BigDecimal.ZERO) == 0) {
             return new BigDecimal("100.0000");
         }

@@ -12,6 +12,7 @@ logger = logging.getLogger("cep.cep_compiler")
 class CepRuleCompiler:
     _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
     _MAX_THRESHOLD = Decimal("1000000000000000000")
+    _SUPPORTED_INTERVALS = {"1m", "5m", "15m", "1h"}
     _CONDITION_OPERATORS = {
         "PRICE_SPIKE": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
         "PRICE_DROP": {"GREATER_THAN", "GREATER_THAN_OR_EQUAL"},
@@ -46,6 +47,7 @@ class CepRuleCompiler:
             "输出的 JSON 结构必须包含以下字段：\n"
             "- `ruleName`: 规则中文描述简称\n"
             '- `symbol`: 交易对标识（例如 "BTCUSDT"，若输入未提及，请使用注入的默认值）\n'
+            "- `interval`: K 线周期，只能是 `1m`、`5m`、`15m` 或 `1h`；未明确指定时使用 `1m`\n"
             "- `windowSizeMinutes`: 复杂事件序列允许发生的最大滑动窗口时间（单位：分钟，必须为整数。例如：5分钟内、10分钟内，若未说明则默认为 10）\n"
             "- `steps`: 触发链的有序步骤列表，每个步骤包含：\n"
             '  - `patternName`: 状态机节点名称（如 "first", "second", "current" 等）\n'
@@ -58,6 +60,7 @@ class CepRuleCompiler:
             "{\n"
             '  "ruleName": "BTC价格突破6万且5分钟放量突破",\n'
             '  "symbol": "BTCUSDT",\n'
+            '  "interval": "1m",\n'
             '  "windowSizeMinutes": 5,\n'
             '  "steps": [\n'
             "    {\n"
@@ -81,6 +84,7 @@ class CepRuleCompiler:
             "4. `PRICE_DROP` 的观测值是正数跌幅百分比，必须使用 `GREATER_THAN` 或 `GREATER_THAN_OR_EQUAL`。"
             "5. `PRICE_SPIKE`、振幅和放量同样使用大于类比较符；`PRICE_BELOW` 使用小于类比较符。"
             "6. `steps` 当前必须包含一到两个步骤，与历史 dry-run 能力保持一致。"
+            "7. `interval` 与 `windowSizeMinutes` 含义不同：前者是单根 K 线周期，后者是事件序列最大跨度。"
         )
 
         user_message = f'默认交易对为: {default_symbol}\n请将以下自然语言翻译为 Flink CEP JSON IR:\n"{natural_language}"'
@@ -135,6 +139,10 @@ class CepRuleCompiler:
         symbol = symbol_value.strip()
         if not symbol or len(symbol) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]+", symbol):
             raise ValueError("symbol 必须是安全的交易对标识")
+        interval = str(root.get("interval", "1m")).lower()
+        if interval not in self._SUPPORTED_INTERVALS:
+            raise ValueError("interval 必须是 1m、5m、15m 或 1h")
+        root["interval"] = interval
         for field, pattern in (
             ("ruleId", self._SAFE_IDENTIFIER),
             ("ruleVersion", re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")),

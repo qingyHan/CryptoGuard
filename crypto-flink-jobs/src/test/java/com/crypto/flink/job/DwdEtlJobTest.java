@@ -63,6 +63,20 @@ class DwdEtlJobTest {
     }
 
     @Test
+    void classifyForQuarantineShouldRejectSevereLatencyWhenDqScoreIsMissing() {
+        TradeEvent event = validTradeEvent()
+                .latencyMs(2_500L)
+                .dqScore(null)
+                .build();
+
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(event);
+
+        assertNotNull(rejected);
+        assertEquals("LOW_DQ_SCORE", rejected.getReasonCode());
+        assertEquals(new BigDecimal("0.4000"), event.getDqScore());
+    }
+
+    @Test
     void classifyForQuarantineShouldRejectInvalidPrice() {
         TradeEvent event = validTradeEvent()
                 .price(BigDecimal.ZERO)
@@ -163,7 +177,7 @@ class DwdEtlJobTest {
         KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> harness =
                 new KeyedOneInputStreamOperatorTestHarness<>(
                         operator,
-                        event -> event.getSymbol() + "|" + event.getTradeId(),
+                        DwdEtlJob::deduplicationKey,
                         Types.STRING);
         harness.open();
         try {
@@ -187,6 +201,58 @@ class DwdEtlJobTest {
         } finally {
             harness.close();
         }
+    }
+
+    @Test
+    void tradeDeduplicatorShouldKeepSameTradeIdFromDifferentExchanges() throws Exception {
+        DwdEtlJob.DeduplicationMetrics metrics = new DwdEtlJob.DeduplicationMetrics(
+                new SimpleCounter(),
+                new SimpleCounter(),
+                new SimpleCounter());
+        KeyedProcessOperator<String, TradeEvent, TradeEvent> operator =
+                new KeyedProcessOperator<>(new DwdEtlJob.TradeDeduplicator(metrics));
+        KeyedOneInputStreamOperatorTestHarness<String, TradeEvent, TradeEvent> harness =
+                new KeyedOneInputStreamOperatorTestHarness<>(
+                        operator,
+                        DwdEtlJob::deduplicationKey,
+                        Types.STRING);
+        harness.open();
+        try {
+            TradeEvent okx = validTradeEvent().sourceExchange("OKX").build();
+            TradeEvent binance = validTradeEvent().sourceExchange("Binance").build();
+
+            harness.processElement(okx, okx.getEventTime());
+            harness.processElement(binance, binance.getEventTime());
+
+            List<TradeEvent> output = extractTradeEvents(harness.getOutput());
+            DwdEtlJob.DeduplicationMetrics.Snapshot snapshot = metrics.snapshot();
+
+            assertEquals(2, output.size());
+            assertEquals(2, snapshot.passedTotal());
+            assertEquals(0, snapshot.duplicateDroppedTotal());
+        } finally {
+            harness.close();
+        }
+    }
+
+    @Test
+    void syntheticDeduplicationKeyShouldNormalizeExchangeAndDecimals() {
+        TradeEvent first = validTradeEvent()
+                .sourceExchange(" okx ")
+                .tradeId(null)
+                .price(new BigDecimal("65000.1200"))
+                .quantity(new BigDecimal("0.0500"))
+                .build();
+        TradeEvent sameBusinessTrade = validTradeEvent()
+                .sourceExchange("OKX")
+                .tradeId(null)
+                .price(new BigDecimal("65000.12"))
+                .quantity(new BigDecimal("0.05"))
+                .build();
+
+        assertEquals(
+                DwdEtlJob.deduplicationKey(first),
+                DwdEtlJob.deduplicationKey(sameBusinessTrade));
     }
 
     private List<TradeEvent> extractTradeEvents(ConcurrentLinkedQueue<Object> output) {

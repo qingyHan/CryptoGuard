@@ -54,6 +54,7 @@ test-results/
 # Build
 dist/
 build/
+**/bin/
 crypto-frontend/dist-check/
 *.jar
 !**/wrapper/*.jar

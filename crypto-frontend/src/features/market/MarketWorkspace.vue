@@ -4,7 +4,6 @@
       <div class="market-page-actions">
         <MarketRealtimeToolbar
           :is-live="isLive"
-          :ws-connected="wsConnected"
           :ws-reconnecting="wsReconnecting"
           :fallback-available="!loadError"
           :last-update-time="lastUpdateTime"

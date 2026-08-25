@@ -28,6 +28,7 @@ class CepRuleDefinitionTest {
         CepRuleDefinition second = CepRuleDefinition.parse(json);
 
         assertEquals("BTC-USDT", first.symbol());
+        assertEquals("1m", first.interval());
         assertEquals(first.ruleId(), second.ruleId());
         assertEquals(first.ruleVersion(), second.ruleVersion());
         assertEquals(first.definitionHash(), second.definitionHash());
@@ -37,6 +38,9 @@ class CepRuleDefinitionTest {
         assertFalse(first.definitionHash().equals(changedContent.definitionHash()));
         CepRuleDefinition scaleOnlyDifference = CepRuleDefinition.parse(json.replace("\"2.0\"", "\"2.00\""));
         assertEquals(first.definitionHash(), scaleOnlyDifference.definitionHash());
+        CepRuleDefinition otherInterval = CepRuleDefinition.parse(
+                json.replace("\"windowSizeMinutes\"", "\"interval\":\"5m\",\"windowSizeMinutes\""));
+        assertFalse(first.definitionHash().equals(otherInterval.definitionHash()));
     }
 
     @Test
@@ -61,6 +65,10 @@ class CepRuleDefinitionTest {
         assertThrows(IllegalArgumentException.class, () -> CepRuleDefinition.parse("""
                 {"ruleName":"bad","symbol":"BTC-USDT","windowSizeMinutes":5,
                  "steps":[{"patternName":"a","conditionType":"PRICE_ABOVE","operator":"GREATER_THAN","value":"1e100000"}]}
+                """));
+        assertThrows(IllegalArgumentException.class, () -> CepRuleDefinition.parse("""
+                {"ruleName":"bad","symbol":"BTC-USDT","interval":"30s","windowSizeMinutes":5,
+                 "steps":[{"patternName":"a","conditionType":"PRICE_ABOVE","operator":"GREATER_THAN","value":"2"}]}
                 """));
     }
 

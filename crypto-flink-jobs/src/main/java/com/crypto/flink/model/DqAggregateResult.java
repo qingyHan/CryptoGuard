@@ -46,6 +46,15 @@ public class DqAggregateResult implements Serializable {
     /** 窗口期内检测到序列递增不连续的数量 */
     private int seqGapCount;
 
+    /** 窗口期内低于质量阈值的事件数量 */
+    private int lowDqScoreCount;
+
+    /** 窗口期内字段或时间戳不合法的事件数量 */
+    private int invalidPayloadCount;
+
+    /** 窗口期内无法映射到受控原因码的事件数量 */
+    private int unknownReasonCount;
+
     /** 窗口期内被隔离交易的平均 DQ 评分 */
     private double avgDqScore;
 

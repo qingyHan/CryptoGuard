@@ -150,7 +150,9 @@ public final class BacktestMetricsCalculator {
                 .filter(Objects::nonNull)
                 .mapToDouble(p -> Math.min(0.0, p.doubleValue()))
                 .sum();
-        result.setProfitFactor(grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : 0.0);
+        // 没有亏损样本时 Profit Factor 的分母为零，数学上未定义；用 null 明确表达 N/A，
+        // 避免 0 被前端误解为策略表现极差，也避免 Infinity 破坏 JSON 兼容性。
+        result.setProfitFactor(grossLoss < 0 ? grossProfit / Math.abs(grossLoss) : null);
 
         result.setTotalFees(totalFees == null ? 0.0 : totalFees.doubleValue());
         result.setTotalSlippage(totalSlippage == null ? 0.0 : totalSlippage.doubleValue());

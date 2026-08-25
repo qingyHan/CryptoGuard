@@ -13,6 +13,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TechnicalFeatureSnapshotCalculatorTest {
 
     @Test
+    void flatSeriesRsiShouldBeNeutral() {
+        List<BigDecimal> closes = java.util.Collections.nCopies(20, new BigDecimal("100"));
+
+        assertEquals(
+                new BigDecimal("50.0000"),
+                TechnicalFeatureSnapshotCalculator.calculateRsi(closes, 14));
+    }
+
+    @Test
     void increasingSeriesShouldYieldUpTrendAndPositiveMacd() {
         List<BigDecimal> closes = series(100, 140, 1.0);
 

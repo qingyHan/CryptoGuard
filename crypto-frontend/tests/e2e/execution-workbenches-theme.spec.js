@@ -99,7 +99,7 @@ const setupSessionAndMocks = async (page) => {
   await installBackendFreeBrowserMocks(page)
 }
 
-test('execution workbenches share semantic dark surfaces', async ({ page }, testInfo) => {
+test('execution workbenches share semantic dark surfaces', async ({ page }) => {
   const pageErrors = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await setupSessionAndMocks(page)
@@ -155,8 +155,9 @@ test('execution workbenches share semantic dark surfaces', async ({ page }, test
 
   await page.goto('/dq-quarantine')
   await expect(page.getByRole('heading', { name: '质量隔离台' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '链路与处置闭环' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '24 小时质量态势' })).toBeVisible()
   await expectNoAccessibilityViolations(page, expect)
   await expectStableScreenshot(page, expect, 'dq-quarantine-dark.png')
   expect(pageErrors).toEqual([])
-  await page.screenshot({ path: testInfo.outputPath('paper-trading-dark.png'), fullPage: true })
 })

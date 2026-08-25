@@ -1,31 +1,32 @@
 {
   "role": "baseline",
-  "modelName": "stat-v1",
-  "modelVersion": "stat-v1.technical-v1",
+  "modelName": "signal-bootstrap-2026-08",
+  "modelVersion": "bootstrap-2026-08",
   "featureVersion": "technical-1m-v1",
   "featurePreprocessingVersion": "signal-feature-preprocess-v2",
-  "trainingWindow": "synthetic-samples-10000",
-  "trainingDataset": "synthetic://signal-model/bootstrap",
+  "trainingWindow": "bootstrap-no-historical-data",
+  "trainingDataset": "bootstrap://generate-signal-model.py",
   "status": "BOOTSTRAP",
-  "registeredBy": "bootstrap-artifact",
+  "registeredBy": "bootstrap-script",
   "artifacts": {
-    "onnx": "signal_model.onnx",
-    "onnxSha256": "453313ffe44d04d19b745d44098277def3a3e033503ce0d038f69136838f1f9d",
-    "weights": "baseline_weights.json",
-    "weightsSha256": "529d671090abd42e14ab5bb9e5c1cef08b9b2a54892142edbc763aed7d1f012e"
+    "onnx": "crypto-api-service\\src\\main\\resources\\models\\signal_model.onnx",
+    "onnxSha256": "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3",
+    "weights": "crypto-api-service\\src\\main\\resources\\models\\baseline_weights.json",
+    "weightsSha256": "7f13fc5dc576a2ac108ea396d71d94f0d85da78f6e50f2f97f01073244cdb962"
   },
   "metrics": {
-    "provenance": "SYNTHETIC",
-    "metricModel": "XGBOOST_SOURCE_MODEL_NOT_DEPLOYED",
-    "deploymentModelFamily": "LINEAR_SIGMOID_DERIVED_FROM_XGBOOST_IMPORTANCE",
-    "accuracy": 0.9065,
-    "trainSamples": 8000,
-    "testSamples": 2000
+    "provenance": "BOOTSTRAP",
+    "metricModel": "NOT_EVALUATED_BOOTSTRAP",
+    "deploymentModelFamily": "LINEAR_SIGMOID_RULE_OF_THUMB",
+    "accuracy": null,
+    "trainSamples": 0,
+    "testSamples": 0
   },
   "dataset": {
-    "source": "synthetic",
-    "trainingDataset": "synthetic://signal-model/bootstrap",
-    "sampleCount": 10000,
+    "source": "bootstrap",
+    "trainingDataset": "bootstrap://generate-signal-model.py",
+    "sampleCount": 0,
     "promotionEligible": false
-  }
+  },
+  "generatedAt": "2026-08-25T10:37:37.880829+00:00"
 }

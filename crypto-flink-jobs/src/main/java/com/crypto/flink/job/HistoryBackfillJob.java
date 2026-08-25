@@ -7,6 +7,7 @@ import com.crypto.flink.config.ClickHouseJdbcUtils;
 import com.crypto.flink.config.FlinkCheckpointUtils;
 import com.crypto.flink.config.FlinkJobParameterUtils;
 import com.crypto.flink.source.ClickHouseJdbcInputFormat;
+import com.crypto.flink.sink.MonotonicRowVersionGenerator;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.api.common.RuntimeExecutionMode;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
@@ -63,7 +64,7 @@ public class HistoryBackfillJob {
     private static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
     static final String INSERT_DWS_SQL =
             "INSERT INTO dws_kline_1m (std_symbol, open_time, close_time, " +
-                    "open, high, low, close, volume, quote_volume, trades) VALUES (?,?,?,?,?,?,?,?,?,?)";
+                    "open, high, low, close, volume, quote_volume, trades, version) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
     static final String INSERT_ADS_SQL =
             "INSERT INTO ads_feature_snapshot_1m (std_symbol, ts, rsi, macd, vol, trend) VALUES (?,?,?,?,?,?)";
     private static final DateTimeFormatter CLICKHOUSE_DT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -132,6 +133,7 @@ public class HistoryBackfillJob {
         private final String clickhouseUrl;
         private final String clickhousePassword;
         private transient java.util.Map<String, List<Row>> buffersBySymbol;
+        private transient MonotonicRowVersionGenerator versionGenerator;
 
         BackfillProcessFunction(String clickhouseUrl, String clickhousePassword) {
             this.clickhouseUrl = clickhouseUrl;
@@ -141,6 +143,8 @@ public class HistoryBackfillJob {
         @Override
         public void open(org.apache.flink.api.common.functions.OpenContext openContext) {
             buffersBySymbol = new java.util.HashMap<>();
+            versionGenerator = new MonotonicRowVersionGenerator(
+                    getRuntimeContext().getTaskInfo().getIndexOfThisSubtask());
         }
 
         @Override
@@ -205,6 +209,7 @@ public class HistoryBackfillJob {
                     ps.setObject(8, insert.volume());
                     ps.setObject(9, insert.quoteVolume());
                     ps.setInt(10, insert.trades());
+                    ps.setLong(11, versionGenerator.nextVersion());
                     ps.addBatch();
                 }
                 ps.executeBatch();

@@ -233,7 +233,7 @@ const developmentDemo = isDevelopmentDemoSession()
 
 const navigationCollapsed = computed(() => !isMobile.value && isCollapsed.value)
 const asideWidth = computed(() => {
-  if (isMobile.value) return '240px'
+  if (isMobile.value) return 'min(280px, calc(100vw - 32px))'
   return isCollapsed.value ? '64px' : '216px'
 })
 const navigationExpanded = computed(() =>
@@ -359,11 +359,10 @@ const fetchUnreadCount = async () => {
     const result = await getUnreadCount()
     const count = typeof result === 'number' ? result : result?.count || 0
     appStore.setUnreadCount(count)
-    appStore.systemHealth = 'healthy'
   } catch (error) {
     devError('Failed to fetch unread count:', error)
     appStore.setUnreadCount(0)
-    appStore.systemHealth = 'warning'
+    appStore.updateServiceStatus('api', 'warning')
   }
 }
 
@@ -496,6 +495,7 @@ onUnmounted(() => {
 
 .logo {
   height: 64px;
+  flex: 0 0 64px;
   display: flex;
   align-items: center;
   padding: 0 16px;
@@ -506,6 +506,7 @@ onUnmounted(() => {
 
 .mobile-close-button {
   display: grid;
+  flex: 0 0 44px;
   width: 44px;
   height: 44px;
   margin-left: auto;
@@ -554,6 +555,8 @@ onUnmounted(() => {
 
 .logo-text {
   display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
   flex-direction: column;
   overflow: hidden;
   white-space: nowrap;
@@ -617,6 +620,7 @@ onUnmounted(() => {
 }
 
 .system-status {
+  flex: 0 0 auto;
   padding: 16px 20px;
   border-top: 1px solid var(--color-nav-border);
   display: flex;
@@ -931,6 +935,26 @@ onUnmounted(() => {
 
   .layout-main {
     padding: var(--space-4);
+  }
+}
+
+@media (max-height: 760px) {
+  .logo {
+    height: 56px;
+    flex-basis: 56px;
+  }
+
+  .menu-section {
+    padding-block: var(--space-2);
+  }
+
+  :deep(.el-menu-item) {
+    height: 38px;
+    line-height: 38px;
+  }
+
+  .system-status {
+    padding-block: var(--space-2);
   }
 }
 </style>

@@ -37,7 +37,11 @@ const global = {
     Refresh: { template: '<span />' },
     VideoPlay: { template: '<span />' },
     VideoPause: { template: '<span />' },
-    RealtimeStatusCard: { template: '<section>realtime-status</section>' }
+    RealtimeStatusCard: {
+      name: 'RealtimeStatusCard',
+      props: ['liveLabel', 'standbyLabel'],
+      template: '<section>realtime-status</section>'
+    }
   }
 }
 
@@ -47,7 +51,6 @@ describe('Market section components', () => {
       global,
       props: {
         isLive: true,
-        wsConnected: true,
         lastUpdateTime: '18:00:00',
         refreshPlanLabel: '下次同步',
         refreshCountdown: 42,
@@ -58,6 +61,10 @@ describe('Market section components', () => {
 
     expect(wrapper.text()).toContain('下次同步')
     expect(wrapper.text()).toContain('18:00:00')
+
+    const realtimeStatus = wrapper.findComponent({ name: 'RealtimeStatusCard' })
+    expect(realtimeStatus.props('liveLabel')).toBe('实时推送')
+    expect(realtimeStatus.props('standbyLabel')).toBe('定时刷新')
 
     const buttons = wrapper.findAll('button')
     await buttons[0].trigger('click')

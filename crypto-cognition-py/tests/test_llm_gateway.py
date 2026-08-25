@@ -142,6 +142,21 @@ async def test_budget_exceeded_template(fresh_gateway):
 
 
 @pytest.mark.asyncio
+async def test_budget_exceeded_does_not_require_primary_client_configuration(fresh_gateway):
+    fresh_gateway._budget.can_spend = AsyncMock(return_value=False)
+    fresh_gateway._ensure_primary = MagicMock(side_effect=RuntimeError("missing llm config"))
+
+    result = await fresh_gateway.complete(
+        _req(),
+        template_fallback=lambda: "BUDGET-BLOCKED",
+    )
+
+    assert result.text == "BUDGET-BLOCKED"
+    assert result.fallback_reason == "budget_exceeded"
+    fresh_gateway._ensure_primary.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_primary_only_strategy_no_fallback(fresh_gateway):
     """PRIMARY_ONLY 策略：primary 失败直接抛错，不走 secondary"""
     primary = MagicMock()

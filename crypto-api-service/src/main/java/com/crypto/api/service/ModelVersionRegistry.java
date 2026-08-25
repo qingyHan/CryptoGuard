@@ -545,12 +545,12 @@ public class ModelVersionRegistry {
                         .modelName(blankTo(properties.getBaselineModelName(), "stat-v1"))
                         .modelVersion(blankTo(properties.getBaselineModelVersion(), "stat-v1.technical-v1"))
                         .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
-                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "synthetic-samples-10000"))
+                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "bootstrap-no-historical-data"))
                         .artifactUri(blankTo(properties.getBaselineArtifactUri(), "classpath:models/baseline_weights.json"))
                         .artifactSha256(blankTo(properties.getBaselineArtifactSha256(),
-                                "772bc5962c72ae39b982c23687b4d44fedb675f719812ba5071408ba24f261ca"))
+                                "7f13fc5dc576a2ac108ea396d71d94f0d85da78f6e50f2f97f01073244cdb962"))
                         .trainingDataset(blankTo(properties.getBaselineTrainingDataset(),
-                                "synthetic://signal-model/bootstrap"))
+                                "bootstrap://generate-signal-model.py"))
                         .metricsJson("{}")
                         .status("ACTIVE")
                         .registeredBy("system")
@@ -566,7 +566,7 @@ public class ModelVersionRegistry {
                         .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "bootstrap-no-historical-data"))
                         .artifactUri(blankTo(properties.getCanaryArtifactUri(), "classpath:models/signal_model.onnx"))
                         .artifactSha256(blankTo(properties.getCanaryArtifactSha256(),
-                                "d74f6ef700f883f4c75718d1d9a74e8de960eeed556a00a0fa73e79c3ae5fa97"))
+                                "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3"))
                         .trainingDataset(blankTo(properties.getCanaryTrainingDataset(),
                                 "bootstrap://generate-signal-model.py"))
                         .metricsJson("{}")

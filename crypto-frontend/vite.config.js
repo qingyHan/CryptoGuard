@@ -17,9 +17,9 @@ const manualChunks = (id) => {
   if (/[\\/]node_modules[\\/](vue|vue-router|pinia)[\\/]/.test(id)) {
     return 'vue-vendor'
   }
-  if (/[\\/]node_modules[\\/]element-plus[\\/]/.test(id)) {
-    return 'element-plus-vendor'
-  }
+  // Do not force every Element Plus module into one vendor file. Components are
+  // resolved on demand and route views are lazy; pinning them to a single chunk
+  // defeats both optimizations and makes the login shell download workbench UI.
   if (/[\\/]node_modules[\\/](axios|@stomp[\\/]stompjs|sockjs-client)[\\/]/.test(id)) {
     return 'network-vendor'
   }
@@ -59,13 +59,7 @@ export default defineConfig({
   },
   // 优化依赖预构建，解决 EBUSY 锁定问题
   optimizeDeps: {
-    include: [
-      'vue',
-      'vue-router',
-      'pinia',
-      'axios',
-      'element-plus'
-    ],
+    include: ['vue', 'vue-router', 'pinia', 'axios', 'element-plus'],
     exclude: []
   },
   css: {
