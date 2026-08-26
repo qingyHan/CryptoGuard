@@ -69,6 +69,11 @@ public class DwdEtlJob {
     private static final BigDecimal DQ_PENALTY_HIGH = new BigDecimal("0.60");
     private static final BigDecimal DQ_PENALTY_MEDIUM = new BigDecimal("0.35");
     private static final BigDecimal DQ_PENALTY_LOW = new BigDecimal("0.15");
+    private static final BigDecimal MAX_PRICE_OR_QUANTITY = new BigDecimal("9999999999.99999999");
+    private static final BigDecimal MAX_QUOTE_QUANTITY = new BigDecimal("999999999999.99999999");
+    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+    private static final int MAX_TRADE_DECIMAL_SCALE = 8;
+    private static final int MAX_DQ_SCORE_SCALE = 4;
     static final String DQ_METRIC_GROUP = "dwd_quality_gate";
     static final String DQ_METRIC_INPUT_TOTAL = "input_total";
     static final String DQ_METRIC_PASSED_TOTAL = "passed_total";
@@ -218,8 +223,9 @@ public class DwdEtlJob {
         if (event == null) {
             return null;
         }
-        if (!event.isValid()) {
-            return buildRejectedEvent(event, determineInvalidReasonCode(event), determineInvalidReasonDetail(event));
+        String invalidReasonCode = determineInvalidReasonCode(event);
+        if (invalidReasonCode != null) {
+            return buildRejectedEvent(event, invalidReasonCode, determineInvalidReasonDetail(invalidReasonCode));
         }
         if (event.getDqScore() == null) {
             event.setDqScore(computeFallbackDqScore(event));
@@ -291,7 +297,7 @@ public class DwdEtlJob {
                 .side(Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY")
                 .price(event.getPrice())
                 .quantity(event.getQuantity())
-                .quoteQty(price.multiply(quantity))
+                .quoteQty(safeQuoteQuantity(price, quantity))
                 .latencyMs(event.getLatencyMs())
                 .dqScore(event.getDqScore())
                 .reasonCode(reasonCode)
@@ -317,18 +323,61 @@ public class DwdEtlJob {
         if (event.getTradeTime() == null || event.getTradeTime() <= 0) {
             return DqReasonCode.INVALID_TRADE_TIME.wireCode();
         }
-        return "INVALID_TRADE_EVENT";
+        if (event.getLatencyMs() != null
+                && (event.getLatencyMs() < 0 || event.getLatencyMs() > MAX_UINT32)) {
+            return DqReasonCode.INVALID_LATENCY.wireCode();
+        }
+        if (event.getDqScore() != null
+                && (event.getDqScore().compareTo(BigDecimal.ZERO) < 0
+                || event.getDqScore().compareTo(BigDecimal.ONE) > 0)) {
+            return DqReasonCode.INVALID_DQ_SCORE.wireCode();
+        }
+        if (exceedsStorageScale(event.getPrice(), MAX_TRADE_DECIMAL_SCALE)
+                || exceedsStorageScale(event.getQuantity(), MAX_TRADE_DECIMAL_SCALE)
+                || (event.getDqScore() != null && exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE))) {
+            return DqReasonCode.INVALID_DECIMAL_SCALE.wireCode();
+        }
+        if (event.getPrice().compareTo(MAX_PRICE_OR_QUANTITY) > 0
+                || event.getQuantity().compareTo(MAX_PRICE_OR_QUANTITY) > 0) {
+            return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
+        }
+        BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
+        if (exceedsStorageScale(quoteQty, MAX_TRADE_DECIMAL_SCALE)) {
+            return DqReasonCode.INVALID_DECIMAL_SCALE.wireCode();
+        }
+        if (quoteQty.compareTo(MAX_QUOTE_QUANTITY) > 0) {
+            return DqReasonCode.INVALID_DECIMAL_RANGE.wireCode();
+        }
+        return null;
     }
 
-    private static String determineInvalidReasonDetail(TradeEvent event) {
-        return switch (determineInvalidReasonCode(event)) {
+    private static BigDecimal safeQuoteQuantity(BigDecimal price, BigDecimal quantity) {
+        if (price.signum() <= 0 || quantity.signum() <= 0
+                || price.compareTo(MAX_PRICE_OR_QUANTITY) > 0
+                || quantity.compareTo(MAX_PRICE_OR_QUANTITY) > 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal quote = price.multiply(quantity);
+        return quote.compareTo(MAX_QUOTE_QUANTITY) > 0 ? BigDecimal.ZERO : quote;
+    }
+
+    private static String determineInvalidReasonDetail(String reasonCode) {
+        return switch (reasonCode) {
             case "INVALID_SYMBOL" -> "symbol is blank";
             case "INVALID_PRICE" -> "price is null or <= 0";
             case "INVALID_QUANTITY" -> "quantity is null or <= 0";
             case "INVALID_EVENT_TIME" -> "eventTime is null or <= 0";
             case "INVALID_TRADE_TIME" -> "tradeTime is null or <= 0";
-            default -> "trade event failed isValid()";
+            case "INVALID_LATENCY" -> "latencyMs is negative or exceeds UInt32 range";
+            case "INVALID_DQ_SCORE" -> "dqScore must be within [0,1]";
+            case "INVALID_DECIMAL_RANGE" -> "price, quantity or quote quantity exceeds ClickHouse Decimal range";
+            case "INVALID_DECIMAL_SCALE" -> "price, quantity, quote quantity or dqScore exceeds ClickHouse scale";
+            default -> "trade event failed the DWD quality contract";
         };
+    }
+
+    private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
+        return value != null && value.stripTrailingZeros().scale() > maxScale;
     }
 
     static class DqQualityGateMetrics {

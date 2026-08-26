@@ -175,6 +175,46 @@ class TradeEventProcessorTest {
     }
 
     @Test
+    void processShouldNotThrottleHotKeyWindowWhileIngressIsNotUnderPressure() {
+        processor = newProcessor();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 16);
+        ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 1.0d);
+        ReflectionTestUtils.setField(processor, "ingressHotKeyMaxEventsPerWindow", 1);
+
+        processor.init();
+        processor.process(event(1L));
+        processor.process(event(2L));
+
+        verify(kafkaTemplate, timeout(1000).times(2))
+                .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
+        assertEquals(0L, processor.getThrottledEventCount());
+        assertEquals(0L, processor.getDroppedEventCount());
+    }
+
+    @Test
+    void processShouldThrottleHotKeyWindowWhenIngressIsUnderPressure() {
+        processor = newProcessor();
+        when(kafkaTemplate.send(any(org.springframework.messaging.Message.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        ReflectionTestUtils.setField(processor, "ingressQueueCapacity", 4);
+        ReflectionTestUtils.setField(processor, "ingressPressureThresholdRatio", 0.0d);
+        ReflectionTestUtils.setField(processor, "ingressHotKeyMaxEventsPerWindow", 1);
+        ReflectionTestUtils.setField(processor, "ingressHotKeyMinSpacingMsUnderPressure", 0L);
+
+        processor.init();
+        processor.process(event(1L));
+        processor.process(event(2L));
+
+        assertEquals(1L, processor.getThrottledEventCount());
+        verify(kafkaTemplate, timeout(1000).times(1))
+                .send(org.mockito.ArgumentMatchers.<org.springframework.messaging.Message<?>>any());
+    }
+
+    @Test
     void sourceMarketStateShouldUsePortableJsonAndNumericStrings() {
         processor = newProcessor();
         TradeEvent tradeEvent = event(1L);

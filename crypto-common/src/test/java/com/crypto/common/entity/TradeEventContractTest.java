@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class TradeEventContractTest {
 
@@ -55,6 +56,31 @@ class TradeEventContractTest {
 
         assertEquals(TradeEvent.stableEventId(first), TradeEvent.stableEventId(sameValue));
         assertNotEquals(TradeEvent.stableEventId(first), TradeEvent.stableEventId(differentPrice));
+    }
+
+    @Test
+    void fallbackIdentityShouldUseOrderIdsWhenExchangeOmitsTradeId() {
+        TradeEvent first = event(null, "101.25", "0.5");
+        first.setBuyerOrderId(1001L);
+        TradeEvent second = event(null, "101.25", "0.5");
+        second.setBuyerOrderId(1002L);
+
+        assertNotEquals(TradeEvent.stableEventId(first), TradeEvent.stableEventId(second));
+    }
+
+    @Test
+    void validityContractShouldRejectBlankSymbolNegativeLatencyAndOutOfRangeScore() {
+        TradeEvent blankSymbol = event(42L, "101.25", "0.5");
+        blankSymbol.setSymbol("   ");
+        assertFalse(blankSymbol.isValid());
+
+        TradeEvent negativeLatency = event(42L, "101.25", "0.5");
+        negativeLatency.setLatencyMs(-1L);
+        assertFalse(negativeLatency.isValid());
+
+        TradeEvent invalidScore = event(42L, "101.25", "0.5");
+        invalidScore.setDqScore(new BigDecimal("1.01"));
+        assertFalse(invalidScore.isValid());
     }
 
     private static TradeEvent event(Long tradeId, String price, String quantity) {

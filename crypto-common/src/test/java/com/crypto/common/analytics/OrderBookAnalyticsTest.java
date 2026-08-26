@@ -72,6 +72,19 @@ class OrderBookAnalyticsTest {
     }
 
     @Test
+    void invalidNonPositivePriceLevelsAreIgnored() {
+        DepthEvent depth = book();
+        depth.setAsks(List.of(
+                new OrderBookLevel(BigDecimal.ZERO, BigDecimal.ONE),
+                new OrderBookLevel(new BigDecimal("101"), BigDecimal.ONE)));
+
+        var fill = OrderBookAnalytics.walkTheBook(depth, OrderBookAnalytics.Side.BUY, BigDecimal.ONE);
+
+        assertBdEquals("101", fill.avgFillPrice());
+        assertBdEquals("101", fill.quoteSpent());
+    }
+
+    @Test
     void walkTheBookByQuote_buy() {
         // 预算 151.5 USDT 买：151.5/101 = 1.5
         var fill = OrderBookAnalytics.walkTheBookByQuote(book(), OrderBookAnalytics.Side.BUY, new BigDecimal("151.5"));

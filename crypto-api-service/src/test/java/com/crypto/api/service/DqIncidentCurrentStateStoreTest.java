@@ -7,9 +7,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.Map;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -33,6 +35,21 @@ class DqIncidentCurrentStateStoreTest {
         Map<String, Object> payload = captureJsonWrite(valueOperations, "monitor:dq:incident:current", 10, TimeUnit.MINUTES);
         assertEquals("ALERT", payload.get("status"));
         assertEquals("HIGH", payload.get("severity"));
+    }
+
+    @Test
+    void persistSnapshotShouldSerializeInstantValues() {
+        StringRedisTemplate redisTemplate = stringRedisTemplate();
+        ValueOperations<String, String> valueOperations = valueOperations();
+        Instant latestQuarantinedAt = Instant.parse("2026-08-26T10:00:00Z");
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        new DqIncidentCurrentStateStore(redisTemplate)
+                .persistSnapshot(Map.of("latestQuarantinedAt", latestQuarantinedAt));
+
+        org.mockito.ArgumentCaptor<String> valueCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(valueOperations).set(eq("monitor:dq:incident:current"), valueCaptor.capture(), eq(10L), eq(TimeUnit.MINUTES));
+        assertTrue(valueCaptor.getValue().contains("latestQuarantinedAt"));
     }
 
     @Test

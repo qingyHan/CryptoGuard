@@ -28,6 +28,7 @@ import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -172,7 +173,7 @@ public class CognitionController {
                 .eventId(alert.getAlertId())
                 .eventType(alert.getAlertType() != null ? alert.getAlertType().name() : "ALERT")
                 .symbol(alert.getSymbol())
-                .triggerTime(alert.getTriggerTime() != null ? alert.getTriggerTime() : LocalDateTime.now())
+                .triggerTime(alert.getTriggerTime() != null ? alert.getTriggerTime() : DateTimeUtil.nowUtc())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
                 .build();
@@ -250,7 +251,7 @@ public class CognitionController {
      * 为退出门指标"告警→决策耗时下降 ≥ 30%"提供基线数据。
      * </p>
      * <p>
-     * 表 {@code cog_kpi_event}（DDL 详见 docker/clickhouse/init/20-layered-schema.sql）
+     * 表 {@code cog_kpi_event}（DDL 详见 docker/clickhouse/init/schema-00-layered.sql）
      * 已存在则直接写入；不存在时降级为仅日志记录（不阻断主流程）。
      * </p>
      */

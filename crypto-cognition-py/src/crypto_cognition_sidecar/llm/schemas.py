@@ -66,7 +66,14 @@ class LlmRequest(BaseModel):
     fallback_strategy: FallbackStrategy = FallbackStrategy.PRIMARY_THEN_SECONDARY
     cache_key_override: str | None = None
     cache_ttl_seconds: int | None = None
-    budget_tokens: int = Field(default=3000, description="本次调用允许消耗的上限")
+    # 预算必须为正数；0/负数会让 BudgetController 跳过预留，形成绕过配额的路径。
+    # 上限与 max_tokens 的可接受范围一致，防止异常请求制造不受控的 Redis 计数。
+    budget_tokens: int = Field(
+        default=3000,
+        ge=1,
+        le=200_000,
+        description="本次调用允许消耗的上限（必须为正数）",
+    )
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

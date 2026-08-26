@@ -1,6 +1,6 @@
 """LLM 调用日志记录（结构化 + ClickHouse 入库）。
 
-写入表：cog_llm_call_log（DDL 见 docker/clickhouse/init/20-layered-schema.sql）
+写入表：cog_llm_call_log（DDL 见 docker/clickhouse/init/schema-00-layered.sql）
 失败时降级为本地结构化日志，不阻断主流程。
 """
 

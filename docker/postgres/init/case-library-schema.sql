@@ -1,5 +1,5 @@
 -- ==========================================
--- Case Library pgvector DDL Init Script
+-- 案例库 pgvector 初始化 DDL
 -- ==========================================
 -- 绑定 PostgreSQL 向量检索案例库 schema
 -- 

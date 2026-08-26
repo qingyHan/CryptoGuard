@@ -77,7 +77,7 @@ public class ModelProperties {
     /**
      * 基线模型产物校验指纹。
      */
-    private String baselineArtifactSha256 = "7f13fc5dc576a2ac108ea396d71d94f0d85da78f6e50f2f97f01073244cdb962";
+    private String baselineArtifactSha256 = "0fb97253360ddab08de92c43cdf4851b6b0f4c768344de1c431843ed4bfbbe76";
 
     /**
      * 基线模型训练数据集描述。

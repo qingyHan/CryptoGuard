@@ -7,6 +7,7 @@ import com.crypto.cognition.evidence.source.CaseLibrarySource;
 import com.crypto.cognition.evidence.source.KlineSource;
 import com.crypto.cognition.port.outbound.ScheduledTaskCoordinator;
 import com.crypto.common.entity.KlineData;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -191,7 +192,7 @@ public class CaseLibraryService implements CaseLibrarySource {
         log.info("开始执行后台定时案例回标任务...");
         try {
             // 获取 2 小时之前的临界时刻
-            LocalDateTime cutoffTime = LocalDateTime.now().minusHours(2);
+            LocalDateTime cutoffTime = DateTimeUtil.nowUtc().minusHours(2);
             List<CaseRecord> pendingCases = pgvectorClient.findPendingCases(cutoffTime);
 
             if (pendingCases.isEmpty()) {

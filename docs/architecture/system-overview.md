@@ -217,7 +217,7 @@ L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
 
 ### 4.6 存储分层
 
-**ClickHouse `crypto_data`**（`docker/clickhouse/init/20-layered-schema.sql` 为唯一建表事实源）
+**ClickHouse `crypto_data`**（`docker/clickhouse/init/schema-00-layered.sql` 为唯一建表事实源）
 
 | 层 | 表 | 引擎 |
 |---|---|---|

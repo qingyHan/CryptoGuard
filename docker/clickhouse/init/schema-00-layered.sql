@@ -1,12 +1,11 @@
 -- ========================================
--- Shared canonical schema for ODS / DWD / DWS / ADS tables
--- Used by:
--- 1. ClickHouse docker init directory (`/docker-entrypoint-initdb.d`)
--- 2. API ClickHouseSchemaInitializer classpath bootstrap
+-- ODS / DWD / DWS / ADS 分层的唯一规范 schema
+-- 使用场景：
+-- 1. ClickHouse Docker 初始化目录（`/docker-entrypoint-initdb.d`）
+-- 2. API 的 ClickHouseSchemaInitializer classpath 初始化
 --
--- Note:
--- Docker may execute this file independently from `init.sql`, so it must
--- remain self-sufficient at the database-selection level.
+-- 注意：
+-- Docker 可能独立执行本文件，因此数据库选择语句必须保持自包含。
 -- ========================================
 
 CREATE DATABASE IF NOT EXISTS crypto_data;
@@ -41,6 +40,7 @@ CREATE TABLE IF NOT EXISTS dwd_trade_norm (
     std_symbol String CODEC(ZSTD(3)),
     event_time DateTime CODEC(DoubleDelta, ZSTD(3)),
     ingest_time DateTime CODEC(DoubleDelta, ZSTD(3)),
+    event_id String CODEC(ZSTD(3)),
     trade_id String CODEC(ZSTD(3)),
     side String CODEC(ZSTD(3)),
     price Decimal(18, 8) CODEC(ZSTD(3)),
@@ -50,17 +50,12 @@ CREATE TABLE IF NOT EXISTS dwd_trade_norm (
     dq_score Decimal(5, 4) CODEC(ZSTD(3))
 -- [N2 修复] ClickHouse sink 是 at-least-once（见 AbstractClickHouseSinkWriter），
 -- Flink 故障恢复会重放已 flush 未 ack 的 batch。DWD 层用 ReplacingMergeTree 按
--- (std_symbol, event_time, exchange, trade_id) 排序键去重，版本列 ingest_time
+-- (std_symbol, event_time, exchange, event_id) 排序键去重，版本列 ingest_time
 -- （后到的重放行覆盖先行）。排序键前缀保持 (std_symbol, event_time) 不影响范围扫描。
 -- 注意：Replacing 去重发生在后台 merge，强一致读需 FINAL 或 GROUP BY 去重口径。
--- ⚠ 去重键依赖 trade_id 区分同秒同标的的不同成交（event_time 为秒级 DateTime）。
---   DwdTradeClickHouseSink 对 null tradeId 写空串 ""；若某数据源不提供 trade_id，
---   同秒同标的多笔成交会被误并为一笔（成交量低计）。Binance/OKX/Bybit 的逐笔成交流
---   均带 trade id，实际为真；接入新数据源前须确认其提供逐笔 id，否则应在 DWD 前置
---   DQ 拒绝/降级无 id 的成交，而非让其静默坍缩。
 ) ENGINE = ReplacingMergeTree(ingest_time)
 PARTITION BY toYYYYMMDD(event_time)
-ORDER BY (std_symbol, event_time, exchange, trade_id)
+ORDER BY (std_symbol, event_time, exchange, event_id)
 TTL event_time + INTERVAL 60 DAY;
 
 CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
@@ -1057,7 +1052,7 @@ CREATE TABLE IF NOT EXISTS ads_dq_diagnosis (
     event_time DateTime64(3) CODEC(DoubleDelta, ZSTD(3)),
     symbol String CODEC(ZSTD(3)),
     source String CODEC(ZSTD(3)),
-    cause Enum8('clock_skew'=1, 'format_drift'=2, 'seq_gap'=3, 'cross_disagree'=4, 'latency_spike'=5, 'unknown'=99) CODEC(ZSTD(3)),
+    cause Enum8('clock_skew'=1, 'format_drift'=2, 'seq_gap'=3, 'cross_disagree'=4, 'latency_spike'=5, 'invalid_payload'=6, 'low_dq_score'=7, 'unknown'=99) CODEC(ZSTD(3)),
     confidence Float32 CODEC(ZSTD(3)),
     suggested_action String CODEC(ZSTD(3)),
     evidence_refs Array(String) CODEC(ZSTD(3)),

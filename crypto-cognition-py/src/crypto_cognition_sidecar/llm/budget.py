@@ -20,6 +20,7 @@ Key 设计：
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import date
 
 import httpx
@@ -42,10 +43,47 @@ class BudgetExceededError(Exception):
         self.scope = scope
 
 
+@dataclass(frozen=True)
+class BudgetReservation:
+    """一次跨实例预算预留的结果。"""
+
+    allowed: bool
+    tracked: bool
+    tokens: int
+    purpose: LlmPurpose | str = LlmPurpose.GENERIC
+
+
 class BudgetController:
     _DAILY_PREFIX = "cognition:py:budget:daily:"
     _MONTHLY_PREFIX = "cognition:py:budget:monthly:"
     _WARN_FLAG_PREFIX = "cognition:py:budget:warned:"
+    _RESERVE_SCRIPT = """
+local amount = tonumber(ARGV[1])
+local daily_limit = tonumber(ARGV[2])
+local monthly_limit = tonumber(ARGV[3])
+local daily = tonumber(redis.call('GET', KEYS[1]) or '0')
+local monthly = tonumber(redis.call('GET', KEYS[2]) or '0')
+if daily + amount > daily_limit or monthly + amount > monthly_limit then
+  return 0
+end
+redis.call('INCRBY', KEYS[1], amount)
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+redis.call('INCRBY', KEYS[2], amount)
+redis.call('EXPIRE', KEYS[2], ARGV[5])
+redis.call('INCRBY', KEYS[3], amount)
+redis.call('EXPIRE', KEYS[3], ARGV[4])
+return 1
+"""
+    _SETTLE_SCRIPT = """
+local delta = tonumber(ARGV[1])
+local daily = math.max(0, tonumber(redis.call('GET', KEYS[1]) or '0') + delta)
+local monthly = math.max(0, tonumber(redis.call('GET', KEYS[2]) or '0') + delta)
+local purpose = math.max(0, tonumber(redis.call('GET', KEYS[3]) or '0') + delta)
+redis.call('SET', KEYS[1], daily, 'EX', ARGV[2])
+redis.call('SET', KEYS[2], monthly, 'EX', ARGV[3])
+redis.call('SET', KEYS[3], purpose, 'EX', ARGV[2])
+return 1
+"""
 
     def __init__(self) -> None:
         s = get_settings()
@@ -77,7 +115,7 @@ class BudgetController:
             return 0, 0
 
     async def can_spend(self, tokens: int) -> bool:
-        """检查能否花费 tokens。Redis 不可用时 fail-open。"""
+        """兼容旧调用方的只读预算检查；新调用应使用 reserve。"""
         s = self._settings.budget
         try:
             d, m = await self.current_usage()
@@ -89,6 +127,76 @@ class BudgetController:
         except Exception as e:
             logger.warning("Budget check failed (fail-open): %s", e)
             return True
+
+    async def reserve(
+        self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC
+    ) -> BudgetReservation:
+        """以 Redis Lua 原子预留预算，避免检查与记账之间的并发竞态。
+
+        Redis 不可用时保留历史 fail-open 行为，但返回 tracked=False，结算阶段会按
+        实际 token 走兼容的单次记账，不会把未成功预留的额度错误扣减。
+        """
+        if tokens <= 0:
+            return BudgetReservation(allowed=True, tracked=False, tokens=0, purpose=purpose)
+        s = self._settings.budget
+        try:
+            r = await self._client()
+            day_key = self._day_key()
+            month_key = self._month_key()
+            purpose_key = (
+                f"{day_key}:purpose:{purpose if isinstance(purpose, str) else purpose.value}"
+            )
+            result = await r.eval(
+                self._RESERVE_SCRIPT,
+                3,
+                day_key,
+                month_key,
+                purpose_key,
+                tokens,
+                int(s.budget_daily_tokens * s.budget_hard_limit),
+                int(s.budget_monthly_tokens * s.budget_hard_limit),
+                48 * 3600,
+                35 * 86400,
+            )
+            return BudgetReservation(
+                allowed=int(result) == 1, tracked=True, tokens=tokens, purpose=purpose
+            )
+        except Exception as e:
+            logger.warning("Atomic budget reservation failed (fail-open): %s", e)
+            return BudgetReservation(allowed=True, tracked=False, tokens=tokens, purpose=purpose)
+
+    async def settle(
+        self,
+        reservation: BudgetReservation,
+        actual_tokens: int,
+        purpose: LlmPurpose | str = LlmPurpose.GENERIC,
+    ) -> None:
+        """把预留额度调整为实际消耗；失败调用传 actual_tokens=0 释放预留。"""
+        if reservation is None:
+            return
+        actual_tokens = max(0, int(actual_tokens))
+        if not reservation.tracked:
+            await self.record_spent(actual_tokens, purpose)
+            return
+        try:
+            r = await self._client()
+            day_key = self._day_key()
+            month_key = self._month_key()
+            reservation_purpose = reservation.purpose
+            purpose_key = f"{day_key}:purpose:{reservation_purpose if isinstance(reservation_purpose, str) else reservation_purpose.value}"
+            await r.eval(
+                self._SETTLE_SCRIPT,
+                3,
+                day_key,
+                month_key,
+                purpose_key,
+                actual_tokens - reservation.tokens,
+                48 * 3600,
+                35 * 86400,
+            )
+            await self._maybe_alert(day_key)
+        except Exception as e:
+            logger.warning("Atomic budget settlement failed: %s", e)
 
     async def record_spent(
         self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC

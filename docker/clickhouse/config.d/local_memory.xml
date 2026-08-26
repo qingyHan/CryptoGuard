@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<!--
+  Docker Desktop constrained-runtime memory accounting
+  ====================================================
+  ClickHouse 24.11 exposes a disabled-by-default memory worker.  On a long-lived
+  local volume, allocator churn from system-log/background merges can leave the
+  logical MemoryTracking counter far above process RSS.  With a ~4 GiB Docker VM
+  this makes small JDBC connections fail at the server-wide memory limit even
+  while the process itself is below 1 GiB RSS.
+
+  Reconcile the global tracker once per second.  This does not raise or disable
+  the server memory limit; it only corrects stale accounting against actual RSS.
+
+  The local compose stack already exports live metrics to Prometheus.  Persistent
+  high-frequency system metric/trace/profile tables are therefore disabled in
+  this constrained runtime: after months of local use they were the dominant
+  source of background merge memory pressure.  Lower-volume diagnostic tables
+  remain enabled with a bounded retention period.
+-->
+<clickhouse>
+    <memory_worker_period_ms>1000</memory_worker_period_ms>
+    <memory_worker_correct_memory_tracker>true</memory_worker_correct_memory_tracker>
+
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <processors_profile_log remove="1"/>
+
+    <query_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </query_log>
+    <part_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </part_log>
+    <error_log>
+        <ttl>event_date + INTERVAL 14 DAY DELETE</ttl>
+    </error_log>
+</clickhouse>

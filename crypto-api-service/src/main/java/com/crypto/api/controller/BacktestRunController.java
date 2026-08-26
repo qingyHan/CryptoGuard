@@ -106,17 +106,14 @@ public class BacktestRunController {
 
             String strategyType = params.getStrategyType() == null ? "MACD" : params.getStrategyType().toUpperCase();
             params.setStrategyType(strategyType);
-            BacktestResult result;
-            if (strategyRegistry.supports(strategyType)) {
-                result = strategyRegistry.resolve(strategyType).run(klines, params);
-            } else {
-                // fallback: legacy BacktestService dispatch for unsupported types
-                String engineMode = dataMeta.engineMode;
-                boolean tickMode = "TICK".equalsIgnoreCase(engineMode);
-                result = tickMode
-                        ? backtestService.runMACDBacktestEventDriven(klines, params)
-                        : backtestService.runMACDBacktest(klines, params);
+            if (!strategyRegistry.supports(strategyType)) {
+                throw new BusinessException(
+                        BizCode.BACKTEST_PARAM_INVALID,
+                        "Unknown strategy type '" + strategyType + "'. Supported: "
+                                + strategyRegistry.supportedTypes());
             }
+            BacktestResult result;
+            result = strategyRegistry.resolve(strategyType).run(klines, params);
 
             String runId = UUID.randomUUID().toString().replace("-", "");
             backtestRunStore.put(runId, result);

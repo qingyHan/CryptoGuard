@@ -2,6 +2,8 @@ package com.crypto.api.service.strategy;
 
 import com.crypto.api.dto.BacktestParams;
 import com.crypto.common.entity.KlineData;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.List;
  * @since 2.1.0
  */
 @Component
+@Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class RsiStrategy extends AbstractTradingStrategy {
 
     private static final int DEFAULT_PERIOD = 14;

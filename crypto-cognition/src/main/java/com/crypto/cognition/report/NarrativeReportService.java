@@ -5,6 +5,7 @@ import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -61,7 +62,7 @@ public class NarrativeReportService {
      */
     public NarrativeReportResult generateReport(String type) {
         log.info("开始生成叙事报告: 类型={}", type);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         LocalDateTime startTime = "DAILY".equalsIgnoreCase(type) ? now.minusDays(1) : now.minusDays(7);
 
         // 第一步：从 MySQL 拉取高危告警记录。
@@ -257,7 +258,7 @@ public class NarrativeReportService {
                     report.getContent(),
                     report.getSummary(),
                     report.getSeverityDistributionJson(),
-                    java.sql.Timestamp.valueOf(LocalDateTime.now())
+                    java.sql.Timestamp.valueOf(DateTimeUtil.nowUtc())
             );
             log.info("叙事报告落库 ClickHouse 成功: reportId={}", report.getReportId());
         } catch (Exception e) {

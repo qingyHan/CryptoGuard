@@ -68,7 +68,7 @@ public class TradeEventEnricher {
         }
 
         String symbol = event.getSymbol();
-        if (symbol == null || symbol.isEmpty()) {
+        if (symbol == null || symbol.isBlank()) {
             log.warn("Trade event has null symbol after enrichment: {}", event);
             return false;
         }

@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 @Service
 public class ClickHouseSchemaInitializer {
 
-    static final String SHARED_SCHEMA_RESOURCE_PATH = "db/clickhouse/20-layered-schema.sql";
+    static final String SHARED_SCHEMA_RESOURCE_PATH = "db/clickhouse/schema-00-layered.sql";
 
     private static final List<CanonicalTableMigration> CANONICAL_TABLE_MIGRATIONS = List.of(
             klineMigration("dws_kline_1m"),

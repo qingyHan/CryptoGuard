@@ -11,6 +11,7 @@ import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.ResponseEntity;
@@ -353,7 +354,7 @@ public class InternalDataController {
             Map<String, Object> snapshot = orderbookSource.latestNear(MarketEvent.builder()
                     .eventType("INTERNAL_ORDERBOOK_LATEST_QUERY")
                     .symbol(symbol)
-                    .triggerTime(LocalDateTime.now())
+                    .triggerTime(DateTimeUtil.nowUtc())
                     .build());
             if (snapshot == null || snapshot.isEmpty()) {
                 return ResponseEntity.status(404).body(Map.of("error", "no_orderbook"));

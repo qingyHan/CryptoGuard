@@ -4,6 +4,7 @@ import com.crypto.api.entity.ModelShadowComparisonEntity;
 import com.crypto.api.entity.ModelTrainingRunEntity;
 import com.crypto.api.repository.ModelShadowComparisonMapper;
 import com.crypto.api.repository.ModelTrainingRunMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,7 +87,7 @@ public class ModelTrainingPersistenceService {
         run.setStatus("FAILED");
         run.setFailureCode(failureCode);
         run.setFailureReason(reason);
-        run.setCompletedAt(java.time.LocalDateTime.now());
+        run.setCompletedAt(DateTimeUtil.nowUtc());
         run.setUpdatedAt(run.getCompletedAt());
     }
 

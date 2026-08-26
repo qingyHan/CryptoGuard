@@ -91,6 +91,62 @@ class DwdEtlJobTest {
     }
 
     @Test
+    void classifyForQuarantineShouldRejectBlankSymbol() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().symbol("  ").dqScore(new BigDecimal("0.88")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_SYMBOL", rejected.getReasonCode());
+        assertEquals("symbol is blank", rejected.getReasonDetail());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectNegativeLatency() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().latencyMs(-1L).dqScore(new BigDecimal("0.88")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_LATENCY", rejected.getReasonCode());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectLatencyThatCannotFitClickHouseUInt32() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().latencyMs(0x1_0000_0000L).dqScore(new BigDecimal("0.88")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_LATENCY", rejected.getReasonCode());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectOutOfRangeDqScore() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().dqScore(new BigDecimal("1.01")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_DQ_SCORE", rejected.getReasonCode());
+        assertEquals("dqScore must be within [0,1]", rejected.getReasonDetail());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectClickHouseDecimalOverflow() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().price(new BigDecimal("10000000000")).dqScore(new BigDecimal("0.88")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_DECIMAL_RANGE", rejected.getReasonCode());
+    }
+
+    @Test
+    void classifyForQuarantineShouldRejectClickHouseDecimalScaleOverflow() {
+        DqRejectedTradeEvent rejected = DwdEtlJob.classifyForQuarantine(
+                validTradeEvent().price(new BigDecimal("65000.123456789")).dqScore(new BigDecimal("0.88")).build());
+
+        assertNotNull(rejected);
+        assertEquals("INVALID_DECIMAL_SCALE", rejected.getReasonCode());
+    }
+
+    @Test
     void qualityGateMetricsShouldExposeAcceptedQuarantinedDroppedAndReasonCounts() {
         Map<String, SimpleCounter> reasonCounters = new java.util.LinkedHashMap<>();
         DwdEtlJob.DqQualityGateMetrics metrics = new DwdEtlJob.DqQualityGateMetrics(

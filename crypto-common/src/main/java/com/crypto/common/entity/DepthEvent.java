@@ -67,13 +67,13 @@ public class DepthEvent implements Serializable {
     /** 最优买价（买一），无买盘时 null */
     @JsonIgnore
     public BigDecimal bestBid() {
-        return (bids == null || bids.isEmpty()) ? null : bids.get(0).getPrice();
+        return firstValidPrice(bids);
     }
 
     /** 最优卖价（卖一），无卖盘时 null */
     @JsonIgnore
     public BigDecimal bestAsk() {
-        return (asks == null || asks.isEmpty()) ? null : asks.get(0).getPrice();
+        return firstValidPrice(asks);
     }
 
     /** 中间价 = (买一 + 卖一) / 2，任一缺失返回 null */
@@ -94,6 +94,29 @@ public class DepthEvent implements Serializable {
     public boolean isValid() {
         return symbol != null && !symbol.isBlank()
                 && exchange != null && !exchange.isBlank()
-                && ((bids != null && !bids.isEmpty()) || (asks != null && !asks.isEmpty()));
+                && eventTime != null && eventTime > 0
+                && (hasValidLevel(bids) || hasValidLevel(asks));
+    }
+
+    private boolean hasValidLevel(List<OrderBookLevel> levels) {
+        if (levels == null || levels.isEmpty()) {
+            return false;
+        }
+        return levels.stream().anyMatch(level -> level != null
+                && level.getPrice() != null && level.getPrice().signum() > 0
+                && level.getQuantity() != null && level.getQuantity().signum() > 0);
+    }
+
+    private BigDecimal firstValidPrice(List<OrderBookLevel> levels) {
+        if (levels == null) {
+            return null;
+        }
+        return levels.stream()
+                .filter(level -> level != null
+                        && level.getPrice() != null && level.getPrice().signum() > 0
+                        && level.getQuantity() != null && level.getQuantity().signum() > 0)
+                .map(OrderBookLevel::getPrice)
+                .findFirst()
+                .orElse(null);
     }
 }

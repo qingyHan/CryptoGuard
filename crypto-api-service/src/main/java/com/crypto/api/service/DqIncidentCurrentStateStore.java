@@ -3,6 +3,7 @@ package com.crypto.api.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.LinkedHashMap;
@@ -11,7 +12,8 @@ import java.util.concurrent.TimeUnit;
 
 final class DqIncidentCurrentStateStore {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+            .registerModule(new JavaTimeModule());
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
     private static final String INCIDENT_KEY = "monitor:dq:incident:current";

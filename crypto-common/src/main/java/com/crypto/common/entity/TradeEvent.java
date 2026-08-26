@@ -202,6 +202,8 @@ public class TradeEvent implements Serializable {
                     sourceTimestamp == null ? "" : sourceTimestamp.toString(),
                     canonicalDecimal(event.getPrice()),
                     canonicalDecimal(event.getQuantity()),
+                    optionalLong(event.getBuyerOrderId()),
+                    optionalLong(event.getSellerOrderId()),
                     Boolean.toString(Boolean.TRUE.equals(event.getIsBuyerMaker())));
         }
         return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
@@ -209,6 +211,10 @@ public class TradeEvent implements Serializable {
 
     private static String canonicalDecimal(BigDecimal value) {
         return value == null ? "" : value.stripTrailingZeros().toPlainString();
+    }
+
+    private static String optionalLong(Long value) {
+        return value == null ? "" : value.toString();
     }
 
     private static String safe(String value) {
@@ -244,10 +250,13 @@ public class TradeEvent implements Serializable {
      * @return true-有效, false-无效
      */
     public boolean isValid() {
-        return symbol != null && !symbol.isEmpty() // 交易对不能为空
+        return symbol != null && !symbol.isBlank() // 交易对不能为空
                 && price != null && price.compareTo(BigDecimal.ZERO) > 0 // 价格必须大于0
                 && quantity != null && quantity.compareTo(BigDecimal.ZERO) > 0 // 数量必须大于0
                 && eventTime != null && eventTime > 0 // 事件时间戳必须有效
-                && tradeTime != null && tradeTime > 0; // 交易时间戳必须有效
+                && tradeTime != null && tradeTime > 0 // 交易时间戳必须有效
+                && (latencyMs == null || latencyMs >= 0) // 延迟不能为负
+                && (dqScore == null || (dqScore.compareTo(BigDecimal.ZERO) >= 0
+                && dqScore.compareTo(BigDecimal.ONE) <= 0)); // 评分必须在 [0,1]
     }
 }

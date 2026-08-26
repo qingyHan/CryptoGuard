@@ -57,18 +57,16 @@ if ($null -ne $listener) {
     throw "TCP port $Port is already in use by process $($listener.OwningProcess)."
 }
 
-# Keep one frontend implementation and one backend stage active. These services
-# are not needed while the API is being validated and can exceed a 4 GiB Docker
-# Desktop memory budget when combined.
+# 仅保留一套前端实现和一个 API 进程。已验证的 Flink 核心组件（JobManager、TaskManager）
+# 与采集器不在此处停止：API 监控和实时行情页面需要读取它们的数据，当前受限 Flink 集合
+# 也符合 Docker 内存预算。
 $mutuallyExclusiveServices = @(
     "crypto-api",
     "crypto-frontend",
     "crypto-collector",
     "crypto-cognition-py",
     "crypto-prometheus",
-    "crypto-grafana",
-    "crypto-flink-jobmanager",
-    "crypto-flink-taskmanager"
+    "crypto-grafana"
 )
 $runningNames = @(docker ps --format "{{.Names}}")
 $toStop = @($mutuallyExclusiveServices | Where-Object { $runningNames -contains $_ })
@@ -114,6 +112,12 @@ $env:COGNITION_CASELIB_DATASOURCE_PASSWORD = ""
 $env:COGNITION_PY_ENABLED = "false"
 $env:CRYPTO_MODEL_TRAINING_ENABLED = "false"
 $env:CORS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+$env:CRYPTO_MONITOR_FLINK_BASE_URL = "http://127.0.0.1:18081"
+# Windows 宿主进程运行时，存储探针读取的是宿主文件系统，而不是 Docker Desktop 的 WSL
+# 数据盘。原本针对 WSL 虚拟磁盘的字节阈值会误判健康的宿主卷；保留跨环境通用的比例
+# 阈值，仅在此启动模式关闭 WSL 专用字节阈值。
+$env:STORAGE_DOCKER_WSL_WARN_BYTES = "0"
+$env:STORAGE_DOCKER_WSL_CRITICAL_BYTES = "0"
 
 $jar = Get-ChildItem (Join-Path $repoRoot "crypto-api-service\target\crypto-api-service-*.jar") |
     Sort-Object LastWriteTime -Descending |

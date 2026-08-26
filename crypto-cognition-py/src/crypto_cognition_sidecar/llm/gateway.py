@@ -15,7 +15,7 @@ import logging
 from collections.abc import Callable
 
 from crypto_cognition_sidecar.config import get_settings
-from crypto_cognition_sidecar.llm.budget import get_budget_controller
+from crypto_cognition_sidecar.llm.budget import BudgetReservation, get_budget_controller
 from crypto_cognition_sidecar.llm.cache import compute_cache_key, get_response_cache
 from crypto_cognition_sidecar.llm.call_logger import get_llm_call_logger
 from crypto_cognition_sidecar.llm.clients import LlmClient, primary_client, secondary_client
@@ -70,8 +70,12 @@ class LlmGateway:
             await self._logger.record(cached)
             return cached
 
-        # 第二步：检查调用预算。
-        if not await self._budget.can_spend(req.budget_tokens):
+        # 第二步：为本次可能的主/备调用一次性原子预留预算。
+        attempts = 2 if req.fallback_strategy == FallbackStrategy.PRIMARY_THEN_SECONDARY else 1
+        reservation: BudgetReservation = await self._budget.reserve(
+            req.budget_tokens * attempts, req.purpose
+        )
+        if not reservation.allowed:
             logger.warning(
                 "Budget exceeded for correlation_id=%s; using template fallback", req.correlation_id
             )
@@ -79,45 +83,57 @@ class LlmGateway:
 
         # 第三步：调用主模型。
         if req.fallback_strategy != FallbackStrategy.SECONDARY_ONLY:
-            primary = self._ensure_primary()
             try:
+                primary = self._ensure_primary()
                 resp = await primary.complete(req)
-                await self._budget.record_spent(resp.total_tokens, resp.purpose)
-                await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
-                await self._logger.record(resp)
-                return resp
             except Exception as primary_err:
                 if req.fallback_strategy == FallbackStrategy.PRIMARY_ONLY:
+                    await self._budget.settle(reservation, 0, req.purpose)
                     raise
                 logger.warning(
                     "Primary LLM failed (corr_id=%s): %s; trying secondary",
                     req.correlation_id,
                     primary_err,
                 )
+            else:
+                await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
+                await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
+                await self._logger.record(resp)
+                return resp
 
         # 第四步：主模型失败后调用备用模型。
         if req.fallback_strategy in (
             FallbackStrategy.PRIMARY_THEN_SECONDARY,
             FallbackStrategy.SECONDARY_ONLY,
         ):
-            secondary = self._ensure_secondary()
+            try:
+                secondary = self._ensure_secondary()
+            except Exception as secondary_init_error:
+                logger.warning(
+                    "Secondary LLM initialization failed (corr_id=%s): %s; trying template",
+                    req.correlation_id,
+                    secondary_init_error,
+                )
+                secondary = None
             if secondary is not None:
                 try:
                     resp = await secondary.complete(req)
-                    resp.fallback_used = True
-                    resp.fallback_reason = "primary_failure"
-                    await self._budget.record_spent(resp.total_tokens, resp.purpose)
-                    await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
-                    await self._logger.record(resp)
-                    return resp
                 except Exception as secondary_err:
                     logger.warning(
                         "Secondary LLM failed (corr_id=%s): %s; trying template",
                         req.correlation_id,
                         secondary_err,
                     )
+                else:
+                    resp.fallback_used = True
+                    resp.fallback_reason = "primary_failure"
+                    await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
+                    await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
+                    await self._logger.record(resp)
+                    return resp
 
-        # 第五步：所有模型不可用时使用本地模板。
+        # 所有模型不可用时释放预留并使用本地模板。
+        await self._budget.settle(reservation, 0, req.purpose)
         return self._template(req, template_fallback, "all_llm_failed")
 
     def _template(

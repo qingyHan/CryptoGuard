@@ -49,6 +49,9 @@ import java.util.concurrent.TimeUnit;
 import com.crypto.api.security.JwtRevocationService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         classes = WebSocketAuthIntegrationTest.TestApplication.class)
@@ -128,6 +131,21 @@ class WebSocketAuthIntegrationTest {
                         || sessionHandler.transportErrorFuture.isDone()
                         || executionException.getCause() != null,
                 "Expected websocket authentication failure to surface");
+    }
+
+    @Test
+    void shouldRejectStompConnectForRevokedAccessToken() {
+        when(jwtRevocationService.isRevoked(anyString())).thenReturn(true);
+        TestSessionHandler sessionHandler = new TestSessionHandler();
+
+        ExecutionException executionException = Assertions.assertThrows(ExecutionException.class,
+                () -> connect(buildAccessToken(), sessionHandler));
+
+        Assertions.assertTrue(
+                sessionHandler.protocolErrorFuture.isDone()
+                        || sessionHandler.transportErrorFuture.isDone()
+                        || executionException.getCause() != null,
+                "Expected revoked websocket token to be rejected");
     }
 
     private StompSession connect(String token, TestSessionHandler sessionHandler) throws Exception {

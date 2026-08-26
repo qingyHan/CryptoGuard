@@ -45,9 +45,8 @@ if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyCon
     throw "TCP port $Port is already in use."
 }
 
-# Cognition only needs PostgreSQL for its session ledger. Redis and ClickHouse
-# remain available for cache/read paths, while Java, Kafka, MySQL, Flink and the
-# Docker frontend stay stopped during this constrained stage.
+# 认知侧车只需要 PostgreSQL 保存会话账本；Redis 和 ClickHouse 保留用于缓存与读取，
+# Java、Kafka、MySQL、Flink 以及 Docker 前端在此受限阶段保持停止。
 $mutuallyExclusive = @(
     "crypto-cognition-py", "crypto-api", "crypto-frontend", "crypto-collector",
     "crypto-kafka", "crypto-mysql", "crypto-flink-jobmanager",
@@ -80,9 +79,8 @@ if (-not (Test-Path -LiteralPath $python)) {
     throw "Windows cognition environment is missing at $python. Create it with Python 3.12 and install crypto-cognition-py first."
 }
 
-# Ignore repository .env auto-loading and expose only the inputs required by
-# this local stage. In particular, no provider key is inherited, so validation
-# cannot accidentally call an external LLM.
+# 忽略仓库 .env 的自动加载，只暴露本地阶段必需的输入。尤其不能继承模型提供商密钥，
+# 防止验证过程意外调用外部 LLM。
 $env:COGNITION_ENV_FILE = ""
 $env:ENV = "dev"
 $env:HOST = "127.0.0.1"
@@ -109,13 +107,16 @@ $env:JAVA_API_BASE_URL = "http://127.0.0.1:18080"
 $env:JAVA_API_INTERNAL_TOKEN = if ($values.ContainsKey("JAVA_API_INTERNAL_TOKEN")) { $values["JAVA_API_INTERNAL_TOKEN"] } else { "local-java-disabled" }
 $env:COGNITION_PY_INTERNAL_TOKEN = if ($values.ContainsKey("COGNITION_PY_INTERNAL_TOKEN")) { $values["COGNITION_PY_INTERNAL_TOKEN"] } else { "local-cognition-token" }
 $env:COGNITION_PY_INTERNAL_TOKEN_ROTATION = ""
+$env:COGNITION_LOCAL_NO_LLM = "true"
+# Pydantic 设置会将仓库 .env 作为回退来源；显式清空所有 LLM 别名，确保受限阶段不会
+# 从该文件或机器环境继承模型提供商密钥。
 @(
     "COGNITION_LLM_PRIMARY_BASE_URL", "COGNITION_LLM_PRIMARY_MODEL", "COGNITION_LLM_PRIMARY_KEY",
     "COGNITION_LLM_SECONDARY_BASE_URL", "COGNITION_LLM_SECONDARY_MODEL", "COGNITION_LLM_SECONDARY_KEY",
     "LLM_PRIMARY_BASE_URL", "LLM_PRIMARY_MODEL", "LLM_PRIMARY_API_KEY",
     "LLM_SECONDARY_BASE_URL", "LLM_SECONDARY_MODEL", "LLM_SECONDARY_API_KEY",
     "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"
-) | ForEach-Object { Remove-Item "Env:$_" -ErrorAction SilentlyContinue }
+) | ForEach-Object { Set-Item "Env:$_" -Value "" }
 
 New-Item -ItemType Directory -Path $reportRoot -Force | Out-Null
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"

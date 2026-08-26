@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# 推荐通过 scripts/start-local.sh（Windows 使用 scripts/Start-LocalProject.ps1）调用本脚本。
+# 本文件保留完整编排实现，供高级场景直接选择 frontend/check/ps/logs/down 等模式。
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

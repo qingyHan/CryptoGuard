@@ -96,7 +96,7 @@ SETTINGS index_granularity = 8192;
 -- ========================================
 -- 2.0 数据分层表 (ODS/DWD/DWS/ADS)
 -- ========================================
--- 分层表定义已收口到 `20-layered-schema.sql`，供 Docker 初始化与 API
+-- 分层表定义已收口到 `schema-00-layered.sql`，供 Docker 初始化与 API
 -- ClickHouseSchemaInitializer 共用，避免继续维护两套 DDL。
 
 SELECT 'ClickHouse database initialized successfully!' as status;

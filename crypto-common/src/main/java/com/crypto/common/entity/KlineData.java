@@ -144,10 +144,17 @@ public class KlineData implements Serializable {
      * @return true-有效, false-无效
      */
     public boolean isValid() {
-        return symbol != null && !symbol.isEmpty()
-                && interval != null && !interval.isEmpty()
+        return symbol != null && !symbol.isBlank()
+                && interval != null && !interval.isBlank()
                 && openTime != null && closeTime != null
+                && !closeTime.isBefore(openTime)
                 && open != null && high != null && low != null && close != null
-                && volume != null && trades != null;
+                && open.signum() > 0 && high.signum() > 0 && low.signum() > 0 && close.signum() > 0
+                && high.compareTo(open) >= 0 && high.compareTo(close) >= 0
+                && low.compareTo(open) <= 0 && low.compareTo(close) <= 0
+                && high.compareTo(low) >= 0
+                && volume != null && volume.signum() >= 0
+                && (quoteVolume == null || quoteVolume.signum() >= 0)
+                && trades != null && trades >= 0;
     }
 }

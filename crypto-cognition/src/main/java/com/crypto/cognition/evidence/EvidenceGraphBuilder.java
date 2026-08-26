@@ -3,6 +3,7 @@ package com.crypto.cognition.evidence;
 import com.crypto.common.entity.KlineData;
 import com.crypto.common.entity.OnChainTransferEvent;
 import com.crypto.common.entity.TradeEvent;
+import com.crypto.common.utils.DateTimeUtil;
 import com.crypto.cognition.evidence.model.*;
 import com.crypto.cognition.evidence.source.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -94,7 +95,7 @@ public class EvidenceGraphBuilder {
                 .nodeType(NodeType.MARKET_EVENT)
                 .payload(toJsonString(trigger))
                 .relevanceScore(1.0f)
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         graph.addNode(triggerNode);
 
@@ -192,7 +193,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.KLINE_SNAPSHOT)
                     .payload(toJsonString(klines))
                     .relevanceScore(0.8f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -207,7 +208,7 @@ public class EvidenceGraphBuilder {
                     .relevanceScore(0.7f)
                     // 数据源可在返回体内自我声明 synthetic=true（如模拟盘口），据此标注来源等级
                     .provenance(provenanceOf(orderbook))
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -220,7 +221,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.TRADE_BURST)
                     .payload(toJsonString(trades))
                     .relevanceScore(0.9f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -233,7 +234,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.ON_CHAIN_EVENT)
                     .payload(toJsonString(onChains))
                     .relevanceScore(0.85f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -246,7 +247,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.FEATURE)
                     .payload(toJsonString(feature))
                     .relevanceScore(0.75f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -263,7 +264,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.CASE_HISTORY)
                     .payload(toJsonString(caseItem))
                     .relevanceScore(0.7f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -276,7 +277,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.MODEL_PREDICTION)
                     .payload(toJsonString(prediction))
                     .relevanceScore(0.85f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 
@@ -289,7 +290,7 @@ public class EvidenceGraphBuilder {
                     .nodeType(NodeType.PRICE_ANOMALY)
                     .payload(toJsonString(suspects))
                     .relevanceScore(0.85f)
-                    .createdAt(LocalDateTime.now())
+                    .createdAt(DateTimeUtil.nowUtc())
                     .build());
         }
 

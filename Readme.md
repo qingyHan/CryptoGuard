@@ -24,17 +24,43 @@ CryptoGuard 是一个加密货币实时分析平台，当前聚焦“证据可�
 
 ## 本地最小启动
 
-```bash
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
-./scripts/local-minimal-up.sh
+推荐使用仓库根目录下的一键入口。脚本会按资源受限顺序启动 Docker Compose
+基础设施、Kafka/Flink、API、采集器、Python 认知侧车和本机 Vite 前端，并在结束前
+执行健康检查、静态资源检查和默认管理员登录检查。
+
+Windows PowerShell：
+
+```powershell
+.\scripts\Start-LocalProject.ps1
 ```
 
-全量容器启动入口：
+Git Bash / WSL / macOS / Linux：
 
 ```bash
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
+./scripts/start-local.sh
+```
+
+默认使用本机 Vite（`http://127.0.0.1:3000`），前端代理连接 Windows 宿主机的 API
+（`http://127.0.0.1:18080`）。若希望前端也运行在 Docker/Nginx 中：
+
+```bash
+FRONTEND_MODE=docker ./scripts/start-local.sh
+```
+
+脚本会自动创建缺失的 `.env` 本地配置、构建 Java/Flink 产物、启动必要容器，
+并复用已有数据卷。已构建产物明确无需重建时可设置
+`SKIP_MAVEN_BUILD=true`；跳过 Flink 作业提交可设置 `SKIP_FLINK_SUBMIT=true`。
+
+停止服务（保留数据卷）：
+
+```bash
+./scripts/start-local.sh down
+```
+
+旧的 Podman 全量恢复脚本仍保留用于兼容已有流程，但不建议作为 Docker Desktop
+本地开发的默认入口：
+
+```bash
 bash scripts/up.sh
 ```
 

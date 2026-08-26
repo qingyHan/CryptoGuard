@@ -48,7 +48,10 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
     static final class TradeClickHouseSinkWriter extends AbstractClickHouseSinkWriter<TradeEvent> {
 
         private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
-        private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("9999999999.99999999");
+        private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
+        private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+        private static final int MAX_TRADE_DECIMAL_SCALE = 8;
+        private static final int MAX_DQ_SCORE_SCALE = 4;
         private static final String ODS_INSERT_SQL = "INSERT INTO ods_trade_raw "
                 + "(exchange, source_symbol, std_symbol, event_time, ingest_time, trade_id, side, "
                 + "price, qty, quote_qty, latency_ms, dq_score, raw_json) "
@@ -90,7 +93,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
         @Override
         protected void bindRow(PreparedStatement statement, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toDateTime(event.getEventTime());
-            LocalDateTime ingestTime = DateTimeUtil.nowUtc();
+            LocalDateTime ingestTime = toIngestTime(event);
             BigDecimal quoteQuantity = event.getPrice().multiply(event.getQuantity());
             statement.setString(1, safe(event.getSourceExchange()));
             statement.setString(2, safe(event.getSourceSymbol()));
@@ -103,7 +106,7 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             statement.setBigDecimal(8, event.getPrice());
             statement.setBigDecimal(9, event.getQuantity());
             statement.setBigDecimal(10, quoteQuantity);
-            statement.setInt(11, event.getLatencyMs() == null ? 0 : event.getLatencyMs().intValue());
+            statement.setLong(11, event.getLatencyMs() == null ? 0L : event.getLatencyMs());
             statement.setBigDecimal(12, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
             statement.setString(13, JsonUtil.toJson(event));
         }
@@ -148,15 +151,25 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
             }
             BigDecimal price = event.getPrice().abs();
             BigDecimal quantity = event.getQuantity().abs();
-            BigDecimal amount = price.multiply(quantity);
-            boolean inRange = price.compareTo(MAX_DECIMAL_18_8) <= 0
+            boolean inRange = event.getLatencyMs() == null
+                    || (event.getLatencyMs() >= 0 && event.getLatencyMs() <= MAX_UINT32);
+            inRange = inRange && price.compareTo(MAX_DECIMAL_18_8) <= 0
                     && quantity.compareTo(MAX_DECIMAL_18_8) <= 0
-                    && amount.compareTo(MAX_DECIMAL_20_8) <= 0;
+                    && !exceedsStorageScale(price, MAX_TRADE_DECIMAL_SCALE)
+                    && !exceedsStorageScale(quantity, MAX_TRADE_DECIMAL_SCALE)
+                    && !exceedsStorageScale(price.multiply(quantity), MAX_TRADE_DECIMAL_SCALE)
+                    && price.multiply(quantity).compareTo(MAX_DECIMAL_20_8) <= 0
+                    && (event.getDqScore() == null
+                    || !exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE));
             if (!inRange) {
                 log.warn("Out-of-range trade skipped: symbol={}, tradeId={}, price={}, quantity={}",
                         event.getSymbol(), event.getTradeId(), event.getPrice(), event.getQuantity());
             }
             return inRange;
+        }
+
+        private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
+            return value.stripTrailingZeros().scale() > maxScale;
         }
 
         private void ensureLegacyConnection() throws SQLException {
@@ -193,6 +206,13 @@ public class TradeClickHouseSink implements Sink<TradeEvent> {
 
         private static LocalDateTime toDateTime(Long timestamp) {
             return timestamp == null || timestamp <= 0L
+                    ? DateTimeUtil.nowUtc()
+                    : DateTimeUtil.timestampToUtcDateTime(timestamp);
+        }
+
+        private static LocalDateTime toIngestTime(TradeEvent event) {
+            Long timestamp = event.getIngestTime();
+            return timestamp == null || timestamp <= 0
                     ? DateTimeUtil.nowUtc()
                     : DateTimeUtil.timestampToUtcDateTime(timestamp);
         }

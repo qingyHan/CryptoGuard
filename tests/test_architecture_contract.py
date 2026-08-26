@@ -178,7 +178,7 @@ def test_cognition_py_package_metadata_matches_python_sidecar_scope():
 
 
 def test_signal_outcome_schema_exposes_mae_fact_column():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
     repository = read("crypto-api-service/src/main/java/com/crypto/api/repository/FeatureModelRepository.java")
 
@@ -190,7 +190,7 @@ def test_signal_outcome_schema_exposes_mae_fact_column():
 
 
 def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
     assert "CREATE VIEW IF NOT EXISTS ads_decision_trace_event" in ddl
@@ -293,7 +293,7 @@ def test_decision_trace_event_read_model_normalizes_existing_kpi_events():
 
 
 def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
     assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_fact" in ddl
@@ -400,7 +400,7 @@ def test_decision_quality_fact_view_aggregates_trace_events_by_decision_trace_id
 
 
 def test_decision_quality_read_models_are_recreated_for_existing_volumes():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
     dependent_view_order = [
         "ads_decision_quality_horizon_fact",
@@ -430,7 +430,7 @@ def test_decision_quality_read_models_are_recreated_for_existing_volumes():
 
 
 def test_decision_quality_horizon_fact_preserves_each_outcome_window():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
     assert "CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact" in ddl
@@ -580,7 +580,7 @@ def test_cross_module_redis_market_values_use_explicit_string_contract():
 
 
 def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
 
     assert "decision_trigger_ts_ms AS source_decision_trigger_ts_ms" in ddl
     assert "min(source_decision_trigger_ts_ms) AS decision_trigger_ts_ms" in ddl
@@ -591,7 +591,7 @@ def test_decision_quality_fact_avoids_clickhouse_aggregate_alias_collision():
 
 
 def test_paper_trading_fixed_horizon_outcome_view_replays_one_minute_klines():
-    ddl = read("docker/clickhouse/init/20-layered-schema.sql")
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
     release_gate = read("crypto-api-service/src/main/java/com/crypto/api/service/ReleaseGateService.java")
 
     assert "CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m" in ddl

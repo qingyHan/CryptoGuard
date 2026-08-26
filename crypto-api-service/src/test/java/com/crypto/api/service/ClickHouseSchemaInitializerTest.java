@@ -72,4 +72,19 @@ class ClickHouseSchemaInitializerTest {
         assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_depth_liquidity_1m")));
         assertTrue(statements.stream().anyMatch(sql -> sql.contains("dws_funding_rate_1h")));
     }
+
+    @Test
+    void dwdSchemaMustDeclareTheEventIdUsedByItsReplacingKey() {
+        ClickHouseSchemaInitializer initializer = new ClickHouseSchemaInitializer(
+                jdbcTemplate,
+                new ClassPathResource(ClickHouseSchemaInitializer.SHARED_SCHEMA_RESOURCE_PATH));
+
+        String dwd = initializer.loadBootstrapStatements().stream()
+                .filter(sql -> sql.contains("CREATE TABLE IF NOT EXISTS dwd_trade_norm"))
+                .findFirst()
+                .orElseThrow();
+
+        assertTrue(dwd.matches("(?s).*ingest_time\\s+DateTime.*event_id\\s+String.*trade_id\\s+String.*"));
+        assertTrue(dwd.contains("ORDER BY (std_symbol, event_time, exchange, event_id)"));
+    }
 }

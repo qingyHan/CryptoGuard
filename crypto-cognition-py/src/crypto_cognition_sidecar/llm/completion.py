@@ -112,6 +112,10 @@ def _dev_mock_content(purpose: LlmPurpose) -> str:
 
 
 def _llm_configured(settings) -> bool:
+    # 受限本地验证可以显式强制确定性模式，即使仓库 .env 含有模型配置也不发起
+    # 真实调用，避免本地冒烟测试意外产生外部计费请求。
+    if os.getenv("COGNITION_LOCAL_NO_LLM", "").lower() in {"1", "true", "yes"}:
+        return False
     primary_ready = bool(
         (os.getenv("COGNITION_LLM_PRIMARY_MODEL") or settings.llm.primary_model or PRIMARY_MODEL)
         and (

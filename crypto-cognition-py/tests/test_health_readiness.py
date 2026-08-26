@@ -63,3 +63,19 @@ async def test_production_readiness_requires_llm_configuration(monkeypatch):
 
     assert result["ready"] is False
     assert result["checks"]["llm_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_local_no_llm_flag_overrides_dotenv_configuration(monkeypatch):
+    monkeypatch.setenv("COGNITION_LOCAL_NO_LLM", "true")
+    monkeypatch.setattr(health, "get_settings", lambda: _settings(llm_configured=True))
+    monkeypatch.setattr(health, "_probe_redis", AsyncMock(return_value=True))
+    monkeypatch.setattr(health, "_probe_postgres", AsyncMock(return_value=True))
+    monkeypatch.setattr(health, "_probe_clickhouse", AsyncMock(return_value=True))
+
+    result = await health.ready()
+
+    assert result["ready"] is True
+    assert result["degraded"] is True
+    assert result["inferenceMode"] == "deterministic"
+    assert result["checks"]["llm_configured"] is False

@@ -1,5 +1,6 @@
 package com.crypto.cognition.evidence.model;
 
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -48,5 +49,5 @@ public class EvidenceNode {
 
     /** 创建时间 */
     @Builder.Default
-    private LocalDateTime createdAt = LocalDateTime.now();
+    private LocalDateTime createdAt = DateTimeUtil.nowUtc();
 }

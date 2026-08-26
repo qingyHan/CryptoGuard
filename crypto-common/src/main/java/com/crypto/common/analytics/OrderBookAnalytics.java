@@ -76,7 +76,7 @@ public final class OrderBookAnalytics {
                     break;
                 }
                 if (lv == null || lv.getPrice() == null || lv.getQuantity() == null
-                        || lv.getQuantity().signum() <= 0) {
+                        || lv.getPrice().signum() <= 0 || lv.getQuantity().signum() <= 0) {
                     continue;
                 }
                 BigDecimal take = lv.getQuantity().min(remaining);
@@ -222,7 +222,7 @@ public final class OrderBookAnalytics {
         }
         for (OrderBookLevel lv : levels) {
             if (lv == null || lv.getPrice() == null || lv.getQuantity() == null
-                    || lv.getQuantity().signum() <= 0) {
+                    || lv.getPrice().signum() <= 0 || lv.getQuantity().signum() <= 0) {
                 continue;
             }
             BigDecimal p = lv.getPrice();

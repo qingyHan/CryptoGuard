@@ -30,9 +30,6 @@ import java.util.*;
 @SuppressWarnings("null")
 public class FlinkMonitorService {
 
-    private static final String FLINK_JOBS_URL = "http://flink-jobmanager:8081/jobs/overview";
-    private static final String FLINK_JOB_CONFIG_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/config";
-    private static final String FLINK_CHECKPOINT_URL_TEMPLATE = "http://flink-jobmanager:8081/jobs/%s/checkpoints";
     private static final ParameterizedTypeReference<Map<String, Object>> FLINK_MAP_RESPONSE_TYPE =
             new ParameterizedTypeReference<>() {
             };
@@ -48,6 +45,10 @@ public class FlinkMonitorService {
 
     @Value("${crypto.monitor.flink.required-jobs:" + DEFAULT_REQUIRED_JOBS + "}")
     private String requiredJobsConfig = DEFAULT_REQUIRED_JOBS;
+
+    /** JobManager REST 地址；Windows 受限运行模式使用宿主机 18081 端口。 */
+    @Value("${crypto.monitor.flink.base-url:http://flink-jobmanager:8081}")
+    private String flinkBaseUrl = "http://flink-jobmanager:8081";
 
     @Value("${crypto.monitor.flink.include-arbitrage-job:false}")
     private boolean includeArbitrageJob = false;
@@ -93,7 +94,7 @@ public class FlinkMonitorService {
             boolean hasDuplicateActiveJobs = false;
 
             try {
-                ResponseEntity<Map<String, Object>> response = getFlinkMap(FLINK_JOBS_URL);
+                ResponseEntity<Map<String, Object>> response = getFlinkMap(flinkBaseUrl + "/jobs/overview");
                 Map<String, Object> body = response.getBody();
                 if (response.getStatusCode().is2xxSuccessful() && body != null) {
                     List<?> jobs = body.get("jobs") instanceof List<?> list ? list : List.of();
@@ -335,7 +336,7 @@ public class FlinkMonitorService {
 
     private int fetchParallelism(String jobId) {
         try {
-            String url = String.format(FLINK_JOB_CONFIG_URL_TEMPLATE, jobId);
+            String url = flinkBaseUrl + "/jobs/" + jobId + "/config";
             ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
             Map<String, Object> body = response.getBody();
             if (!response.getStatusCode().is2xxSuccessful() || body == null) return 0;
@@ -356,7 +357,7 @@ public class FlinkMonitorService {
     private Map<String, Object> fetchCheckpointStats(String jobId) {
         Map<String, Object> result = new HashMap<>();
         try {
-            String url = String.format(FLINK_CHECKPOINT_URL_TEMPLATE, jobId);
+            String url = flinkBaseUrl + "/jobs/" + jobId + "/checkpoints";
             ResponseEntity<Map<String, Object>> response = getFlinkMap(url);
             Map<String, Object> body = response.getBody();
             if (!response.getStatusCode().is2xxSuccessful() || body == null) return result;

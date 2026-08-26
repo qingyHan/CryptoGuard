@@ -762,7 +762,9 @@ public class TradeEventProcessor {
                 windowStartMs = now;
                 acceptedInWindow = 0;
             }
-            if (acceptedInWindow >= maxEventsPerWindow) {
+            // 正常态下队列仍有处理余量，不能仅因为单 key 交易活跃就丢弃真实成交；
+            // 热 key 窗口上限是背压保护，只在 ingress 已进入压力态时生效。
+            if (pressureMode && acceptedInWindow >= maxEventsPerWindow) {
                 return "hot_key_window_limit";
             }
             if (pressureMode

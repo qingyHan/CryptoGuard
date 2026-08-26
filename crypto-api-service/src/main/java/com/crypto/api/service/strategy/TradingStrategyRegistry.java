@@ -1,6 +1,7 @@
 package com.crypto.api.service.strategy;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -29,8 +30,10 @@ import java.util.stream.Collectors;
 public class TradingStrategyRegistry {
 
     private final Map<String, TradingStrategy> registry;
+    private final ApplicationContext applicationContext;
 
-    public TradingStrategyRegistry(List<TradingStrategy> strategies) {
+    public TradingStrategyRegistry(List<TradingStrategy> strategies, ApplicationContext applicationContext) {
+        this.applicationContext = applicationContext;
         registry = strategies.stream()
                 .collect(Collectors.toMap(
                         s -> s.getStrategyType().toUpperCase(),
@@ -60,7 +63,8 @@ public class TradingStrategyRegistry {
             throw new IllegalArgumentException(
                     "Unknown strategy type '" + strategyType + "'. Supported: " + registry.keySet());
         }
-        return strategy;
+        // 策略实现是 prototype Bean，每次获取新实例，避免不同回测之间串入滚动指标状态。
+        return applicationContext.getBean(strategy.getClass());
     }
 
     /**

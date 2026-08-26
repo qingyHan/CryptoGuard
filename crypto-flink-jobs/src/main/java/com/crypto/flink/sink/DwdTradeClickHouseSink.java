@@ -29,6 +29,11 @@ import java.time.LocalDateTime;
 public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
 
     private static final long serialVersionUID = 1L;
+    private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
+    private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
+    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+    private static final int MAX_TRADE_DECIMAL_SCALE = 8;
+    private static final int MAX_DQ_SCORE_SCALE = 4;
 
     private final String clickhouseUrl;
     private final String password;
@@ -36,6 +41,11 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
     public DwdTradeClickHouseSink(String clickhouseUrl, String password) {
         this.clickhouseUrl = clickhouseUrl;
         this.password = password;
+    }
+
+    static String eventIdForStorage(TradeEvent event) {
+        String eventId = event.getEventId();
+        return eventId == null || eventId.isBlank() ? TradeEvent.stableEventId(event) : eventId;
     }
 
     @Override
@@ -53,8 +63,8 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         protected String getInsertSql() {
             return "INSERT INTO dwd_trade_norm " +
                    "(exchange, source_symbol, std_symbol, event_time, ingest_time, " +
-                   "trade_id, side, price, qty, quote_qty, latency_ms, dq_score) " +
-                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                   "event_id, trade_id, side, price, qty, quote_qty, latency_ms, dq_score) " +
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
 
         @Override
@@ -65,34 +75,61 @@ public class DwdTradeClickHouseSink implements Sink<TradeEvent> {
         @Override
         protected void bindRow(PreparedStatement ps, TradeEvent event) throws SQLException {
             LocalDateTime eventTime = toEventTime(event.getEventTime());
-            LocalDateTime ingestTime = DateTimeUtil.nowUtc();
+            LocalDateTime ingestTime = toIngestTime(event);
             BigDecimal quoteQty = event.getPrice().multiply(event.getQuantity());
             ps.setString(1, safe(event.getSourceExchange()));
             ps.setString(2, safe(event.getSourceSymbol()));
             ps.setString(3, event.getSymbol());
             ps.setTimestamp(4, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(eventTime)));
             ps.setTimestamp(5, Timestamp.from(DateTimeUtil.utcDateTimeToInstant(ingestTime)));
-            ps.setString(6, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
-            ps.setString(7, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
-            ps.setBigDecimal(8, event.getPrice());
-            ps.setBigDecimal(9, event.getQuantity());
-            ps.setBigDecimal(10, quoteQty);
-            ps.setInt(11, event.getLatencyMs() == null ? 0 : event.getLatencyMs().intValue());
-            ps.setBigDecimal(12, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
+            ps.setString(6, eventIdForStorage(event));
+            ps.setString(7, event.getTradeId() == null ? "" : String.valueOf(event.getTradeId()));
+            ps.setString(8, Boolean.TRUE.equals(event.getIsBuyerMaker()) ? "SELL" : "BUY");
+            ps.setBigDecimal(9, event.getPrice());
+            ps.setBigDecimal(10, event.getQuantity());
+            ps.setBigDecimal(11, quoteQty);
+            ps.setLong(12, event.getLatencyMs() == null ? 0L : event.getLatencyMs());
+            ps.setBigDecimal(13, event.getDqScore() == null ? BigDecimal.ONE : event.getDqScore());
         }
 
         // skip null / invalid events before buffering
         @Override
         public void write(TradeEvent element, Context context)
                 throws java.io.IOException, InterruptedException {
-            if (element != null && element.isValid()) {
+            if (element != null && element.isValid() && isPersistable(element)) {
                 super.write(element, context);
             }
+        }
+
+        private static boolean isPersistable(TradeEvent event) {
+            if (event.getLatencyMs() != null
+                    && (event.getLatencyMs() < 0 || event.getLatencyMs() > MAX_UINT32)) {
+                return false;
+            }
+            BigDecimal price = event.getPrice().abs();
+            BigDecimal quantity = event.getQuantity().abs();
+            return price.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && quantity.compareTo(MAX_DECIMAL_18_8) <= 0
+                    && !exceedsStorageScale(price, MAX_TRADE_DECIMAL_SCALE)
+                    && !exceedsStorageScale(quantity, MAX_TRADE_DECIMAL_SCALE)
+                    && !exceedsStorageScale(price.multiply(quantity), MAX_TRADE_DECIMAL_SCALE)
+                    && price.multiply(quantity).compareTo(MAX_DECIMAL_20_8) <= 0
+                    && (event.getDqScore() == null
+                    || !exceedsStorageScale(event.getDqScore(), MAX_DQ_SCORE_SCALE));
+        }
+
+        private static boolean exceedsStorageScale(BigDecimal value, int maxScale) {
+            return value.stripTrailingZeros().scale() > maxScale;
         }
 
         private static LocalDateTime toEventTime(Long ts) {
             if (ts == null || ts <= 0) return DateTimeUtil.nowUtc();
             return DateTimeUtil.timestampToUtcDateTime(ts);
+        }
+
+        private static LocalDateTime toIngestTime(TradeEvent event) {
+            Long ts = event.getIngestTime();
+            return ts == null || ts <= 0 ? DateTimeUtil.nowUtc() : DateTimeUtil.timestampToUtcDateTime(ts);
         }
 
         private static String safe(String v) { return v == null ? "" : v; }

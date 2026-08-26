@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from crypto_cognition_sidecar.llm import FallbackStrategy, LlmPurpose, LlmRequest, LlmResponse
+from crypto_cognition_sidecar.llm.budget import BudgetReservation
 from crypto_cognition_sidecar.llm.gateway import LlmGateway
 
 
@@ -16,7 +17,10 @@ def fresh_gateway():
     gw = LlmGateway()
     # mock 内部依赖
     gw._budget = AsyncMock()
-    gw._budget.can_spend = AsyncMock(return_value=True)
+    gw._budget.reserve = AsyncMock(
+        return_value=BudgetReservation(allowed=True, tracked=False, tokens=100)
+    )
+    gw._budget.settle = AsyncMock()
     gw._budget.record_spent = AsyncMock()
     gw._cache = AsyncMock()
     gw._cache.get = AsyncMock(return_value=None)
@@ -125,7 +129,9 @@ async def test_all_llm_fail_template_fallback(fresh_gateway):
 @pytest.mark.asyncio
 async def test_budget_exceeded_template(fresh_gateway):
     """预算超限直接走模板"""
-    fresh_gateway._budget.can_spend = AsyncMock(return_value=False)
+    fresh_gateway._budget.reserve = AsyncMock(
+        return_value=BudgetReservation(allowed=False, tracked=True, tokens=100)
+    )
     primary = MagicMock()
     primary.complete = AsyncMock()
     primary.model_id = "primary-model"
@@ -143,7 +149,9 @@ async def test_budget_exceeded_template(fresh_gateway):
 
 @pytest.mark.asyncio
 async def test_budget_exceeded_does_not_require_primary_client_configuration(fresh_gateway):
-    fresh_gateway._budget.can_spend = AsyncMock(return_value=False)
+    fresh_gateway._budget.reserve = AsyncMock(
+        return_value=BudgetReservation(allowed=False, tracked=True, tokens=100)
+    )
     fresh_gateway._ensure_primary = MagicMock(side_effect=RuntimeError("missing llm config"))
 
     result = await fresh_gateway.complete(

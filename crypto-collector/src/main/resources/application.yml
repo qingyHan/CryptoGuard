@@ -141,7 +141,7 @@ collector:
     pressure-threshold-ratio: ${COLLECTOR_INGRESS_PRESSURE_THRESHOLD_RATIO:0.80}
     # 单个热点 key 的滑动窗口大小（ms）
     hot-key-window-ms: ${COLLECTOR_INGRESS_HOT_KEY_WINDOW_MS:1000}
-    # 单个热点 key 在窗口内允许进入 ingress 队列的最大事件数
+    # ingress 压力态下，单个热点 key 在窗口内允许进入队列的最大事件数；正常态不丢真实成交
     hot-key-max-events-per-window: ${COLLECTOR_INGRESS_HOT_KEY_MAX_EVENTS_PER_WINDOW:200}
     # 压力态下同一热点 key 的最小接收间隔（ms）
     hot-key-min-spacing-ms-under-pressure: ${COLLECTOR_INGRESS_HOT_KEY_MIN_SPACING_MS_UNDER_PRESSURE:100}

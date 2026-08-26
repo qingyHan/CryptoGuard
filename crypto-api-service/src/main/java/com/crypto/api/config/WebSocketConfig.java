@@ -1,6 +1,7 @@
 package com.crypto.api.config;
 
 import com.crypto.api.security.JwtTokenProvider;
+import com.crypto.api.security.JwtRevocationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
@@ -42,9 +43,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private String allowedOrigins;
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final JwtRevocationService revocationService;
 
-    public WebSocketConfig(JwtTokenProvider jwtTokenProvider) {
+    public WebSocketConfig(JwtTokenProvider jwtTokenProvider, JwtRevocationService revocationService) {
         this.jwtTokenProvider = jwtTokenProvider;
+        this.revocationService = revocationService;
     }
 
     /**
@@ -100,7 +103,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
                     if (authHeader != null && authHeader.startsWith("Bearer ")) {
                         String token = authHeader.substring(7);
-                        if (jwtTokenProvider.validateToken(token)) {
+                        if (jwtTokenProvider.validateToken(token)
+                                && !revocationService.isRevoked(jwtTokenProvider.getJti(token))) {
                             String username = jwtTokenProvider.getUsername(token);
                             List<String> roles = jwtTokenProvider.getRoles(token);
                             List<SimpleGrantedAuthority> authorities = roles.stream()

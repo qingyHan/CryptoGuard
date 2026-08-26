@@ -30,7 +30,9 @@ def compute_cache_key(req: LlmRequest, model_hint: str = "") -> str:
         # messages/tools 必须进 key：工具调用场景里 prompt 恒为空，仅靠 prompt 会让不同步骤
         # 撞同一 key 而错误命中缓存。messages 逐步增长，天然区分每一步。
         "messages": req.messages or "",
-        "tools": [t.get("function", {}).get("name") for t in (req.tools or [])],
+        # 工具 schema 和描述属于模型上下文；必须对完整定义取 hash，避免 schema/权限
+        # 变更后误复用仅因工具名称相同而产生的旧响应。
+        "tools": req.tools or [],
         "tool_choice": req.tool_choice or "",
         "model_hint": model_hint,
         "temperature": round(req.temperature, 3),

@@ -51,7 +51,7 @@ def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():
 
 
 def test_b11_canonical_schema_and_characterization_rules_remain_explicit():
-    schema = read("docker/clickhouse/init/20-layered-schema.sql")
+    schema = read("docker/clickhouse/init/schema-00-layered.sql")
     design = read("docs/plans/b11-legacy-dual-write-migration-design.md")
 
     for table in ("ods_trade_raw", "dwd_trade_norm", "dws_kline_1m", "dws_kline_5m", "dws_kline_15m", "dws_kline_1h"):

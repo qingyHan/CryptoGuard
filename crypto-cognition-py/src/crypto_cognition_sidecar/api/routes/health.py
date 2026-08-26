@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 import asyncpg
 import httpx
@@ -39,7 +40,10 @@ async def ready() -> dict:
     redis_reachable, postgres_reachable, clickhouse_reachable = (
         result is True for result in probe_results
     )
-    llm_configured = bool(s.llm.primary_api_key and s.llm.primary_base_url and s.llm.primary_model)
+    forced_local = os.getenv("COGNITION_LOCAL_NO_LLM", "").lower() in {"1", "true", "yes"}
+    llm_configured = (not forced_local) and bool(
+        s.llm.primary_api_key and s.llm.primary_base_url and s.llm.primary_model
+    )
     llm_required = s.service.env == "prod"
     checks = {
         "config_loaded": True,
@@ -107,7 +111,10 @@ async def _probe_clickhouse(settings) -> bool:
     if settings.clickhouse_user:
         auth = httpx.BasicAuth(settings.clickhouse_user, settings.clickhouse_password)
     try:
-        async with httpx.AsyncClient(timeout=1.0, auth=auth) as client:
+        # 这是本地依赖探针。Windows 下 httpx 可能读取机器级代理，即使进程环境未设置
+        # HTTP(S)_PROXY；该代理可能对回环地址返回 502。关闭环境代理继承，确保
+        # ready 结果只反映 ClickHouse 本身。
+        async with httpx.AsyncClient(timeout=1.0, auth=auth, trust_env=False) as client:
             response = await client.get(
                 f"{scheme}://{settings.clickhouse_host}:{settings.clickhouse_port}/ping"
             )

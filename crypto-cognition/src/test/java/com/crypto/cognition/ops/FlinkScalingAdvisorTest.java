@@ -1,9 +1,9 @@
 package com.crypto.cognition.ops;
 
+import com.crypto.common.utils.DateTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,7 +62,9 @@ public class FlinkScalingAdvisorTest {
         List<FlinkScalingAdvisor.MacroCalendarEvent> events = List.of(
                 FlinkScalingAdvisor.MacroCalendarEvent.builder()
                         .eventName("美联储加息决议公布")
-                        .eventTime(LocalDateTime.now().plusMinutes(15))
+                        // MacroCalendarEvent 使用项目统一的 UTC LocalDateTime 语义；
+                        // 测试不得依赖 Windows 主机时区（当前环境为 Asia/Shanghai）。
+                        .eventTime(DateTimeUtil.nowUtc().plusMinutes(15))
                         .volatilityImpact(2.5)
                         .build()
         );
@@ -146,5 +148,24 @@ public class FlinkScalingAdvisorTest {
         metrics.setCpuUsage(101.0);
         assertThrows(IllegalArgumentException.class,
                 () -> advisor.suggestScaling(metrics, List.of(), 2, 1));
+
+        metrics.setCpuUsage(20.0);
+        metrics.setIngestionRate(Double.NaN);
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(metrics, List.of(), 2, 1));
+
+        FlinkScalingAdvisor.MacroCalendarEvent invalidEvent = FlinkScalingAdvisor.MacroCalendarEvent.builder()
+                .eventTime(DateTimeUtil.nowUtc().plusMinutes(5))
+                .volatilityImpact(Double.POSITIVE_INFINITY)
+                .build();
+        metrics.setIngestionRate(100.0);
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(metrics, List.of(invalidEvent), 2, 1));
+
+        FlinkScalingAdvisor.MacroCalendarEvent invalidEventWithoutTime = FlinkScalingAdvisor.MacroCalendarEvent.builder()
+                .volatilityImpact(Double.NaN)
+                .build();
+        assertThrows(IllegalArgumentException.class,
+                () -> advisor.suggestScaling(metrics, List.of(invalidEventWithoutTime), 2, 1));
     }
 }

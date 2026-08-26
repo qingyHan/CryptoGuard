@@ -1,5 +1,6 @@
 package com.crypto.cognition.evidence.model;
 
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 
@@ -63,7 +64,7 @@ public class EvidenceGraph {
         this.triggerId = triggerId;
         this.triggerType = triggerType;
         this.symbol = symbol;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = DateTimeUtil.nowUtc();
     }
 
     /**

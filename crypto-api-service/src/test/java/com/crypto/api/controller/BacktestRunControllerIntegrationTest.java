@@ -34,6 +34,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
+import java.time.LocalDateTime;
+import com.crypto.common.entity.KlineData;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -160,6 +162,40 @@ class BacktestRunControllerIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(40001))
                 .andExpect(jsonPath("$.message").value("No historical data found for the specified period"));
+    }
+
+    @Test
+    void createRunShouldRejectUnknownStrategyInsteadOfSilentlyRunningMacd() throws Exception {
+        when(backtestDataService.loadHistoricalKlines(any(BacktestParams.class), any()))
+                .thenReturn(List.of(KlineData.builder()
+                        .symbol("BTC-USDT")
+                        .interval("1m")
+                        .openTime(LocalDateTime.of(2026, 1, 1, 0, 0))
+                        .closeTime(LocalDateTime.of(2026, 1, 1, 0, 1))
+                        .open(java.math.BigDecimal.ONE)
+                        .high(java.math.BigDecimal.ONE)
+                        .low(java.math.BigDecimal.ONE)
+                        .close(java.math.BigDecimal.ONE)
+                        .volume(java.math.BigDecimal.ONE)
+                        .trades(1)
+                        .build()));
+        when(strategyRegistry.supports("UNKNOWN")).thenReturn(false);
+
+        mockMvc.perform(post("/api/backtests/runs")
+                        .with(authenticatedContext(2001L, 1L, "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "symbol":"BTC-USDT",
+                                  "strategyType":"UNKNOWN",
+                                  "startTime":1713830400000,
+                                  "endTime":1713834000000,
+                                  "initialCash":10000
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Unknown strategy type")));
     }
 
     @Test

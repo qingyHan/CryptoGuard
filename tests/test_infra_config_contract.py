@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
-LAYERED_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "20-layered-schema.sql"
+LAYERED_SCHEMA = ROOT / "docker" / "clickhouse" / "init" / "schema-00-layered.sql"
 K8S_BASE = ROOT / "deploy" / "k8s" / "base"
 COLLECTOR_YML = ROOT / "crypto-collector" / "src" / "main" / "resources" / "application.yml"
 API_YML = ROOT / "crypto-api-service" / "src" / "main" / "resources" / "application.yml"
@@ -372,7 +372,7 @@ def test_kubernetes_mysql_migrations_are_ordered_before_api_writers():
         / "config"
         / "MysqlSchemaHealthIndicator.java"
     ).read_text(encoding="utf-8")
-    principal_script = (ROOT / "docker/mysql/init/99-init-app-user.sh").read_text(
+    principal_script = (ROOT / "docker/mysql/init/reconcile-app-principal.sh").read_text(
         encoding="utf-8"
     )
     prod_overlay = (ROOT / "deploy/k8s/overlays/prod/kustomization.yaml").read_text(

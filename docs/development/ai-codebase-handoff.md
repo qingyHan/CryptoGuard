@@ -308,7 +308,7 @@ crypto-collector
 |---|---|---|
 | MySQL | `docker/mysql/migrations/` | 用户/RBAC、策略、告警、回测、模拟盘、模型注册/训练/审计、API/决策业务状态 |
 | ClickHouse | `docker/clickhouse/init/*.sql` | ODS/DWD/DWS/ADS/COG 分析事实和视图 |
-| PostgreSQL | `docker/postgres/init/01-case-library.sql` + Sidecar lifespan migration | Java-owned pgvector case library；Sidecar-owned chat ledger |
+| PostgreSQL | `docker/postgres/init/case-library-schema.sql` + Sidecar lifespan migration | Java-owned pgvector case library；Sidecar-owned chat ledger |
 | Redis | `RedisKeys.java` +生产消费者 | 热行情、融合、DQ、信任、锁、调度、限流、JWT revocation、深度快照和处置控制 |
 
 MySQL 关键规则：
@@ -549,8 +549,14 @@ Stage/prod 不部署本地 stateful platform service，必须提供 managed endp
 
 ### 10.1 本地
 
-- 最小入口：`scripts/local-minimal-up.sh`；
-- 全量入口：`scripts/up.sh` / 根 `docker-compose.yml`；
+- 一键入口（推荐）：`scripts/start-local.sh`；Windows PowerShell 使用
+  `scripts/Start-LocalProject.ps1`。两者都委托同一个实现脚本，避免维护两套启动逻辑；
+- 实现脚本：`scripts/local-minimal-up.sh`。默认按资源受限顺序启动 Docker Compose 基础设施、
+  Kafka/Flink、API、采集器、Python 认知侧车和本机 Vite 前端，并执行 API、前端资源、
+  ClickHouse 和默认管理员登录校验；`FRONTEND_MODE=docker` 时改用 Docker/Nginx 前端；
+- `scripts/start-local.sh check|ps|logs|down` 分别用于复核、查看状态、查看日志和停止服务（保留数据卷）；
+- `scripts/up.sh` 是面向旧 Podman machine 流程的全量恢复兼容入口，不作为 Docker Desktop
+  受限本地开发的默认命令；
 - Compose 中的本地弱默认值绝不能当生产建议；
 - Compose service 数和容器关系从当前 YAML 重建。
 

@@ -4,6 +4,7 @@ import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
 import com.crypto.cognition.port.outbound.CognitionSidecarOutcomeRecorder;
 import com.crypto.cognition.port.outbound.OpsRuntimeEvidenceProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -128,7 +129,7 @@ public class OpsCopilotService {
         // 诊断记录独立持久化，存储故障不影响当前响应。
         if (clickHouseJdbcTemplate != null) {
             saveDiagnosisRecordAsync(
-                    LocalDateTime.now(),
+                    DateTimeUtil.nowUtc(),
                     serviceName,
                     errorMessage,
                     stackTrace,
@@ -255,7 +256,7 @@ public class OpsCopilotService {
                     java.sql.Array sqlArray = ps.getConnection().createArrayOf("String", stepsArray);
                     ps.setArray(12, sqlArray);
                     
-                    ps.setTimestamp(13, java.sql.Timestamp.valueOf(LocalDateTime.now()));
+                    ps.setTimestamp(13, java.sql.Timestamp.valueOf(DateTimeUtil.nowUtc()));
                 });
                 log.info("Ops 诊断记录已写入 ClickHouse: service={}", serviceName);
             } catch (Exception e) {

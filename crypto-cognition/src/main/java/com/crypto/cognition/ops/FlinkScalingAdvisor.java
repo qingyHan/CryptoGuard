@@ -1,5 +1,6 @@
 package com.crypto.cognition.ops;
 
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -48,14 +49,20 @@ public class FlinkScalingAdvisor {
         log.info("Flink Scaling Advisor analyzing metrics: lag={}, rate={}, cpu={}, currentParallelism={}",
                 metrics.getCurrentLag(), metrics.getIngestionRate(), metrics.getCpuUsage(), currentParallelism);
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         double multiplier = 1.0;
         String macroImpactReason = "";
 
         // 1. 扫描未来 30 分钟内是否有高波动性财经事件
         if (events != null) {
             for (MacroCalendarEvent event : events) {
-                if (event == null || event.getEventTime() == null) {
+                if (event == null) {
+                    continue;
+                }
+                if (!Double.isFinite(event.getVolatilityImpact()) || event.getVolatilityImpact() < 0) {
+                    throw new IllegalArgumentException("event volatilityImpact must be a finite non-negative number");
+                }
+                if (event.getEventTime() == null) {
                     continue;
                 }
                 if (event.getEventTime().isAfter(now) && event.getEventTime().isBefore(now.plusMinutes(30))) {
@@ -149,7 +156,8 @@ public class FlinkScalingAdvisor {
         if (currentParallelism <= 0 || slotsPerTaskManager <= 0) {
             throw new IllegalArgumentException("parallelism and slotsPerTaskManager must be positive");
         }
-        if (metrics.getCurrentLag() < 0 || metrics.getIngestionRate() < 0
+        if (metrics.getCurrentLag() < 0 || !Double.isFinite(metrics.getIngestionRate())
+                || metrics.getIngestionRate() < 0 || !Double.isFinite(metrics.getCpuUsage())
                 || metrics.getCpuUsage() < 0 || metrics.getCpuUsage() > 100) {
             throw new IllegalArgumentException("lag, ingestionRate and cpuUsage must be within valid ranges");
         }
@@ -181,7 +189,7 @@ public class FlinkScalingAdvisor {
     public static class MacroCalendarEvent {
         /** 事件名称 (如: "CPI通胀数据公布") */
         private String eventName;
-        /** 事件预计发生时间 */
+        /** 事件预计发生时间；项目内统一按 UTC 解释，API 调用方应发送 UTC date-time。 */
         private LocalDateTime eventTime;
         /** 流量放大波动系数因子 (如: 1.5, 3.0) */
         private double volatilityImpact;

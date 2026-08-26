@@ -6,7 +6,7 @@
 -- 故障恢复会重放已 flush 未 ack 的 batch。普通 MergeTree 不去重 → 重复行永久留存，
 -- 基于 trade 明细的成交量/VWAP 类查询在恢复后可能重复计数。
 --
--- 适用范围：仅"已有数据的存量部署"。全新部署由 init/20-layered-schema.sql
+-- 适用范围：仅"已有数据的存量部署"。全新部署由 init/schema-00-layered.sql
 -- 直接建出 ReplacingMergeTree，无需本脚本。
 --
 -- 执行方式（停写窗口执行；DwdEtlJob/融合作业暂停或接受窗口内秒级数据丢失）：

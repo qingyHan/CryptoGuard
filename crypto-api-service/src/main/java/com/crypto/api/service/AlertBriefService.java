@@ -331,7 +331,7 @@ public class AlertBriefService {
                 .updatedAt(source.getUpdatedAt())
                 .build();
         if (copy.getTriggerTime() == null) {
-            copy.setTriggerTime(LocalDateTime.now());
+            copy.setTriggerTime(DateTimeUtil.nowUtc());
         }
         return copy;
     }

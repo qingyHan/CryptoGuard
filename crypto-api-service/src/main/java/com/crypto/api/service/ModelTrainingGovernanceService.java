@@ -7,6 +7,7 @@ import com.crypto.api.entity.ModelTrainingRunEntity;
 import com.crypto.api.repository.FeatureModelRepository;
 import com.crypto.api.repository.ModelShadowComparisonMapper;
 import com.crypto.api.repository.ModelTrainingRunMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -122,8 +123,8 @@ public class ModelTrainingGovernanceService {
                 .requestJson(toJson(safe))
                 .modelName(safe.modelName())
                 .modelVersion(safe.modelVersion())
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
+                .updatedAt(DateTimeUtil.nowUtc())
                 .build();
         ModelTrainingPersistenceService.TrainingLeaseBudget budget = persistenceService.createRunning(
                 run, leaseDurationMs, properties.getTraining().getTimeoutMs());
@@ -162,8 +163,8 @@ public class ModelTrainingGovernanceService {
             run.setArtifactUri(manifest.artifactUri());
             run.setArtifactSha256(manifest.artifactSha256());
             run.setScorecardJson(manifest.metricsJson());
-            run.setCompletedAt(LocalDateTime.now());
-            run.setUpdatedAt(LocalDateTime.now());
+            run.setCompletedAt(DateTimeUtil.nowUtc());
+            run.setUpdatedAt(DateTimeUtil.nowUtc());
             try {
                 return toSnapshot(run, persistenceService.completeCandidate(run,
                         new ModelVersionRegistry.ModelRegistryRegistration(
@@ -249,7 +250,7 @@ public class ModelTrainingGovernanceService {
                         Map.entry("actualBaselineFeatureVersion", baselineIdentity.featurePreprocessingVersion()),
                         Map.entry("actualBaselineWeightsVersion", baselineIdentity.weightsVersion()))))
                 .operator(safe.operator())
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build();
         persistenceService.recordShadowComparison(entity);
         return toShadowSnapshot(entity);

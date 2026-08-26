@@ -148,6 +148,12 @@ def _check_java_comment_ratchet() -> list[str]:
 
 def _check_architecture() -> list[str]:
     errors: list[str] = []
+    # 项目把 LocalDateTime 作为 UTC 无时区存储值；裸 now() 会读取主机默认时区，
+    # 在 Windows/macOS 与容器时区不同的环境中把审计时间写偏数小时。
+    for path in _java_files():
+        source = path.read_text(encoding="utf-8")
+        if "LocalDateTime.now()" in source:
+            errors.append(f"{_relative(path)}: 禁止使用依赖主机时区的 LocalDateTime.now()，请改用 DateTimeUtil.nowUtc()")
     forbidden_directories = (
         ROOT / "crypto-cognition-py" / "app",
         ROOT / "crypto-cognition-py" / "src" / "crypto_cognition_sidecar" / "caselib",

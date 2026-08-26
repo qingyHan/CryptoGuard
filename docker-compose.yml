@@ -89,7 +89,7 @@ services:
       - mysql-data:/var/lib/mysql
       # Database/schema DDL is owned by Flyway. MySQL entrypoint only provisions
       # the least-privilege application principal on a brand-new volume.
-      - ./docker/mysql/init/99-init-app-user.sh:/docker-entrypoint-initdb.d/99-init-app-user.sh:ro
+      - ./docker/mysql/init/reconcile-app-principal.sh:/docker-entrypoint-initdb.d/reconcile-app-principal.sh:ro
     command: >
       --default-authentication-plugin=mysql_native_password 
       --character-set-server=utf8mb4 
@@ -127,7 +127,7 @@ services:
       MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?Set MYSQL_APP_PASSWORD in .env}
     entrypoint: ["/bin/sh", "/usr/local/bin/reconcile-app-principal.sh"]
     volumes:
-      - ./docker/mysql/init/99-init-app-user.sh:/usr/local/bin/reconcile-app-principal.sh:ro
+      - ./docker/mysql/init/reconcile-app-principal.sh:/usr/local/bin/reconcile-app-principal.sh:ro
     networks:
       - crypto-network
     depends_on:
@@ -205,6 +205,9 @@ services:
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
       # A1: MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
       - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
+      # Docker Desktop 小内存环境下让全局 MemoryTracker 周期性与实际 RSS 对齐，
+      # 避免 tracker 长时间虚高后拒绝轻量 JDBC 连接和后台 merge。
+      - ./docker/clickhouse/config.d/local_memory.xml:/etc/clickhouse-server/config.d/zz-local-memory.xml:ro
     networks:
       - crypto-network
     healthcheck:

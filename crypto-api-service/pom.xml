@@ -241,7 +241,7 @@
             <resource>
                 <directory>${project.basedir}/../docker/clickhouse/init</directory>
                 <includes>
-                    <include>20-layered-schema.sql</include>
+                    <include>schema-00-layered.sql</include>
                 </includes>
                 <targetPath>db/clickhouse</targetPath>
             </resource>

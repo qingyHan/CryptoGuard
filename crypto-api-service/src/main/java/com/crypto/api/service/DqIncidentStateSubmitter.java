@@ -51,9 +51,10 @@ final class DqIncidentStateSubmitter {
             currentStateStore.persistGapReport(request.gapReportPayload());
             return true;
         } catch (Exception ex) {
-            log.warn("Persist DQ incident current state failed: triggerType={}, reason={}",
+            log.warn("Persist DQ incident current state failed: triggerType={}, reason={}, detail={}",
                     request.triggerType(),
-                    FailureDiagnostics.exceptionType(ex));
+                    FailureDiagnostics.exceptionType(ex),
+                    FailureDiagnostics.exceptionMessage(ex));
             return false;
         }
     }

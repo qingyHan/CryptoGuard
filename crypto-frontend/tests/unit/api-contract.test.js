@@ -53,7 +53,14 @@ const schemas = {
   },
   klineData: {
     required: ['symbol', 'interval', 'open', 'high', 'low', 'close', 'volume'],
-    types: { symbol: 'string', open: 'number', high: 'number', low: 'number', close: 'number', volume: 'number' }
+    types: {
+      symbol: 'string',
+      open: 'number',
+      high: 'number',
+      low: 'number',
+      close: 'number',
+      volume: 'number'
+    }
   },
   trendAnalysis: {
     required: ['direction', 'strength'],
@@ -142,7 +149,14 @@ describe('API Contract Tests', () => {
     it('alert page response matches contract', () => {
       const mockPage = {
         records: [
-          { id: 1, symbol: 'BTC-USDT', alertType: 'PRICE_SPIKE', severity: 'HIGH', triggerTime: '2025-01-01T00:00:00Z', message: 'Price spike detected' }
+          {
+            id: 1,
+            symbol: 'BTC-USDT',
+            alertType: 'PRICE_SPIKE',
+            severity: 'HIGH',
+            triggerTime: '2025-01-01T00:00:00Z',
+            message: 'Price spike detected'
+          }
         ],
         total: 1,
         current: 1,
@@ -154,7 +168,13 @@ describe('API Contract Tests', () => {
 
     it('alert record has required severity enum values', () => {
       const validSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
-      const alert = { id: 1, symbol: 'ETH-USDT', alertType: 'VOLUME_ANOMALY', severity: 'MEDIUM', triggerTime: '2025-01-01T00:00:00Z' }
+      const alert = {
+        id: 1,
+        symbol: 'ETH-USDT',
+        alertType: 'VOLUME_ANOMALY',
+        severity: 'MEDIUM',
+        triggerTime: '2025-01-01T00:00:00Z'
+      }
       expect(validSeverities).toContain(alert.severity)
     })
   })
@@ -195,9 +215,7 @@ describe('API Contract Tests', () => {
     it('storage overview matches contract', () => {
       const mockOverview = {
         totalSize: 1073741824,
-        tables: [
-          { name: 'kline_data', rows: 1000000, size: 536870912 }
-        ]
+        tables: [{ name: 'kline_data', rows: 1000000, size: 536870912 }]
       }
       validateContract(mockOverview, schemas.storageOverview)
     })
@@ -244,7 +262,7 @@ describe('API Contract Tests', () => {
     it('all modules use consistent symbol format (BASE-QUOTE)', () => {
       const symbolPattern = /^[A-Z]+-[A-Z]+$/
       const testSymbols = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT', 'BNB-USDT']
-      testSymbols.forEach(s => {
+      testSymbols.forEach((s) => {
         expect(s).toMatch(symbolPattern)
       })
     })
@@ -252,7 +270,7 @@ describe('API Contract Tests', () => {
     it('all modules use consistent timestamp format', () => {
       const isoPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
       const timestamps = ['2025-01-01T00:00:00Z', '2025-01-15T12:30:45Z']
-      timestamps.forEach(ts => {
+      timestamps.forEach((ts) => {
         expect(ts).toMatch(isoPattern)
       })
     })

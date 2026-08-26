@@ -8,6 +8,7 @@ import org.apache.flink.api.connector.sink2.WriterInitContext;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -21,6 +22,9 @@ import java.time.LocalDateTime;
 public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent> {
 
     private static final long serialVersionUID = 1L;
+    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+    private static final BigDecimal MAX_DECIMAL_18_8 = new BigDecimal("9999999999.99999999");
+    private static final BigDecimal MAX_DECIMAL_20_8 = new BigDecimal("999999999999.99999999");
 
     private final String clickhouseUrl;
     private final String password;
@@ -58,11 +62,11 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
             ps.setTimestamp(5, toTimestamp(toUtcDateTime(row.getQuarantinedAt(), row.getEventTime())));
             ps.setString(6, safe(row.getTradeId()));
             ps.setString(7, safe(row.getSide()));
-            ps.setBigDecimal(8, decimalOrZero(row.getPrice()));
-            ps.setBigDecimal(9, decimalOrZero(row.getQuantity()));
-            ps.setBigDecimal(10, decimalOrZero(row.getQuoteQty()));
-            ps.setInt(11, row.getLatencyMs() == null ? 0 : row.getLatencyMs().intValue());
-            ps.setBigDecimal(12, row.getDqScore() == null ? BigDecimal.ZERO : row.getDqScore());
+            ps.setBigDecimal(8, decimalOrZero(row.getPrice(), MAX_DECIMAL_18_8, 8));
+            ps.setBigDecimal(9, decimalOrZero(row.getQuantity(), MAX_DECIMAL_18_8, 8));
+            ps.setBigDecimal(10, decimalOrZero(row.getQuoteQty(), MAX_DECIMAL_20_8, 8));
+            ps.setLong(11, boundedUInt32(row.getLatencyMs()));
+            ps.setBigDecimal(12, boundedDqScore(row.getDqScore()));
             ps.setString(13, safe(row.getReasonCode()));
             ps.setString(14, safe(row.getReasonDetail()));
             ps.setString(15, safe(row.getStage()));
@@ -89,8 +93,24 @@ public class DqRejectedTradeClickHouseSink implements Sink<DqRejectedTradeEvent>
             return com.crypto.common.utils.DateTimeUtil.timestampToUtcDateTime(timestamp);
         }
 
-        private static BigDecimal decimalOrZero(BigDecimal value) {
-            return value == null ? BigDecimal.ZERO : value;
+        private static BigDecimal decimalOrZero(BigDecimal value, BigDecimal max, int scale) {
+            if (value == null || value.abs().compareTo(max) > 0) {
+                return BigDecimal.ZERO;
+            }
+            return value.setScale(scale, RoundingMode.DOWN);
+        }
+
+        private static BigDecimal boundedDqScore(BigDecimal value) {
+            return value == null || value.compareTo(BigDecimal.ZERO) < 0
+                    || value.compareTo(BigDecimal.ONE) > 0 ? BigDecimal.ZERO
+                    : value.setScale(4, RoundingMode.DOWN);
+        }
+
+        private static long boundedUInt32(Long value) {
+            if (value == null || value < 0) {
+                return 0L;
+            }
+            return Math.min(value, MAX_UINT32);
         }
 
         private static String safe(String value) {

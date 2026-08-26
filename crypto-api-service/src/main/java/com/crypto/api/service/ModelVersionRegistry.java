@@ -6,6 +6,7 @@ import com.crypto.api.entity.ModelRegistryAudit;
 import com.crypto.api.entity.ModelRegistryEntryEntity;
 import com.crypto.api.repository.ModelRegistryAuditMapper;
 import com.crypto.api.repository.ModelRegistryEntryMapper;
+import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -253,7 +254,7 @@ public class ModelVersionRegistry {
         if (registryEntryMapper == null) {
             throw new IllegalStateException("physical model registry mapper unavailable");
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         ModelRegistryEntryEntity existing = registryEntryMapper.selectOne(
                 new QueryWrapper<ModelRegistryEntryEntity>()
                         .eq("role", safe.role())
@@ -297,7 +298,7 @@ public class ModelVersionRegistry {
     public ModelRegistryTransitionResult approveModelArtifact(ModelRegistryTransitionRequest request) {
         ensurePhysicalRegistryAvailable();
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact approved");
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
         requireStatus(entry, "approve", APPROVABLE_STATUSES);
         entry.setStatus("APPROVED");
@@ -317,7 +318,7 @@ public class ModelVersionRegistry {
     public ModelRegistryTransitionResult promoteModelArtifact(ModelRegistryTransitionRequest request) {
         ensurePhysicalRegistryAvailable();
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact promoted");
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
         requireStatus(entry, "promote", Set.of("APPROVED"));
         List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
@@ -339,7 +340,7 @@ public class ModelVersionRegistry {
     public ModelRegistryTransitionResult rollbackModelArtifact(ModelRegistryTransitionRequest request) {
         ensurePhysicalRegistryAvailable();
         ModelRegistryTransitionRequest safe = sanitizeTransitionRequest(request, "model artifact rollback");
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         ModelRegistryEntryEntity entry = requirePhysicalEntry(safe);
         requireStatus(entry, "rollback", Set.of("RETIRED"));
         List<PhysicalModelRegistryEntry> retired = retireActivePeers(entry, safe.reason(), safe.operator(), now);
@@ -538,7 +539,7 @@ public class ModelVersionRegistry {
     }
 
     private List<ModelRegistryEntryEntity> configSeedEntities() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = DateTimeUtil.nowUtc();
         return List.of(
                 ModelRegistryEntryEntity.builder()
                         .role("baseline")
@@ -548,7 +549,7 @@ public class ModelVersionRegistry {
                         .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "bootstrap-no-historical-data"))
                         .artifactUri(blankTo(properties.getBaselineArtifactUri(), "classpath:models/baseline_weights.json"))
                         .artifactSha256(blankTo(properties.getBaselineArtifactSha256(),
-                                "7f13fc5dc576a2ac108ea396d71d94f0d85da78f6e50f2f97f01073244cdb962"))
+                                "0fb97253360ddab08de92c43cdf4851b6b0f4c768344de1c431843ed4bfbbe76"))
                         .trainingDataset(blankTo(properties.getBaselineTrainingDataset(),
                                 "bootstrap://generate-signal-model.py"))
                         .metricsJson("{}")
@@ -600,7 +601,7 @@ public class ModelVersionRegistry {
                 .artifactSha256(entry.getArtifactSha256())
                 .reason(reason)
                 .operator(blankTo(operator, "system"))
-                .createdAt(LocalDateTime.now())
+                .createdAt(DateTimeUtil.nowUtc())
                 .build());
         if (affected != 1) {
             throw new IllegalStateException("model registry audit could not be persisted");
