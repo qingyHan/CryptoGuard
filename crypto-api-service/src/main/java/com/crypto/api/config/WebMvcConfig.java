@@ -16,9 +16,6 @@ import java.util.List;
 /**
  * Web MVC配置
  * 配置HTTP消息转换器，确保响应使用UTF-8编码
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Configuration
@@ -73,7 +70,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Override
     @SuppressWarnings("null")
     public void addInterceptors(@NonNull InterceptorRegistry registry) {
-        // [C4] 内部 API 统一鉴权，最高优先级，未通过直接拒绝（早于限流/审计）
+        // 内部 API 统一鉴权，最高优先级，未通过直接拒绝（早于限流/审计）
         registry.addInterceptor(internalApiAuthInterceptor)
                 .addPathPatterns("/api/internal/**")
                 .order(-1);

@@ -18,9 +18,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>
  * 测试 30 维量化技术特征提取器的计算逻辑，包括输入空防退回、少样本自动对齐补齐、NaN/Infinity 健壮防护及精确的维度验证。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @DisplayName("FeatureVectorizer — 技术特征向量化生成器")
 class FeatureVectorizerTest {

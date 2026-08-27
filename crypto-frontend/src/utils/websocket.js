@@ -1,17 +1,14 @@
 /**
  * WebSocket 连接服务
  * 基于 SockJS 和 STOMP 协议实现与后端的实时通信
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 
-// [C-08 修复] accessToken 不再从 localStorage 读取，统一通过 request.js 的内存 getter 获取
+// accessToken 不再从 localStorage 读取，统一通过 request.js 的内存 getter 获取
 import { getAccessToken as getAccessTokenFromAuth, ensureAccessToken } from './request'
 import { devLog, devWarn, devError } from './devLog'
 
 const WS_ENDPOINT = import.meta.env.VITE_WS_ENDPOINT || '/ws'
-// [M-W2] @stomp/stompjs 的 reconnectDelay 是固定值；后端宕机时会形成 3s 高频重连风暴。
+// @stomp/stompjs 的 reconnectDelay 是固定值；后端宕机时会形成 3s 高频重连风暴。
 // 我们这里只能配它支持的常数；指数回退在外层用 attempt 计数做（onWebSocketClose 时 backoff）。
 const RECONNECT_DELAY = 3000
 const RECONNECT_MAX_DELAY = 30_000
@@ -26,7 +23,7 @@ function nextBackoffDelay() {
 let stompClient = null
 let isConnected = false
 
-// [H-W7] connect/disconnect 改为 ref-count，避免任一 Workspace 卸载触发 closeWebSocket()
+// connect/disconnect 改为 ref-count，避免任一 Workspace 卸载触发 closeWebSocket()
 // 清空全员 callbacks 造成串货。只有当 connectRefCount 归零时才真正断开。
 let connectRefCount = 0
 
@@ -105,7 +102,7 @@ function buildSockJsUrl() {
  * @returns {Promise<boolean>} 连接是否成功
  */
 export async function initWebSocket() {
-  // [H-W7] 引用计数 ++，复用既有连接
+  // 引用计数 ++，复用既有连接
   connectRefCount = Math.max(0, connectRefCount) + 1
 
   // 已连接：直接复用，无需重建
@@ -113,7 +110,7 @@ export async function initWebSocket() {
     return true
   }
 
-  // [WS-RACE 修复] accessToken 是内存态：刷新页面后要等 refresh 往返才会被填充。
+  // accessToken 是内存态：刷新页面后要等 refresh 往返才会被填充。
   // 旧实现用同步 getAccessToken()，在 token 尚未就绪时立刻 resolve(false) 降级到
   // HTTP 轮询——表现为"刷新页面后实时通道总是降级、需要再刷一次才恢复"。这里先
   // await ensureAccessToken() 完成静默续签（命中内存直接返回，否则用 refresh_token
@@ -142,7 +139,7 @@ export async function initWebSocket() {
       }
     }
 
-    // [H-W8] 外层兜底超时：即使 import / activate 卡死，也保证 Promise 必定 settle
+    // 外层兜底超时：即使 import / activate 卡死，也保证 Promise 必定 settle
     const safetyTimer = setTimeout(() => {
       if (!settled) {
         devWarn('[WebSocket] init safety timeout fired')
@@ -150,14 +147,14 @@ export async function initWebSocket() {
       }
     }, 15000)
 
-    // [H-W8] Promise.all 并行加载 SockJS + STOMP，避免嵌套 then 任一悬挂导致外层永不 settle
+    // Promise.all 并行加载 SockJS + STOMP，避免嵌套 then 任一悬挂导致外层永不 settle
     Promise.all([import('sockjs-client'), import('@stomp/stompjs')])
       .then(([SockJS, { Client }]) => {
         const wsUrl = buildSockJsUrl()
         stompClient = new Client({
           webSocketFactory: () => new SockJS.default(wsUrl),
           connectHeaders: { Authorization: `Bearer ${token}` },
-          // [M-W2] 用动态 backoff 替代固定 reconnectDelay；连接成功时 attempt 清零
+          // 用动态 backoff 替代固定 reconnectDelay；连接成功时 attempt 清零
           reconnectDelay: nextBackoffDelay(),
           connectionTimeout: 10000,
           heartbeatIncoming: 4000,
@@ -196,11 +193,11 @@ export async function initWebSocket() {
             }
           },
           onWebSocketClose: () => {
-            // [M-W2] 每次关闭累加 attempt，放大下一次重连延迟
+            // 每次关闭累加 attempt，放大下一次重连延迟
             reconnectAttempt = Math.min(8, reconnectAttempt + 1)
             if (isConnected) {
               isConnected = false
-              // [M-W2 修复] @stomp/stompjs 调度自动重连时只读取 client.reconnectDelay 这个字段，
+              // @stomp/stompjs 调度自动重连时只读取 client.reconnectDelay 这个字段，
               // 不会重新调用我们传入的 nextBackoffDelay()。旧实现里它在构造时被求值一次后就固定了，
               // 所谓"指数回退"从未生效。这里把新的退避延迟显式写回 client，回退才真正起作用。
               if (stompClient) {
@@ -225,7 +222,7 @@ export async function initWebSocket() {
 /**
  * 订阅默认主题
  */
-// [M-W3] 拆分为"核心主题（连接即订阅）"+"feature 主题（按需懒订阅）"。
+// 拆分为"核心主题（连接即订阅）"+"feature 主题（按需懒订阅）"。
 // 核心：alerts + 个人 notifications + system —— 任何已登录用户都需要。
 // 按需：arbitrage / dq-quarantine / dq-incident —— 仅相关 Workspace 打开时订阅。
 const FEATURE_TOPIC_DESCRIPTORS = {
@@ -302,7 +299,7 @@ function subscribeToTopics() {
 }
 
 /**
- * [M-W3] 按 feature 懒订阅，引用计数 +1。Workspace 卸载时务必 release。
+ * 按 feature 懒订阅，引用计数 +1。Workspace 卸载时务必 release。
  * @param {keyof typeof FEATURE_TOPIC_DESCRIPTORS} feature
  */
 export function subscribeFeatureTopic(feature) {
@@ -404,7 +401,7 @@ export function offWebSocketEvent(event, callback) {
 
 /**
  * 关闭 WebSocket 连接
- * [H-W7] 引用计数 --；只有归零时才真正断开并清空 callbacks，
+ * 引用计数 --；只有归零时才真正断开并清空 callbacks，
  * 解决"任一 Workspace 卸载致全员哑火"的回归。
  * 强制断开请用 forceCloseWebSocket()。
  */

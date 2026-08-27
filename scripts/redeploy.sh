@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# [B2.1] 后端「源码 → 运行」一键重部署
+# 后端「源码 → 运行」一键重部署
 # ============================================================
 # 解决问题：api/collector/flink-jobs 的镜像用 `COPY target/*.jar`（拷宿主构建产物），
 # 而 docker-compose 仅 `up` 既有镜像 —— 后端 commit 后若不重建 jar+镜像，运行态会长期陈旧
@@ -8,9 +8,10 @@
 # 本脚本把「改完后端」可靠地推到「运行态」：构建 jar → 构建镜像 → 起栈 → 提交 Flink 作业。幂等。
 #
 # 用法：
-#   bash scripts/redeploy.sh                 # 全量：mvn 打包 + 构建镜像 + 起栈 + 提交作业
-#   bash scripts/redeploy.sh api collector   # 仅重建指定模块（jar+镜像）后起栈
-#   bash scripts/redeploy.sh --skip-build     # 跳过 mvn（target 已是最新）直接构建镜像+起栈
+# bash scripts/redeploy.sh                 # 全量：mvn 打包 + 构建镜像 + 起栈 + 提交作业
+# bash scripts/redeploy.sh api collector   # 仅重建指定模块（jar+镜像）后起栈
+# bash scripts/redeploy.sh --skip-build     # 跳过 mvn（target 已是最新）直接构建镜像+起栈
+# FLINK_SCALE_WORKER=true bash scripts/redeploy.sh crypto-flink-jobs  # 显式启用第二个 TaskManager
 #
 # 依赖：JDK21（自动探测）、mvn、podman + podman compose。从仓库任意位置运行。
 set -euo pipefail
@@ -38,6 +39,7 @@ detect_jdk21() {
 }
 
 SKIP_BUILD=0
+FLINK_SCALE_WORKER="${FLINK_SCALE_WORKER:-false}"
 MODULES=()
 for a in "$@"; do
   case "$a" in
@@ -96,7 +98,11 @@ done
 # flink-jobs 变更：重建 JM/TM 以载入新 jar 卷，并强制重提作业
 if printf '%s\n' "${MODULES[@]}" | grep -q crypto-flink-jobs; then
   log "flink-jobs 变更：重建 JM/TM 载入新 jar，并重提作业…"
-  $COMPOSE up -d --force-recreate flink-jobmanager flink-taskmanager flink-taskmanager-2
+  FLINK_SERVICES=(flink-jobmanager flink-taskmanager)
+  if [[ "${FLINK_SCALE_WORKER}" == "true" ]]; then
+    FLINK_SERVICES+=(flink-taskmanager-2)
+  fi
+  $COMPOSE up -d --force-recreate "${FLINK_SERVICES[@]}"
   until curl -sf http://localhost:18081/overview >/dev/null 2>&1; do sleep 4; done
   $COMPOSE up -d --force-recreate flink-job-submitter || true
 fi

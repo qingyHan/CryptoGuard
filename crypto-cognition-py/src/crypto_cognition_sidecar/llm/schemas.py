@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LlmPurpose(StrEnum):
@@ -50,13 +51,13 @@ class LlmRequest(BaseModel):
     """统一 LLM 调用请求。"""
 
     purpose: LlmPurpose
-    prompt: str = ""
-    system_prompt: str | None = None
+    prompt: str = Field(default="", max_length=128_000)
+    system_prompt: str | None = Field(default=None, max_length=32_000)
     # 原生 messages 数组：提供时覆盖 prompt/system_prompt 拼装，用于多轮 / 工具调用场景，
     # 避免每步把整段 prompt 重渲染（增量追加 assistant/tool 消息即可）。
-    messages: list[dict[str, Any]] | None = None
+    messages: list[dict[str, Any]] | None = Field(default=None, max_length=128)
     # 原生 function-calling 工具定义（OpenAI 格式：{"type":"function","function":{...}}）。
-    tools: list[dict[str, Any]] | None = None
+    tools: list[dict[str, Any]] | None = Field(default=None, max_length=64)
     # "auto" / "none" / "required" 或具体工具名；缺省 None（提供 tools 时客户端默认 auto）。
     tool_choice: str | None = None
     max_tokens: int = Field(default=2000, ge=1, le=200_000)
@@ -74,7 +75,29 @@ class LlmRequest(BaseModel):
         le=200_000,
         description="本次调用允许消耗的上限（必须为正数）",
     )
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict, max_length=100)
+
+    @field_validator("messages")
+    @classmethod
+    def validate_messages_size(
+        cls, value: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]] | None:
+        if value is None:
+            return None
+        for message in value:
+            content = message.get("content")
+            if isinstance(content, str) and len(content) > 32_000:
+                raise ValueError("message content exceeds maximum length")
+        if len(json.dumps(value, ensure_ascii=False, default=str)) > 128_000:
+            raise ValueError("messages exceed maximum serialized length")
+        return value
+
+    @field_validator("tools", "metadata")
+    @classmethod
+    def validate_payload_size(cls, value: Any) -> Any:
+        if value is not None and len(json.dumps(value, ensure_ascii=False, default=str)) > 64_000:
+            raise ValueError("LLM request payload exceeds maximum serialized length")
+        return value
 
 
 class LlmResponse(BaseModel):

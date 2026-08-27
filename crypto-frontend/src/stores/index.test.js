@@ -53,7 +53,7 @@ describe('useAppStore', () => {
   })
 
   describe('updatePrice', () => {
-    // [H-W5] realtimePrices 已改为 shallowRef(Map)；API 改用 .get()
+    // realtimePrices 已改为 shallowRef(Map)；API 改用 .get()
     it('should update price for a symbol', () => {
       const priceData = { price: 50000, change24h: 2.5 }
       store.updatePrice('BTC-USDT', priceData)

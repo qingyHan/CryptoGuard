@@ -39,7 +39,7 @@ public class JwtTokenProvider {
         long expiration = properties.getJwt().getExpiration();
         Date expiry = new Date(now.getTime() + expiration);
 
-        // [M-A6] 为每个 token 生成 jti（uuid），配合 JwtRevocationService 支持主动吊销
+        // 为每个 token 生成 jti（uuid），配合 JwtRevocationService 支持主动吊销
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(user.getUsername())
@@ -71,7 +71,7 @@ public class JwtTokenProvider {
                 .compact();
     }
 
-    /** [M-A6] 获取 jti（JWT 唯一 id），用于黑名单查询；老 token（无 jti）返回 null。 */
+    /** 获取 jti（JWT 唯一 id），用于黑名单查询；老 token（无 jti）返回 null。 */
     public String getJti(String token) {
         return parseClaims(token).getId();
     }

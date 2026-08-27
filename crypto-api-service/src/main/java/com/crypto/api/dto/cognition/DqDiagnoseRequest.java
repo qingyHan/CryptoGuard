@@ -1,24 +1,41 @@
 package com.crypto.api.dto.cognition;
 
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
 import lombok.Data;
 
 import java.util.List;
 
 @Data
 public class DqDiagnoseRequest {
+    @Size(max = 64)
     private String symbol;
+    @Size(max = 64)
     private String source;
     private long eventTime;
+    @Min(0)
     private int totalCount;
+    @Min(0)
     private int clockSkewCount;
+    @Min(0)
     private int latencySpikeCount;
+    @Min(0)
     private int seqGapCount;
+    @Min(0)
     private int lowDqScoreCount;
+    @Min(0)
     private int invalidPayloadCount;
+    @Min(0)
     private int unknownReasonCount;
+    @DecimalMin("0.0")
+    @DecimalMax("1.0")
     private double avgDqScore;
-    private List<String> reasonCodes;
-    private List<String> reasonDetails;
+    @Size(max = 100)
+    private List<@Size(max = 128) String> reasonCodes;
+    @Size(max = 100)
+    private List<@Size(max = 512) String> reasonDetails;
 
     public List<String> getReasonCodes() {
         return reasonCodes == null ? null : List.copyOf(reasonCodes);

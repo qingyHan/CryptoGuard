@@ -9,9 +9,6 @@ import java.time.ZoneId;
  * <p>
  * 解决项目中 toLong / toDouble / formatBytes / formatDuration 在 6+ 个类中重复定义的问题。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class MonitoringUtils {
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  [M-X2] crypto-api-service 日志配置（Spring profile 感知）
+   crypto-api-service 日志配置（Spring profile 感知）
     - dev/test：彩色 console，带 MDC traceId/symbol
     - prod：JSON 单行输出，便于 Loki/ELK 采集
     - 所有 profile 都注入 MDC 占位符
@@ -9,7 +9,7 @@
 
   <conversionRule conversionWord="clr"
                   class="org.springframework.boot.logging.logback.ColorConverter"/>
-  <!-- [M-X2 hotfix] Spring Boot 默认通过 DefaultLogbackConfiguration 注册 wEx/wex 等 throwable converter；
+  <!-- Spring Boot 默认通过 DefaultLogbackConfiguration 注册 wEx/wex 等 throwable converter；
        一旦使用自定义 logback-spring.xml 替换默认 base.xml，必须显式声明，否则 LoggingApplicationListener
        会在测试 ApplicationContext 启动时直接抛 IllegalStateException 导致 Spring 集成测试全部失败。 -->
   <conversionRule conversionWord="wex"

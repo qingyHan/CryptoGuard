@@ -1,9 +1,9 @@
 """Why-Engine Golden Set 案例工厂
 
 生成 200+ 条结构化测试案例（jsonl），用于：
-  • 离线 prompt 合约回归（pytest，§17 L2）
-  • promptfoo 评测对比（§17 L3）
-  • 真 LLM 输出抽样人工评测样本池（§17 L3 / 阶段 1 Exit Gate）
+  • 离线 prompt 合约回归（pytest，§17 第二层）
+  • promptfoo 评测对比（§17 第三层）
+  • 真 LLM 输出抽样人工评测样本池（§17 第三层 / 阶段 1 Exit Gate）
 
 每个案例的 schema:
 {
@@ -22,7 +22,7 @@
   }
 }
 
-注意：这里**不包含 expected LLM output**——L3 的 reference output 单独维护在
+注意：这里**不包含 expected LLM output**——第三层 的 reference output 单独维护在
 `promptfoo/golden_set/reference/*.yaml`，由人工抽样标。本工厂只负责输入端 + 可程序化校验的断言。
 """
 

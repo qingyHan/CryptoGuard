@@ -20,9 +20,6 @@ import java.util.Map;
  * Redis消息监听器
  * <p>
  * 监听Redis发布的消息并通过WebSocket推送给前端
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component

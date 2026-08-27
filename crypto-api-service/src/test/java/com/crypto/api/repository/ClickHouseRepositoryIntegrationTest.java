@@ -27,9 +27,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * 验证 SQL 查询和 RowMapper 与 ClickHouse 实际行为一致。
  *
  * <p>标记为 "integration" Tag，CI 中可选择性跳过。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Tag("integration")

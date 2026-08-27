@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class WebSocketConnectionStability {
 
-    // [M-C1] 提升默认稳定窗口到 500ms：生产网络抖动（NAT/防火墙）经常在 200-500ms 后才 RST，
+    // 提升默认稳定窗口到 500ms：生产网络抖动（NAT/防火墙）经常在 200-500ms 后才 RST，
     // 150ms 无法识别。可通过 -Dcollector.ws.stability.windowMs 覆盖。
     private static final long DEFAULT_STABILITY_WINDOW_MS = Long.getLong(
             "collector.ws.stability.windowMs", 500L);

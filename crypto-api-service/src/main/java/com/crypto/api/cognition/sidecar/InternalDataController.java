@@ -19,7 +19,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.function.Supplier;
@@ -31,7 +30,7 @@ import java.util.function.Supplier;
  * 通过本 Controller 暴露的 /api/internal/* 接口拉取。
  * </p>
  * <p>
-     * 鉴权：通过 {@code X-Internal-Token} 头校验（与 Python 端 JAVA_API_INTERNAL_TOKEN 一致）。
+ * 鉴权：通过 {@code X-Internal-Token} 头校验（与 Python 端 JAVA_API_INTERNAL_TOKEN 一致）。
  * </p>
  * <p>
  * <b>注意</b>：本接口不对外暴露，应通过 nginx / k8s NetworkPolicy 限制只允许内部容器访问。
@@ -121,11 +120,12 @@ public class InternalDataController {
                 params.add(parseTs(end));
             }
             sql.append(" ORDER BY open_time DESC LIMIT ?");
-            params.add(Math.min(limit, 5000));
+            params.add(Math.max(1, Math.min(limit, 5000)));
 
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("klines", rows, "count", rows.size());
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/kline failed: reason={}", failureReason(e));
             return Map.of(
                     "klines", List.of(),
@@ -150,10 +150,11 @@ public class InternalDataController {
             if (start != null && !start.isBlank()) q.ge(AlertRecordPO::getTriggerTime, parseTs(start));
             if (end != null && !end.isBlank()) q.le(AlertRecordPO::getTriggerTime, parseTs(end));
             q.orderByDesc(AlertRecordPO::getTriggerTime);
-            q.last("LIMIT " + Math.min(limit, 500));
+            q.last("LIMIT " + Math.max(1, Math.min(limit, 500)));
             List<AlertRecordPO> rows = alertRecordMapper.selectList(q);
             return Map.of("alerts", rows.stream().map(AlertRecordPO::toDTO).toList(), "count", rows.size());
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/alerts failed: reason={}", failureReason(e));
             return Map.of(
                     "alerts", List.of(),
@@ -213,6 +214,7 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/arbitrage failed: reason={}", failureReason(e));
             return Map.of(
                     "events", List.of(),
@@ -232,8 +234,9 @@ public class InternalDataController {
             @RequestParam(defaultValue = "300") int windowSec) {
         try {
             LocalDateTime center = parseTs(ts);
-            LocalDateTime lo = center.minusSeconds(windowSec);
-            LocalDateTime hi = center.plusSeconds(windowSec);
+            int boundedWindow = Math.max(1, Math.min(windowSec, 86_400));
+            LocalDateTime lo = center.minusSeconds(boundedWindow);
+            LocalDateTime hi = center.plusSeconds(boundedWindow);
             String sql = "SELECT std_symbol AS symbol, tx_hash, from_address AS from_addr, " +
                     "to_address AS to_addr, amount_usd AS value_usd, block_time AS event_time, " +
                     "asset, direction, confidence, source " +
@@ -243,6 +246,7 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, lo, hi);
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/onchain failed: reason={}", failureReason(e));
             return Map.of(
                     "events", List.of(),
@@ -268,6 +272,7 @@ public class InternalDataController {
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_prediction"));
             return rows.get(0);
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/model/prediction failed: reason={}", failureReason(e));
             return ResponseEntity.status(500).body(Map.of(
                     "error", "internal_data_unavailable",
@@ -305,8 +310,11 @@ public class InternalDataController {
                 response.put("historicalHitRate", null);
                 return response;
             }
-            long hitCount = toLong(row.get("hit_count"));
+            long hitCount = Math.max(0L, Math.min(toLong(row.get("hit_count")), sampleCount));
             double avgAlignedReturnBps = toDouble(row.get("avg_aligned_return_bps"));
+            if (!Double.isFinite(avgAlignedReturnBps)) {
+                avgAlignedReturnBps = 0.0d;
+            }
             response.put("historicalHitRate", Map.of(
                     "sampleCount", sampleCount,
                     "winRate", (double) hitCount / sampleCount,
@@ -338,6 +346,7 @@ public class InternalDataController {
             if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "no_snapshot"));
             return rows.get(0);
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/feature/snapshot failed: reason={}", failureReason(e));
             return ResponseEntity.status(500).body(Map.of(
                     "error", "internal_data_unavailable",
@@ -395,6 +404,7 @@ public class InternalDataController {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
             return Map.of("events", rows, "count", rows.size());
         } catch (Exception e) {
+            rethrowInvalidParameter(e);
             log.warn("internal/suspect failed: reason={}", failureReason(e));
             return Map.of(
                     "events", List.of(),
@@ -413,18 +423,27 @@ public class InternalDataController {
         try {
             Object vec = body.get("vector");
             Object kObj = body.getOrDefault("k", 5);
-            int k = (kObj instanceof Number) ? ((Number) kObj).intValue() : 5;
+            if (!(kObj instanceof Number)) {
+                return ResponseEntity.status(400).body(Map.of("error", "k_must_be_numeric"));
+            }
+            int k = Math.max(1, Math.min(((Number) kObj).intValue(), 20));
             if (!(vec instanceof List<?> list) || list.size() != 30) {
                 return ResponseEntity.status(400).body(Map.of("error", "vector_must_be_30_dim"));
             }
-            String pgVec = "[" + String.join(",", list.stream()
-                    .map(o -> String.format("%.6f", ((Number) o).doubleValue())).toList()) + "]";
+            List<String> coordinates = new ArrayList<>(list.size());
+            for (Object value : list) {
+                if (!(value instanceof Number number) || !Double.isFinite(number.doubleValue())) {
+                    return ResponseEntity.status(400).body(Map.of("error", "vector_values_must_be_finite_numbers"));
+                }
+                coordinates.add(String.format(Locale.ROOT, "%.6f", number.doubleValue()));
+            }
+            String pgVec = "[" + String.join(",", coordinates) + "]";
             String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
                     "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
                     "status, created_at, 1.0 - (feature_vector <=> ?::vector) AS similarity " +
                     "FROM cog_case_library WHERE status = 'COMPLETED' " +
                     "ORDER BY feature_vector <=> ?::vector LIMIT ?";
-            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(sql, pgVec, pgVec, Math.min(k, 20));
+            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(sql, pgVec, pgVec, k);
             return Map.of("cases", cases, "count", cases.size());
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: reason={}", failureReason(e));
@@ -466,7 +485,13 @@ public class InternalDataController {
             }
             return LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         } catch (Exception e) {
-            return LocalDateTime.now(ZoneOffset.UTC);
+            throw new IllegalArgumentException("时间参数格式错误", e);
+        }
+    }
+
+    private static void rethrowInvalidParameter(Exception e) {
+        if (e instanceof IllegalArgumentException invalidParameter) {
+            throw invalidParameter;
         }
     }
 

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * [P5-A4] decision trace id 的跨端契约测试。
+ * decision trace id 的跨端契约测试。
  * <p>
  * 后端自动喂数产生的 KPI 事件必须与前端 {@code buildPaperTradingDecisionTraceId}
  * （PaperTradingWorkspace.vue）生成**逐字符相同**的 trace id，否则同一账户的建议事件会在

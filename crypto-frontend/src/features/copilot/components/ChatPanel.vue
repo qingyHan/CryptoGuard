@@ -136,11 +136,11 @@ const copyTraceId = () => {
     .then(() => ElMessage.success('Trace ID 已复制'))
     .catch(() => ElMessage.error('复制失败，请手动选择 Trace ID'))
 }
-// F8：长时 ReAct 推理的中止控制器 + 输入草稿持久化
+// 长时 ReAct 推理的中止控制器 + 输入草稿持久化
 const chatAbort = ref(null)
 const DRAFT_KEY = 'copilot:chat:draft'
 
-// F5（轻量版）：推理进行中的阶段提示 + 已耗时计时，消除"只有 spinner 像卡死"的观感。
+// 推理进行中的阶段提示 + 已耗时计时，消除"只有 spinner 像卡死"的观感。
 // 后端为一次性返回（非真流式），此处用通用阶段文案 + 真实计时，不虚构"当前正在调用某工具"。
 const LOADING_STAGES = [
   '正在理解你的问题…',
@@ -371,7 +371,7 @@ const handleSendMessage = async () => {
   showSuggestions.value = false
   inputMessage.value = ''
   writeDraft('') // 已发送，清空持久化草稿
-  const wasNewSession = !activeSessionId.value // F9：仅新会话才需全量刷新列表
+  const wasNewSession = !activeSessionId.value // 仅新会话才需全量刷新列表
 
   // 1. 本地立即压入 User 消息
   const tempUserMsg = {
@@ -633,14 +633,14 @@ const handleAgentFeedback = ({ message, feedback, grounded, evidenceCount, dataM
   })
 }
 
-// F8：中止进行中的推理
+// 中止进行中的推理
 const handleStopGeneration = () => {
   if (chatAbort.value) chatAbort.value.abort()
 }
 
 // 监听用户输入以触发斜杠提示
 const handleInput = (val) => {
-  writeDraft(val) // F8：实时持久化草稿
+  writeDraft(val) // 实时持久化草稿
   if (val.trim() === '/') {
     showSuggestions.value = true
   } else if (!val.includes('/')) {

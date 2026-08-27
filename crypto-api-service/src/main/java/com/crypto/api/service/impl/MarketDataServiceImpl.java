@@ -41,9 +41,6 @@ import java.util.stream.Collectors;
  * <li><strong>实时价格</strong>: Redis &rarr; ClickHouse &rarr; OKX API</li>
  * <li><strong>K 线数据</strong>: ClickHouse &rarr; OKX API</li>
  * </ol>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -65,7 +62,7 @@ public class MarketDataServiceImpl implements MarketDataService {
     private final KlineAggregationService klineAggregationService;
     private final ObjectMapper objectMapper;
     private final AtomicReference<CachedMarketDataList> marketDataListCache = new AtomicReference<>();
-    // [P1-7 FIX] 使用带容量限制的缓存，防止极端情况下的内存膨胀
+    // 使用带容量限制的缓存，防止极端情况下的内存膨胀
     private static final int MAX_REALTIME_PRICE_CACHE_SIZE = 200;
     private final Map<String, CachedRealtimePrice> realtimePriceCache = new ConcurrentHashMap<>();
 
@@ -110,7 +107,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 
         MarketDataDTO.PriceData loaded = loadRealtimePrice(normalizedSymbol, normalizedSource);
         if (loaded != null) {
-            // [P1-7 FIX] 超过容量上限时清理过期条目
+            // 超过容量上限时清理过期条目
             if (realtimePriceCache.size() >= MAX_REALTIME_PRICE_CACHE_SIZE) {
                 long evictNow = System.currentTimeMillis();
                 realtimePriceCache.entrySet().removeIf(e -> !e.getValue().isFresh(evictNow));
@@ -561,7 +558,7 @@ public class MarketDataServiceImpl implements MarketDataService {
         Map<String, Map<String, Object>> statsBySymbol = clickHouseRepository.queryCanonical24hStatisticsBatch(symbols);
         Map<String, BigDecimal> basePrices = clickHouseRepository.getCanonicalOpenPriceBeforeBatch(symbols, 5);
 
-        // [P1-8 FIX] 使用顺序 stream 代替 parallelStream，
+        // 使用顺序 stream 代替 parallelStream，
         // symbol 数量少（≤7），parallelStream 会阻塞 ForkJoinPool.commonPool 的 I/O 线程
         List<MarketDataDTO> marketDataList = symbols.stream()
                 .map(symbol -> loadMarketDataSafely(

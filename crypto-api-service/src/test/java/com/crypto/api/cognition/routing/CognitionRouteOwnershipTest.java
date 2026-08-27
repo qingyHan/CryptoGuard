@@ -131,7 +131,7 @@ class CognitionRouteOwnershipTest {
         String controller = readControllerSource();
 
         assertTrue(controller.contains("CognitionRouteOwnership"),
-                "CognitionController should consume the P3 route ownership registry");
+                "CognitionController should consume the route ownership registry");
         assertFalse(controller.contains("\"/api/cognition/agent"),
                 "Python Agent sidecar paths must live in CognitionRouteOwnership, not in controller literals");
     }

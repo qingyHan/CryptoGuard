@@ -47,7 +47,7 @@ describe('DqQuarantineWorkbench', () => {
     analysisApi.getDqQuarantine.mockReset()
     analysisApi.getDqAutonomyStatus.mockReset()
     monitorApi.getDqSuspectEvents.mockReset()
-    // [P5-A7] 默认给 suspect 一个空成功响应，避免既有用例受未 stub 的新请求影响
+    // 默认给 suspect 一个空成功响应，避免既有用例受未 stub 的新请求影响
     monitorApi.getDqSuspectEvents.mockResolvedValue({
       data: { summary: {}, bySource: [], items: [] }
     })
@@ -253,7 +253,7 @@ describe('DqQuarantineWorkbench', () => {
     expect(wrapper.text()).toContain('REDUCE_LOAD_AND_SUPPRESS_SYMBOLS')
   })
 
-  it('[P5-A7] renders cross-source suspect card with sigma formatting and source-chip filtering', async () => {
+  it(' renders cross-source suspect card with sigma formatting and source-chip filtering', async () => {
     analysisApi.getDqQuarantine.mockResolvedValue({ data: {} })
     analysisApi.getDqAutonomyStatus.mockResolvedValue({ data: {} })
     monitorApi.getDqSuspectEvents.mockResolvedValue({
@@ -316,7 +316,7 @@ describe('DqQuarantineWorkbench', () => {
     expect(lastCall.source).toBe('Binance')
   })
 
-  it('[P5-A7] keeps quarantine main data healthy when suspect request fails', async () => {
+  it(' keeps quarantine main data healthy when suspect request fails', async () => {
     analysisApi.getDqQuarantine.mockResolvedValue({
       data: { summary: { quarantined_last_24h: 7 } }
     })

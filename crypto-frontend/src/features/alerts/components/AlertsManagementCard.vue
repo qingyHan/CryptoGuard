@@ -136,7 +136,7 @@
       @retry="$emit('load-alerts')"
       @empty-action="hasActiveFilters ? $emit('reset-query') : $emit('load-alerts')"
     >
-      <!-- [L-W3] 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
+      <!-- 添加 aria-label 帮助屏幕阅读器识别表格用途 -->
       <el-table
         :data="alertList"
         style="width: 100%"

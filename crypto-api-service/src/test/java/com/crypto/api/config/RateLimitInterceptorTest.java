@@ -251,7 +251,7 @@ class RateLimitInterceptorTest {
     }
 
     /**
-     * [P1-7/S1 安全回归] 直连（remoteAddr 非可信代理）时伪造的 X-Forwarded-For 必须被忽略，
+     * 直连（remoteAddr 非可信代理）时伪造的 X-Forwarded-For 必须被忽略，
      * 否则攻击者每次换一个假 XFF 即可无限绕过基于 IP 的 AUTH 限流。
      * 这里 remoteAddr 固定为同一个公网 IP，但每次带不同伪造 XFF——限流必须按 remoteAddr 计数并最终触发。
      */

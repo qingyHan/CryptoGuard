@@ -16,9 +16,6 @@ import java.time.LocalDateTime;
  * 交易对配置实体类
  * <p>
  * 用于存储监控的交易对配置信息
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

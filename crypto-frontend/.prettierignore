@@ -1,4 +1,4 @@
-# [L-W7] Prettier 忽略列表
+# Prettier 忽略列表
 dist
 node_modules
 coverage

@@ -37,7 +37,7 @@ groups:
           summary: "Flink running jobs below expected"
           description: "Expected at least 7 core Flink jobs to be running."
 
-      # ── [P0-1] 端到端事件时间滞后告警 ───────────────────────────
+      # ──  端到端事件时间滞后告警 ───────────────────────────
       - alert: CollectorEventTimeLagHigh
         expr: histogram_quantile(0.99, sum by (le) (rate(collector_event_time_lag_ms_bucket[5m]))) > 10000
         for: 5m

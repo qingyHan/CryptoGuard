@@ -12,9 +12,6 @@ import java.time.LocalDateTime;
  * <p>
  * 对应 PostgreSQL 中 `cog_case_library` 表的实体映射，包含量化特征向量、回标标签数据以及关联的匹配相似度。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

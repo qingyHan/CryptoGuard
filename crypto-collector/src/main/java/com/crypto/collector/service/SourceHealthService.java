@@ -29,9 +29,6 @@ import java.util.concurrent.TimeUnit;
  * 负责跟踪每个交易对的预期数据源集合、实际覆盖率、全局健康状态，
  * 以及判断某数据源/交易对是否已过期（stale）。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

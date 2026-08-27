@@ -23,23 +23,23 @@ crypto-api-service
 
 ## 🚀 核心架构设计与防范机制
 
-### 1. ONNX 推理并发安全读写锁 (`OnnxInferenceService.java`) [C-03]
+### 1. ONNX 推理并发安全读写锁 (`OnnxInferenceService.java`)
 - **设计挑战**：ONNX Runtime 会话在多线程并发运行推理时，容易与后台的初始化或热更新/销毁（`shutdown`）周期重合，导致严重的并发 TOCTOU（空指针或段错误）。
 - **解决方案**：引入 `ReentrantReadWriteLock` 进行安全隔离。
   - **读锁（Read Lock）**：允许多个推理线程高效并发执行 `session.run`，无锁竞争损耗。
   - **写锁（Write Lock）**：在执行模型初始化或热更新/销毁时，独占抢占写锁，彻底隔离推理，规避任何 NPE 与内存悬挂隐患。
 
-### 2. Token 主动撤销与强效 JWT 校验 (`JwtRevocationService.java` / `SecurityConfigProperties.java`) [C-02/M-A6]
+### 2. Token 主动撤销与强效 JWT 校验 (`JwtRevocationService.java` / `SecurityConfigProperties.java`)
 - **弱密钥 fail-fast**：在启动期利用 `@PostConstruct` 触发 `SecurityConfigProperties` 强验证。一旦检测到密钥缺省、短于 256 位或含有默认 dev 弱口令，强制停止 Spring 容器启动，消灭线上安全隐患。
 - **动态注销黑名单**：新增 `JwtRevocationService`。用户登出或 token 吊销时，提取 JWT 唯一标识（`jti`），存入 Redis 黑名单，生存时间（TTL）精准设置为 Token 的剩余有效时间，确保状态零开销同步。
 
-### 3. 表名转义防 SQL 注入机制 (`ClickHouseSchemaInitializer.java`) [H-A7]
+### 3. 表名转义防 SQL 注入机制 (`ClickHouseSchemaInitializer.java`)
 - **动态 SQL 固防**：为防止通过修改数据库配置或动态表初始化传入恶意表名，在 `ClickHouseSchemaInitializer` 中引入严格的标识符净化过滤：
   - 必须完全匹配正则表达式 `^[A-Za-z_][A-Za-z0-9_]*$`。
   - 标识符长度严格限制在 96 个字符以内。
   - 强制采用双反引号包裹进行表名转义，杜绝任何 SQL 注入可能。
 
-### 4. 毒丸防阻塞 Kafka 容错保障 (`KafkaConsumerConfig.java`) [H-A1/H-A2]
+### 4. 毒丸防阻塞 Kafka 容错保障 (`KafkaConsumerConfig.java`)
 - **死信路由 (DLQ/DLT)**：在 `KafkaConsumerConfig` 中配置 `DefaultErrorHandler` 并结合 `DeadLetterPublishingRecoverer`。
 - **业务零积压**：遇到无法解析的畸形“毒丸”消息或不可恢复的序列化异常时，自动拦截并将消息路由至死信主题（`crypto-alerts-dlt`），记录累积指标并打印堆栈，直接 ack 原消息，避免 partition 阻塞造成实时推送雪崩。
 

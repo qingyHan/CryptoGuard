@@ -27,11 +27,11 @@ crypto-collector
   - **Leader 实例**：激活网络层，保持与三家交易所的 WebSocket 连接，拉取数据。
   - **Passive 实例**：保持热备状态，定期探测锁状态。一旦 Leader 崩溃，在 `lock-ttl-ms` 时间内自动接管数据采集，保障采集高可用。
 
-### 2. 多合一心跳线程池 (`WebSocketHeartbeatExecutor.java`) [H-C6]
+### 2. 多合一心跳线程池 (`WebSocketHeartbeatExecutor.java`)
 - **内存优化**：移除了各个交易所客户端独立创建 `ScheduledExecutor` 的低效设计，收归为全局单例守护线程池。
 - **资源回收**：在采集客户端重连或关闭时，仅撤销（cancel）对应心跳任务，彻底杜绝了因频繁重连导致的系统线程泄露。
 
-### 3. 数据质量赋能与时钟对齐 (`TradeEventProcessor.java`) [H-C5/H-C4]
+### 3. 数据质量赋能与时钟对齐 (`TradeEventProcessor.java`)
 - **有符号时钟漂移 (`clockSkewMs`)**：在事件流入口同时记录交易所事件时间与本地 NTP 校准时间，精准捕获因交易所引擎过载或本地网络延迟产生的有符号时延偏差（可为负值），不作粗暴的归零夹断。
 - **配置一致性**：通过 `TradeEventEnricher` 归一化币对映射，删除重复的冗余清洗代码，确保 DQ 评分体系完全一致。
 
@@ -39,7 +39,7 @@ crypto-collector
 - **缓冲队列监控**：Ingress 缓冲队列采用环形非阻塞结构。当高频网络风暴导致队列占比超过 `pressure-threshold-ratio` (默认 80%) 时，自动触发**限流与主动降载机制**。
 - **核心保留**：优先释放次要交易对的数据订阅，仅保留 `core-symbols` (如 `BTC-USDT`、`ETH-USDT`)。当系统处理水位回落并持续稳定后，自动重新订阅全量交易对，具备强大的自愈能力。
 
-### 5. 极速重连与防抖管理 (`BinanceEndpointManager.java` / `BybitWebSocketClient.java`) [H-C7]
+### 5. 极速重连与防抖管理 (`BinanceEndpointManager.java` / `BybitWebSocketClient.java`)
 - **快速自重连**：当 Bybit 或 Binance 链接因网络波动被远端关闭（`onClose`）时，立即激活指数退避（Exponential Backoff）重连监听器。
 - **端点惩罚机制**：Binance 适配器动态计算各端点延迟。遇到限频（418/429）或链接错误时，触发 `endpoint-penalty-ms` 惩罚逻辑，自动拉黑故障端点并无缝切换至备用 API 节点，确保高可用采集。
 

@@ -18,9 +18,6 @@ import java.util.Map;
  * 回测参数 DTO
  * <p>
  * 用于策略回测的参数封装
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

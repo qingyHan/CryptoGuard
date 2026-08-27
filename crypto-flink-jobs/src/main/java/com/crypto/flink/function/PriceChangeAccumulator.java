@@ -9,9 +9,6 @@ import java.util.List;
 
 /**
  * 价格变化累加器
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 public class PriceChangeAccumulator implements Serializable {

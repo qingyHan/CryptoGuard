@@ -6,9 +6,6 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Kafka主题配置属性
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Configuration

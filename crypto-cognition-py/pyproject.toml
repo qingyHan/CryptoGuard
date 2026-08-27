@@ -29,7 +29,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx2>=2.9.1",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.0.0",
@@ -87,8 +86,3 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "ASYNC"]
 ignore = ["E501"]  # 行长由 black 控制
-
-[tool.mypy]
-python_version = "3.11"
-strict = false
-ignore_missing_imports = true

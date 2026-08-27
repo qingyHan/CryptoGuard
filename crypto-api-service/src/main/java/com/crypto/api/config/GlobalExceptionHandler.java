@@ -25,9 +25,6 @@ import java.util.stream.Collectors;
  * <p>
  * 覆盖范围：Bean Validation / 业务异常 / 认证鉴权 / HTTP 协议层 / 空指针 / 兜底。
  * 所有异常响应均返回标准 {@link ApiResponse} 格式，内部细节不对外暴露。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @RestControllerAdvice
@@ -178,7 +175,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * [H-A4] ClickHouse 查询异常按底层原因映射 HTTP 状态：
+     * ClickHouse 查询异常按底层原因映射 HTTP 状态：
      * - 超时 → 504 Gateway Timeout
      * - 通信失败 → 503 Service Unavailable
      * - 其他 → 500
@@ -205,7 +202,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * [M-A2] 数据访问层资源失败（数据库 / 第三方依赖宕机）→ 503 Service Unavailable
+     * 数据访问层资源失败（数据库 / 第三方依赖宕机）→ 503 Service Unavailable
      */
     @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataAccessUnavailable(
@@ -216,7 +213,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * [M-A2] 超时类异常（JDBC / HTTP client） → 504 Gateway Timeout
+     * 超时类异常（JDBC / HTTP client） → 504 Gateway Timeout
      */
     @ExceptionHandler({
             java.util.concurrent.TimeoutException.class,

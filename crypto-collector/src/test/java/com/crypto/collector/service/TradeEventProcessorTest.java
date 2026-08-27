@@ -48,7 +48,7 @@ class TradeEventProcessorTest {
     private LakehouseArchiveService lakehouseArchiveService;
     @Mock
     private LakehouseParquetArchiveService lakehouseParquetArchiveService;
-    // [H-C4] 新增的依赖；测试用真实实例以保留 normalizeSource / DQ 行为
+    // 新增的依赖；测试用真实实例以保留 normalizeSource / DQ 行为
     private final TradeEventEnricher tradeEventEnricher = new TradeEventEnricher(null) {
         @Override
         public boolean enrich(TradeEvent event) {

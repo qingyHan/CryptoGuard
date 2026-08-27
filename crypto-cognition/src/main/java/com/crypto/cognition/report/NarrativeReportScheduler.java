@@ -19,9 +19,6 @@ import java.util.List;
  * 并拉取 MySQL 订阅配置，将生成的 Markdown 报告分发至用户邮箱。
  * 内置 {@code JavaMailSender} 软防线，在缺失邮件服务凭证时优雅降级为日志模拟。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component

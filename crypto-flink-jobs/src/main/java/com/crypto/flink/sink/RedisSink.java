@@ -26,9 +26,6 @@ import java.util.List;
  * 2. 配置TTL常量化
  * 3. 批量flush机制
  * 4. 连接池优化
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class RedisSink implements Sink<KlineData> {
@@ -73,7 +70,7 @@ public class RedisSink implements Sink<KlineData> {
     /**
      * Redis SinkWriter
      *
-     * <p>[C-05 修复] 取消独立心跳线程，改为在 write/flush 路径内基于时间戳触发心跳，
+     * <p> 取消独立心跳线程，改为在 write/flush 路径内基于时间戳触发心跳，
      * 避免 Task Failover 时新旧 Writer 同时存活导致线程泄漏与 Redis Key 互覆。
      * 每实例 key 加 subtask 后缀做分桶；累计计数器仍用 INCRBY 保证多并行一致。</p>
      */

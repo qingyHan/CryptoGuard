@@ -48,9 +48,6 @@ import java.util.List;
  *   --backfill.days 30 \
  *   --backfill.symbol BTC-USDT
  * </pre>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class HistoryBackfillJob {

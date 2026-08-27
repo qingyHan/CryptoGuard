@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import java.util.concurrent.Executor;
 
 /**
- * [P5-A5] 告警解决后异步归档进 pgvector 案例库。
+ * 告警解决后异步归档进 pgvector 案例库。
  *
  * <p>解决案例库冷启动：此前只有被问过 Why 的告警才会入库（recallTop 顺带建档），
  * 从未触发召回的告警永远进不了库。现在 RESOLVED 即归档，由既有回标调度补 outcome。</p>

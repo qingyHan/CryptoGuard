@@ -35,7 +35,7 @@
 - 启动真实部署、Kubernetes/Argo apply/sync、Secret apply；
 - 启动 Podman machine 或执行破坏性数据库/数据操作；
 - 开启真实交易、自动训练、自动审批或自动模型晋升；
-- 停止 B11 双写、切换 reader、修改 TTL、删除或归档 legacy 数据。
+- 停止 双写、切换 reader、修改 TTL、删除或归档 legacy 数据。
 
 必须把已有修改视为用户资产。一个文件同时处于 staged/unstaged 状态（`MM`）时，不能只看一种 diff。
 
@@ -102,7 +102,7 @@ git diff --cached --check
 5. `docs/development/setup-and-handoff.md`：模块职责、依赖方向和变更闭环；
 6. `docs/development/standards.md`：命名、注释、目录和跨语言规则；
 7. `docs/plans/roadmap.md`：当前规划、优先级和状态入口；
-8. `docs/plans/implementation-evidence-ledger.md`：A1–A7、B1–B12 的实施和证据台账；
+8. `docs/plans/implementation-evidence-ledger.md`：所有条目的实施和证据台账；
 9. `docs/adr/README.md`，再读当前 Accepted ADR；
 10. 涉及部署时读 `deploy/INDEX.md` 和 `deploy/releases/prod/README.md`；
 11. 读 `.github/workflows/ci.yml`、`pytest.ini` 和根 `tests/` 中对应治理契约；
@@ -171,9 +171,9 @@ CryptoGuard 是一个端到端加密资产实时智能分析平台：多交易�
 
 ```text
 controller / transport adapter
-        ↓
+ ↓
 application service / domain policy
-        ↓
+ ↓
 repository / outbound port
 ```
 
@@ -197,39 +197,39 @@ repository / outbound port
 
 ```text
 OKX / Binance / Bybit WebSocket
-        │ trade；depth 默认关闭
-        ▼
+ │ trade；depth 默认关闭
+ ▼
 crypto-collector
-  ├─ source health / load shedding / DQ enrichment
-  ├─ leader lease + fencing
-  ├─ FusionPriceEngine ──────────────► Redis 热状态
-  │                                  ► ClickHouse fused ticker
-  └─ raw events ─────────────────────► Kafka
-                                         │
-                                         ▼
-                                  crypto-flink-jobs
-                                  ├─ ODS/DWD/DWS/ADS → ClickHouse
-                                  ├─ trust/Kline/price → Redis
-                                  └─ downstream topics → Kafka
-                                         │
-                                         ▼
-                              crypto-api-service
-                              ├─ MySQL 业务状态/审计
-                              ├─ ClickHouse 分析查询
-                              ├─ Java-owned PostgreSQL case library
-                              ├─ Redis locks/cache/rate limit/revocation
-                              ├─ STOMP WebSocket
-                              ├─ ONNX / backtest / paper trading
-                              └─ cognition gateway
-                                    │ 双向独立内部 token
-                                    ▼
-                             crypto-cognition-py
-                             ├─ Agent/LLM/Why/report
-                             ├─ Java internal fact ports
-                             └─ Sidecar-owned PostgreSQL chat ledger
-                                         │
-                                         ▼
-                              Vue frontend / Python SDK
+ ├─ source health / load shedding / DQ enrichment
+ ├─ leader lease + fencing
+ ├─ FusionPriceEngine ──────────────► Redis 热状态
+ │ ► ClickHouse fused ticker
+ └─ raw events ─────────────────────► Kafka
+ │
+ ▼
+ crypto-flink-jobs
+ ├─ ODS/DWD/DWS/ADS → ClickHouse
+ ├─ trust/Kline/price → Redis
+ └─ downstream topics → Kafka
+ │
+ ▼
+ crypto-api-service
+ ├─ MySQL 业务状态/审计
+ ├─ ClickHouse 分析查询
+ ├─ Java-owned PostgreSQL case library
+ ├─ Redis locks/cache/rate limit/revocation
+ ├─ STOMP WebSocket
+ ├─ ONNX / backtest / paper trading
+ └─ cognition gateway
+ │ 双向独立内部 token
+ ▼
+ crypto-cognition-py
+ ├─ Agent/LLM/Why/report
+ ├─ Java internal fact ports
+ └─ Sidecar-owned PostgreSQL chat ledger
+ │
+ ▼
+ Vue frontend / Python SDK
 ```
 
 关键纠偏：
@@ -321,7 +321,7 @@ MySQL 关键规则：
 - persistent view/routine definer 需精确匹配预期 migration definer；
 - migration password 不进入 API runtime。
 
-### 5.6 B11 legacy/canonical 双写
+### 5.6 legacy/canonical 双写
 
 权威设计：`docs/plans/b11-legacy-dual-write-migration-design.md`；守卫：`tests/test_legacy_dual_write_contract.py`。
 
@@ -550,13 +550,13 @@ Stage/prod 不部署本地 stateful platform service，必须提供 managed endp
 ### 10.1 本地
 
 - 一键入口（推荐）：`scripts/start-local.sh`；Windows PowerShell 使用
-  `scripts/Start-LocalProject.ps1`。两者都委托同一个实现脚本，避免维护两套启动逻辑；
+ `scripts/Start-LocalProject.ps1`。两者都委托同一个实现脚本，避免维护两套启动逻辑；
 - 实现脚本：`scripts/local-minimal-up.sh`。默认按资源受限顺序启动 Docker Compose 基础设施、
-  Kafka/Flink、API、采集器、Python 认知侧车和本机 Vite 前端，并执行 API、前端资源、
-  ClickHouse 和默认管理员登录校验；`FRONTEND_MODE=docker` 时改用 Docker/Nginx 前端；
+ Kafka/Flink、API、采集器、Python 认知侧车和本机 Vite 前端，并执行 API、前端资源、
+ ClickHouse 和默认管理员登录校验；`FRONTEND_MODE=docker` 时改用 Docker/Nginx 前端；
 - `scripts/start-local.sh check|ps|logs|down` 分别用于复核、查看状态、查看日志和停止服务（保留数据卷）；
 - `scripts/up.sh` 是面向旧 Podman machine 流程的全量恢复兼容入口，不作为 Docker Desktop
-  受限本地开发的默认命令；
+ 受限本地开发的默认命令；
 - Compose 中的本地弱默认值绝不能当生产建议；
 - Compose service 数和容器关系从当前 YAML 重建。
 
@@ -665,7 +665,7 @@ Stage readiness 必须：
 - target Kubernetes admission/RBAC/NetworkPolicy/RWX/DNS/TLS/image pull；
 - 多副本、leader/fencing、24h/30d 观察；
 - 真实训练、shadow、人工 promotion；
-- B11 30 天 parity 和另行批准的 destructive transition。
+- 30 天 parity 和另行批准的 destructive transition。
 
 ### 12.4 本文创建前最近一次离线证据
 
@@ -794,9 +794,9 @@ git diff --cached --check
 
 核查：是否只是离线；immutable digests；Secret 排除；TLS/CIDR；HPA/PDB/NetworkPolicy；temp-file atomicity；tag/SHA；one writer；CAS；rollout await。
 
-### 14.9 B11
+### 14.9 双写迁移
 
-只从 B11 design + contract + 当前 reader/writer code 开始。未经真实 parity 和单独批准，不做任何 reader/writer/TTL/delete/archive 修改。
+只从 design + contract + 当前 reader/writer code 开始。未经真实 parity 和单独批准，不做任何 reader/writer/TTL/delete/archive 修改。
 
 ---
 
@@ -806,14 +806,14 @@ git diff --cached --check
 
 ```text
 输入/环境变量
-  → 配置绑定/默认值/生产门禁
-  → 校验与规范化
-  → domain/service
-  → storage/cache/message
-  → serialization/public projection
-  → Java/Python/frontend/SDK consumers
-  → metrics/audit/error semantics
-  → tests/OpenAPI/CI/deployment/docs
+ → 配置绑定/默认值/生产门禁
+ → 校验与规范化
+ → domain/service
+ → storage/cache/message
+ → serialization/public projection
+ → Java/Python/frontend/SDK consumers
+ → metrics/audit/error semantics
+ → tests/OpenAPI/CI/deployment/docs
 ```
 
 ### 新增字段
@@ -855,7 +855,7 @@ git diff --cached --check
 
 - `system-overview.md` 的“最近源码核实日期”可能早于当前修改；
 - evidence ledger 的页首日期可能落后于后续编辑；
-- roadmap、frontend plan、planning review 可能对 P4 等状态有重叠描述；
+- roadmap、frontend plan、planning review 可能对 等状态有重叠描述；
 - 模块 README 可能晚于或早于生产代码。
 
 遇到冲突：看当前 route、source、tests、CI 和 git diff，不按文档投票。
@@ -872,7 +872,7 @@ git diff --cached --check
 6. Browser token 不进 URL。
 7. 内部双向 token 不复用。
 8. 非幂等 POST 默认不重试。
-9. B11 不在无 parity/无审批下切 reader、停写、改 TTL、删或归档。
+9. 不在无 parity/无审批下切 reader、停写、改 TTL、删或归档。
 10. 不用 fake/mock/static/client dry-run 冒充真实运行。
 11. 不用旧报告冒充当前健康。
 12. 不降低 coverage/SpotBugs/contract ratchet 以通过。
@@ -958,7 +958,7 @@ git ls-files --others --exclude-standard
 - 新存储、topic、schema authority 或发布路径；
 - Agent、SSE、模型 promotion、真实交易边界变化；
 - CI job、工具链或核心验证命令变化；
-- Stage/prod/Secret/rotation/B11 规则变化；
+- Stage/prod/Secret/rotation/ 规则变化；
 - 文档权威入口变化。
 
 维护原则：
@@ -968,9 +968,9 @@ git ls-files --others --exclude-standard
 3. 架构事实进 `system-overview.md`，开发流程进本目录，规划状态进 roadmap/ledger，决策理由进 ADR，运行证据进 dated review；
 4. 不把聊天记录、逐日流水、截图、测试输出或真实凭据写入本文；
 5. 修改后至少执行：
-   `python3 -m pytest tests/test_architecture_contract.py tests/test_api_docs_contract.py tests/test_source_conventions.py -q`、
-   `python3 tools/quality/source_conventions.py` 和 `git diff --check`；仓库当前没有独立 Markdown link checker，
-   新增或修改链接时应逐一验证目标路径，若以后引入自动工具再把命令写入 CI 与本文；
+ `python3 -m pytest tests/test_architecture_contract.py tests/test_api_docs_contract.py tests/test_source_conventions.py -q`、
+ `python3 tools/quality/source_conventions.py` 和 `git diff --check`；仓库当前没有独立 Markdown link checker，
+ 新增或修改链接时应逐一验证目标路径，若以后引入自动工具再把命令写入 CI 与本文；
 6. 若本文与源码冲突，先纠正文档，不通过改代码迎合过时叙述。
 
 ---

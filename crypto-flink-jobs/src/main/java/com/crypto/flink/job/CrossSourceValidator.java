@@ -62,9 +62,6 @@ import java.util.UUID;
  *   <li>尺度使用 peer 标准差和相对价格噪声底线的较大者</li>
  *   <li>某来源相对 peer 共识的标准化偏离达到阈值时发射 DqSuspectEvent</li>
  * </ol>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class CrossSourceValidator {

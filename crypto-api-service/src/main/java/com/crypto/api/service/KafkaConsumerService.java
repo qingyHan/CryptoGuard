@@ -25,20 +25,17 @@ import java.util.List;
  * 
  * <h3>核心职责：</h3>
  * <ol>
- *   <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
- *   <li><strong>套利机会</strong>: 消费 {@code crypto-arbitrage} &rarr; 直接 WebSocket 推送到套利工作台。</li>
- *   <li><strong>DQ 隔离事件</strong>: 消费 {@code crypto-trades-dq-quarantine} &rarr; 直接 WebSocket 推送到 DQ 工作台。</li>
+ * <li><strong>预警处理</strong>: 消费 {@code crypto-alerts} &rarr; 写入 MySQL &rarr; 匹配策略更新触发信息 &rarr; WebSocket 推送。</li>
+ * <li><strong>套利机会</strong>: 消费 {@code crypto-arbitrage} &rarr; 直接 WebSocket 推送到套利工作台。</li>
+ * <li><strong>DQ 隔离事件</strong>: 消费 {@code crypto-trades-dq-quarantine} &rarr; 直接 WebSocket 推送到 DQ 工作台。</li>
  * </ol>
  * 
  * <h3>消费策略：</h3>
  * <ul>
- *   <li>消费者组: {@code crypto-api-service}</li>
- *   <li>并发数: 3 (默认配置)</li>
- *   <li>Offset提交: 自动提交 (Auto Commit)</li>
+ * <li>消费者组: {@code crypto-api-service}</li>
+ * <li>并发数: 3 (默认配置)</li>
+ * <li>Offset提交: 自动提交 (Auto Commit)</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -73,7 +70,7 @@ public class KafkaConsumerService {
     /**
      * 消费预警消息
      * <p>
-     * [P1-3 FIX] 使用 MANUAL ack 模式，确保消息在成功处理后才提交 offset。
+     * 使用 MANUAL ack 模式，确保消息在成功处理后才提交 offset。
      * 如果 saveAlert() 或推送异常，offset 不会被提交，消息将被重新消费。
      * </p>
      *
@@ -111,7 +108,7 @@ public class KafkaConsumerService {
                 if (ingestionResult.shouldNotify()) {
                     // 通过WebSocket推送给前端
                     webSocketPushService.pushAlert(persistedAlert);
-                    // [E5 FIX] 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
+                    // 补充按交易对推送，让订阅特定交易对的客户端也能收到预警
                     if (persistedAlert.getSymbol() != null) {
                         webSocketPushService.pushAlertToSymbol(persistedAlert.getSymbol(), persistedAlert);
                     }

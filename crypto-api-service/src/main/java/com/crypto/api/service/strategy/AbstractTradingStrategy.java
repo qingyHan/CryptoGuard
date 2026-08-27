@@ -56,7 +56,7 @@ public abstract class AbstractTradingStrategy implements TradingStrategy {
             long ts = DateTimeUtil.utcDateTimeToTimestamp(current.getOpenTime());
 
             SignalResult sr = computeSignal(klines, i);
-            // [N3 修复] 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
+            // 信号本 bar 登记、下一根 bar 开盘成交（engine.onBar 统一处理）。
             // HOLD 也透传给引擎以重置边沿——与 BacktestService 各回测路径口径统一。
             engine.onBar(ts, current.getOpen(), price,
                     sr == null ? HOLD : sr.signal(),

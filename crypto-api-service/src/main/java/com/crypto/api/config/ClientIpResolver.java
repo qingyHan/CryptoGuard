@@ -14,16 +14,16 @@ import java.util.regex.Pattern;
 /**
  * 客户端真实 IP 解析器（带可信代理边界）。
  *
- * <p><b>[P1-7 / S1 修复] 防 X-Forwarded-For 伪造绕过</b>：
+ * <p><b> 防 X-Forwarded-For 伪造绕过</b>：
  * 旧实现无条件取 {@code X-Forwarded-For} 第一跳作为客户端 IP，攻击者只要能直连
  * 应用端口（绕过 nginx/网关）即可伪造任意 XFF，绕过基于 IP 的限流/审计。</p>
  *
  * <p>修复策略（业界标准）：</p>
  * <ul>
- *   <li>若 {@code remoteAddr}（TCP 对端）<b>不在</b>可信代理网段 → 这是直连，
- *       <b>完全忽略</b> XFF/X-Real-IP，以 remoteAddr 为准（攻击者无法伪造 TCP 源地址）；</li>
- *   <li>若 {@code remoteAddr} <b>在</b>可信代理网段 → 从 XFF <b>从右向左</b>跳过所有可信代理，
- *       取第一个非可信地址为真实客户端（右侧是我们自己的代理链，左侧才可能被伪造）。</li>
+ * <li>若 {@code remoteAddr}（TCP 对端）<b>不在</b>可信代理网段 → 这是直连，
+ * <b>完全忽略</b> XFF/X-Real-IP，以 remoteAddr 为准（攻击者无法伪造 TCP 源地址）；</li>
+ * <li>若 {@code remoteAddr} <b>在</b>可信代理网段 → 从 XFF <b>从右向左</b>跳过所有可信代理，
+ * 取第一个非可信地址为真实客户端（右侧是我们自己的代理链，左侧才可能被伪造）。</li>
  * </ul>
  *
  * <p>可信代理网段由 {@code crypto.security.trusted-proxies}（CIDR 列表）配置，

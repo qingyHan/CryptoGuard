@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 
 /**
- * [M-A6] JWT 主动吊销服务（jti 黑名单）。
+ * JWT 主动吊销服务（jti 黑名单）。
  * <p>
  * 解决"access token 泄露后 24h 内无法主动失效"的安全缺口。
  * 使用 Redis 维护 {@code jwt:revoked:{jti} -> 1}，TTL = 该 token 的剩余有效期，
@@ -29,8 +29,8 @@ import java.time.ZoneOffset;
  * 代价是存在一个"撤销静默失效"的安全窗口，因此两条降级路径都必须可观测：
  * </p>
  * <ul>
- *   <li>{@code jwt.revocation.check.failures} —— fail-open 放行次数（已撤销 token 可能被放过）</li>
- *   <li>{@code jwt.revocation.write.failures} —— 撤销写入失败次数（用户以为登出了，其实 token 仍有效）</li>
+ * <li>{@code jwt.revocation.check.failures} —— fail-open 放行次数（已撤销 token 可能被放过）</li>
+ * <li>{@code jwt.revocation.write.failures} —— 撤销写入失败次数（用户以为登出了，其实 token 仍有效）</li>
  * </ul>
  * <p>
  * 对应告警见 {@code docker/prometheus/rules/pipeline-alerts.yml}。

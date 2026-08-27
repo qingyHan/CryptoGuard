@@ -15,6 +15,9 @@ import java.util.Map;
 @Service
 public class KpiEventService {
 
+    private static final int MAX_EVENT_TYPE_LENGTH = 64;
+    private static final int MAX_EXTRA_JSON_LENGTH = 16_384;
+
     private final JdbcTemplate clickHouseJdbcTemplate;
     private final ObjectMapper objectMapper;
     private final Counter invalidOrNonObjectExtraJsonCounter;
@@ -63,7 +66,7 @@ public class KpiEventService {
             String extraJson
     ) {
         String normalizedEventType = eventType == null ? "" : eventType.trim();
-        if (normalizedEventType.isBlank()) {
+        if (normalizedEventType.isBlank() || normalizedEventType.length() > MAX_EVENT_TYPE_LENGTH) {
             return;
         }
         String normalizedExtraJson = normalizeExtraJson(extraJson);
@@ -86,6 +89,10 @@ public class KpiEventService {
             return "{}";
         }
         String candidate = extraJson.trim();
+        if (candidate.length() > MAX_EXTRA_JSON_LENGTH) {
+            invalidOrNonObjectExtraJsonCounter.increment();
+            return "{}";
+        }
         try {
             JsonNode node = objectMapper.readTree(candidate);
             if (node != null && node.isObject()) {

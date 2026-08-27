@@ -16,9 +16,6 @@ import java.util.Set;
  * 存储统计与管理 Repository
  * <p>
  * 负责 ClickHouse 表存储统计、写入行数统计、最大时间戳查询等管理操作。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Repository
@@ -120,14 +117,14 @@ public class StorageStatsRepository {
         try {
             return clickHouseJdbcTemplate.queryForList(sql, safeTables.toArray());
         } catch (Exception e) {
-            // [A2] 个别表损坏不应清零全部统计：批量失败时退化为逐表查询，
+            // 个别表损坏不应清零全部统计：批量失败时退化为逐表查询，
             // 单表失败仅丢该表，其余表统计照常返回。
             log.warn("批量存储统计失败，降级逐表查询: reason={}", failureReason(e));
             return queryTableStorageStatsPerTable(safeTables);
         }
     }
 
-    /** [A2] 逐表查询 fallback：隔离单表故障，保证整体存储统计可用。 */
+    /** 逐表查询 fallback：隔离单表故障，保证整体存储统计可用。 */
     private List<Map<String, Object>> queryTableStorageStatsPerTable(List<String> safeTables) {
         List<Map<String, Object>> results = new java.util.ArrayList<>();
         String perTableSql = "SELECT table, sum(bytes_on_disk) AS bytes_on_disk, sum(rows) AS rows, " +

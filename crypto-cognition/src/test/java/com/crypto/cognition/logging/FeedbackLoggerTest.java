@@ -13,9 +13,6 @@ import static org.mockito.Mockito.*;
 
 /**
  * FeedbackLogger 单元测试类。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 class FeedbackLoggerTest {
 

@@ -228,7 +228,7 @@ class AlertServiceImplTest {
 
         assertTrue(resolved);
         verify(alertRecordMapper).update(any(), any());
-        // [P5-A5] 解除成功必须触发案例自动归档旁路
+        // 解除成功必须触发案例自动归档旁路
         verify(alertCaseIndexService).indexResolvedAlertAsync(active);
     }
 
@@ -322,7 +322,7 @@ class AlertServiceImplTest {
     }
 
     /**
-     * [P1-1] 套利工作台项必须把 Flink 输出的成本分解 metadata
+     * 套利工作台项必须把 Flink 输出的成本分解 metadata
      * （netSpreadPct/grossSpreadPct/roundTripCost/各腿费率）映射为 *_pct 字段，
      * 供前端渲染"毛 − 成本 = 净"瀑布。roundTripCost 等为小数比例 → ×100 转 %。
      */

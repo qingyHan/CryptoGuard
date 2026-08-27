@@ -24,9 +24,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * 5. 启动监控线程，定期检查连接状态
  * 
  * 数据流向：OKX交易所 → WebSocket → TradeEvent → JSON序列化 → Kafka (crypto-trades主题)
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @EnableScheduling

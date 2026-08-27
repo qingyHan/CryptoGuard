@@ -87,14 +87,14 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 
 ## 4. 本轮已处置的工程问题
 
-### P1/P2 正确性与真实性
+### / 正确性与真实性
 
 - 修复 **JaCoCo 假门禁**：late-evaluated `argLine`、模块 line/branch 下限、`haltOnFailure=true`，CI 仅执行一次 reactor `clean verify`。
 - 修复 Java 调用不存在的 Python `/api/cognition/report/aggregate`；增加 sidecar 路由及 Java 必需路由契约测试。
 - 删除伪 `ModelRetrainService`/`ModelDriftService` 及两个公开写路由。原实现会在 ClickHouse 失败时伪造反馈、
-  注册不存在的 ONNX URI，并硬编码“24h shadow validation passed”后立即晋升。
+ 注册不存在的 ONNX URI，并硬编码“24h shadow validation passed”后立即晋升。
 - 训练脚本默认从 ClickHouse fail-closed；synthetic 只能显式选择。内置模型元数据记录真实 SHA-256、
-  `SYNTHETIC/bootstrap` provenance 和数据窗口；开发 LLM mock 返回 `fallback_used=true`、零 token/latency。
+ `SYNTHETIC/bootstrap` provenance 和数据窗口；开发 LLM mock 返回 `fallback_used=true`、零 token/latency。
 - 修复 Redis nullable increment、long 时间运算、错误 Map 迭代、显式 provenance 降级、动态 SQL 参数化和资源关闭吞错。
 - 外部通知重试、案例回标、日报/周报加入分布式协调；融合行情只由 collector leader 刷新。
 
@@ -102,32 +102,32 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 
 - 以 `RealtimeEventPublisher` 出站端口解除 `service → websocket`；安全属性归入 security，解除 `security → config`。
 - 将 Sidecar HTTP 客户端/route registry 与 inbound internal controller 分包；把 494 行监控业务从 controller
-  下沉为 `DataFlowMonitorService`，消除 `cognition.sidecar ↔ controller/service`。
+ 下沉为 `DataFlowMonitorService`，消除 `cognition.sidecar ↔ controller/service`。
 - 将 `CognitionController` 从 2,087 行降至 639 行；`CognitionKpiQueryService` 从 1,380 行降至
-  162 行，只组合 feedback、agent experience、decision quality、paper trading 四个 query provider。
-  DQ 的跨运行时调用、结构校验与规则降级归入 `DqDiagnosisService`；控制器和聚合服务均不再持有
-  `JdbcTemplate` 或 SQL，架构测试禁止回流。
+ 162 行，只组合 feedback、agent experience、decision quality、paper trading 四个 query provider。
+ DQ 的跨运行时调用、结构校验与规则降级归入 `DqDiagnosisService`；控制器和聚合服务均不再持有
+ `JdbcTemplate` 或 SQL，架构测试禁止回流。
 - 删除 Java 全套 LLM 客户端、Prompt/密钥配置和重复告警解释链。Java → Python 统一依赖
-  `CognitionSidecarGateway`，唯一 HTTP 适配器持有双向独立令牌、超时与低基数传输指标；DQ/Ops
-  改为 Python 主路径加 Java 确定性规则降级。
+ `CognitionSidecarGateway`，唯一 HTTP 适配器持有双向独立令牌、超时与低基数传输指标；DQ/Ops
+ 改为 Python 主路径加 Java 确定性规则降级。
 - Python Sidecar 与 SDK 均迁入标准 `src` 布局；案例库收口为 Java 数据 owner，SDK 收口为 Java 公共
-  API 客户端。新增源码规范门禁，统一 Python/Java/Vue 命名和新边界中文注释，并启用 Ruff format CI。
+ API 客户端。新增源码规范门禁，统一 Python/Java/Vue 命名和新边界中文注释，并启用 Ruff format CI。
 - DQ 诊断不再直接信任任意 LLM JSON：cause/action 必须来自受控枚举，confidence 必须位于 0–1，
-  reason 必须非空，否则进入确定性规则降级；可变列表 DTO 使用 defensive copy。
+ reason 必须非空，否则进入确定性规则降级；可变列表 DTO 使用 defensive copy。
 - 月报删除“无样本默认 75% 胜率”和 `60 + rate × 40` 认知得分。由于 `cog_feedback_log` 没有
-  `user_id`/outcome，现只公开全局建议接受率、样本数和 `AVAILABLE/NO_SAMPLE/UNAVAILABLE`，
-  ClickHouse 新列保留真实语义，旧 `cognitive_score/verdict_accuracy` 仅兼容且不再写入。
+ `user_id`/outcome，现只公开全局建议接受率、样本数和 `AVAILABLE/NO_SAMPLE/UNAVAILABLE`，
+ ClickHouse 新列保留真实语义，旧 `cognitive_score/verdict_accuracy` 仅兼容且不再写入。
 - 以 build identity / market query port 消除 `service ↔ service.support`；最终 jdeps 未发现 API 内互惠包依赖。
 - Ops Copilot 删除 Git shell/worktree 取证，改为 build/runtime evidence，并将 ClickHouse 字段迁移为
-  `runtime_evidence`；删除 Python 中无人消费的 Ops 与调用不存在 Java 端点的 sandbox 路由。
+ `runtime_evidence`；删除 Python 中无人消费的 Ops 与调用不存在 Java 端点的 sandbox 路由。
 - CEP dry-run 修复 `dws_kline_1m` 列名、规则范围静默截断和固定 30 天分母；无数据返回
-  `INSUFFICIENT_DATA`，频率按实际覆盖窗口计算，不再把零匹配谎称为“漏报率 100%”。
+ `INSUFFICIENT_DATA`，频率按实际覆盖窗口计算，不再把零匹配谎称为“漏报率 100%”。
 - 前端 CEP 快捷命令改为消费真实 `totalTriggers/matchedTimes/status/engine/sampleBars/observedDays/limitations`；
-  删除不存在的 Mini-Cluster 部署、虚构健康评级和“适合注入主网”结论，并用组件测试锁定。
+ 删除不存在的 Mini-Cluster 部署、虚构健康评级和“适合注入主网”结论，并用组件测试锁定。
 - Kafka DWD 契约补齐 `CrossSourceValidator`、`TrustScoreRollingJob`；quarantine 两端和 7 个部署作业由根治理测试锁定。
 - 删除不存在的 depth consumer 声明；路线图能力不再出现在“当前消费者”契约中。
 - 删除无引用/纯转发代码：`FusedTicker` v2、`TimeSyncValidator`、`FusionCalculator`、
-  `TechnicalFeatureCalculator`、Flink `TechnicalIndicators` 继承壳和 Python 自定义测试 runner/path 注入。
+ `TechnicalFeatureCalculator`、Flink `TechnicalIndicators` 继承壳和 Python 自定义测试 runner/path 注入。
 - 删除三个不部署的重复 Flink 作业；唯一价格/量能告警 owner 回归 `KlineAggregationJob`。
 - 完整退役 `crypto-market-stats`：API listener/WebSocket、前端 subscription、Redis key、Kafka topic、部署脚本及测试同步清除。
 - OpenAPI 六域 baseline 同步两条有意删除的伪模型路由；当前 diff 为零。
@@ -137,18 +137,18 @@ defensive copy 把框架 DTO 告警伪装成已修复。
 - 前端 ESLint、Prettier、Vitest、build；Python Ruff、pytest、SDK；模型产物验证；OpenAPI diff；仓库治理测试进入 CI。
 - Python 运行/开发依赖在 `pyproject.toml` 以基础依赖和 `dev` extra 分层，pytest 收集范围固定；模型验证器不再把缺失 registry manifest 打印成 pass。
 - SpotBugs 高优先级问题清零；修复 nullable query result、无效并发 monitor、吞关闭异常、死字段、
-  重复分支和不必要 broad catch 后由 652 降至 590。新增 baseline 比较器按模块+pattern 禁止回升。
+ 重复分支和不必要 broad catch 后由 652 降至 590。新增 baseline 比较器按模块+pattern 禁止回升。
 
 ## 5. 仍需继续的结构性问题
 
 | 优先级 | 问题与证据 | 失败方式 | 最低可接受演进 |
 |---|---|---|---|
-| P3 / RUNTIME | cognition 仍保留五类 Java 确定性降级，尚无真实流量窗口证明可删除 | 长期保留会增加包体、测试与语义漂移风险 | 按 ADR-0002 采集真实 fallback/结构失败率，达到阈值后逐路由另立删除 ADR |
-| P2 | 巨型状态类：`DqIncidentMonitorService` 约 1,342 行、`DataCollectorService` 约 1,270 行 | incident/collector 的状态机、生命周期和副作用高度集中 | 按状态机、连接生命周期和副作用端口拆分，不再新增同类职责 |
-| P2 | 425 个 broad catch | item/batch/system 失败语义混杂，可能误报成功 | 先治理写副作用、鉴权、模型晋升边界；异常需携带原因码和可观测结果 |
-| P2 | Maven used-undeclared transitives | starter/上游变更导致隐式编译破坏 | 逐模块显式声明真实直接依赖，并为 starter 误报建立窄白名单 |
-| P2 | SpotBugs 590 项存量，其中 558 项是 `EI_EXPOSE_REP*` | 框架 DTO 与真正所有权泄漏仍混在一起 | ratchet 已禁止新增；逐公共边界改 immutable DTO，依赖注入对象只允许有依据的窄 suppress |
-| P2 | 122 个 Java 生产文件仍有 339 个英文说明注释块 | 搜索语义和接手体验不一致，批量机翻又可能破坏业务含义 | 已建立逐文件只降不升 ratchet，新文件上限为 0；后续按业务模块审查迁移 |
+| / RUNTIME | cognition 仍保留五类 Java 确定性降级，尚无真实流量窗口证明可删除 | 长期保留会增加包体、测试与语义漂移风险 | 按 ADR-0002 采集真实 fallback/结构失败率，达到阈值后逐路由另立删除 ADR |
+| | 巨型状态类：`DqIncidentMonitorService` 约 1,342 行、`DataCollectorService` 约 1,270 行 | incident/collector 的状态机、生命周期和副作用高度集中 | 按状态机、连接生命周期和副作用端口拆分，不再新增同类职责 |
+| | 425 个 broad catch | item/batch/system 失败语义混杂，可能误报成功 | 先治理写副作用、鉴权、模型晋升边界；异常需携带原因码和可观测结果 |
+| | Maven used-undeclared transitives | starter/上游变更导致隐式编译破坏 | 逐模块显式声明真实直接依赖，并为 starter 误报建立窄白名单 |
+| | SpotBugs 590 项存量，其中 558 项是 `EI_EXPOSE_REP*` | 框架 DTO 与真正所有权泄漏仍混在一起 | ratchet 已禁止新增；逐公共边界改 immutable DTO，依赖注入对象只允许有依据的窄 suppress |
+| | 122 个 Java 生产文件仍有 339 个英文说明注释块 | 搜索语义和接手体验不一致，批量机翻又可能破坏业务含义 | 已建立逐文件只降不升 ratchet，新文件上限为 0；后续按业务模块审查迁移 |
 
 这些不是“已完成”的包装项。它们已被限定了边界、失败方式和退出条件，后续不得通过新增 helper、空接口或
 硬编码成功状态关闭问题。
@@ -200,19 +200,19 @@ pgvector 召回质量、多副本 24h 与全栈部署必须在对应运行环境
 ## 8. 同日复核后的第二批落地
 
 - 修复 Sidecar HTTP 指标在 query string 存在时无法归一化 session ID 的问题，禁止 user/session 值进入
-  Prometheus `route` 标签；列表与消息路由均有回归测试。
+ Prometheus `route` 标签；列表与消息路由均有回归测试。
 - 本地 LLM 桩改为按 `LlmPurpose` 显式分派；月报不再依赖提示词关键字，也不再输出没有证据的心理诊断。
 - 报告聚合器开始校验并使用 Java 传入的严重度分布；无效 JSON 明确标记为不可用，LLM 和规则降级
-  两条路径都保留这项事实。
+ 两条路径都保留这项事实。
 - 修复 Promptfoo 模板路径和真实案例召回命令；配置测试会验证模板真实存在，案例召回明确由 Java API
-  拥有，`oracle` 只证明离线评测链路。
+ 拥有，`oracle` 只证明离线评测链路。
 - Sidecar 包元数据、FastAPI 版本和 Python→Java caller header 收口到包内 `__version__`；运行与开发依赖
-  收口到 `pyproject.toml`，CI 和镜像均直接安装包，删除重复 requirements 与无消费方的 lockfile。
+ 收口到 `pyproject.toml`，CI 和镜像均直接安装包，删除重复 requirements 与无消费方的 lockfile。
 - Python 中文注释门禁扩大到生产、测试、评测、示例、仓库工具与治理测试，现有范围内英文说明注释清零；
-  SDK 示例文件统一为 `snake_case`。
+ SDK 示例文件统一为 `snake_case`。
 - 环境模板明确平台 Compose 与 Sidecar 独立进程的责任，删除重复变量，并新增唯一性与映射契约测试。
 - 文档按 architecture/development/plans/reviews/adr 语义目录治理；阶段规格和巨型实施流水账移出仓库，
-  唯一有独立证据价值的 2026-06-12 运行记录保留为带日期历史快照。空包目录同步清理。
+ 唯一有独立证据价值的 2026-06-12 运行记录保留为带日期历史快照。空包目录同步清理。
 
 ## 9. 全仓连续复核后的第三批落地
 
@@ -220,25 +220,25 @@ pgvector 召回质量、多副本 24h 与全栈部署必须在对应运行环境
 影响—可靠修复”口径。以下结论均已落地代码与离线回归，不把真实运行排除项包装成完成：
 
 - **模型治理**：注册接口不再接受 `ACTIVE/APPROVED/RETIRED` 等越级状态；审批、晋升和回滚分别限定合法
-  前置状态，终态不能由注册覆盖；操作者、审批人和晋升人由认证上下文派生，客户端字段不再进入审计。
+ 前置状态，终态不能由注册覆盖；操作者、审批人和晋升人由认证上下文派生，客户端字段不再进入审计。
 - **用户资源边界**：月报、反事实分享、看板（退役前审查）不再信任请求体或 query 中的 `userId`；私有资源
-  读取必须匹配当前用户。共享回放不再公开稳定用户指纹，mutation JSON 递归删除敏感字段。
+ 读取必须匹配当前用户。共享回放不再公开稳定用户指纹，mutation JSON 递归删除敏感字段。
 - **Sidecar 会话边界**：继续对话对现有 `sessionId` 执行原子所有权校验，历史读取再次带 owner 条件；Java
-  路由模板拒绝 `../`、查询串和片段注入，避免外部用户借带内部令牌的网关访问其他 Sidecar 路由。
+ 路由模板拒绝 `../`、查询串和片段注入，避免外部用户借带内部令牌的网关访问其他 Sidecar 路由。
 - **数据安全**：Sidecar 发现 legacy chat schema 时不再 `DROP` 会话/消息表，改为原位补列、角色回填和
-  非空约束；回归测试明确禁止迁移 SQL 出现 `DROP TABLE`。
+ 非空约束；回归测试明确禁止迁移 SQL 出现 `DROP TABLE`。
 - **空壳退役**：`dashboard/save|load|share|gallery` 没有前端/SDK 消费者，对应 `user_dashboards` 又不在
-  MySQL 初始化事实源，真实环境必然失败。该路由组、服务、实体、Mapper 和 mock-only 测试已一并删除；
-  新增治理测试，任何 MyBatis `@TableName` 都必须在 MySQL schema 事实源中有建表定义。
+ MySQL 初始化事实源，真实环境必然失败。该路由组、服务、实体、Mapper 和 mock-only 测试已一并删除；
+ 新增治理测试，任何 MyBatis `@TableName` 都必须在 MySQL schema 事实源中有建表定义。
 - **运维与部署**：五个演练脚本从已退役 `/api/v2` 切到真实无版本路径；Kafka 压测必须携带 bearer token，
-  监控读取失败立即停止，不能生成伪成功报告；该脚本进入 Windows PowerShell 语法门禁。stage API/前端
-  HPA 范围已覆盖声明的 2 副本目标。
+ 监控读取失败立即停止，不能生成伪成功报告；该脚本进入 Windows PowerShell 语法门禁。stage API/前端
+ HPA 范围已覆盖声明的 2 副本目标。
 - **边界错误语义**：Sidecar 全局 500 不再回显内部异常文本；Python→Java 客户端对 alert path segment
-  编码并把无效 JSON 转成稳定 502；公共 SDK 同样把无效 JSON/响应 envelope 映射为类型化 502。
+ 编码并把无效 JSON 转成稳定 502；公共 SDK 同样把无效 JSON/响应 envelope 映射为类型化 502。
 - **生产可观测**：生产 Logback 改用 Spring Boot 结构化 Logstash encoder，避免手写 pattern 产生伪 JSON
-  多行日志；SpotBugs 已清理死方法、Flink 构造器异常和部分真实可变引用，并同步下调 ratchet 上限。
+ 多行日志；SpotBugs 已清理死方法、Flink 构造器异常和部分真实可变引用，并同步下调 ratchet 上限。
 - **E2E 真实性**：公开入口与受保护工作台分开治理；四个主题 spec 共享无后端 SockJS/STOMP 隔离。当前
-  全量为 10 个 spec、38 个 Playwright 测试，CI core 仍只含 Dashboard/Market，不能误写成 47 个。
+ 全量为 10 个 spec、38 个 Playwright 测试，CI core 仍只含 Dashboard/Market，不能误写成 47 个。
 
-仍未声称完成：真实交易所/LLM/外送、完整栈、多副本 24h、30 天统计、自动训练编排、B11 legacy 停写、
-SSE、P4 视觉门面与固定截图基线。这些项的缺失不会再由空路由、配置项、mock 测试或静态部署清单代替。
+仍未声称完成：真实交易所/LLM/外送、完整栈、多副本 24h、30 天统计、自动训练编排、 legacy 停写、
+SSE、 视觉门面与固定截图基线。这些项的缺失不会再由空路由、配置项、mock 测试或静态部署清单代替。

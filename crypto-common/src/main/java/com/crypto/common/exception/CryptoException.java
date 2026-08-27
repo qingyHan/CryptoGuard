@@ -6,9 +6,6 @@ import java.io.Serial;
 
 /**
  * 加密货币系统自定义异常
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 
 @Getter

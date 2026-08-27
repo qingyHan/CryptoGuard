@@ -24,9 +24,6 @@ import java.util.stream.Collectors;
 
 /**
  * 数据分析服务 - 深度挖掘数据价值
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Service
 @Slf4j
@@ -73,7 +70,7 @@ public class AnalysisService {
             return createEmptyTrend(symbol);
         }
 
-        // [P2-7 FIX] 反转为时间正序，使 SMA 取末尾 = 最新数据
+        // 反转为时间正序，使 SMA 取末尾 = 最新数据
         BigDecimal currentPrice = latestFirst.get(0).getClose(); // DESC 排序，index 0 = 最新
         List<KlineData> klines = toTimeAscending(latestFirst);
 
@@ -297,7 +294,7 @@ public class AnalysisService {
             return createEmptyLevels(symbol);
         }
 
-        // [P1-1 FIX] 使用经典 Pivot Points 算法计算支撑/压力位
+        // 使用经典 Pivot Points 算法计算支撑/压力位
         // 取当前周期的 High/Low/Close 计算枢轴点
         BigDecimal periodHigh = klines.stream()
                 .map(KlineData::getHigh)
@@ -659,7 +656,7 @@ public class AnalysisService {
     }
 
     /**
-     * [P2-6 FIX] 综合报告：复用 trend/indicators 结果，避免重复 ClickHouse 查询
+     * 综合报告：复用 trend/indicators 结果，避免重复 ClickHouse 查询
      * 修复前：7 次查询（trend 2次、indicators 2次、levels 1次、anomalies 1次、sentiment 内部再 2次）
      * 修复后：5 次查询（trend 1次、indicators 1次、levels 1次、anomalies 1次、sentiment 复用前两者）
      */
@@ -681,7 +678,7 @@ public class AnalysisService {
     }
 
     /**
-     * [P0-3 FIX] 重构市场概览：每个 symbol 仅查询 2 次（trend + indicators），
+     * 重构市场概览：每个 symbol 仅查询 2 次（trend + indicators），
      * sentiment 复用已查询数据。修复前每 symbol 4 次查询 → 修复后 2 次。
      */
     public List<Map<String, Object>> getMarketOverview(String symbols) {
@@ -716,7 +713,7 @@ public class AnalysisService {
     }
 
     /**
-     * [P0-2 FIX] 波动率分析：使用真实历史数据计算平均波动率，替代伪造的 0.85 乘数
+     * 波动率分析：使用真实历史数据计算平均波动率，替代伪造的 0.85 乘数
      */
     public Map<String, Object> getVolatilityAnalysis(String symbol, int hours) {
         String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
@@ -725,7 +722,7 @@ public class AnalysisService {
         double volatility = calculateVolatility(klines, klines.size());
         String riskLevel = assessRiskLevel(volatility);
 
-        // [P0-2 FIX] 查询过去 7 天的 K 线数据计算真实的历史平均波动率
+        // 查询过去 7 天的 K 线数据计算真实的历史平均波动率
         double averageVolatility = calculateHistoricalAverageVolatility(dbSymbol, hours);
 
         Map<String, Object> result = new HashMap<>();
@@ -961,7 +958,7 @@ public class AnalysisService {
     // ========== 辅助计算方法（非指标类——不在TechnicalIndicators中） ==========
 
     /**
-     * [P0-1 FIX] 计算动量指标
+     * 计算动量指标
      * 修复：klines 为时间正序（earliest→latest），current 应取末尾（最新），previous 取 N 期前
      */
     private double calculateMomentum(List<KlineData> klines, int period) {
@@ -1064,7 +1061,7 @@ public class AnalysisService {
     }
 
     /**
-     * [P0-2 FIX] 计算真实的历史平均波动率
+     * 计算真实的历史平均波动率
      * 查询过去 7 天的 K 线数据，按天切分计算每日波动率，取平均值
      */
     private double calculateHistoricalAverageVolatility(String dbSymbol, int currentHours) {

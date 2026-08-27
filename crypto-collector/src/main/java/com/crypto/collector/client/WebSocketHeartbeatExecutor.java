@@ -5,7 +5,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * [H-C6] 全局共享的 WebSocket 心跳调度器。
+ * 全局共享的 WebSocket 心跳调度器。
  * <p>
  * 历史问题：每个 WebSocket client 自建 {@code Executors.newSingleThreadScheduledExecutor}，
  * 在频繁重连场景下，若客户端实例未及时关闭，会持续累积线程造成泄漏。

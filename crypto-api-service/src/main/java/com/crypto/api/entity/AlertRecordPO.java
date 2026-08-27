@@ -24,9 +24,6 @@ import java.util.Map;
  * <p>
  * 用于承载 MyBatis Plus 元信息和数据库映射，实现数据库物理隔离解耦。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

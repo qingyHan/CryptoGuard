@@ -117,7 +117,7 @@ public class OrderbookSourceImpl implements OrderbookSource {
                 map.put("staleness", Math.max(0, staleness));
                 map.put("synthetic", false);
                 map.put("provenance", "OBSERVED");
-                // [P1-4] 真实盘口才有意义的微观结构指标，供证据图/叙事引用真实流动性
+                // 真实盘口才有意义的微观结构指标，供证据图/叙事引用真实流动性
                 map.put("liquidity", liquidityMetrics(depth));
                 log.debug("交易对 [{}] 命中真实盘口快照（{}，staleness={}ms）", symbol, exchange, staleness);
                 return map;

@@ -1,8 +1,8 @@
-# B10 调研与 RED 契约：回测 → 模拟盘连续决策旅程
+# 调研与 RED 契约：回测 → 模拟盘连续决策旅程
 
 > 研究日期：2026-08-07
-> 对应路线图：[B10](roadmap.md#B10-e2e-扩容)；实施台账：[B10 实施包](implementation-evidence-ledger.md#B10回测到模拟盘连续旅程)。
-> 状态：**设计已完成，尚未开始功能实现**。本文件是 B10 任何代码变更前的准入材料。
+> 对应路线图：(roadmap.md)；实施台账：(implementation-evidence-ledger.md)。
+> 状态：**设计已完成，尚未开始功能实现**。本文件是 任何代码变更前的准入材料。
 
 ## 1. 目标、范围与非目标
 
@@ -14,7 +14,7 @@
 - 不在 URL、浏览器历史、日志或 KPI 事件中放入交易明细、结果快照或可能敏感的参数 JSON；
 - 不将历史回测结果作为实时账户初始状态，不复制历史成交，也不自动回放；
 - 不发起交易所下单、不增加任何真实交易能力；
-- 不用本条目取代 A4 的实时 K 线可用性或 B1 的无人值守运行验收。
+- 不用本条目取代 的实时 K 线可用性或 的无人值守运行验收。
 
 ## 2. 源码事实与研究结论
 
@@ -23,9 +23,9 @@
 - `BacktestRunController.createRun` 先加载历史数据、执行策略，生成 `runId`，写入内存 `BacktestRunStore`，再调用 `BacktestRunPersistenceService.persistRun`。见 `crypto-api-service/src/main/java/com/crypto/api/controller/BacktestRunController.java:84-139`。
 - `BacktestRunPersistenceService.persistRun` 写入 tenant/user、策略、symbol、interval、初始资金、`paramsJson`、`dataSnapshot`、`resultJson`、codeVersion 及 tags。见 `.../BacktestRunPersistenceService.java:58-103` 与 `:233-269`。
 - `canAccessRun` 已按 tenant 隔离，普通用户只能读取自己的记录或 `user_id IS NULL` 的共享记录；管理员可读取同 tenant 记录。见 `.../BacktestRunPersistenceService.java:127-143`。
-- **关键缺口**：`persistRun` 捕获并吞掉所有异常，`createRun` 仍会返回 `COMPLETED`。因此 B10 **不得**基于只存在内存的 run 创建账户，必须要求已成功读取的持久化记录；同时 B10 实现应把持久化成功改为可观察/可失败的合同，或在创建账户时明确以持久层记录为唯一权威。
+- **关键缺口**：`persistRun` 捕获并吞掉所有异常，`createRun` 仍会返回 `COMPLETED`。因此 **不得**基于只存在内存的 run 创建账户，必须要求已成功读取的持久化记录；同时 实现应把持久化成功改为可观察/可失败的合同，或在创建账户时明确以持久层记录为唯一权威。
 
-### 2.2 当前模拟盘创建直接信任浏览器请求，不能复用为 B10 入口
+### 2.2 当前模拟盘创建直接信任浏览器请求，不能复用为 入口
 
 - `PaperTradingController` 当前 `POST /api/paper-trading/accounts` 直接接受 `PaperTradingStartRequest`。见 `crypto-api-service/src/main/java/com/crypto/api/controller/PaperTradingController.java:31-34`。
 - `PaperTradingService.start` 将请求转换为 `BacktestParams`，随机生成 account ID，创建引擎并持久化快照。见 `.../PaperTradingService.java:32-40`。
@@ -58,7 +58,7 @@ POST /api/backtests/runs/{runId}/paper-trading-account
 Content-Type: application/json
 
 {
-  "idempotencyKey": "<客户端生成 UUID，可选；长度与字符集受限>"
+ "idempotencyKey": "<客户端生成 UUID，可选；长度与字符集受限>"
 }
 ```
 
@@ -74,7 +74,7 @@ Content-Type: application/json
 3. 从可信 `paramsJson` 反序列化 `BacktestParams`，再使用白名单字段：symbol、strategyType、interval、initialCash、feeRate、slippageBps、positionSize、strategyParams。时间范围重置为创建时刻，不复制 `startTime/endTime`；不复制 result/state/trades。
 4. 从可信 `dataSnapshot` 只读取 `dataVersion`，作为来源披露；不可解析时以 `UNKNOWN` 表示，绝不接受浏览器给出的替代值。
 5. 查找同一租户/用户/run 的账户或请求键：存在则返回同一 snapshot 并标记幂等命中；不存在则在一个事务中创建空状态的 `REALTIME` 账户及来源记录。
-6. 创建成功后返回 accountId；前端只以 accountId 导航至模拟盘路由。自动喂数仍由 A4 scheduler 按 `REALTIME_KLINE` 守卫执行。
+6. 创建成功后返回 accountId；前端只以 accountId 导航至模拟盘路由。自动喂数仍由 scheduler 按 `REALTIME_KLINE` 守卫执行。
 
 ### 4.3 持久化
 
@@ -127,10 +127,10 @@ UNIQUE(tenant_id, user_id, idempotency_key) WHERE idempotency_key IS NOT NULL
 
 - 在 protected backend-free browser mock 中覆盖：创建回测 → 读取 run → 创建来源账户 → 跳转 → 查看来源披露 → 模拟盘等待实时数据；拦截并断言没有交易所下单/写型 Agent 请求。
 - 验证 URL、history 和 KPI mock payload 不含 trades、equityCurve、paramsJson、resultJson。
-- 运行 API 模块测试和安全/OpenAPI 契约，前端 ESLint/Prettier/Vitest/build，核心加 B10 Playwright；随后执行 root governance、`git diff --check` 与 staged diff check。
+- 运行 API 模块测试和安全/OpenAPI 契约，前端 ESLint/Prettier/Vitest/build，核心加 Playwright；随后执行 root governance、`git diff --check` 与 staged diff check。
 
 ## 6. 实现准入与运行时边界
 
 实施开始前必须先将本设计链接入实施台账（已完成），并为新增表/接口写清迁移、所有权、幂等键和 OpenAPI 版本化方案。
 
-实现完成后，只有 5.1–5.3 全部通过，B10 才能从 `PARTIAL` 升为 `IMPLEMENTED_OFFLINE`。真实实时 K 线、自动喂数、长期 outcome 样本、多副本调度和用户行为并非本接口的离线验收；它们继续由 A4/B1 以 `RUNTIME_PENDING` 方式独立验证。
+实现完成后，只有 5.1–5.3 全部通过， 才能从 `PARTIAL` 升为 `IMPLEMENTED_OFFLINE`。真实实时 K 线、自动喂数、长期 outcome 样本、多副本调度和用户行为并非本接口的离线验收；它们继续由 / 以 `RUNTIME_PENDING` 方式独立验证。

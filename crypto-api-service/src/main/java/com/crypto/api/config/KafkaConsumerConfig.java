@@ -23,14 +23,14 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * [H-A1] Kafka 消费者容器工厂 + DefaultErrorHandler + 死信队列。
+ * Kafka 消费者容器工厂 + DefaultErrorHandler + 死信队列。
  * <p>
  * 此前 @KafkaListener 直接吞 Exception → 不 ack，导致毒丸消息无限重投阻塞 partition。
  * 现配置：
  * <ul>
- *   <li>异常重试 3 次（FixedBackOff 1s）</li>
- *   <li>耗尽后投递到 {@code <原topic>.DLT}（Dead Letter Topic）</li>
- *   <li>反序列化失败等不可恢复异常加入 notRetryableExceptions（直接 DLT）</li>
+ * <li>异常重试 3 次（FixedBackOff 1s）</li>
+ * <li>耗尽后投递到 {@code <原topic>.DLT}（Dead Letter Topic）</li>
+ * <li>反序列化失败等不可恢复异常加入 notRetryableExceptions（直接 DLT）</li>
  * </ul>
  * </p>
  */

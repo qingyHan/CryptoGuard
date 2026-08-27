@@ -20,16 +20,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>
  * 每 30 秒轮询一次：
  * <ol>
- *   <li>检查所有交易所 WebSocket 客户端存活状态，按需重连；</li>
- *   <li>刷新 Source-Coverage 基线；</li>
- *   <li>将 Kafka 吞吐量统计写入 Redis。</li>
+ * <li>检查所有交易所 WebSocket 客户端存活状态，按需重连；</li>
+ * <li>刷新 Source-Coverage 基线；</li>
+ * <li>将 Kafka 吞吐量统计写入 Redis。</li>
  * </ol>
  * 本类是 <em>非 Spring 管理</em> 的 POJO，由 {@link DataCollectorService}
  * 在 {@code @PostConstruct} 阶段通过 {@link #start()} 启动。
  * 重连回调通过 {@link ReconnectDelegate} 接口注入，避免循环依赖。
  * </p>
  *
- * <h3>提取背景（A3）</h3>
+     * <h3>提取背景</h3>
  * 原 {@code startMonitoringThread()}、{@code isSourceStale()}、
  * {@code updateKafkaMonitoringStats()} 三段逻辑按 SRP 从
  * {@code DataCollectorService} 中提取。

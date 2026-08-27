@@ -761,12 +761,12 @@ export function useMarketWorkspace() {
 
       // 首先尝试从后端获取
       // 注意：后端 /api/market/kline 返回结构是 ApiResponse<Map>，data 字段是
-      //   { symbol, interval, source, count, data: [<klines>] }
+      // { symbol, interval, source, count, data: [<klines>] }
       // request.js 拦截器已剥到 ApiResponse 一层，所以这里 response.data 是上面的 Map，
       // 真正的 K线数组在 response.data.data。下面统一兜底 3 种历史形态：
-      //   ① response.data.data        ← 当前统一 API 正解
-      //   ② response.data 是 array    ← 旧版/某些 v1 接口
-      //   ③ response 本身是 array     ← 极端兼容情况
+      // ① response.data.data        ← 当前统一 API 正解
+      // ② response.data 是 array    ← 旧版/某些 v1 接口
+      // ③ response 本身是 array     ← 极端兼容情况
       try {
         const response = await getMarketKline(
           currentSymbol.value,
@@ -842,7 +842,7 @@ export function useMarketWorkspace() {
         klineChartOption.value.series[1].data = volumeData
         klineChartOption.value.title.text = `${currentSymbol.value} K线图`
 
-        // [F-K1] 同步快照供 overlay 使用，并重新计算 markPoint/markLine
+        // 同步快照供 overlay 使用，并重新计算 markPoint/markLine
         klineSnapshot.value = {
           times,
           openTimes: sortedData.map((item) => parseDateTime(item.openTime)?.getTime() || 0),
@@ -881,7 +881,7 @@ export function useMarketWorkspace() {
     currentSymbol.value = symbol
   }
 
-  // [F-K1] K线信号 / 支撑压力位叠加
+  // K线信号 / 支撑压力位叠加
   // 维护当前 K 线的"原始"快照，供 overlay 计算坐标使用
   const klineSnapshot = ref({ times: [], openTimes: [], candlesticks: [] })
 
@@ -944,7 +944,7 @@ export function useMarketWorkspace() {
     if (symbol !== previousSymbol) {
       loadFundingRateHistory()
     }
-    // [F-K1] 切换 symbol/周期时也重新拉信号 + 支撑压力位
+    // 切换 symbol/周期时也重新拉信号 + 支撑压力位
     klineOverlays.fetchOverlays()
   })
 
@@ -963,7 +963,7 @@ export function useMarketWorkspace() {
     }
   )
 
-  // [H-W10] 只监听数组身份变化（add/remove/replace），避免对每个元素属性都做深度 diff
+  // 只监听数组身份变化（add/remove/replace），避免对每个元素属性都做深度 diff
   watch(
     () => userSelectedSymbols.value && userSelectedSymbols.value.length,
     () => {
@@ -974,7 +974,7 @@ export function useMarketWorkspace() {
     }
   )
 
-  // [P1-6] 从告警跳转：?symbol=&at=&alertId= → 预选交易对并提示告警时刻。
+  // 从告警跳转：?symbol=&at=&alertId= → 预选交易对并提示告警时刻。
   // 必须在 loadUserSymbolPreferences() 之后调用——后者会把不在自选列表里的当前symbol重置掉。
   const applyRouteFocus = () => {
     const qSymbol = normalizeSymbol(route?.query?.symbol)
@@ -1008,7 +1008,7 @@ export function useMarketWorkspace() {
       fetchKlineData()
       loadFundingRateHistory()
       loadCompareData()
-      // [F-K1] 初始挂载时同步拉一次 overlay 数据
+      // 初始挂载时同步拉一次 overlay 数据
       klineOverlays.fetchOverlays()
       syncRealtimeSubscriptions()
       startAutoRefresh()
@@ -1085,7 +1085,7 @@ export function useMarketWorkspace() {
     availableSymbolOptions,
     preferenceSaving,
     savePreferenceSymbols,
-    // [F-K1] K线信号叠加状态与切换
+    // K线信号叠加状态与切换
     klineShowSignals: klineOverlays.showSignals,
     klineShowLevels: klineOverlays.showLevels,
     klineSignalCount: klineOverlays.signalCount,

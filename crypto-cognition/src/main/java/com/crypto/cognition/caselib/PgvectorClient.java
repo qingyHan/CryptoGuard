@@ -22,9 +22,6 @@ import java.util.List;
  * 规避引入不稳定的第三方向量数据库 ORM 包，直接使用 JDBC 标准占位符配合 SQL 显式类型转换 `?::vector`，
  * 提供超高稳定性、纳秒级解析速度和极低的 JVM 堆开销。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Repository
@@ -38,7 +35,7 @@ public class PgvectorClient {
     }
 
     /**
-     * [P5-A5] 判断某案例是否已入库（case_id 为主键）。
+     * 判断某案例是否已入库（case_id 为主键）。
      * <p>用于自动索引路径的静默幂等：同一告警"先问 Why 再解决"（或反序）只入库一次，
      * 且不制造重复 INSERT 的错误日志。查询失败按不存在处理（后续 INSERT 仍受主键保护）。</p>
      */

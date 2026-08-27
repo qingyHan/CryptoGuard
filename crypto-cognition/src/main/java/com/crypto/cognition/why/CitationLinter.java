@@ -23,9 +23,6 @@ import java.util.regex.Pattern;
  * </ol>
  * 只要有任意一项违反，整个校验立即判定失败，从而触发本地降级。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  * @see WhyResponse
  * @see EvidenceGraph
  */

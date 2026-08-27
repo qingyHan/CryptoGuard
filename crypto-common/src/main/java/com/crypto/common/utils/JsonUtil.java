@@ -18,9 +18,6 @@ import java.util.Map;
  * 基于 Jackson 封装，提供线程安全的单例 {@link ObjectMapper}。
  * 默认配置了对 Java 8 时间类型的支持及容错策略。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public final class JsonUtil {
@@ -28,11 +25,11 @@ public final class JsonUtil {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     // 静态代码块，初始化ObjectMapper
-    // [H-X1] 配置必须与 crypto-api-service/application.yml 的 spring.jackson 段保持一致：
-    //   - default-property-inclusion: non_null
-    //   - write-bigdecimal-as-plain: true（强制 BigDecimal 平铺，避免科学计数法）
-    //   - time-zone: UTC
-    //   - write-dates-as-timestamps: false
+    // 配置必须与 crypto-api-service/application.yml 的 spring.jackson 段保持一致：
+    // - default-property-inclusion: non_null
+    // - write-bigdecimal-as-plain: true（强制 BigDecimal 平铺，避免科学计数法）
+    // - time-zone: UTC
+    // - write-dates-as-timestamps: false
     // 否则同一 TradeEvent/AlertRecord 经 API 与 JsonUtil 序列化结果不一致。
     static {
         // 注册Java 8时间模块（支持 LocalDateTime 等新时间类）
@@ -113,7 +110,7 @@ public final class JsonUtil {
     }
 
     /**
-     * [M-X1] 严格版反序列化：失败抛 {@link IllegalArgumentException}，让调用方显式处理。
+     * 严格版反序列化：失败抛 {@link IllegalArgumentException}，让调用方显式处理。
      * 用于"必须有合法 JSON"的关键路径，避免 fromJson 静默返回 null 引发下游 NPE。
      */
     public static <T> T fromJsonOrThrow(String json, Class<T> clazz) {
@@ -218,7 +215,7 @@ public final class JsonUtil {
     /**
      * 获取ObjectMapper实例的不可变副本（仅在确实需要直接访问时使用，优先用 toJson/fromJson）。
      *
-     * <p>[M-X5] 已弃用：每次 copy() 都有不小开销（克隆所有 module/config），
+     * <p> 已弃用：每次 copy() 都有不小开销（克隆所有 module/config），
      * 且调用方一旦修改副本仍会让人误以为是单例，造成隐性配置漂移。
      * 推荐改用更小切面 API：{@link #getReader(Class)} / {@link #getWriter()}。</p>
      */
@@ -227,12 +224,12 @@ public final class JsonUtil {
         return OBJECT_MAPPER.copy();
     }
 
-    /** [M-X5] 返回针对指定类型的 ObjectReader（不可变，可安全共享）。 */
+    /** 返回针对指定类型的 ObjectReader（不可变，可安全共享）。 */
     public static <T> com.fasterxml.jackson.databind.ObjectReader getReader(Class<T> clazz) {
         return OBJECT_MAPPER.readerFor(clazz);
     }
 
-    /** [M-X5] 返回不可变 ObjectWriter。 */
+    /** 返回不可变 ObjectWriter。 */
     public static com.fasterxml.jackson.databind.ObjectWriter getWriter() {
         return OBJECT_MAPPER.writer();
     }

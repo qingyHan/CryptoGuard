@@ -1,4 +1,4 @@
-"""Golden Set 评测回归（§17 L2/L3）
+"""Golden Set 评测回归（§17 第二层/第三层）
 
 两种运行模式：
 
@@ -83,7 +83,7 @@ def linter() -> CitationLinter:
     return CitationLinter()
 
 
-# L1：cases.jsonl 自洽性。
+# 第一层：cases.jsonl 自洽性。
 
 
 def test_cases_count_at_least_200(cases):
@@ -153,7 +153,7 @@ def test_reference_cited_nodes_exist(cases, references):
             assert nid in node_ids, f"{r['case_id']} reference cites missing node {nid}"
 
 
-# L2：CitationLinter 对人工 skeleton 永远放行。
+# 第二层：CitationLinter 对人工 skeleton 永远放行。
 
 
 def _build_mock_response_from_skeleton(case: dict[str, Any], skeleton: str) -> WhyResponse:
@@ -210,7 +210,7 @@ def test_reference_forbidden_concepts_absent(cases, references):
     assert not failures, failures
 
 
-# L3：在线模式执行真实 LLM 调用与抽样统计。
+# 第三层：在线模式执行真实 LLM 调用与抽样统计。
 
 
 def _is_live_mode() -> bool:

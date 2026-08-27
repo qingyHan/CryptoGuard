@@ -65,7 +65,7 @@ public class PaperTradingPersistenceService {
             } else {
                 entity.setId(existing.getId());
                 entity.setCreatedAt(existing.getCreatedAt());
-                // [P5-A4] update 保留既有归属：调度线程（无认证上下文）与 ADMIN 代操作
+                // update 保留既有归属：调度线程（无认证上下文）与 ADMIN 代操作
                 // 都不得用当前上下文覆写账户的 tenant/user。
                 entity.setTenantId(existing.getTenantId());
                 entity.setUserId(existing.getUserId());
@@ -154,7 +154,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * [P5-A4] 自动喂数候选：至少手动实时喂过一次（feed_mode=REALTIME）的账户，
+     * 自动喂数候选：至少手动实时喂过一次（feed_mode=REALTIME）的账户，
      * 按 updated_at 升序公平轮转，limit 即调度器单轮上限。系统级查询，不做用户上下文过滤——
      * 仅供 PaperTradingAutoFeedScheduler 使用。
      */
@@ -174,7 +174,7 @@ public class PaperTradingPersistenceService {
     }
 
     /**
-     * [P5-A4] 免用户上下文加载引擎——仅供调度器使用；请求路径必须继续走 loadEngine。
+     * 免用户上下文加载引擎——仅供调度器使用；请求路径必须继续走 loadEngine。
      */
     public PaperTradingEngine loadEngineSystem(String accountId) {
         LambdaQueryWrapper<PaperTradingPosition> wrapper = new LambdaQueryWrapper<>();

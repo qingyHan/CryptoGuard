@@ -32,9 +32,6 @@ import java.util.Map;
  * </ul>
  * <p>
  * 数据来源：从MySQL数据库的symbol_config表读取交易对配置数据。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @RestController

@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS dwd_trade_norm (
     quote_qty Decimal(20, 8) CODEC(ZSTD(3)),
     latency_ms UInt32 CODEC(T64, ZSTD(3)),
     dq_score Decimal(5, 4) CODEC(ZSTD(3))
--- [N2 修复] ClickHouse sink 是 at-least-once（见 AbstractClickHouseSinkWriter），
+-- ClickHouse sink 是 at-least-once（见 AbstractClickHouseSinkWriter），
 -- Flink 故障恢复会重放已 flush 未 ack 的 batch。DWD 层用 ReplacingMergeTree 按
 -- (std_symbol, event_time, exchange, event_id) 排序键去重，版本列 ingest_time
 -- （后到的重放行覆盖先行）。排序键前缀保持 (std_symbol, event_time) 不影响范围扫描。
@@ -65,14 +65,14 @@ CREATE TABLE IF NOT EXISTS dws_fused_ticker_1s (
     source_weights Map(String, Decimal(10, 6)),
     confidence Decimal(5, 4) CODEC(ZSTD(3)),
     ts DateTime CODEC(DoubleDelta, ZSTD(3))
--- [N2 修复] (std_symbol, ts) 即自然键（每秒每标的一行融合价）。重放产生的同键
+-- (std_symbol, ts) 即自然键（每秒每标的一行融合价）。重放产生的同键
 -- 重复行由 ReplacingMergeTree 去重；无版本列 = 任意保留一行（融合计算确定性，
 -- 同输入重算结果一致，保留哪行等价）。
 ) ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY (std_symbol, ts)
 TTL ts + INTERVAL 30 DAY
--- A1: 1s 高频写入表最易在硬重启时产生 broken part，表级容错放宽到 500
+-- 1s 高频写入表最易在硬重启时产生 broken part，表级容错放宽到 500
 SETTINGS max_suspicious_broken_parts = 500;
 
 CREATE TABLE IF NOT EXISTS dws_depth_liquidity_1m (
@@ -514,7 +514,7 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, alert_id)
 TTL created_at + INTERVAL 365 DAY;
 
--- [卡 1.10] 认知层 KPI 事件埋点表
+-- 认知层 KPI 事件埋点表
 -- 收集"用户从告警查看 → 决策完成"全生命周期事件，用于 MTTD / 决策率等 KPI 计算
 CREATE TABLE IF NOT EXISTS cog_kpi_event (
     event_time DateTime64(3) DEFAULT now64(3) CODEC(DoubleDelta, ZSTD(3)),
@@ -531,9 +531,9 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (event_time, event_type, alert_id)
 TTL toDateTime(event_time) + INTERVAL 180 DAY;
 
--- [P4-6] 决策建议级 trace read model
+-- 决策建议级 trace read model
 -- 从既有 KPI 事件中标准化建议、反馈和证据交互锚点，供后续 outcome/反馈对账复用。
--- 这些 read model 会随 P4 口径演进，启动时先按依赖倒序刷新 view 定义，避免旧 volume 保留过期 SQL。
+-- 这些 read model 会随 既定口径演进，启动时先按依赖倒序刷新 view 定义，避免旧 volume 保留过期 SQL。
 DROP VIEW IF EXISTS ads_decision_quality_horizon_fact;
 DROP VIEW IF EXISTS ads_decision_quality_fact;
 DROP VIEW IF EXISTS ads_paper_trading_fixed_horizon_outcome_1m;
@@ -749,7 +749,7 @@ SELECT
     toInt64(toUnixTimestamp(model_outcome.evaluated_at) * 1000) AS outcome_evaluated_at_ms
 FROM ads_signal_outcome_eval_1m model_outcome;
 
--- [P4-6] Paper Trading 建议级 1m fixed-horizon outcome read model
+-- Paper Trading 建议级 1m fixed-horizon outcome read model
 -- 只读 replay：从建议触发 Bar 与下一根 1m Kline 计算收益、方向对齐收益与 MAE；不写回 KPI，不执行交易。
 CREATE VIEW IF NOT EXISTS ads_paper_trading_fixed_horizon_outcome_1m AS
 SELECT
@@ -843,7 +843,7 @@ FROM (
       AND exit.close > 0
 ) base;
 
--- [P4-6] 决策建议级质量 fact read model
+-- 决策建议级质量 fact read model
 -- 一条 decision_trace_id 汇总建议、反馈、证据交互与 outcome 锚点状态；不计算新的金融结果。
 CREATE VIEW IF NOT EXISTS ads_decision_quality_fact AS
 SELECT
@@ -963,7 +963,7 @@ FROM (
 WHERE decision_trace_id != ''
 GROUP BY decision_trace_id;
 
--- [B3] 固定 horizon 决策质量事实
+-- 固定 horizon 决策质量事实
 -- 与兼容视图 ads_decision_quality_fact 分离：后者每个 trace 只保留最新 outcome，不能用于跨 horizon 比较。
 -- 本视图保持一条 decision_trace_id + outcome_horizon_minutes 一行，并复用建议级元数据。
 CREATE VIEW IF NOT EXISTS ads_decision_quality_horizon_fact AS

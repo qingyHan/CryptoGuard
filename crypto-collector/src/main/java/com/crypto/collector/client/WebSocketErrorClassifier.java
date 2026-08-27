@@ -5,7 +5,7 @@ import java.net.SocketException;
 import java.net.UnknownHostException;
 
 /**
- * WebSocket 错误分类器（[B2] 日志降噪）。
+ * WebSocket 错误分类器（ 日志降噪）。
  * <p>
  * 区分「连接性错误」（交易所不可达 / 握手被拒 / 连接重置 / 超时——多为环境或网络因素，
  * dev 无外网时高频发生）与「真实代码错误」。前者应以 WARN 且不打堆栈记录，

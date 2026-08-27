@@ -24,9 +24,6 @@ import java.util.List;
  * Java 负责构建与排序业务证据，LLM 推理由 Python Sidecar 负责。
  * Python 不可用或返回失败时，Java 使用不调用模型的本地模板提供确定性降级。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  * 本类只编排 Java 拥有的证据构建、Python 主路径和确定性模板降级；不持有 HTTP 或 LLM 实现。
  */
 @Slf4j

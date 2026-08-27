@@ -18,14 +18,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * 
  * <h3>订阅主题 (Topic):</h3>
  * <ul>
- *   <li>{@code /topic/alerts}: 所有预警广播</li>
- *   <li>{@code /topic/alerts/{symbol}}: 特定币种预警</li>
- *   <li>{@code /topic/alert-brief}: 告警自动简报</li>
- *   <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
+ * <li>{@code /topic/alerts}: 所有预警广播</li>
+ * <li>{@code /topic/alerts/{symbol}}: 特定币种预警</li>
+ * <li>{@code /topic/alert-brief}: 告警自动简报</li>
+ * <li>{@code /topic/price/{symbol}}: 实时价格更新</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -34,7 +31,7 @@ public class WebSocketPushService implements RealtimeEventPublisher {
     private final SimpMessagingTemplate messagingTemplate;
 
     /**
-     * [P0-1 可观测性] WS 推送事件时间滞后：推送时刻 − 告警触发时间（事件时间）。
+     * WS 推送事件时间滞后：推送时刻 − 告警触发时间（事件时间）。
      * 端到端延迟链的最后一段；经 setter 可选注入，无 MeterRegistry（部分测试上下文）时静默跳过。
      */
     private volatile io.micrometer.core.instrument.DistributionSummary pushLagSummary;
@@ -231,7 +228,7 @@ public class WebSocketPushService implements RealtimeEventPublisher {
      * @param priceData 价格数据
      */
     /**
-     * [L-A3] 每个 symbol 价格推送的节流间隔（毫秒）。
+     * 每个 symbol 价格推送的节流间隔（毫秒）。
      * 热门 symbol（BTC/ETH）每秒可能数百次价格刷新，若全部推到 STOMP 会撑爆 outbound buffer；
      * 通过 100ms 节流把推送上限降到 ≤10Hz，前端动效仍然丝滑。
      */

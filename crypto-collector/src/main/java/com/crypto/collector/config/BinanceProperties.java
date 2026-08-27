@@ -8,9 +8,6 @@ import java.util.List;
 
 /**
  * Binance WebSocket配置属性
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Configuration

@@ -14,9 +14,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * CitationLinter 引用校验器单元测试。
  * 覆盖严格的断句校验、虚构引用过滤、证据图谱对齐等各类正常与异常分支。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @DisplayName("CitationLinter — 引用校验器")
 class CitationLinterTest {

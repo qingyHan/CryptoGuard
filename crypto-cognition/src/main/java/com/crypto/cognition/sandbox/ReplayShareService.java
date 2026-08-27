@@ -28,9 +28,6 @@ import java.util.UUID;
  * 为每条分享生成不可回推用户身份的随机贡献者标识，并保存至 MySQL 公共画廊表 `shared_replays` 中。
  * 此外还提供了公共回放画廊的高效检索、排序（点赞量、时间维度）以及点赞交互服务。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

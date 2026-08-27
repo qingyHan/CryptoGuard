@@ -29,7 +29,7 @@
 
 - Java 依赖方向为 `controller/adapter → application service → repository/outbound port`；控制器不持有 SQL。
 - Python Sidecar 必须使用 `src/crypto_cognition_sidecar` 布局；`api`、`integrations`、领域能力和
-  `observability` 分离，不恢复顶层 `app`、`data_access` 或 Python 自有 `caselib`。
+ `observability` 分离，不恢复顶层 `app`、`data_access` 或 Python 自有 `caselib`。
 - SDK 必须使用 `src/crypto_cognition_sdk` 布局，只访问 Java 公共 API，不发送内部令牌。
 - 测试文件按被测行为命名；`test_legacy_*` 只能用于真实兼容契约，不得成为长期垃圾桶。
 - 新文件应只有一个主要变更原因。超过 400–500 行或函数超过 40–60 行是评审信号，必须说明为何不能按职责拆分。
@@ -38,13 +38,13 @@
 
 - Java → Sidecar 只依赖 `CognitionSidecarGateway`；HTTP、令牌、超时和传输指标由唯一适配器拥有。
 - Sidecar → Java 只经 `integrations/java_api`；Java 是用户、权限、交易状态和案例库的数据所有者。
-  Sidecar 只独占自己的对话会话表，且所有会话读写都必须使用 Java 透传的服务端用户身份校验归属。
+ Sidecar 只独占自己的对话会话表，且所有会话读写都必须使用 Java 透传的服务端用户身份校验归属。
 - `COGNITION_PY_INTERNAL_TOKEN` 与 `JAVA_API_INTERNAL_TOKEN` 分别保护两个方向，不得以兼容别名互换。
-  JWT 与双向内部令牌轮换时，发送/签发只使用 active，接收/校验临时接受 active 与 `*_ROTATION`；
-  overlap 必须通过生产 Secret materializer 的 prepare → activate → finalize 状态机管理，禁止单阶段替换。
-  Sidecar 作为 Java 出站调用方不得持有 `JAVA_API_INTERNAL_TOKEN_ROTATION`；API 作为 Sidecar 出站调用方不得
-  持有 `COGNITION_PY_INTERNAL_TOKEN_ROTATION`。Kubernetes 工作负载禁止通过 `envFrom.secretRef` 获取整包
-  Secret，必须按职责逐键引用，可能被退役删除的 overlap/通知键必须显式标记为 optional。
+ JWT 与双向内部令牌轮换时，发送/签发只使用 active，接收/校验临时接受 active 与 `*_ROTATION`；
+ overlap 必须通过生产 Secret materializer 的 prepare → activate → finalize 状态机管理，禁止单阶段替换。
+ Sidecar 作为 Java 出站调用方不得持有 `JAVA_API_INTERNAL_TOKEN_ROTATION`；API 作为 Sidecar 出站调用方不得
+ 持有 `COGNITION_PY_INTERNAL_TOKEN_ROTATION`。Kubernetes 工作负载禁止通过 `envFrom.secretRef` 获取整包
+ Secret，必须按职责逐键引用，可能被退役删除的 overlap/通知键必须显式标记为 optional。
 - 公共 SDK 和前端只调用 Java API。任何新增跨运行时路由必须同步路由所有权表、契约测试和 ADR。
 - 非幂等 POST 默认不重试；降级必须确定、可观测，且不能把“具备降级能力”误报成“本次已降级”。
 

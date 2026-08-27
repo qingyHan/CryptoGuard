@@ -88,7 +88,7 @@ export function useAlertPresentation() {
     })
   }
 
-  // [C-09 修复] v-html 渲染前先做 HTML escape，防止后端透传字符串形成 XSS
+  // v-html 渲染前先做 HTML escape，防止后端透传字符串形成 XSS
   const escapeHtml = (raw) => {
     return String(raw)
       .replace(/&/g, '&amp;')

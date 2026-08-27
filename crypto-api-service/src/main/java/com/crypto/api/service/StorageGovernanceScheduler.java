@@ -27,7 +27,7 @@ public class StorageGovernanceScheduler {
     private final ScheduledJobCoordinator scheduledJobCoordinator;
 
     /**
-     * [C2/A1 后续] 上一次存储风险级别，用于「级别翻转才告警」的日志抑制。
+     * 上一次存储风险级别，用于「级别翻转才告警」的日志抑制。
      * 与 LatencyMonitorService 同模式：稳定态（如 dev 环境 usageRate 无法测算导致的
      * 持续 WARN/UNKNOWN）不再每周期刷屏，仅在级别变化时打一条。
      */

@@ -35,9 +35,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * <li>{@code @SpringBootApplication}：Spring Boot主注解</li>
  * <li>{@code @EnableScheduling}：启用定时任务功能</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @EnableAsync

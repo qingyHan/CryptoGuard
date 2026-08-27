@@ -44,9 +44,6 @@ import java.util.Map;
  * 基于 MyBatis Plus 实现预警记录的持久化操作，并处理多维度的查询请求。
  * 也是 Kafka 消费端落地数据的核心组件。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -504,7 +501,7 @@ public class AlertServiceImpl implements AlertService {
         int updated = alertRecordMapper.update(null, updateWrapper);
         log.info("解除预警：id={}，结果={}", id, updated > 0 ? "成功" : "失败");
         if (updated > 0) {
-            // [P5-A5] RESOLVED 即异步归档进案例库（旁路，失败不影响解除结果）
+            // RESOLVED 即异步归档进案例库（旁路，失败不影响解除结果）
             alertCaseIndexService.indexResolvedAlertAsync(existing);
         }
         return updated > 0;
@@ -799,7 +796,7 @@ public class AlertServiceImpl implements AlertService {
         BigDecimal lowPrice = toBigDecimal(metadata.get("minPrice"));
         BigDecimal highPrice = toBigDecimal(metadata.get("maxPrice"));
 
-        // [P1-1] 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
+        // 净价差成本分解：ArbitrageAnalysisFunction 输出 netSpreadPct/grossSpreadPct/
         // roundTripCost/buyLegFee/sellLegFee（小数比例）。changePercent 兜底=净价差%（无 metadata 的旧行）。
         double netSpreadPct = toDouble(metadata.get("netSpreadPct"));
         if (netSpreadPct <= 0.0d && alertRecord.getChangePercent() != null) {

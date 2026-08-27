@@ -23,7 +23,7 @@ class OnnxInferenceServiceTest {
     }
 
     /**
-     * [F-K2] 已加载模型应当暴露 schema/model version 元数据（即便为空也不应抛错）。
+     * 已加载模型应当暴露 schema/model version 元数据（即便为空也不应抛错）。
      */
     @Test
     void loadedMetadataAccessorsShouldNotReturnNull() {
@@ -41,7 +41,7 @@ class OnnxInferenceServiceTest {
     }
 
     /**
-     * [F-K2] validateModelContract 在 SCHEMA_VERSION 不匹配时应返回错误描述字符串。
+     * validateModelContract 在 SCHEMA_VERSION 不匹配时应返回错误描述字符串。
      */
     @Test
     void validateModelContractRejectsMismatchedSchemaVersion() throws Exception {
@@ -64,7 +64,7 @@ class OnnxInferenceServiceTest {
     }
 
     /**
-     * [F-K2] 直接对 validateModelContract 进行单元级测试 —— 校验不匹配时返回错误描述。
+     * 直接对 validateModelContract 进行单元级测试 —— 校验不匹配时返回错误描述。
      * 需要构造一个带不同 metadata 的 OrtSession；这里通过 OnnxRuntime 直接载入测试 fixture。
      * 当前 fixture 不可用时简化为：调用 validateModelContract 传入 null 应当不抛 NPE。
      */

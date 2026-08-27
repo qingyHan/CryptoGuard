@@ -3,22 +3,22 @@
 # Refresh-CveSnapshot.sh
 # ----------------------------------------------------------------------------
 # 重新生成 deps-cve.txt 与 deps-all-cve.txt（仓库根目录），用于
-# [L-D04] 的依赖收敛 & CVE 凭据刷新。
+# 的依赖收敛 & CVE 凭据刷新。
 #
 # 用法：
-#   ./deploy/scripts/Refresh-CveSnapshot.sh
+# ./deploy/scripts/Refresh-CveSnapshot.sh
 #
 # 前置：
-#   - Maven 3.8+
-#   - Java 21+
+# - Maven 3.8+
+# - Java 21+
 #
 # 输出：
-#   - deps-cve.txt        仅 com.crypto / com.alibaba / com.baomidou / org.springframework 等关键 GA
-#   - deps-all-cve.txt    全量传递依赖快照
-#   - deps-cve-tree.txt   完整依赖树（含冲突标记）
+# - deps-cve.txt        仅 com.crypto / com.alibaba / com.baomidou / org.springframework 等关键 GA
+# - deps-all-cve.txt    全量传递依赖快照
+# - deps-cve-tree.txt   完整依赖树（含冲突标记）
 #
 # 在 OWASP dependency-check profile 启用时，会同时生成 HTML 报告：
-#   - target/dependency-check-report.html
+# - target/dependency-check-report.html
 # ============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

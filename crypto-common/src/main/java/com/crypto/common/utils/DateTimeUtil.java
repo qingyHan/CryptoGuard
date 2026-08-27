@@ -13,9 +13,6 @@ import java.util.Date;
  * 封装基于 {@link java.time} 包的常用操作，统一项目内部时间语义。
  * 项目内部统一使用 UTC 存储和计算，展示层若需本地化必须在边界显式转换。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class DateTimeUtil {
 

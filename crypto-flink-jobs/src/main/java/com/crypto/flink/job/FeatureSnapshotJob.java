@@ -309,7 +309,7 @@ public class FeatureSnapshotJob {
 
         private final int lookbackBars;
         private final String featureVersion;
-        // [H-F5] 改用 MapState<openTimeMs, KlinePoint>，避免 ValueState<List> 全量回写
+        // 改用 MapState<openTimeMs, KlinePoint>，避免 ValueState<List> 全量回写
         // 引起 RocksDB IO 瓶颈；按时间戳天然去重，put/remove 是 O(log N)。
         private transient org.apache.flink.api.common.state.MapState<Long, KlinePoint> windowState;
 
@@ -325,7 +325,7 @@ public class FeatureSnapshotJob {
                             "feature-snapshot-window-map",
                             TypeInformation.of(Long.class),
                             TypeInformation.of(KlinePoint.class));
-            // [H-F3/F5] 7 天 TTL，避免下线 symbol 状态永驻
+            // 7 天 TTL，避免下线 symbol 状态永驻
             desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
                     .newBuilder(Duration.ofDays(7))
                     .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig

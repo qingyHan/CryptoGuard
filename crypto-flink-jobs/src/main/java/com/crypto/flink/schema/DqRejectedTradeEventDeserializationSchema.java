@@ -12,9 +12,6 @@ import java.nio.charset.StandardCharsets;
 /**
  * 隔离数据质量被拒事件反序列化 Schema
  * <p>用于从 Kafka 的 crypto-trades-dq-quarantine 话题中反序列化隔离的交易事件</p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class DqRejectedTradeEventDeserializationSchema implements DeserializationSchema<DqRejectedTradeEvent> {

@@ -21,7 +21,7 @@ spring:
       request-timeout: ${SPRING_MVC_ASYNC_REQUEST_TIMEOUT_MS:240000}
   application:
     name: crypto-api-service
-  # [C-10 修复] 默认激活 dev profile；CI/生产通过 SPRING_PROFILES_ACTIVE=prod 显式切换
+  # 默认激活 dev profile；CI/生产通过 SPRING_PROFILES_ACTIVE=prod 显式切换
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   config:
@@ -184,7 +184,7 @@ security-config:
     expiration: ${JWT_EXPIRATION:86400000} # 24小时(毫秒)
     refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000} # 7天(毫秒)
 
-# [M-X4] 监控与DQ持久化配置（已成功解耦迁移至 application-monitor.yml，通过 spring.config.import 载入）
+# 监控与DQ持久化配置（已成功解耦迁移至 application-monitor.yml，通过 spring.config.import 载入）
 crypto:
   kline:
     # 生产迁移完成后设为 true；canonical 查询异常时 fail-closed，不再静默改变数据口径。
@@ -198,7 +198,7 @@ cognition:
     timeout-ms: ${COGNITION_PY_TIMEOUT_MS:60000}
     stream-idle-timeout-ms: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:180000}
   orderbook:
-    # [P0-2] 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
+    # 真实盘口快照新鲜度上限（毫秒）：Redis 快照超此值视为陈旧，OrderbookSource 降级合成。
     freshness-ms: ${COGNITION_ORDERBOOK_FRESHNESS_MS:15000}
   kpi:
     decision-quality:
@@ -206,7 +206,7 @@ cognition:
       assumed-round-trip-cost-bps: ${DECISION_QUALITY_ASSUMED_ROUND_TRIP_COST_BPS:10.0}
       max-mean-return-drift-bps: ${DECISION_QUALITY_MAX_MEAN_RETURN_DRIFT_BPS:20.0}
   security:
-    # [P1-7/S1] 可信反向代理网段（CIDR，逗号分隔）。仅当 TCP 对端落在这些网段内时才采信
+    # 可信反向代理网段（CIDR，逗号分隔）。仅当 TCP 对端落在这些网段内时才采信
     # X-Forwarded-For/X-Real-IP；直连请求一律以 remoteAddr 为准，防 XFF 伪造绕过限流/审计。
     # 生产若代理在公网固定 IP，追加其 CIDR。默认私网+回环覆盖 nginx/k8s 常见前置部署。
     trusted-proxies: ${SECURITY_TRUSTED_PROXIES:127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7}
@@ -331,7 +331,7 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
-    # [P0-1 可观测性] HTTP 延迟直方图：暴露 http_server_requests_seconds_bucket，
+    # HTTP 延迟直方图：暴露 http_server_requests_seconds_bucket，
     # Grafana 用 histogram_quantile 算 P95/P99（此前无直方图 → 分位数算不出来）。
     distribution:
       percentiles-histogram:

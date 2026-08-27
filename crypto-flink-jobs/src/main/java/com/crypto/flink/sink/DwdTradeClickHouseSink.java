@@ -21,9 +21,6 @@ import java.time.LocalDateTime;
  * 与 ODS Sink 的差别:
  *   1. 不写 raw_json（节省存储 + 满足数仓分层"越往上越干净"的要求）
  *   2. 写入的数据已通过 DQ 过滤 + 去重
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class DwdTradeClickHouseSink implements Sink<TradeEvent> {

@@ -26,6 +26,10 @@ class _Store(_Closeable):
             raise RuntimeError("postgres migration failed")
         self.initialized = True
 
+    async def purge_expired_sessions(self, retention_days: int) -> int:
+        assert retention_days > 0
+        return 0
+
 
 @pytest.mark.asyncio
 async def test_lifespan_initializes_session_store_before_serving_and_closes_resources(monkeypatch):

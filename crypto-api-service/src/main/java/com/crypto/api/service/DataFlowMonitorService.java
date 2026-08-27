@@ -36,9 +36,6 @@ import java.util.concurrent.TimeUnit;
  * <li>Kafka/Flink/ClickHouse/Redis统计：从Redis缓存获取（由各组件定期更新）</li>
  * <li>Flink作业状态：直接从Flink JobManager REST API获取（实时状态）</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

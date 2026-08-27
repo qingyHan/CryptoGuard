@@ -8,9 +8,6 @@
  * - 使用 vi.mock 拦截 axios 请求，返回符合合约的 mock 响应
  * - 校验 API 函数的调用方式、参数传递和返回值结构
  * - 每个模块使用独立的 describe 块
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 import { describe, it, expect, vi } from 'vitest'
 

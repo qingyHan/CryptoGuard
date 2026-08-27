@@ -225,7 +225,7 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 - 端点要求普通登录鉴权。浏览器必须使用带 `Authorization: Bearer <access-token>` header 的 `fetch` 读取
   `text/event-stream`；不得将 JWT、内部 token 或任何凭据放入 URL、query string、`sessionId`、`requestId` 或 SSE event data。
 - 请求体与 `POST /api/cognition/chat` 共用 `ChatRequest`：`message` 必填，`symbol` 缺省为
-  `BTC-USDT`；`requestId` 必填，并须是本轮长度为 8–64 的稳定标识；新会话应由客户端预先创建稳定的
+  `BTC-USDT`；`message` 最大 8,000 个字符；`requestId` 必填，并须是本轮长度为 8–64 的稳定标识；新会话应由客户端预先创建稳定的
   `sessionId`。在首个有效 SSE 事件到达前需要降级到 JSON 时，两个字段必须原样复用。
 - 每个事件使用 UTF-8 SSE `event:` + `data:` 帧；`data` 是版本化 envelope：
 
@@ -253,7 +253,7 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 `/api/cognition/kpi` 返回 Why/告警追因反馈的决策质量聚合：`mttdMs`、`totalDecisions`、
 `acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及
 `acceptedRecommendationRate=acceptCount/totalDecisions`。其中 `unsureCount` 合并统计当前前端提交的
-`UNSURE` 与历史兼容的 `HOLD`，用于 P4 的 Accepted Recommendation Rate 闭环。
+`UNSURE` 与历史兼容的 `HOLD`，用于 Accepted Recommendation Rate 闭环。
 `/api/cognition/kpi/event` 的请求字段 `extra` 必须是 JSON 对象字符串；缺失、空白、非法 JSON 或非对象 JSON
 会在服务端规范化为 `{}` 后写入 `cog_kpi_event.extra_json`。该规范化只保护 KPI read model 的
 `JSONExtract*` / `JSONHas` 聚合稳定性，不会阻断用户主流程，也不会触发交易、策略参数变更、通知发送或资金动作。

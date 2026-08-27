@@ -18,9 +18,6 @@ import java.util.Map;
  * 策略配置实体类
  * <p>
  * 用于存储预警策略配置信息
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

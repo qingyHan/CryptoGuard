@@ -54,17 +54,14 @@ import java.util.Objects;
  *
  * <h3>数据流</h3>
  * <pre>
- *   crypto-trades-dwd (default，可通过 --trade.source.topic 回退到原始 topic)
- *     → 输入校验
- *     → TumblingEventTimeWindows(1m) → TradeToKlineAggregateFunction → KlineData
- *     → RealTimeAnalyzer（技术指标：趋势/RSI/支撑压力）→ AnalysisResult
- *     → EnhancedAlertEngine（多维度预警生成）→ AlertRecord
- *     → crypto-alerts（Kafka）
- *     → ClickHouse 迁移期旧表 / DWS / Redis（多周期）
- * </pre>
- *
- * @author Qingyang Han
- * @since 1.0.0 (重构于 2.1.0：Alert 统一替换为 AlertRecord，消除 EnhancedAlertEngine 内部类型泄漏)
+ * crypto-trades-dwd (default，可通过 --trade.source.topic 回退到原始 topic)
+ * → 输入校验
+ * → TumblingEventTimeWindows(1m) → TradeToKlineAggregateFunction → KlineData
+ * → RealTimeAnalyzer（技术指标：趋势/RSI/支撑压力）→ AnalysisResult
+ * → EnhancedAlertEngine（多维度预警生成）→ AlertRecord
+ * → crypto-alerts（Kafka）
+ * → ClickHouse 迁移期旧表 / DWS / Redis（多周期）
+ * </pre> (重构于 2.1.0：Alert 统一替换为 AlertRecord，消除 EnhancedAlertEngine 内部类型泄漏)
  */
 @Slf4j
 public class KlineAggregationJob {
@@ -147,7 +144,7 @@ public class KlineAggregationJob {
                     public void open(OpenContext ctx) {
                         ValueStateDescriptor<RealTimeAnalyzer> desc =
                                 new ValueStateDescriptor<>("analyzer", RealTimeAnalyzer.class);
-                        // [H-F3] 7 天 TTL，避免下线 symbol 的状态永驻
+                        // 7 天 TTL，避免下线 symbol 的状态永驻
                         desc.enableTimeToLive(org.apache.flink.api.common.state.StateTtlConfig
                                 .newBuilder(java.time.Duration.ofDays(7))
                                 .setUpdateType(org.apache.flink.api.common.state.StateTtlConfig
@@ -184,7 +181,7 @@ public class KlineAggregationJob {
                     @Override
                     public void open(OpenContext ctx) {
                         engine = new EnhancedAlertEngine();
-                        // [H-F3] 7 天 TTL，覆盖 MapState/ValueState；EnhancedAlertEngine
+                        // 7 天 TTL，覆盖 MapState/ValueState；EnhancedAlertEngine
                         // 自身的 removeRecentAlertsBefore 仅作业务窗口清理，TTL 是兜底
                         org.apache.flink.api.common.state.StateTtlConfig ttl =
                                 org.apache.flink.api.common.state.StateTtlConfig
@@ -296,7 +293,7 @@ public class KlineAggregationJob {
                 .name("Redis Sink");
 
         // ── 7. 多周期聚合（5m / 15m / 1h）───────────────────────────────────────
-        // [M-F3] 级联聚合：从 1m KlineData 流再次降采样，避免对 raw TradeEvent 重复 shuffle。
+        // 级联聚合：从 1m KlineData 流再次降采样，避免对 raw TradeEvent 重复 shuffle。
         // 注意：上游 enrichedKlineStream 已带 1m interval 标签，下游窗口直接合并 K 线，
         // 网络/算力成本约为原方案的 1/N（N=1m 流条数 vs trade 流条数）。
         // 时间戳沿用 1m K 线的 closeTime（事件时间）；watermark 通过上游 keyBy 自然传递。

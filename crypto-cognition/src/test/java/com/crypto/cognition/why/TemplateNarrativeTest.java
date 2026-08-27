@@ -13,9 +13,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * TemplateNarrative 本地回退模板降级测试。
  * 验证降级响应生成器的稳健性，并确保其生成的所有回退结果 100% 能够通过 CitationLinter 的强引用校验。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @DisplayName("TemplateNarrative — 本地回退模板生成器")
 class TemplateNarrativeTest {

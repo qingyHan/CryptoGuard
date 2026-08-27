@@ -28,9 +28,6 @@ import java.util.stream.Collectors;
 /**
  * 交易对配置服务
  * 提供交易对的CRUD操作
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Service
 @Slf4j

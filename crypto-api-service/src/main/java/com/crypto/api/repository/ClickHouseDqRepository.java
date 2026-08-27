@@ -203,7 +203,7 @@ class ClickHouseDqRepository {
     }
 
     /**
-     * [P5-A7] 跨源可疑事件明细。
+     * 跨源可疑事件明细。
      * <p>ReplacingMergeTree 合并异步，用 {@code LIMIT 1 BY event_id} 去合并前重复行；
      * suspect_source 存原始大小写（如 'Binance'），过滤用 upper() 双侧匹配。</p>
      */
@@ -242,7 +242,7 @@ class ClickHouseDqRepository {
         }
     }
 
-    /** [P5-A7] 跨源可疑事件总览（uniqExact 防 ReplacingMergeTree 重复计数）。 */
+    /** 跨源可疑事件总览（uniqExact 防 ReplacingMergeTree 重复计数）。 */
     Map<String, Object> querySuspectSummary(String symbol, String source, double minSigma, int recentHours) {
         int safeHours = Math.max(1, Math.min(recentHours, 168));
         double safeMinSigma = Math.max(0.0, Math.min(minSigma, 100.0));
@@ -279,7 +279,7 @@ class ClickHouseDqRepository {
         }
     }
 
-    /** [P5-A7] 按可疑源聚合（供工作台芯片行）。 */
+    /** 按可疑源聚合（供工作台芯片行）。 */
     List<Map<String, Object>> querySuspectSourceSummary(String symbol, double minSigma, int recentHours, int limit) {
         int safeLimit = Math.max(1, Math.min(limit, 20));
         int safeHours = Math.max(1, Math.min(recentHours, 168));

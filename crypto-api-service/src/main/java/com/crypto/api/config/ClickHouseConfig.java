@@ -18,9 +18,6 @@ import javax.sql.DataSource;
  * <p>
  * 注意：使用 @Getter/@Setter 而非 @Data，避免生成 toString() 泄露密码，
  * 同时避免 equals/hashCode 干扰 Spring CGLIB 代理。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Getter
 @Setter
@@ -93,11 +90,11 @@ public class ClickHouseConfig {
     public JdbcTemplate clickHouseJdbcTemplate() {
         DataSource dataSource = clickHouseDataSource();
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-        // [M-A3] 查询超时收紧到 30s（原 300s 太宽松，会让一条慢查询拖垮整个线程池）；
+        // 查询超时收紧到 30s（原 300s 太宽松，会让一条慢查询拖垮整个线程池）；
         // 真正长跑的离线任务请走专用 JdbcTemplate / 显式 setQueryTimeout。
         jdbcTemplate.setQueryTimeout(30);
-        // [M-A3] fetchSize 默认 0 在 ClickHouse JDBC 下会全量缓冲，大查询直接 OOM；
-        // 设为 1000 行/批，配合 LIMIT 兜底（H-A3）保证内存可控。
+        // fetchSize 默认 0 在 ClickHouse JDBC 下会全量缓冲，大查询直接 OOM；
+        // 设为 1000 行/批，配合 LIMIT 兜底保证内存可控。
         jdbcTemplate.setFetchSize(1000);
         log.info("ClickHouse JdbcTemplate配置完成 (queryTimeout=30s, fetchSize=1000)");
         return jdbcTemplate;

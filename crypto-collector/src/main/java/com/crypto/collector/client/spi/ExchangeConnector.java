@@ -10,22 +10,22 @@ import java.util.function.Consumer;
  * <p>
  * 定义所有交易所接入适配器必须实现的最小契约，包括：
  * <ul>
- *   <li>连接管理：{@link #connect()}、{@link #disconnect()}</li>
- *   <li>订阅管理：{@link #subscribe(List, Consumer)}</li>
- *   <li>状态查询：{@link #isOpen()}、{@link #isClosed()}</li>
- *   <li>元信息：{@link #getExchangeName()}、{@link #getSubscribedSymbols()}</li>
+ * <li>连接管理：{@link #connect()}、{@link #disconnect()}</li>
+ * <li>订阅管理：{@link #subscribe(List, Consumer)}</li>
+ * <li>状态查询：{@link #isOpen()}、{@link #isClosed()}</li>
+ * <li>元信息：{@link #getExchangeName()}、{@link #getSubscribedSymbols()}</li>
  * </ul>
  *
- * <h3>设计意图（LT1）</h3>
+     * <h3>设计意图</h3>
  * <p>
  * 当前三个 WebSocket 客户端（OKX / Binance / Bybit）各自继承
  * {@code org.java_websocket.client.WebSocketClient}，导致接入层与
  * 具体传输实现强耦合。引入本接口后：
  * <ol>
- *   <li>新交易所只需实现本接口，注册为 Spring Bean，无需修改
- *       {@code DataCollectorService}；</li>
- *   <li>可以统一进行连接健康检查和重连调度；</li>
- *   <li>方便编写单元测试时注入 Mock 实现。</li>
+ * <li>新交易所只需实现本接口，注册为 Spring Bean，无需修改
+ * {@code DataCollectorService}；</li>
+ * <li>可以统一进行连接健康检查和重连调度；</li>
+ * <li>方便编写单元测试时注入 Mock 实现。</li>
  * </ol>
  * </p>
  *

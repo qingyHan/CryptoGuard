@@ -25,9 +25,6 @@ import java.time.LocalDateTime;
  * 
  * <h3>时间周期：</h3>
  * 支持 1m, 5m, 15m, 1h, 4h, 1d 等标准周期。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

@@ -21,7 +21,7 @@ export const useAppStore = defineStore('app', () => {
     clickhouse: 'unknown'
   })
 
-  // [H-W5] 高频更新的 realtimePrices 改 shallowRef + Map，避免深度响应在每个 tick 都走全树 diff
+  // 高频更新的 realtimePrices 改 shallowRef + Map，避免深度响应在每个 tick 都走全树 diff
   const realtimePrices = shallowRef(new Map())
   const latestAlerts = ref([])
   const latestNotifications = ref([])
@@ -44,7 +44,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   const updatePrice = (symbol, priceData) => {
-    // [H-W5] Map.set 是 O(1)，外加 triggerRef 显式触发，比深响应 ref({}) 高效得多
+    // Map.set 是 O(1)，外加 triggerRef 显式触发，比深响应 ref({}) 高效得多
     realtimePrices.value.set(symbol, {
       ...priceData,
       updatedAt: Date.now()
@@ -54,7 +54,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   const addAlert = (alert) => {
-    // [H-W6] 单次赋值代替 unshift+条件 slice，避免两次触发响应
+    // 单次赋值代替 unshift+条件 slice，避免两次触发响应
     const next = [alert, ...latestAlerts.value]
     latestAlerts.value = next.length > 50 ? next.slice(0, 50) : next
     if (!alert.isRead) {
@@ -129,7 +129,7 @@ export const useMarketStore = defineStore('market', () => {
   const klineInterval = ref('1h')
 
   // 市场数据缓存
-  // [M-W1] 简易 LRU：每种 cache 容量上限 200，超出删除最早条目，
+  // 简易 LRU：每种 cache 容量上限 200，超出删除最早条目，
   // 避免长时间停留在 Market 页时无界增长。
   const marketDataCache = ref({})
   const klineDataCache = ref({})

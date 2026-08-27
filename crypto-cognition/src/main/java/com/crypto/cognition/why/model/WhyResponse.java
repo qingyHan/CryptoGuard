@@ -16,9 +16,6 @@ import java.util.List;
  * 整合了大模型生成的结构化结论，包含摘要、关键驱动因素、反面证据和历史类比。
  * 字段映射支持标准 camelCase 与 JSON 序列化的 snake_case。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

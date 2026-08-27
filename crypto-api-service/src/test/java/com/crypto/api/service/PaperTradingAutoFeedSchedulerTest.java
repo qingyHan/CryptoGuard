@@ -34,7 +34,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * [P5-A4] 模拟盘后端自动喂数调度器 —— 幂等 / 限流 / 降级 / KPI 契约。
+ * 模拟盘后端自动喂数调度器 —— 幂等 / 限流 / 降级 / KPI 契约。
  * 验证无人值守自动喂数的幂等与失败隔离契约。
  */
 @DisplayName("PaperTradingAutoFeedScheduler")

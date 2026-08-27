@@ -11,12 +11,14 @@
 | 开发、验证与人工接手 | [`development/setup-and-handoff.md`](development/setup-and-handoff.md) | 工具链、启动方式、交付流程变化 |
 | AI 全景接手与代码重建 | [`development/ai-codebase-handoff.md`](development/ai-codebase-handoff.md) | 模块边界、事实源、AI 启动协议、状态词汇、部署/安全规则或验证矩阵变化 |
 | 命名与代码规范 | [`development/standards.md`](development/standards.md) | 仓库级开发规则变化 |
+| 跨项目工程规约 | [`standards/project-engineering-charter.md`](standards/project-engineering-charter.md) | 适用于个人、团队和多语言项目的架构、代码、API、数据、测试、安全与 AI 协作基线 |
 | 当前可执行规划 | [`plans/roadmap.md`](plans/roadmap.md) | 需求准入、优先级、状态或验收口径变化 |
 | 当前规划—实现证据 | [`plans/implementation-evidence-ledger.md`](plans/implementation-evidence-ledger.md) | 实施状态、离线证据、扩展审查或运行时边界变化 |
 | 前端专项规划 | [`plans/frontend-design.md`](plans/frontend-design.md) | 前端专项落地或范围调整 |
 | 架构决策 | [`adr/`](adr/) | 长期模块边界、所有权、部署或兼容策略变化 |
 | 历史规划审查快照 | [`reviews/planning-implementation-review-2026-07-30.md`](reviews/planning-implementation-review-2026-07-30.md) | 仅追加同轮历史证据；当前状态回写 roadmap/ledger |
 | 工程审查快照 | [`reviews/engineering-review-2026-07-30.md`](reviews/engineering-review-2026-07-30.md) | 同一轮连续复核追加章节；跨日期新建快照，不覆写旧日证据 |
+| 当前工程综合复审 | [`reviews/engineering-review-2026-08-27.md`](reviews/engineering-review-2026-08-27.md) | 当前工作树问题证据、修复结果与仍需真实环境验收的边界 |
 | Windows 受限资源运行审查 | [`reviews/local-constrained-runtime-review-2026-08-21.md`](reviews/local-constrained-runtime-review-2026-08-21.md) | 仅作 2026-08-21 真实运行证据；当前环境必须重新验证 |
 | 历史运行证据 | [`reviews/runtime-verification-2026-06-12.md`](reviews/runtime-verification-2026-06-12.md) | 仅作历史证据；当前环境必须重新验证 |
 

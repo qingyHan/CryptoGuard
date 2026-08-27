@@ -17,9 +17,6 @@ import static org.mockito.Mockito.*;
 
 /**
  * 反事实回放分享服务 {@link ReplayShareService} 单元测试类。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public class ReplayShareServiceTest {
 

@@ -29,9 +29,6 @@ import static org.mockito.Mockito.*;
  * 采用 Mockito 对 {@link JdbcTemplate} 进行精准模拟，校验参数化绑定、防 SQL 注入 SQL 预编译格式、
  * 官方推荐的向量转换为 `[0.1, 0.2, ...]` 的 String 表示形式以及余弦距离匹配的 RowMapper 映射器。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("PgvectorClient — pgvector 数据库客户端交互")

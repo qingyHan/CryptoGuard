@@ -10,9 +10,6 @@ import org.springframework.context.annotation.Configuration;
  * MyBatis Plus 配置类
  * <p>
  * 配置拦截器、分页插件等
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Configuration
 public class MybatisPlusConfig {

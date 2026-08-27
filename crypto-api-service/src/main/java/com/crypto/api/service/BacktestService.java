@@ -17,16 +17,13 @@ import java.util.*;
 /**
  * 策略回测服务
  * 支持基于历史数据进行交易策略回测
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
 public class BacktestService {
 
     /**
-     * [P2-1 FIX] 委托给 TechnicalIndicators.calculateMACD()（Single Source of Truth）
+     * 委托给 TechnicalIndicators.calculateMACD()（Single Source of Truth）
      * 适配返回类型为 com.crypto.api.dto.MACDResult
      */
     private MACDResult calculateSimplifiedMACD(List<KlineData> klines) {
@@ -47,7 +44,7 @@ public class BacktestService {
     }
 
     /**
-     * [P2-1 FIX] 委托给 TechnicalIndicators.calculateRSI()（Single Source of Truth）
+     * 委托给 TechnicalIndicators.calculateRSI()（Single Source of Truth）
      */
     private double calculateSimplifiedRSI(List<KlineData> klines, int period) {
         return TechnicalIndicators.calculateRSI(klines, period);

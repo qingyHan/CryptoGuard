@@ -7,9 +7,6 @@ import lombok.Getter;
  * <p>
  * 标识系统支持的各类异常模式。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Getter
 public enum AlertType {

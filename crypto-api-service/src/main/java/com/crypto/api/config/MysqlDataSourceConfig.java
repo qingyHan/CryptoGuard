@@ -23,9 +23,6 @@ import java.util.Objects;
  * MySQL数据源配置
  * <p>
  * 配置主数据源，使用Druid连接池和MyBatis Plus
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Slf4j

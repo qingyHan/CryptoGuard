@@ -27,7 +27,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * [P5-A5] {@link CaseLibraryService#indexEvent} —— 告警解决自动归档入口。
+ * {@link CaseLibraryService#indexEvent} —— 告警解决自动归档入口。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("CaseLibraryService.indexEvent — 自动索引与跨路径幂等")

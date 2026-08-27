@@ -16,9 +16,6 @@ import java.util.Map;
 /**
  * 策略DTO
  * 用于策略配置的传输和展示
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

@@ -28,9 +28,6 @@ import java.util.List;
  *
  * <p>
  * 用于实时预警推送。支持 STOMP CONNECT 帧的 JWT 鉴权。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Configuration
@@ -128,7 +125,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                 "WebSocket connection requires JWT authentication");
                     }
                 }
-                // [H-A5] SUBSCRIBE destination ACL
+                // SUBSCRIBE destination ACL
                 if (accessor != null && StompCommand.SUBSCRIBE.equals(accessor.getCommand())) {
                     String dest = accessor.getDestination();
                     java.security.Principal user = accessor.getUser();
@@ -144,7 +141,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         });
     }
 
-    /** [H-A5] STOMP destination ACL\uff1badmin \u4ec5 ROLE_ADMIN\uff0c\u5176\u4ed6\u4e1a\u52a1 topic \u653e\u884c\u5df2\u8ba4\u8bc1\u7528\u6237\u3002 */
+    /** STOMP destination ACL\uff1badmin \u4ec5 ROLE_ADMIN\uff0c\u5176\u4ed6\u4e1a\u52a1 topic \u653e\u884c\u5df2\u8ba4\u8bc1\u7528\u6237\u3002 */
     private boolean isDestinationAllowed(String dest, java.security.Principal user) {
         if (dest.startsWith("/topic/admin/")) {
             return user instanceof org.springframework.security.core.Authentication a

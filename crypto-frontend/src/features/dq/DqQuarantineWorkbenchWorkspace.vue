@@ -677,7 +677,7 @@ const loadError = ref('')
 const actionLoading = ref(false)
 const items = ref([])
 const topReasons = ref([])
-// [P5-A7] 跨源可疑事件视图状态（独立容错：加载失败不拖垮隔离主数据）
+// 跨源可疑事件视图状态（独立容错：加载失败不拖垮隔离主数据）
 const suspectSummary = ref({})
 const suspectBySource = ref([])
 const suspectItems = ref([])
@@ -895,7 +895,7 @@ const buildParams = () => {
   return params
 }
 
-// [P5-A7] suspect 数据独立加载：与隔离主数据并行，失败只降级本卡片
+// suspect 数据独立加载：与隔离主数据并行，失败只降级本卡片
 const loadSuspect = async () => {
   try {
     const params = { recentHours: 24, limit: 120, minSigma: suspectFilter.minSigma }

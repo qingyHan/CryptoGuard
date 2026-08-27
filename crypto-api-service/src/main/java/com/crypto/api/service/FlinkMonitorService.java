@@ -21,9 +21,6 @@ import java.util.*;
  * 封装与 Flink JobManager REST API 的交互逻辑，
  * 从 {@code DataFlowMonitorController} 中提取以遵循单一职责原则。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

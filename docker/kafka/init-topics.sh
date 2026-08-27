@@ -31,11 +31,11 @@ create_topic "crypto-trades-suspect" 6 259200000
 create_topic "crypto-kline" 6 259200000
 create_topic "crypto-kline-late" 6 1209600000
 create_topic "crypto-alerts" 3 604800000
-# LT6: cross-exchange arbitrage alerts (7 days retention — operational window)
+# cross-exchange arbitrage alerts (7 days retention — operational window)
 create_topic "crypto-arbitrage" 3 604800000
-# E-08: on-chain transfer evidence stream (14 days retention — replay/debug window)
+# on-chain transfer evidence stream (14 days retention — replay/debug window)
 create_topic "crypto-onchain-transfers" 6 1209600000
-# P0-2: order-book depth snapshots (1 day retention — high-volume, snapshot also in Redis)
+# : order-book depth snapshots (1 day retention — high-volume, snapshot also in Redis)
 create_topic "crypto-depth" 6 86400000
 
 echo "[kafka-topic-init] topics initialized successfully"

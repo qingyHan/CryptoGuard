@@ -26,9 +26,6 @@ import java.util.Map;
  * 负责将回测运行结果、参数快照和标签写入 MySQL，
  * 并提供跨租户访问控制校验。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

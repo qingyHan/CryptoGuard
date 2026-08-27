@@ -25,9 +25,6 @@ import java.util.concurrent.Executors;
  * 再调用 Python Sidecar 进行叙事聚合与降噪，最终产出结构化 Markdown 报告并写入 ClickHouse。
  * Python 不可用时使用不调用模型的本地模板降级。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

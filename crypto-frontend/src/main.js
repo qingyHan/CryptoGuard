@@ -36,7 +36,7 @@ if (import.meta.env.DEV) {
   }
 }
 
-// [H-W9] 全局错误兜底：Vue 内异常、未捕获 promise rejection、window onerror 统一收敛。
+// 全局错误兜底：Vue 内异常、未捕获 promise rejection、window onerror 统一收敛。
 // 上报通道实现见 @/utils/errorReporter（去重/节流 + 有界缓冲 + Sentry/beacon 可插拔下游，
 // 默认不外发任何数据）。
 

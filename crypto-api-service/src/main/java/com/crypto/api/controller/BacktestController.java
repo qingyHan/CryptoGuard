@@ -18,9 +18,6 @@ import java.util.Map;
  * <p>历史说明：早期的单数便捷端点 {@code /api/backtest/macd}、{@code /api/backtest/rsi}
  * 已随接口规范化（单数 backtest → 复数 backtests）彻底移除，前端只调用
  * {@code /api/backtests/*} 规范路径。</p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @RestController

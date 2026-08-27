@@ -248,7 +248,7 @@ const navigationToggleIcon = computed(() => {
   return isCollapsed.value ? Expand : Fold
 })
 
-// [P0-1 修复] 菜单不再硬编码——从 router meta 单源派生，彻底消除
+// 菜单不再硬编码——从 router meta 单源派生，彻底消除
 // 侧栏与页面标题漂移（历史：路由"运行总览/行情中心" vs 菜单"仪表盘/市场数据"）。
 // icon 由 meta.icon 字符串映射到组件；roles 复用 meta.roles 做 UX 级过滤。
 const iconMap = {
@@ -344,7 +344,7 @@ const handleLogout = async () => {
   } catch (e) {
     /* 忽略服务端登出错误 */
   }
-  // [C-08 修复] logout() 内部已通过 clearAuthTokens 清空内存 access + storage refresh；
+  // logout() 内部已通过 clearAuthTokens 清空内存 access + storage refresh；
   // 这里仅清理 user_profile / 历史残留 key（access_token / token 已在 clearAuthTokens 内清除）。
   localStorage.removeItem('user_profile')
   router.replace('/login')

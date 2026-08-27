@@ -21,9 +21,6 @@ import java.util.stream.Collectors;
  * 动态组装出一个完全符合引用规范（Citation Rules）的正规 {@link WhyResponse} 响应。
  * 从而保障了前端面板的绝对可用与数据可钻取交互。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component

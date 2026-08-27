@@ -28,9 +28,6 @@ import java.util.Map;
  * <p>
  * <b>数据来源：</b>
  * 从ClickHouse数据库的{@code kline_data}表查询数据，该表由Flink作业定期写入。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Repository
 public class ClickHouseRepository {
@@ -311,7 +308,7 @@ public class ClickHouseRepository {
     /**
      * 查询 DQ 隔离事件明细
      */
-    // [P5-A7] 跨源可疑事件读路径（monitor 域公开端点使用）
+    // 跨源可疑事件读路径（monitor 域公开端点使用）
     public List<java.util.Map<String, Object>> querySuspectEvents(String symbol, String source,
             double minSigma, int recentHours, int limit) {
         return dqRepository.querySuspectEvents(symbol, source, minSigma, recentHours, limit);

@@ -1,7 +1,7 @@
 package com.crypto.api.service.support;
 
 /**
- * [P5-A4] 模拟盘 decision trace id 生成器。
+ * 模拟盘 decision trace id 生成器。
  *
  * <p><b>跨端契约</b>：必须与前端 {@code PaperTradingWorkspace.vue} 的
  * {@code buildPaperTradingDecisionTraceId} 逐字符一致，否则同一账户的建议事件会在

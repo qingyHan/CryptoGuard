@@ -16,9 +16,6 @@ import java.util.List;
  * <p>
  * 集中管理系统中的所有 Kafka Topic 名称，确保生产者和消费者引用的一致性。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class KafkaTopics {
 
@@ -100,7 +97,7 @@ public final class KafkaTopics {
     public static final String CRYPTO_ALERTS = "crypto-alerts";
 
     /**
-     * 跨交易所套利预警主题 (LT6)
+     * 跨交易所套利预警主题
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.ArbitrageAlertEvent} JSON<br>
      * <strong>Producer:</strong> CrossExchangeArbitrageJob<br>
@@ -110,7 +107,7 @@ public final class KafkaTopics {
     public static final String CRYPTO_ARBITRAGE = "crypto-arbitrage";
 
     /**
-     * 链上转账事件主题 (E-08)
+     * 链上转账事件主题
      * <p>
      * <strong>Payload:</strong> {@link com.crypto.common.entity.OnChainTransferEvent} JSON<br>
      * <strong>Producer:</strong> External on-chain source (production acceptance)<br>

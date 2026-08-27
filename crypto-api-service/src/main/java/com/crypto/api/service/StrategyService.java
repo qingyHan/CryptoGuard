@@ -10,9 +10,6 @@ import java.util.Map;
 /**
  * 策略服务接口
  * 提供策略配置的管理功能
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface StrategyService {
 

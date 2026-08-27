@@ -35,12 +35,12 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * <strong>安全防线</strong>：
  * <ul>
- *   <li>当某源综合信任因子不高于 0.2 时，物理将其权重降为 0</li>
- *   <li>当 Redis 超时或连接异常时，秒级退回到默认静态权重硬防线</li>
+ * <li>当某源综合信任因子不高于 0.2 时，物理将其权重降为 0</li>
+ * <li>当 Redis 超时或连接异常时，秒级退回到默认静态权重硬防线</li>
  * </ul>
  * </p>
  *
- * <h3>提取背景（A3）</h3>
+     * <h3>提取背景</h3>
  * 原位于 {@code DataCollectorService}，因职责单一且可独立测试，
  * 按 SRP 提取为独立 Spring Bean。
  *

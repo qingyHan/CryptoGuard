@@ -9,7 +9,7 @@
           </el-tag>
         </div>
         <div class="controls">
-          <!-- [F-K1] 信号叠加切换：BUY/SELL 箭头、支撑压力位、异常 -->
+          <!-- 信号叠加切换：BUY/SELL 箭头、支撑压力位、异常 -->
           <el-tooltip content="显示模型 BUY/SELL 信号箭头" placement="top">
             <el-checkbox
               v-model="showSignalsModel"

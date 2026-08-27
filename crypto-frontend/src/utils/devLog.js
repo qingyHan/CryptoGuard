@@ -1,17 +1,17 @@
 /**
- * [L-W1] 前端日志收敛入口
+ * 前端日志收敛入口
  *
  * 设计目的：
- *   1. 生产构建（vite terser drop_console）会移除所有字面 console.* 调用，
- *      原 devError 也跟着失效——线上排障无任何日志。这里通过 globalThis.console
- *      访问 console 对象，绕过 drop_console 的字面匹配，error/warn 总是保留。
- *   2. 后续接入 Sentry / 内部上报时只需替换 reportError 实现，无需散落改 console。
+ * 1. 生产构建（vite terser drop_console）会移除所有字面 console.* 调用，
+ * 原 devError 也跟着失效——线上排障无任何日志。这里通过 globalThis.console
+ * 访问 console 对象，绕过 drop_console 的字面匹配，error/warn 总是保留。
+ * 2. 后续接入 Sentry / 内部上报时只需替换 reportError 实现，无需散落改 console。
  *
  * 推荐用法：
- *   import { devLog, devWarn, devError, reportError } from '@/utils/devLog'
- *   devLog(...)        // dev 输出，prod 静默（无侧效）
- *   devWarn(...)       // dev+prod 都输出
- *   devError(...)      // dev+prod 都输出 + 自动 reportError
+ * import { devLog, devWarn, devError, reportError } from '@/utils/devLog'
+ * devLog(...)        // dev 输出，prod 静默（无侧效）
+ * devWarn(...)       // dev+prod 都输出
+ * devError(...)      // dev+prod 都输出 + 自动 reportError
  */
 
 const isDev = import.meta.env.DEV
@@ -39,7 +39,7 @@ export const devError = (...args) => {
 
 /**
  * 异常上报钩子。后续可在 main.js 注入 Sentry / 自有上报器：
- *   window.__errorReporter = (err, ctx) => sentryClient.captureException(err, ctx)
+ * window.__errorReporter = (err, ctx) => sentryClient.captureException(err, ctx)
  */
 export function reportError(error, context) {
   try {

@@ -25,9 +25,6 @@ import java.util.concurrent.*;
  * 抓取结束后，提取数据点组装为证据图节点（EvidenceNode），
  * 并根据时序、微观金融逻辑和算法依赖自动推断证据图谱中的语义边（EvidenceEdge）。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  * @see EvidenceGraph
  * @see MarketEvent
  */

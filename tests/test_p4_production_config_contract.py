@@ -66,7 +66,7 @@ def test_agent_runtime_budget_is_bounded_and_exceeds_java_gateway_timeout():
 
     assert "AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}" in compose
     assert "COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}" in compose
-    assert "agent_max_steps: int = 4" in settings
+    assert "agent_max_steps: int = Field(default=4, ge=1, le=32)" in settings
 
 
 def test_paper_trading_persists_the_applied_signal_for_outcome_replay():
@@ -106,14 +106,14 @@ def test_readme_documents_production_config_redlines():
     ]
     missing = [term for term in required_terms if term not in readme]
 
-    assert not missing, "Readme.md must document P4 production config redlines; missing: " + ", ".join(missing)
+    assert not missing, "Readme.md must document production config redlines; missing: " + ", ".join(missing)
 
 
 def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
     env_example = read(".env.example")
 
     required_terms = [
-        "P4 production required secrets",
+        "production required secrets",
         "COGNITION_PY_ENV",
         "POSTGRES_PASSWORD",
         "JWT_SECRET",
@@ -132,7 +132,7 @@ def test_env_example_documents_prod_required_secrets_and_forbidden_defaults():
     ]
     missing = [term for term in required_terms if term not in env_example]
 
-    assert not missing, ".env.example must list P4 prod secrets and forbidden defaults; missing: " + ", ".join(
+    assert not missing, ".env.example must list production secrets and forbidden defaults; missing: " + ", ".join(
         missing
     )
     assert "JAVA_INTERNAL_TOKEN" not in env_example
@@ -157,7 +157,7 @@ def test_k8s_prod_excludes_secrets_and_materializer_declares_p4_runtime_values()
     ]
     missing = [term for term in required_terms if term not in materializer]
 
-    assert not missing, "prod Secret materializer must declare P4 runtime values; missing: " + ", ".join(
+    assert not missing, "prod Secret materializer must declare runtime values; missing: " + ", ".join(
         missing
     )
     assert "- path: secret-delete-patch.yaml" in prod_overlay
@@ -184,7 +184,7 @@ def test_k8s_secret_template_documents_no_blank_prod_secrets():
     ]
     missing = [term for term in required_terms if term not in secret_template]
 
-    assert not missing, "base k8s secret template must document all P4 prod secret placeholders; missing: " + ", ".join(
+    assert not missing, "base k8s secret template must document all production secret placeholders; missing: " + ", ".join(
         missing
     )
     assert "JAVA_INTERNAL_TOKEN" not in secret_template

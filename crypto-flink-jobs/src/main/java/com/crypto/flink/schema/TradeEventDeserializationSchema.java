@@ -11,9 +11,6 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * 交易事件反序列化Schema
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class TradeEventDeserializationSchema implements DeserializationSchema<TradeEvent> {

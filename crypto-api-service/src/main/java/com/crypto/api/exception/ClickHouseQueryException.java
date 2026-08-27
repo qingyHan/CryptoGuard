@@ -1,7 +1,7 @@
 package com.crypto.api.exception;
 
 /**
- * [H-A4] ClickHouse 查询专属异常，保留 SQL 业务键与原始异常链。
+ * ClickHouse 查询专属异常，保留 SQL 业务键与原始异常链。
  * <p>
  * 此前 Repository 一律抛 {@code RuntimeException("Failed to query…")}，丢失了
  * SQLState、超时信息与堆栈，致使 GlobalExceptionHandler 只能笼统返回 500，

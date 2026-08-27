@@ -17,9 +17,6 @@ import java.util.Set;
 /**
  * CORS跨域配置
  * 允许前端应用访问后端API
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Configuration
@@ -56,7 +53,7 @@ public class CorsConfig {
         // 允许凭证
         config.setAllowCredentials(true);
 
-        // [L-A2] 优先通过 Spring Environment 读取 CORS_ALLOWED_ORIGINS（兼容 application.yml /
+        // 优先通过 Spring Environment 读取 CORS_ALLOWED_ORIGINS（兼容 application.yml /
         // @TestPropertySource / SPI 注入），回落到环境变量；纯 System.getenv 在单测里无法注入。
         String rawAllowedOrigins = null;
         if (environment != null) {

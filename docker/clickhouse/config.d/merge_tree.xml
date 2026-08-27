@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  MergeTree 启动健壮性配置（A1 加固）
+  MergeTree 启动健壮性配置
   ============================================
   背景：dev 环境用 podman machine，硬重启会导致未 flush 的 MergeTree part 损坏。
   ClickHouse 默认单表 broken parts > 100 就拒绝 attach 整张表，进而：

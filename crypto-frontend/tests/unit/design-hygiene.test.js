@@ -19,6 +19,9 @@ const collectStyleSources = (directory) =>
     return ['.vue', '.css', '.scss'].includes(extname(entry.name)) ? [path] : []
   })
 
+const productionSources = collectProductionSources(resolve(projectRoot, 'src'))
+const styleSources = collectStyleSources(resolve(projectRoot, 'src'))
+
 const coreSurfaceFiles = [
   'src/features/layout/AppLayoutWorkspace.vue',
   'src/features/dashboard/components/DashboardAssetMetricCard.vue',
@@ -111,7 +114,7 @@ describe('design hygiene', () => {
   it('does not attach click handlers or button roles to non-interactive HTML elements', () => {
     const nonInteractiveClickTarget = /<(?:div|span|li|tr)\b[^>]*(?:@click|role=["']button["'])/g
 
-    for (const file of collectProductionSources(resolve(projectRoot, 'src'))) {
+    for (const file of productionSources) {
       const source = readFileSync(file, 'utf8')
       expect(source.match(nonInteractiveClickTarget) || [], file).toEqual([])
     }
@@ -120,9 +123,7 @@ describe('design hygiene', () => {
   it('gives Element form controls an explicit accessible name', () => {
     const control = /<el-(?:select|switch|progress|input-number)\b[^>]*>/gs
 
-    for (const file of collectProductionSources(resolve(projectRoot, 'src')).filter((path) =>
-      path.endsWith('.vue')
-    )) {
+    for (const file of productionSources.filter((path) => path.endsWith('.vue'))) {
       const source = readFileSync(file, 'utf8')
       for (const match of source.matchAll(control)) {
         expect(match[0], file).toMatch(/aria-(?:label|labelledby)=/)
@@ -132,7 +133,7 @@ describe('design hygiene', () => {
 
   it('keeps important declarations limited to the global reduced-motion override', () => {
     const importantDeclaration = /[\w-]+\s*:\s*[^;{}\n]*!important\s*;/g
-    const declarations = collectStyleSources(resolve(projectRoot, 'src')).flatMap((file) =>
+    const declarations = styleSources.flatMap((file) =>
       [...readFileSync(file, 'utf8').matchAll(importantDeclaration)].map((match) => ({
         file,
         declaration: match[0]
@@ -157,7 +158,7 @@ describe('design hygiene', () => {
     const allowedBreakpoints = new Set(['640', '768', '1024', '1280'])
     const allowedGutters = new Set(['16', '24'])
 
-    for (const file of collectProductionSources(resolve(projectRoot, 'src'))) {
+    for (const file of productionSources) {
       const source = readFileSync(file, 'utf8')
       const breakpoints = source.matchAll(/@media[^\n{]*(?:min|max)-width\s*:\s*(\d+)px/g)
       const gutters = source.matchAll(/:gutter=["'](\d+)["']/g)
@@ -174,7 +175,7 @@ describe('design hygiene', () => {
   it('keeps production interfaces free of emoji-as-icon glyphs', () => {
     const emojiGlyph = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u
 
-    for (const file of collectProductionSources(resolve(projectRoot, 'src'))) {
+    for (const file of productionSources) {
       expect(readFileSync(file, 'utf8'), file).not.toMatch(emojiGlyph)
     }
   })
@@ -182,7 +183,7 @@ describe('design hygiene', () => {
   it('routes animation and transition timing through design tokens', () => {
     const localTiming = /\b(?:\d+(?:\.\d+)?s|\d+ms)\b/
 
-    for (const file of collectProductionSources(resolve(projectRoot, 'src'))) {
+    for (const file of productionSources) {
       const source = readFileSync(file, 'utf8')
       const declarations =
         source.match(
@@ -227,7 +228,7 @@ describe('design hygiene', () => {
   })
 
   it('keeps every production Vue and JavaScript source free of local color literals', () => {
-    for (const file of collectProductionSources(resolve(projectRoot, 'src'))) {
+    for (const file of productionSources) {
       const source = readFileSync(file, 'utf8')
       expect(source, file).not.toMatch(/#[0-9a-f]{3,8}\b/i)
       expect(source, file).not.toMatch(/rgba?\(\s*\d/i)

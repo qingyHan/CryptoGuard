@@ -9,9 +9,6 @@ import java.util.Map;
  * <p>
  * 用于在预警发生时抓取最临近时刻的盘口委托单簿（bids/asks）深度分布。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface OrderbookSource {
 

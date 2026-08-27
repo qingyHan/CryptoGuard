@@ -121,7 +121,7 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
 
-        <!-- [H-X5] FastJSON dependency removed (无 Java 代码引用) -->
+        <!-- FastJSON dependency removed (无 Java 代码引用) -->
 
         <!-- Hutool -->
         <dependency>

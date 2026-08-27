@@ -4,7 +4,7 @@ import { ensureAccessToken, getAccessToken, getRefreshToken } from '@/utils/requ
 export { canAccessRouteMeta } from './routeAccess'
 import { canAccessRouteMeta } from './routeAccess'
 
-// [M-W4] 冷启动 profile 缓存预热标记：首次访问受保护页前 fetchMe 一次。
+// 冷启动 profile 缓存预热标记：首次访问受保护页前 fetchMe 一次。
 // 后续路由切换若仍有 access token 则跳过；token 失效由 request.js 401 单飞处理。
 let coldStartProfileWarmed = false
 async function warmProfileIfNeeded() {
@@ -45,12 +45,12 @@ export const routes = [
     redirect: '/dashboard',
     children: [
       // route.meta 字段约定：
-      //   title       —— 中文页面标题（顶栏 + PageShell 共享）
-      //   eyebrow     —— 英文模块标识（小型大写显示，如 "MARKET"）
-      //   description —— 一句话页面意图，用于 PageShell description 槽
-      //   icon        —— 侧栏图标
-      //   module      —— 顶层模块归类，用于将来面包屑分组（可选）
-      //   roles       —— 前端 UX 级角色守卫；真实权限仍以后端接口校验为准
+      // title       —— 中文页面标题（顶栏 + PageShell 共享）
+      // eyebrow     —— 英文模块标识（小型大写显示，如 "MARKET"）
+      // description —— 一句话页面意图，用于 PageShell description 槽
+      // icon        —— 侧栏图标
+      // module      —— 顶层模块归类，用于将来面包屑分组（可选）
+      // roles       —— 前端 UX 级角色守卫；真实权限仍以后端接口校验为准
       {
         path: 'dashboard',
         name: 'Dashboard',
@@ -215,9 +215,9 @@ const router = createRouter({
 export const authenticationGuard = async (to, from, next) => {
   // Vite 本地演示只持久化一个非敏感标记；页面刷新后在路由检查前恢复内存 token。
   restoreDevelopmentDemoSession()
-  // [C-08 修复] 不再读 localStorage('access_token')，统一通过内存 accessToken；
+  // 不再读 localStorage('access_token')，统一通过内存 accessToken；
   // 兼容期：若内存 access 不存在但 refresh 存在，仍视为"待续签"放行受保护页，
-  // 由 request 拦截器的 401 处理触发刷新（H-W1 修复后生效）。
+  // 由 request 拦截器的 401 处理触发刷新。
   const access = getAccessToken()
   const refresh = getRefreshToken()
   let token = access || refresh
@@ -243,11 +243,11 @@ export const authenticationGuard = async (to, from, next) => {
     }
     token = getAccessToken()
   }
-  // [M-W4] 首次进入受保护页时预热 profile，避免角色守卫读到空 profile 误跳转
+  // 首次进入受保护页时预热 profile，避免角色守卫读到空 profile 误跳转
   await warmProfileIfNeeded()
 
-  // [H-W4] 以下基于 localStorage profile 的角色判断仅作 UX gating（提前给出更友好的跳转），
-  //        真实权限校验必须由后端接口在每次受保护操作上重新校验，否则可被本地篡改绕过。
+  // 以下基于 localStorage profile 的角色判断仅作 UX gating（提前给出更友好的跳转），
+  // 真实权限校验必须由后端接口在每次受保护操作上重新校验，否则可被本地篡改绕过。
   const profile = getUserProfile()
   const roles = Array.isArray(profile?.roles) ? profile.roles : []
   if (!canAccessRouteMeta(to.meta, roles)) {

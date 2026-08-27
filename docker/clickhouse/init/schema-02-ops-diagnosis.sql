@@ -1,4 +1,4 @@
--- [F-K2] Ops Copilot 故障归因历史记录表
+-- Ops Copilot 故障归因历史记录表
 CREATE TABLE IF NOT EXISTS cog_ops_diagnosis_records (
     event_time DateTime64(3),
     service_name String,

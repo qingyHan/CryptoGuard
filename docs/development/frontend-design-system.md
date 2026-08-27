@@ -22,16 +22,16 @@ CryptoGuard 是实时市场监控与异常研判工具，不是营销展示站�
 
 ### 2.1 表面与文字
 
-| 用途      | token                    | 说明                    |
+| 用途 | token | 说明 |
 | --------- | ------------------------ | ----------------------- |
-| 页面底色  | `--surface-page`         | 应用工作区背景          |
-| 卡片      | `--surface-card`         | 常规内容容器            |
-| 悬浮/选中 | `--surface-hover`        | 轻量状态反馈            |
-| 弹层      | `--surface-elevated`     | Dialog、Popover、Drawer |
-| 凹陷区    | `--surface-sunken`       | 表头、指标底衬          |
-| 一级文字  | `--color-text-primary`   | 标题与关键数据          |
-| 二级文字  | `--color-text-secondary` | 正文与说明              |
-| 三级文字  | `--color-text-tertiary`  | 标签与弱提示            |
+| 页面底色 | `--surface-page` | 应用工作区背景 |
+| 卡片 | `--surface-card` | 常规内容容器 |
+| 悬浮/选中 | `--surface-hover` | 轻量状态反馈 |
+| 弹层 | `--surface-elevated` | Dialog、Popover、Drawer |
+| 凹陷区 | `--surface-sunken` | 表头、指标底衬 |
+| 一级文字 | `--color-text-primary` | 标题与关键数据 |
+| 二级文字 | `--color-text-secondary` | 正文与说明 |
+| 三级文字 | `--color-text-tertiary` | 标签与弱提示 |
 
 组件优先使用 `--surface-*` 语义别名；Element Plus 通过 `--el-*` 桥接到同一语义层。
 
@@ -61,16 +61,16 @@ CryptoGuard 是实时市场监控与异常研判工具，不是营销展示站�
 
 所有 timing 均来自 `--duration-*` 与 `--ease-*`：
 
-| 场景         | token                                 |
+| 场景 | token |
 | ------------ | ------------------------------------- |
-| hover/focus  | `--duration-fast` / `--duration-base` |
-| 页面入场     | `--duration-page`                     |
-| 价格闪动     | `--duration-feedback`                 |
-| 移动侧栏     | `--duration-drawer`                   |
-| 骨架 shimmer | `--duration-shimmer`                  |
-| 实时状态脉冲 | `--duration-pulse-*`                  |
-| 旋转进度     | `--duration-spin`                     |
-| 步骤时间线   | `--duration-stagger-*`                |
+| hover/focus | `--duration-fast` / `--duration-base` |
+| 页面入场 | `--duration-page` |
+| 价格闪动 | `--duration-feedback` |
+| 移动侧栏 | `--duration-drawer` |
+| 骨架 shimmer | `--duration-shimmer` |
+| 实时状态脉冲 | `--duration-pulse-*` |
+| 旋转进度 | `--duration-spin` |
+| 步骤时间线 | `--duration-stagger-*` |
 
 `prefers-reduced-motion: reduce` 必须关闭非必要动画，并将剩余过渡压缩到 `--duration-reduced`。
 
@@ -78,14 +78,14 @@ CryptoGuard 是实时市场监控与异常研判工具，不是营销展示站�
 
 ```text
 src/
-├── components/             跨两个及以上业务域的共享组件
-│   ├── layout/             PageShell、StatBar、主题、全局状态与应用布局件
-│   └── *.vue               纯共享能力，不包含领域 API
+├── components/ 跨两个及以上业务域的共享组件
+│ ├── layout/ PageShell、StatBar、主题、全局状态与应用布局件
+│ └── *.vue 纯共享能力，不包含领域 API
 ├── features/<domain>/
-│   ├── <Domain>Workspace   页面编排与状态边界
-│   ├── components/         仅该领域使用的组件
-│   └── composables/        领域数据与交互逻辑
-└── views/                  路由薄壳，不承载业务实现
+│ ├── <Domain>Workspace 页面编排与状态边界
+│ ├── components/ 仅该领域使用的组件
+│ └── composables/ 领域数据与交互逻辑
+└── views/ 路由薄壳，不承载业务实现
 ```
 
 当前根共享组件为 `LoadErrorPlaceholder`、`ProvenanceBadge`、`RealtimeStatusCard`、`SymbolSelector`；布局组件集中在 `components/layout/`。禁止跨领域直接导入另一个 `features/*/components`。

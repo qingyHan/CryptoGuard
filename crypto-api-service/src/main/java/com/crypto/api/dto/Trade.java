@@ -12,9 +12,6 @@ import java.math.BigDecimal;
  * 交易记录 DTO
  * <p>
  * 用于回测结果的交易记录传输
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

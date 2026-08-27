@@ -16,13 +16,13 @@ import java.util.Objects;
  * <p>遗留回测流程和策略注册表流程都必须经由这里计算指标，
  * 避免最大回撤、夏普、Sortino、Calmar、Profit Factor 等口径分叉。</p>
  *
- * <p><b>[N5 修复] 风险调整指标的收益序列口径</b>：Sharpe/Sortino 基于
+ * <p><b> 风险调整指标的收益序列口径</b>：Sharpe/Sortino 基于
  * <i>资金曲线的逐 bar 收益</i>（等间隔周期收益）计算，年化因子
  * {@code sqrt(每年期数)} 由回测实际跨度推算（加密市场 365 天/年）。
  * 旧实现用"每笔交易收益"年化——交易间隔不规则，不同交易频率的策略之间
  * Sharpe 不可比。空仓期收益为 0 会压低波动率，这是正确性质：现金期就是无波动。</p>
  *
- * <p><b>[N4 修复]</b> 原 InformationRatio 无基准收益、与 Sharpe 同构，
+ * <p><b></b> 原 InformationRatio 无基准收益、与 Sharpe 同构，
  * 输出两个名字不同值相近的指标会误导使用者，已删除；待引入基准
  * （如标的 buy-and-hold）后再以真口径恢复。</p>
  */
@@ -103,7 +103,7 @@ public final class BacktestMetricsCalculator {
 
         double backtestDays = computeBacktestDays(result);
 
-        // [N5] 等间隔周期收益序列：r_i = equity_i / equity_{i-1} − 1
+        // 等间隔周期收益序列：r_i = equity_i / equity_{i-1} − 1
         List<Double> periodReturns = computePeriodReturns(result.getEquityCurve());
         double annualizationFactor = annualizationFactor(periodReturns.size(), backtestDays);
 

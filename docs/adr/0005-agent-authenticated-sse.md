@@ -18,11 +18,11 @@ Python Sidecar 是 Agent 编排、证据门禁、模板降级及会话持久化�
 2. Java 按 `CognitionRouteOwnership` 将该端点转发到 Python `/api/cognition/agent/chat/stream`，携带内部 token；Java 不执行 Agent 推理、不生成模板回答，也不提供 Agent fallback。
 3. 流协议为 UTF-8 SSE，支持 `session`、`step`、`delta`、`final`、`error`、`done`。每帧 JSON envelope 固定为：
 
-   ```json
-   {"version":1,"sequence":1,"event":"session","payload":{}}
-   ```
+ ```json
+ {"version":1,"sequence":1,"event":"session","payload":{}}
+ ```
 
-   `sequence` 对单次流严格递增，单帧序列化后上限 64 KiB。`done` 至多一次且为终态；`final` 携带与 JSON `/chat` 等价的 `AgentResponse`。当前 `delta` 在完整证据门禁和编排结束后发送最终答案文本，属于**进度事件流**，不是逐 token 模型流。
+ `sequence` 对单次流严格递增，单帧序列化后上限 64 KiB。`done` 至多一次且为终态；`final` 携带与 JSON `/chat` 等价的 `AgentResponse`。当前 `delta` 在完整证据门禁和编排结束后发送最终答案文本，属于**进度事件流**，不是逐 token 模型流。
 4. 新对话由浏览器先生成稳定 `sessionId` 和 `requestId`，两个 transport 都带同一 `requestId`。Sidecar 将 `(session_id, request_id)` 写入持久 turn ledger：第一个调用原子 claim；已完成调用返回不可变 response；仍运行的调用返回 `409 chat_turn_in_progress`。因此在首帧到达前 JSON fallback 不会重复执行或重复持久化。
 5. 前端仅在尚未收到任何有效 SSE sequence 时尝试 JSON fallback；收到 `session`/`step` 后的断流不重放，而是保留已确认的 `sessionId`，提示用户从持久会话查看完成内容或重新提交。没有持久 event log，故不承诺任意 event-token 续传。
 6. 浏览器取消使用 `AbortController`，Java 在响应输出关闭时关闭 upstream input stream，Python generator 取消 Agent task。取消后不将未完成 turn 标记为 completed；Sidecar 清理该 turn 的部分消息和 `RUNNING` claim，显式重试可重新 claim。
@@ -38,13 +38,13 @@ Python Sidecar 是 Agent 编排、证据门禁、模板降级及会话持久化�
 ## 被拒方案
 
 1. **浏览器原生 `EventSource` 携带 JWT query 参数**：拒绝。`EventSource` 无法设置内存 `Authorization` header；
-   把 bearer token 放进 URL 会进入浏览器历史、反向代理/访问日志和监控标签，扩大凭据暴露面。
+ 把 bearer token 放进 URL 会进入浏览器历史、反向代理/访问日志和监控标签，扩大凭据暴露面。
 2. **Java 重新实现 Agent、证据门禁或模板 fallback**：拒绝。会形成第二条推理/持久化语义，导致 JSON 和 SSE
-   的证据、降级及会话结果漂移；Python Sidecar 必须独占 Agent turn。
+ 的证据、降级及会话结果漂移；Python Sidecar 必须独占 Agent turn。
 3. **在首帧之后断流时无条件重试 JSON**：拒绝。已保存 user message 或仍运行的 Agent turn 可能被重复执行；
-   没有 durable event log 时不能安全地推断断流前的进度。
+ 没有 durable event log 时不能安全地推断断流前的进度。
 4. **以 `delta` 宣称 token 级模型流**：拒绝。当前编排和 evidence gate 结束后才有完整答案，故只提供真实的
-   progress event，不伪造逐 token 能力。
+ progress event，不伪造逐 token 能力。
 
 ## 后果
 
@@ -55,11 +55,11 @@ Python Sidecar 是 Agent 编排、证据门禁、模板降级及会话持久化�
 ## 迁移和回滚
 
 - 迁移为加法：新增公开 `/chat/stream`，保留 JSON `/chat`；PostgreSQL 初始化仅创建 `cog_chat_turn`
-  与向消息表添加可空 `request_id`，不删除旧会话、消息或路由。部署前必须先确认 Sidecar DDL 权限和备份/恢复
-  演练已按环境变更流程完成。
+ 与向消息表添加可空 `request_id`，不删除旧会话、消息或路由。部署前必须先确认 Sidecar DDL 权限和备份/恢复
+ 演练已按环境变更流程完成。
 - 若 SSE 网关、代理或客户端出现运行时问题，关闭该入口的前端调用并退回既有 JSON `/chat`；不得删除 turn ledger
-  或回滚历史 `request_id`，以免中断中的请求重放。端点本身可在独立发布审批后下线，但 JSON 路径、会话读取和
-  人工故障说明必须仍可用。
+ 或回滚历史 `request_id`，以免中断中的请求重放。端点本身可在独立发布审批后下线，但 JSON 路径、会话读取和
+ 人工故障说明必须仍可用。
 - 回滚不改变任何 Agent 安全边界：不引入 Java Agent fallback、不放松会话归属校验，也不把未完成 turn 标为完成。
 
 ## 复核触发器

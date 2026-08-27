@@ -23,7 +23,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * [P5-A5] 告警解决自动归档旁路的边界契约。
+ * 告警解决自动归档旁路的边界契约。
  */
 @DisplayName("AlertCaseIndexService — 异步归档旁路")
 @ExtendWith(MockitoExtension.class)

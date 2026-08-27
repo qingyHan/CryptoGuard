@@ -1,25 +1,25 @@
-# Why-Engine 人工金标集（§17 L3）
+# Why-Engine 人工金标集（评测规范）
 #
 # 用途：作为 prompt / 模型升级时的"叙事骨架"参考。
 # 编写规则（团队约定）：
-#   1. 每个 reference 必须对应一条 cases.jsonl 中的 case_id；
-#   2. 至少给出 summary 骨架（关键短语清单）+ 主驱动因子的引用集合；
-#   3. **不给完整 JSON**——避免锁死 LLM 表达方式，只对核心论断负责；
-#   4. 抽样人工评测时，比对 LLM 输出与本文件 must_contain_concepts 重合度。
+# 1. 每个 reference 必须对应一条 cases.jsonl 中的 case_id；
+# 2. 至少给出 summary 骨架（关键短语清单）+ 主驱动因子的引用集合；
+# 3. **不给完整 JSON**——避免锁死 LLM 表达方式，只对核心论断负责；
+# 4. 抽样人工评测时，比对 LLM 输出与本文件 must_contain_concepts 重合度。
 #
 # 增长目标：
-#   - 阶段 1 Exit Gate 要求 100 条人工评 ≥ 80%；现 seed 10 条，团队按周补 10 条直到 100+
-#   - 每类 event_type 至少覆盖 3 条
+# - 阶段 1 Exit Gate 要求 100 条人工评 ≥ 80%；现 seed 10 条，团队按周补 10 条直到 100+
+# - 每类 event_type 至少覆盖 3 条
 #
 # Schema（每条 reference）：
-#   case_id:                 cases.jsonl 中的 ID
-#   reviewer:                标注人（团队成员名/邮箱）
-#   reviewed_at:             ISO8601 日期
-#   verdict:                 must_pass | should_pass | edge_case
-#   must_contain_concepts:   list[str]  叙事必须涵盖的概念
-#   must_cite_node_ids:      list[str]  必须出现的引用
-#   forbidden_concepts:      list[str]  禁止出现的概念
-#   ideal_skeleton:          str        理想 summary 骨架（自由文本，含 [node_id] 引用）
+# case_id:                 cases.jsonl 中的 ID
+# reviewer:                标注人（团队成员名/邮箱）
+# reviewed_at:             ISO8601 日期
+# verdict:                 must_pass | should_pass | edge_case
+# must_contain_concepts:   list[str]  叙事必须涵盖的概念
+# must_cite_node_ids:      list[str]  必须出现的引用
+# forbidden_concepts:      list[str]  禁止出现的概念
+# ideal_skeleton:          str        理想 summary 骨架（自由文本，含 [node_id] 引用）
 
 references:
   - case_id: gc-whale_inflow-btc-isolated-001

@@ -21,7 +21,7 @@ import java.util.List;
  *
  * <p>用法：构造 → 每根 bar 调用 {@link #onBar} → {@link #closePosition} → {@link #getResult}</p>
  *
- * <p><b>成交时点口径（[N3 修复]）</b>：信号在产生它的 bar 上只<i>登记</i>，
+ * <p><b>成交时点口径（）</b>：信号在产生它的 bar 上只<i>登记</i>，
  * 在<b>下一根 bar 的开盘价</b>成交。旧实现"信号用 bar i 的收盘价算出、又按同一收盘价成交"
  * 是前视偏差——现实中无法在刚观测到的收盘价上成交，动量类策略收益会被系统性高估。
  * 序列末尾仍未成交的登记信号被丢弃（没有下一根 bar 可成交）。</p>
@@ -81,9 +81,9 @@ public class BacktestTradingEngine {
     /**
      * 处理一根 K 线（唯一推荐入口）。顺序：
      * <ol>
-     *   <li>若上一根 bar 登记过信号 → 按本 bar <b>开盘价</b>成交（open 缺失时回落 close）；</li>
-     *   <li>按本 bar <b>收盘价</b>记录资金曲线（反映成交后持仓）；</li>
-     *   <li>对本 bar 信号做边沿检测（信号方向切换才登记），登记待下一根 bar 成交。</li>
+     * <li>若上一根 bar 登记过信号 → 按本 bar <b>开盘价</b>成交（open 缺失时回落 close）；</li>
+     * <li>按本 bar <b>收盘价</b>记录资金曲线（反映成交后持仓）；</li>
+     * <li>对本 bar 信号做边沿检测（信号方向切换才登记），登记待下一根 bar 成交。</li>
      * </ol>
      * HOLD 会重置边沿（与历史 BacktestService 路径语义一致：HOLD 之后再次出现同向信号视为新边沿）。
      */
@@ -127,7 +127,7 @@ public class BacktestTradingEngine {
 
     /**
      * 回测结束时按末价强制平仓。
-     * <p>[N6 修复] 平仓走 {@link #executeSell}，与普通卖出同口径：
+     * <p> 平仓走 {@link #executeSell}，与普通卖出同口径：
      * 记入 Trade 列表（signal = "FINAL CLOSE"）、计提利润与单笔收益率，
      * 因此末仓盈亏会进入胜率/盈亏统计，而非只体现在最终资金里。</p>
      */

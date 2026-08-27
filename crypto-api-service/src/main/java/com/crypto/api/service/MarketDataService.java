@@ -9,9 +9,6 @@ import java.util.Map;
 /**
  * 市场数据服务接口
  * 提供市场行情数据查询功能
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface MarketDataService extends MarketDataQueryPort {
 

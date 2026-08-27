@@ -220,6 +220,25 @@ async def test_persisted_chat_rejects_path_unsafe_ids():
         )
 
 
+def test_agent_requests_bound_query_symbol_and_history_size():
+    with pytest.raises(ValueError, match="query"):
+        agent_router.AgentRunRequest(query="x" * 8_001)
+    with pytest.raises(ValueError, match="symbol"):
+        agent_router.AgentChatRequest(
+            sessionId="session-symbol-limit",
+            symbol="x" * 65,
+            query="valid",
+            requestId="request-symbol-limit",
+        )
+    with pytest.raises(ValueError, match="chat_history"):
+        agent_router.AgentRunRequest(
+            query="valid",
+            chatHistory=[
+                {"role": "user", "content": "x" * 8_001},
+            ],
+        )
+
+
 @pytest.mark.asyncio
 async def test_chat_reuses_completed_response_for_same_request_id(monkeypatch):
     store = FakeStore()

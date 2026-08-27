@@ -87,7 +87,7 @@ public class ApiAuditLogInterceptor implements HandlerInterceptor {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        // [P1-7/S1] 与限流共用可信代理边界，审计记录的客户端 IP 同样防 XFF 伪造
+        // 与限流共用可信代理边界，审计记录的客户端 IP 同样防 XFF 伪造
         return clientIpResolver.resolve(request);
     }
 

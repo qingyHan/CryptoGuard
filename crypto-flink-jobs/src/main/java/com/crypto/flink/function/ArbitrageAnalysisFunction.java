@@ -29,10 +29,7 @@ import com.crypto.common.entity.TradeEvent;
  * 检测同一交易对在多个交易所之间超过阈值的价差，生成
  * {@link com.crypto.common.enums.AlertType#ARBITRAGE_OPPORTUNITY} 预警。
  * 输出类型统一为 {@link AlertRecord}，与其他预警 Job 保持相同 Kafka 消息格式。
- * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0 (重构于 2.1.0：OutputTag 类型从 EnhancedAlertEngine.Alert 改为 AlertRecord)
+ * </p> (重构于 2.1.0：OutputTag 类型从 EnhancedAlertEngine.Alert 改为 AlertRecord)
  */
 @Slf4j
 public class ArbitrageAnalysisFunction extends KeyedProcessFunction<String, TradeEvent, TradeEvent> {

@@ -1,6 +1,6 @@
 -- ============================================================
--- [N2 修复] 存量部署迁移：dwd_trade_norm / dws_fused_ticker_1s
---           MergeTree → ReplacingMergeTree（去除 at-least-once 重放残留的重复行）
+-- 存量部署迁移：dwd_trade_norm / dws_fused_ticker_1s
+-- MergeTree → ReplacingMergeTree（去除 at-least-once 重放残留的重复行）
 --
 -- 背景：Flink ClickHouse sink 是 at-least-once（AbstractClickHouseSinkWriter），
 -- 故障恢复会重放已 flush 未 ack 的 batch。普通 MergeTree 不去重 → 重复行永久留存，
@@ -10,7 +10,7 @@
 -- 直接建出 ReplacingMergeTree，无需本脚本。
 --
 -- 执行方式（停写窗口执行；DwdEtlJob/融合作业暂停或接受窗口内秒级数据丢失）：
---   clickhouse-client --multiquery < 20260611-dedup-trade-tables.sql
+-- clickhouse-client --multiquery < 20260611-dedup-trade-tables.sql
 --
 -- 回滚：RENAME 是原子的；_legacy 表保留至人工确认后再 DROP。
 -- ============================================================
@@ -91,15 +91,15 @@ RENAME TABLE dws_fused_ticker_1s TO dws_fused_ticker_1s_legacy,
 -- SELECT count() FROM dwd_trade_norm;          -- 应 ≤ legacy 行数
 -- SELECT count() FROM dwd_trade_norm_legacy;
 -- SELECT count() FROM (SELECT std_symbol, event_time, exchange, trade_id
---                      FROM dwd_trade_norm GROUP BY 1,2,3,4 HAVING count() > 1);  -- 应为 0（merge 后）
+-- FROM dwd_trade_norm GROUP BY 1,2,3,4 HAVING count() > 1);  -- 应为 0（merge 后）
 -- DROP TABLE dwd_trade_norm_legacy;
 -- DROP TABLE dws_fused_ticker_1s_legacy;
 
 -- ── 查询口径说明 ────────────────────────────────────────────
 -- Replacing 去重发生在后台 merge，merge 前的查询仍可能看到重复行。
 -- 对一致性敏感的查询两种口径任选：
---   a) SELECT ... FROM dwd_trade_norm FINAL WHERE ...        （小范围扫描可接受）
---   b) GROUP BY std_symbol, event_time, exchange, trade_id 聚合去重（大范围扫描推荐）
+-- a) SELECT ... FROM dwd_trade_norm FINAL WHERE ...        （小范围扫描可接受）
+-- b) GROUP BY std_symbol, event_time, exchange, trade_id 聚合去重（大范围扫描推荐）
 -- 现有读方（TradeSourceImpl/LatencyMonitorService/ReleaseGateService/
 -- StorageGovernanceService 等）的统计多为趋势/监控用途，短暂重复可容忍；
 -- 若未来出现资金口径计算，必须显式选 a 或 b。

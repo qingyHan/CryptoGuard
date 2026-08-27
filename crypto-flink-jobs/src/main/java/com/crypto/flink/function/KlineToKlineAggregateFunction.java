@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * [M-F3] 1m KlineData → 较长周期 KlineData 的聚合器，用于 5m/15m/1h 级联聚合。
+ * 1m KlineData → 较长周期 KlineData 的聚合器，用于 5m/15m/1h 级联聚合。
  * <p>
  * 原方案：5m/15m/1h 各自从 raw TradeEvent 重新 keyBy + window + aggregate，
  * 相当于把同一份 trade 流复制 3 份 shuffle，浪费网络与算力。
@@ -16,11 +16,11 @@ import java.time.LocalDateTime;
  * <p>
  * 聚合语义：
  * <ul>
- *   <li>open = 窗口内最早一根 1m K 线的 open</li>
- *   <li>close = 窗口内最晚一根 1m K 线的 close</li>
- *   <li>high = max(high)；low = min(low)</li>
- *   <li>volume / quoteVolume / trades = 求和</li>
- *   <li>openTime / closeTime 由 ProcessWindowFunction 在 select 时基于窗口边界设置</li>
+ * <li>open = 窗口内最早一根 1m K 线的 open</li>
+ * <li>close = 窗口内最晚一根 1m K 线的 close</li>
+ * <li>high = max(high)；low = min(low)</li>
+ * <li>volume / quoteVolume / trades = 求和</li>
+ * <li>openTime / closeTime 由 ProcessWindowFunction 在 select 时基于窗口边界设置</li>
  * </ul>
  * </p>
  */

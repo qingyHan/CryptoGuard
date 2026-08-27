@@ -15,9 +15,6 @@ import java.util.*;
  * <p>
  * 将 1 分钟 K 线数据聚合为任意周期 (5m / 15m / 30m / 1h / 4h / 1d)。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

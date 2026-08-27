@@ -1,9 +1,9 @@
 /**
- * 套利成本分解纯函数（[P1-1]）。
+ * 套利成本分解纯函数（）。
  *
  * 语义统一：
  * - 主链实时预警(mainline_alert) 后端已扣成本，`net_spread_pct` 为权威净价差；
- *   并附 `gross_spread_pct` / `round_trip_cost_pct` / 各腿费率（均为百分比）。
+ * 并附 `gross_spread_pct` / `round_trip_cost_pct` / 各腿费率（均为百分比）。
  * - 独立作业(independent_job) 的 `spread_pct` 是毛价差、无成本分解，净价差用 毛−估算成本。
  *
  * 从巨型 SFC 抽出便于单测，避免净/毛/成本三者口径在组件里被反复手算出错

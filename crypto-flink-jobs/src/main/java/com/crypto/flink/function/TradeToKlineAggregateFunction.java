@@ -35,9 +35,6 @@ import java.util.Locale;
  * 交易2：价格92500，数量0.2 → 更新high=92500, close=92500, volume=0.3
  * 交易3：价格92300，数量0.15 → 保持low=92000, close=92300, volume=0.45
  * 窗口结束时，生成K线：open=92000, high=92500, low=92000, close=92300, volume=0.45
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public class TradeToKlineAggregateFunction implements AggregateFunction<TradeEvent, KlineAccumulator, KlineData> {
 

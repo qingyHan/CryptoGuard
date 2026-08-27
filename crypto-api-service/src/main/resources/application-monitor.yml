@@ -1,4 +1,4 @@
-# [M-X4] 监控与DQ持久化配置（由 application.yml 迁移拆分）
+# 监控与DQ持久化配置（由 application.yml 迁移拆分）
 # 当前配置项以 camelCase + kebab-case 混用，逐项 ENV 注入；扩展超过 100 项时
 # 应改用 kebab-case + 配套 @ConfigurationProperties 分组，避免阅读成本爆炸。
 crypto:

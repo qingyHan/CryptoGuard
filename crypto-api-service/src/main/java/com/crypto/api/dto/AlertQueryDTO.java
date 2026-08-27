@@ -15,9 +15,6 @@ import java.time.LocalDateTime;
 /**
  * 预警查询DTO
  * 用于预警列表查询的参数封装
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

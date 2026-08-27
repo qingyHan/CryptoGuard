@@ -17,9 +17,6 @@ import java.util.List;
  * 市场数据DTO
  * <p>
  * 用于市场行情数据的传输和展示
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

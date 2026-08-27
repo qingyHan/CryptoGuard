@@ -106,7 +106,7 @@ describe('websocket utility', () => {
   })
 
   it('should connect with JWT header on the correct websocket endpoint', async () => {
-    // [C-08] token 改为内存持有，必须通过 request.js setAuthTokens 注入
+    // token 改为内存持有，必须通过 request.js setAuthTokens 注入
     request.setAuthTokens('jwt-token', null)
 
     const onConnect = vi.fn()
@@ -130,8 +130,8 @@ describe('websocket utility', () => {
     expect(createdClients).toHaveLength(1)
     expect(createdClients[0].config.connectHeaders.Authorization).toBe('Bearer jwt-token')
     expect(sockJsUrls).toEqual([`${window.location.protocol}//${window.location.host}/ws`])
-    // [M-W3/P2-2] 现行实现：核心主题 alerts + alert-brief + user-notifications + system 始终订阅；
-    //       arbitrage/dq-quarantine/dq-incident 改为 subscribeFeatureTopic 懒订阅
+    // 现行实现：核心主题 alerts + alert-brief + user-notifications + system 始终订阅；
+    // arbitrage/dq-quarantine/dq-incident 改为 subscribeFeatureTopic 懒订阅
     expect(createdClients[0].subscribe).toHaveBeenCalledWith('/topic/alerts', expect.any(Function))
     expect(createdClients[0].subscribe).toHaveBeenCalledWith(
       '/topic/alert-brief',

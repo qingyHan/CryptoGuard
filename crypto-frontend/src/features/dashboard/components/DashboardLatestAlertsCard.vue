@@ -20,7 +20,7 @@
         >
           <el-button type="primary" plain @click="$emit('open-alerts')">前往预警中心</el-button>
         </el-empty>
-        <!-- [L-W3] aria-label 帮助屏幕阅读器识别表格用途 -->
+        <!-- aria-label 帮助屏幕阅读器识别表格用途 -->
         <el-table
           v-else
           :data="alerts"

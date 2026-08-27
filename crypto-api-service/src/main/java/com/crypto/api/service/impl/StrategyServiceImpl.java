@@ -27,9 +27,6 @@ import java.util.Set;
  * <p>
  * 管理用户的预警策略配置。包含参数校验、类型转换及 CRUD 操作。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

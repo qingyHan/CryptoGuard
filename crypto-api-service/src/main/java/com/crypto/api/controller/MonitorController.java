@@ -104,7 +104,7 @@ public class MonitorController {
     }
 
     /**
-     * [P5-A7] 跨源可疑事件视图：CrossSourceValidator 交叉证伪产出的公开只读入口。
+     * 跨源可疑事件视图：CrossSourceValidator 交叉证伪产出的公开只读入口。
      * 数据稀疏是常态（5s 窗口内 ≥2 源且偏离 ≥3σ 才产事件），空结果不是异常。
      */
     @GetMapping("/dq/suspect")

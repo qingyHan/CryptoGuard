@@ -17,7 +17,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from crypto_cognition_sidecar.agent import (
@@ -39,6 +39,9 @@ from crypto_cognition_sidecar.config import get_settings
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.agent")
 router = APIRouter(prefix="/api/cognition/agent", tags=["agent"])
 _PERSISTED_RESPONSE_SCHEMA_VERSION = 1
+_MAX_QUERY_CHARS = 8_000
+_MAX_HISTORY_MESSAGES = 16
+_MAX_HISTORY_MESSAGE_CHARS = 8_000
 
 
 class _Base(BaseModel):
@@ -46,18 +49,27 @@ class _Base(BaseModel):
 
 
 class AgentRunRequest(_Base):
-    session_id: str | None = None
-    symbol: str = "BTC-USDT"
-    query: str
-    chat_history: list[ChatMessage] = Field(default_factory=list)
+    session_id: str | None = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    )
+    symbol: str = Field(default="BTC-USDT", max_length=64)
+    query: str = Field(min_length=1, max_length=_MAX_QUERY_CHARS)
+    chat_history: list[ChatMessage] = Field(default_factory=list, max_length=_MAX_HISTORY_MESSAGES)
+
+    @field_validator("chat_history")
+    @classmethod
+    def validate_history_message_size(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
+        if any(len(message.content) > _MAX_HISTORY_MESSAGE_CHARS for message in messages):
+            raise ValueError("chat_history message exceeds maximum length")
+        return messages
 
 
 class AgentChatRequest(_Base):
     """有状态多轮对话入参（history 由 Sidecar 自行从存储加载）。"""
 
     session_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
-    symbol: str = "BTC-USDT"
-    query: str
+    symbol: str = Field(default="BTC-USDT", max_length=64)
+    query: str = Field(min_length=1, max_length=_MAX_QUERY_CHARS)
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
     # 由 api-service 网关透传的登录用户 id，用于会话归属隔离（None=匿名/内部调用）
     user_id: int | None = None

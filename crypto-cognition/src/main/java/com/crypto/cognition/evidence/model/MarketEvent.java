@@ -10,9 +10,6 @@ import java.time.LocalDateTime;
  * <p>
  * 它作为图谱构建的输入，包含了事件标识、事件类型、标的符号、发生时刻以及原始 JSON 载荷。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Value
 @Builder

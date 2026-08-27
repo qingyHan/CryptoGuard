@@ -13,9 +13,6 @@ package com.crypto.common.constants;
  *   <li>预警列表：crypto:alerts:latest</li>
  *   <li>交易量MA：crypto:volume:ma:{symbol}:{period}</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class RedisKeys {
 

@@ -26,12 +26,12 @@ import java.util.concurrent.ScheduledFuture;
  * 两个方法即可完成完整的 Sink 实现，消除重复的 ~120 行样板代码。
  * </p>
  *
- * <h3>[M-F1] 语义保证：At-Least-Once</h3>
+ * <h3> 语义保证：At-Least-Once</h3>
  * <p>本类未实现 {@code TwoPhaseCommittingSink} / {@code StatefulSink}。
  * Flink checkpoint 与 ClickHouse INSERT 之间存在以下边界：
  * <ul>
- *   <li>checkpoint 之前 flush 异常 → 抛 IOException 触发 Flink 恢复（保留未 ack 数据）</li>
- *   <li>已 flush 但 broker ack 失败的 batch，重启后会**重复写入**</li>
+ * <li>checkpoint 之前 flush 异常 → 抛 IOException 触发 Flink 恢复（保留未 ack 数据）</li>
+ * <li>已 flush 但 broker ack 失败的 batch，重启后会**重复写入**</li>
  * </ul>
  * 因此所有目标表必须使用 {@code ReplacingMergeTree} / {@code AggregatingMergeTree}
  * 并以业务键（事件 id / symbol+ts）做主键去重，否则会出现重复行。
@@ -40,12 +40,12 @@ import java.util.concurrent.ScheduledFuture;
  * <h3>使用方式</h3>
  * <pre>{@code
  * class MyWriter extends AbstractClickHouseSinkWriter<MyRecord> {
- *     protected String getInsertSql() { return "INSERT INTO my_table VALUES (?, ?)"; }
- *     protected void bindRow(PreparedStatement ps, MyRecord r) throws SQLException {
- *         ps.setString(1, r.getSymbol());
- *         ps.setBigDecimal(2, r.getPrice());
- *     }
- *     protected String getTableName() { return "my_table"; }
+ * protected String getInsertSql() { return "INSERT INTO my_table VALUES (?, ?)"; }
+ * protected void bindRow(PreparedStatement ps, MyRecord r) throws SQLException {
+ * ps.setString(1, r.getSymbol());
+ * ps.setBigDecimal(2, r.getPrice());
+ * }
+ * protected String getTableName() { return "my_table"; }
  * }
  * }</pre>
  *
@@ -177,7 +177,7 @@ public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {
         if (buffer.isEmpty()) {
             return;
         }
-        // [L-F5] 内存压力重试时改为"分批降级"：first attempt 全量；后续 attempt 减半批写入，
+        // 内存压力重试时改为"分批降级"：first attempt 全量；后续 attempt 减半批写入，
         // 避免重复发送同一巨型 batch 触发同一次 memory_limit_exceeded。
         SQLException lastFailure = null;
         for (int attempt = 1; attempt <= MAX_MEMORY_PRESSURE_RETRY_ATTEMPTS; attempt++) {

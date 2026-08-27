@@ -28,9 +28,6 @@ import java.util.*;
  * <p>
  * 注意：所有的后台调度逻辑在执行前必须严格检查 `cognition.caselib.enabled` 与 `cognition.enabled` 配置项。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -120,7 +117,7 @@ public class CaseLibraryService implements CaseLibrarySource {
     }
 
     /**
-     * [P5-A5] 独立索引入口：把事件向量化后以 PENDING 状态入库，不做召回。
+     * 独立索引入口：把事件向量化后以 PENDING 状态入库，不做召回。
      * <p>
      * 供告警解决（RESOLVED）等自动归档路径调用，解决"从未被问过 Why 的告警永远进不了案例库"
      * 的冷启动缺口。与 {@link #recallTop} 的建档口径一致（前 60 分钟 K 线 → 30 维向量 → PENDING，

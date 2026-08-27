@@ -21,18 +21,18 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * [P5-A4] 模拟盘后端自动喂数调度器。
+ * 模拟盘后端自动喂数调度器。
  *
  * <p>把最新完整 1m K 线自动喂给实时模式账户，使 outcome 样本在无人值守期间持续积累。
  * 设计要点：</p>
  * <ul>
- *   <li><b>幂等</b>：bar 时间戳未推进（≤ 账户 lastBarTimestamp）则跳过，重复调度不产生重复成交/KPI；</li>
- *   <li><b>只接受 REALTIME_KLINE</b>：FUSED_TICKER 回退 bar 的时间戳逐 tick 变化，无人值守下会
- *       击穿幂等并污染 1m 口径，拿不到 K 线就本轮跳过；</li>
- *   <li><b>速率限制</b>：单轮账户数由 {@code maxAccountsPerCycle} 截断，候选按 updated_at 升序公平轮转；</li>
- *   <li><b>KPI 事件服务端写入</b>：前端不在环，必须由本类写 {@code paper_trading_signal} 事件且与前端
- *       同构（键集与 decisionTraceId 格式），否则样本进不了决策质量事实表；</li>
- *   <li><b>只建议不执行</b>：本类只推进模拟账户，不触碰真实交易、参数或通知。</li>
+ * <li><b>幂等</b>：bar 时间戳未推进（≤ 账户 lastBarTimestamp）则跳过，重复调度不产生重复成交/KPI；</li>
+ * <li><b>只接受 REALTIME_KLINE</b>：FUSED_TICKER 回退 bar 的时间戳逐 tick 变化，无人值守下会
+ * 击穿幂等并污染 1m 口径，拿不到 K 线就本轮跳过；</li>
+ * <li><b>速率限制</b>：单轮账户数由 {@code maxAccountsPerCycle} 截断，候选按 updated_at 升序公平轮转；</li>
+ * <li><b>KPI 事件服务端写入</b>：前端不在环，必须由本类写 {@code paper_trading_signal} 事件且与前端
+ * 同构（键集与 decisionTraceId 格式），否则样本进不了决策质量事实表；</li>
+ * <li><b>只建议不执行</b>：本类只推进模拟账户，不触碰真实交易、参数或通知。</li>
  * </ul>
  */
 @Slf4j

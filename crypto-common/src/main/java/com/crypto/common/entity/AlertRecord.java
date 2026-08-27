@@ -26,13 +26,10 @@ import java.util.Map;
  * Flink预警引擎 / 策略监控服务 &rarr; 生成 {@code AlertRecord} &rarr; Kafka (crypto-alerts) &rarr; API服务 &rarr; 持久化MySQL / WebSocket推送前端
  * </p>
  *
- * <p><b>[H-X3 架构债已清偿]</b> 历史遗留的 "事件 DTO" 与 "MyBatis 持久化对象" 双重角色已完成彻底拆分。
+ * <p><b></b> 历史遗留的 "事件 DTO" 与 "MyBatis 持久化对象" 双重角色已完成彻底拆分。
  * {@code AlertRecord} 已完全解耦为纯净的 DTO 实体，不再持有任何 MyBatis-Plus 数据库注解，
  * 从而使 Flink 与 Data Collector 模块完全免受持久层依赖侵入。持久化及持久化注解已完全下沉至
  * {@code crypto-api-service} 模块中的 {@code com.crypto.api.entity.AlertRecordPO} 实现。</p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  * @see com.crypto.common.enums.AlertType
  * @see com.crypto.common.enums.AlertSeverity
  */
@@ -92,12 +89,12 @@ public class AlertRecord implements Serializable {
 
     /**
      * 元数据(JSON格式)
-     * <p>[H-X2] 为防止外部直接修改内部 Map，setter 做防御性拷贝；
+     * <p> 为防止外部直接修改内部 Map，setter 做防御性拷贝；
      * Lombok 生成的 setMetadata 会被本类显式方法覆盖。</p>
      */
     private Map<String, Object> metadata;// 在Java中是Map<String, Object>类型，在数据库中是JSON字符串
 
-    /** [H-X2] 显式 setter：传入 Map 做不可变拷贝，避免被外部 mutate 影响实体内部状态。 */
+    /** 显式 setter：传入 Map 做不可变拷贝，避免被外部 mutate 影响实体内部状态。 */
     public void setMetadata(Map<String, Object> metadata) {
         this.metadata = (metadata == null) ? null : Map.copyOf(metadata);
     }
@@ -189,9 +186,9 @@ public class AlertRecord implements Serializable {
     private LocalDateTime updatedAt;
 
     /**
-     * 生成预警ID（保留兼容路径；Flink 链路推荐使用业务确定性 hash，见 H-F1）。
+     * 生成预警ID（保留兼容路径；Flink 链路推荐使用业务确定性 hash）。
      * 格式: alert-{epochMs}-{8hex}
-     * [L-X3] 同步 Javadoc 与实现，恢复 timestamp 前缀，便于按时间排序排障。
+     * 同步 Javadoc 与实现，恢复 timestamp 前缀，便于按时间排序排障。
      */
     public static String generateAlertId() {
         long ts = System.currentTimeMillis();

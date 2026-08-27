@@ -21,9 +21,6 @@ import java.util.UUID;
  * <p>
  * 交易所 WebSocket &rarr; {@code TradeEvent} &rarr; Kafka (crypto-trades) &rarr; Flink 聚合/风控
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder
@@ -124,10 +121,10 @@ public class TradeEvent implements Serializable {
     /**
      * 交易所时钟与本机时钟的有符号漂移（毫秒）：
      * <ul>
-     *   <li>正值：本机晚于交易所（常规链路延迟）</li>
-     *   <li>负值：交易所时钟领先本机（NTP 漂移、时区错配等），需告警</li>
+     * <li>正值：本机晚于交易所（常规链路延迟）</li>
+     * <li>负值：交易所时钟领先本机（NTP 漂移、时区错配等），需告警</li>
      * </ul>
-     * [H-C5] 引入该字段避免 latencyMs=max(0,..) 把领先时钟夹为 0 反向掩盖问题。
+     * 引入该字段避免 latencyMs=max(0,..) 把领先时钟夹为 0 反向掩盖问题。
      */
     @JsonProperty("cs")
     private Long clockSkewMs;
@@ -224,7 +221,7 @@ public class TradeEvent implements Serializable {
     /**
      * 计算成交金额（价格 × 数量）。
      * <p>
-     * [L-X2] 调用方应当先用 {@link #isValid()} 过滤无效事件；保留 null-safe 兜底是
+     * 调用方应当先用 {@link #isValid()} 过滤无效事件；保留 null-safe 兜底是
      * 为了不让历史调用突然抛 NPE，但返回 {@code BigDecimal.ZERO} 极易让"金额为 0
      * 的真实事件"与"price/quantity 缺失"在下游聚合中无法区分。
      * 推荐改用 {@link #calculateAmountStrict()}。
@@ -237,7 +234,7 @@ public class TradeEvent implements Serializable {
         return price.multiply(quantity);
     }
 
-    /** [L-X2] 严格版：要求 price/quantity 非空，否则抛 IllegalStateException。 */
+    /** 严格版：要求 price/quantity 非空，否则抛 IllegalStateException。 */
     public BigDecimal calculateAmountStrict() {
         java.util.Objects.requireNonNull(price, "TradeEvent.price is null");
         java.util.Objects.requireNonNull(quantity, "TradeEvent.quantity is null");

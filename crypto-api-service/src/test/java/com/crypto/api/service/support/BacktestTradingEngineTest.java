@@ -17,9 +17,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h3>关键回归项</h3>
  * <ul>
- *   <li>D1 修复验证：returnRate 除以 positionCost 而非 initialCash</li>
- *   <li>[N3 修复] 信号在产生 bar 只登记，下一根 bar 开盘价成交（消除同 bar 收盘价成交的前视偏差）</li>
- *   <li>[N6 修复] closePosition 记入 Trade（FINAL CLOSE）并计入单笔收益统计</li>
+ * <li>验证 returnRate 除以 positionCost 而非 initialCash</li>
+ * <li> 信号在产生 bar 只登记，下一根 bar 开盘价成交（消除同 bar 收盘价成交的前视偏差）</li>
+ * <li> closePosition 记入 Trade（FINAL CLOSE）并计入单笔收益统计</li>
  * </ul>
  */
 @DisplayName("BacktestTradingEngine")
@@ -52,10 +52,10 @@ class BacktestTradingEngineTest {
         engine.onBar(ts, new BigDecimal(price), new BigDecimal(price), signal, signal);
     }
 
-    // ─── next-bar 成交语义（N3）────────────────────────────────────────────────
+    // ─── next-bar 成交语义 ────────────────────────────────────────────────
 
     @Test
-    @DisplayName("[N3] 信号 bar 不成交，下一根 bar 的开盘价成交")
+    @DisplayName(" 信号 bar 不成交，下一根 bar 的开盘价成交")
     void signalFillsAtNextBarOpen_notSameBarClose() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
 
@@ -72,7 +72,7 @@ class BacktestTradingEngineTest {
     }
 
     @Test
-    @DisplayName("[N3] 序列末尾的信号没有下一根 bar，被丢弃不成交")
+    @DisplayName(" 序列末尾的信号没有下一根 bar，被丢弃不成交")
     void pendingSignalAtSeriesEnd_isDiscarded() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
         bar(engine, 1000L, "100", "HOLD");
@@ -83,7 +83,7 @@ class BacktestTradingEngineTest {
     }
 
     @Test
-    @DisplayName("[N3] open 缺失时回落到 close 成交")
+    @DisplayName(" open 缺失时回落到 close 成交")
     void missingOpen_fallsBackToClose() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
         bar(engine, 1000L, "100", "BUY");
@@ -139,7 +139,7 @@ class BacktestTradingEngineTest {
     }
 
     @Test
-    @DisplayName("D1 修复验证：positionSize=0.5 时 returnRate 不被 initialCash 低估")
+    @DisplayName("positionSize=0.5 时 returnRate 不被 initialCash 低估")
     void d1Fix_returnRateDividedByPositionCost_notInitialCash() {
         BigDecimal positionSize = new BigDecimal("0.5");
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST",
@@ -206,10 +206,10 @@ class BacktestTradingEngineTest {
         assertThat(engineSlip.getTotalSlippage()).isGreaterThan(BigDecimal.ZERO);
     }
 
-    // ─── closePosition（N6）───────────────────────────────────────────────────
+    // ─── closePosition ─────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("[N6] closePosition：末价平仓记入 FINAL CLOSE Trade 并计入 returns")
+    @DisplayName(" closePosition：末价平仓记入 FINAL CLOSE Trade 并计入 returns")
     void closePosition_recordsFinalTradeAndReturn() {
         BacktestTradingEngine engine = new BacktestTradingEngine("TEST", noFeeNoSlippage());
         bar(engine, 1000L, "100", "BUY");

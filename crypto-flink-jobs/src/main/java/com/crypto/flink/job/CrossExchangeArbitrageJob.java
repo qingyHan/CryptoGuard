@@ -40,7 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 跨交易所套利机会检测 Flink 作业 (LT6)
+ * 跨交易所套利机会检测 Flink 作业
  *
  * <p>
  * 实时监控 OKX / Binance / Bybit 三所之间同一标准交易对的价差。
@@ -51,25 +51,25 @@ import java.util.Objects;
  *
  * <h3>算法流程：</h3>
  * <ol>
- *   <li>默认从 {@code crypto-trades-dwd} 消费 {@link TradeEvent} 流；必要时可通过参数回退。</li>
- *   <li>{@code keyBy(symbol)} — 每个交易对独立维护各来源最新价格状态。</li>
- *   <li>{@link SpreadMonitorFunction} — 每次收到事件后：
- *     <ul>
- *       <li>更新 {@code MapState<exchange, price>}</li>
- *       <li>计算当前最大–最小价差百分比</li>
- *       <li>若价差 &gt; 阈值，记录首次触发时间；持续超过 {@code minDurationMs} 则发出预警</li>
- *       <li>若价差已低于阈值，清除触发时间状态（重置窗口）</li>
- *     </ul>
- *   </li>
+ * <li>默认从 {@code crypto-trades-dwd} 消费 {@link TradeEvent} 流；必要时可通过参数回退。</li>
+ * <li>{@code keyBy(symbol)} — 每个交易对独立维护各来源最新价格状态。</li>
+ * <li>{@link SpreadMonitorFunction} — 每次收到事件后：
+ * <ul>
+ * <li>更新 {@code MapState<exchange, price>}</li>
+ * <li>计算当前最大–最小价差百分比</li>
+ * <li>若价差 &gt; 阈值，记录首次触发时间；持续超过 {@code minDurationMs} 则发出预警</li>
+ * <li>若价差已低于阈值，清除触发时间状态（重置窗口）</li>
+ * </ul>
+ * </li>
  * </ol>
  *
  * <h3>启动方式：</h3>
  * <pre>
  * flink run --class com.crypto.flink.job.CrossExchangeArbitrageJob \
- *   crypto-flink-jobs-1.0.0-shaded.jar \
- *   --kafka.bootstrap.servers kafka:29092 \
- *   --arbitrage.spread.threshold 0.003 \
- *   --arbitrage.min.duration.ms 5000
+ * crypto-flink-jobs-1.0.0-shaded.jar \
+ * --kafka.bootstrap.servers kafka:29092 \
+ * --arbitrage.spread.threshold 0.003 \
+ * --arbitrage.min.duration.ms 5000
  * </pre>
  *
  * @author Qingyang Han
@@ -227,8 +227,8 @@ public class CrossExchangeArbitrageJob {
      * <p>
      * 维护两个状态：
      * <ul>
-     *   <li>{@code pricesByExchange} — MapState，每个交易所的最新报价。</li>
-     *   <li>{@code spreadStartTs} — ValueState，当前超阈值区间的开始时间；null 表示未超阈值。</li>
+     * <li>{@code pricesByExchange} — MapState，每个交易所的最新报价。</li>
+     * <li>{@code spreadStartTs} — ValueState，当前超阈值区间的开始时间；null 表示未超阈值。</li>
      * </ul>
      * </p>
      */
@@ -287,7 +287,7 @@ public class CrossExchangeArbitrageJob {
             timestampsByExchange.put(exchange, nowMs);
 
             // 2. Compute spread across all known exchanges
-            // [H-F4] 同步剔除 stale entry，避免下线交易所的价格永驻 MapState 增大 checkpoint
+            // 同步剔除 stale entry，避免下线交易所的价格永驻 MapState 增大 checkpoint
             Map<String, Double> prices = new HashMap<>();
             java.util.List<String> staleExchanges = new java.util.ArrayList<>();
             for (Map.Entry<String, Double> entry : pricesByExchange.entries()) {

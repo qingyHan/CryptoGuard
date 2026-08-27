@@ -14,7 +14,7 @@
 
 早期方案曾考虑将自然语言追因与图谱推理作为 Java 内嵌模块随 `crypto-api-service` 一起发布，以降低部署复杂度并减少跨服务调用成本。该方案解释了本模块中部分 Java Why-Engine、预算控制、缓存和引用校验代码的来源。
 
-P3 之后，项目已明确收敛到 Python-primary cognition 架构：Agent 推理、LLM 调用、工具编排和会话能力归 Python sidecar；Java 侧不复活 Agent 推理。
+当前项目已明确收敛到 Python-primary cognition 架构：Agent 推理、LLM 调用、工具编排和会话能力归 Python sidecar；Java 侧不复活 Agent 推理。
 
 ## 保留价值
 

@@ -27,14 +27,11 @@ import java.util.concurrent.TimeUnit;
  *
  * <h3>监控指标：</h3>
  * <ul>
- *   <li><b>pipeline.latency.e2e</b> — ODS 最新数据相对于当前时间的延迟</li>
- *   <li><b>pipeline.latency.dws</b> — DWS 层最新数据延迟</li>
- *   <li><b>pipeline.latency.kline</b> — K线数据最新时间延迟</li>
- *   <li><b>pipeline.freshness.seconds</b> — 各表数据新鲜度（秒）</li>
+ * <li><b>pipeline.latency.e2e</b> — ODS 最新数据相对于当前时间的延迟</li>
+ * <li><b>pipeline.latency.dws</b> — DWS 层最新数据延迟</li>
+ * <li><b>pipeline.latency.kline</b> — K线数据最新时间延迟</li>
+ * <li><b>pipeline.freshness.seconds</b> — 各表数据新鲜度（秒）</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -57,7 +54,7 @@ public class LatencyMonitorService {
     private final ConcurrentHashMap<String, LatencySnapshot> latencySnapshots = new ConcurrentHashMap<>();
 
     /**
-     * [C1] 各表上一次的新鲜度状态，用于「状态翻转才告警」的日志抑制。
+     * 各表上一次的新鲜度状态，用于「状态翻转才告警」的日志抑制。
      * 持续 STALE 不再每 30s 刷 WARN（否则 7 表 × 120 次/小时 = 洪流），
      * 仅在 进入 STALE / 从 STALE 恢复 时各打一条，稳定态降 DEBUG。
      */
@@ -104,7 +101,7 @@ public class LatencyMonitorService {
             latencySnapshots.put(table, new LatencySnapshot(
                     table, timeColumn, DateTimeUtil.utcDateTimeToInstant(maxTime), lagSeconds, status));
 
-            // [C1] 日志抑制：仅状态翻转打日志，稳定态降级，杜绝 WARN 洪流
+            // 日志抑制：仅状态翻转打日志，稳定态降级，杜绝 WARN 洪流
             String prev = lastFreshnessStatus.put(table, status);
             boolean transitioned = !status.equals(prev);
             if ("STALE".equals(status)) {

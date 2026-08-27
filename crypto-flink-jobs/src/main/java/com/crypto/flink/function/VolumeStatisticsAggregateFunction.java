@@ -14,9 +14,6 @@ import java.math.RoundingMode;
  * 输入: TradeEvent
  * 累加器: VolumeAccumulator
  * 输出: Tuple4<symbol, currentVolume, avgVolume, tradeCount>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public class VolumeStatisticsAggregateFunction
         implements AggregateFunction<TradeEvent, VolumeAccumulator, Tuple4<String, BigDecimal, BigDecimal, Long>> {

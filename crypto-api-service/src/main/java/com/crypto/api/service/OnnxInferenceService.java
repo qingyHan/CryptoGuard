@@ -35,8 +35,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  *
  * <h3>模型规格</h3>
  * <pre>
- *   Input  : "features"  — shape [1, 4]  dtype float32
- *   Output : "score"     — shape [1, 1]  dtype float32  (sigmoid 概率)
+ * Input  : "features"  — shape [1, 4]  dtype float32
+ * Output : "score"     — shape [1, 1]  dtype float32  (sigmoid 概率)
  * </pre>
  *
  * @author Qingyang Han
@@ -101,7 +101,7 @@ public class OnnxInferenceService implements SignalInferencePort {
 
             OrtSession candidateSession = ortEnv.createSession(modelBytes, opts);
 
-            // [F-K2] 训练-推断契约校验：拒绝 schema 不匹配的产物，防止线上特征
+            // 训练-推断契约校验：拒绝 schema 不匹配的产物，防止线上特征
             // 预处理与训练侧错位（例如训练用 v2 但 ONNX 元数据写成 v1）。
             String validationError = validateModelContract(candidateSession);
             if (validationError != null) {
@@ -216,13 +216,13 @@ public class OnnxInferenceService implements SignalInferencePort {
     }
 
     /**
-     * [F-K2] 校验 ONNX 模型元数据中的契约字段是否与运行时一致。
+     * 校验 ONNX 模型元数据中的契约字段是否与运行时一致。
      *
      * <p>严格校验:
      * <ul>
-     *   <li>{@code featurePreprocessingVersion} 必须等于 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}</li>
-     *   <li>modelVersion、featureNames 必须存在且与在线特征顺序一致</li>
-     *   <li>输入/输出名称、shape、dtype 必须分别为 features/[batch,4]/float32 和 score/[batch,1]/float32</li>
+     * <li>{@code featurePreprocessingVersion} 必须等于 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}</li>
+     * <li>modelVersion、featureNames 必须存在且与在线特征顺序一致</li>
+     * <li>输入/输出名称、shape、dtype 必须分别为 features/[batch,4]/float32 和 score/[batch,1]/float32</li>
      * </ul>
      *
      * @return 错误描述；通过返回 {@code null}
@@ -367,7 +367,7 @@ public class OnnxInferenceService implements SignalInferencePort {
     }
 
     /**
-     * [F-K2] 暴露已加载模型的契约信息，供 ReleaseGate / 监控接口审计。
+     * 暴露已加载模型的契约信息，供 ReleaseGate / 监控接口审计。
      *
      * @return featurePreprocessingVersion 元数据值；未加载或无元数据时返回空串
      */
@@ -376,7 +376,7 @@ public class OnnxInferenceService implements SignalInferencePort {
     }
 
     /**
-     * [F-K2] 暴露已加载模型的版本号，供运维定位"线上跑的是哪个 ONNX 产物"。
+     * 暴露已加载模型的版本号，供运维定位"线上跑的是哪个 ONNX 产物"。
      *
      * @return modelVersion 元数据值；未加载或无元数据时返回空串
      */

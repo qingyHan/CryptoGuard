@@ -217,7 +217,7 @@ const handleWhyDrilldown = (context) => {
   router.push({ name: 'Market', query })
 }
 
-// [P1-6] 跳转到行情中心、定位告警触发时刻的 K 线
+// 跳转到行情中心、定位告警触发时刻的 K 线
 const handleViewChart = (alert) => {
   if (!alert?.symbol) {
     ElMessage.warning('该预警缺少交易对，无法定位 K 线')

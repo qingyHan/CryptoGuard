@@ -96,7 +96,7 @@ public class MacdStrategy extends AbstractTradingStrategy {
         }
 
         // 用收集到的 MACD 值的简单均值初始化信号线 EMA。
-        // [可靠性修复] 当 signalPeriod=1 时 warmup==slowPeriod，上面的循环不执行，
+        // 当 signalPeriod=1 时 warmup==slowPeriod，上面的循环不执行，
         // macdHistory 为空会导致 sum/0 = NaN 污染整条信号线。此时回退为
         // 当前 MACD 值（ema12-ema26）作为信号线初值。
         if (macdHistory.isEmpty()) {

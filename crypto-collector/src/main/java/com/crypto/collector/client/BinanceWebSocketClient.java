@@ -19,9 +19,6 @@ import java.util.function.Consumer;
 /**
  * Binance WebSocket客户端
  * 连接Binance交易所实时交易流
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class BinanceWebSocketClient extends WebSocketClient {
@@ -32,7 +29,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
     private final List<String> symbols;
     private final String connectionLabel;
     private final Consumer<TradeEvent> messageHandler;
-    // [H-C6] 使用全局共享心跳调度器
+    // 使用全局共享心跳调度器
     private volatile ScheduledFuture<?> heartbeatTask;
 
     public BinanceWebSocketClient(URI serverUri, String symbol, Consumer<TradeEvent> messageHandler) {
@@ -81,7 +78,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     @Override
     public void onClose(int code, String reason, boolean remote) {
-        // [B2] 远端关闭是连接性事件（dev 无外网时高频发生），降 DEBUG；
+        // 远端关闭是连接性事件（dev 无外网时高频发生），降 DEBUG；
         // 仅本地异常关闭（remote=false，可能是本地 bug）才 WARN。
         if (remote) {
             log.debug("WebSocket closed (remote): {} - Code: {}, Reason: {}", connectionLabel, code, reason);
@@ -94,7 +91,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
 
     @Override
     public void onError(Exception ex) {
-        // [B2] 连接性错误（交易所不可达的预期情况）降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
+        // 连接性错误（交易所不可达的预期情况）降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
         if (WebSocketErrorClassifier.isConnectivityError(ex)) {
             log.warn("WebSocket connectivity error for {}: {}", connectionLabel, ex.getMessage());
         } else {
@@ -123,7 +120,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
     }
 
     private void stopHeartbeat() {
-        // [H-C6] 仅 cancel 本实例任务
+        // 仅 cancel 本实例任务
         cancelHeartbeatTask();
     }
 
@@ -158,7 +155,7 @@ public class BinanceWebSocketClient extends WebSocketClient {
         tradeEvent.setSellerOrderId(longValue(payload, "a"));
         tradeEvent.setIsBuyerMaker(booleanValue(payload, "m"));
         if (tradeEvent.getTradeTime() != null) {
-            // [H-C5] 同时记录链路延迟（latencyMs >= 0）与有符号时钟漂移（clockSkewMs）。
+            // 同时记录链路延迟（latencyMs >= 0）与有符号时钟漂移（clockSkewMs）。
             long skew = now - tradeEvent.getTradeTime();
             tradeEvent.setLatencyMs(Math.max(0L, skew));
             tradeEvent.setClockSkewMs(skew);

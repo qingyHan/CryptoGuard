@@ -20,8 +20,8 @@ import java.util.function.Supplier;
 /**
  * 盘口深度事件处理器：每条 {@link DepthEvent} 快照
  * <ol>
- *   <li>写 Redis 最新快照 {@code market:depth:<exchange>:<symbol>}（JSON 字符串，短 TTL，供 API 即时读）；</li>
- *   <li>发布到 Kafka {@code crypto-depth}（供后续 Flink 流动性指标/ClickHouse 持久化）。</li>
+ * <li>写 Redis 最新快照 {@code market:depth:<exchange>:<symbol>}（JSON 字符串，短 TTL，供 API 即时读）；</li>
+ * <li>发布到 Kafka {@code crypto-depth}（供后续 Flink 流动性指标/ClickHouse 持久化）。</li>
  * </ol>
  *
  * <p>快照用 {@link StringRedisTemplate} + JSON 字符串落地，<b>刻意与 collector/API 各自的
@@ -49,7 +49,7 @@ public class DepthEventProcessor {
     /** leadership fencing：默认始终是 leader（单实例场景），由 DataCollectorService 注入真实供给。 */
     private volatile Supplier<Boolean> leadershipActiveSupplier = () -> Boolean.TRUE;
 
-    /** [P0-1 复用] depth 采集出口事件时间滞后直方图（可选注入）。 */
+    /** depth 采集出口事件时间滞后直方图（可选注入）。 */
     private volatile DistributionSummary lagSummary;
 
     public DepthEventProcessor(

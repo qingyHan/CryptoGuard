@@ -18,9 +18,6 @@ import static com.crypto.api.security.ProductionTokenPolicy.validateProductionTo
 
 /**
  * 安全配置属性
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Slf4j

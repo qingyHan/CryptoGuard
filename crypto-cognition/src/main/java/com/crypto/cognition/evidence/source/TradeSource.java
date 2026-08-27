@@ -10,9 +10,6 @@ import java.util.List;
  * <p>
  * 用于在事件发生时刻抓取交易对附近的一组高频成交事件，用以归因市场微观买卖脉冲。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface TradeSource {
 

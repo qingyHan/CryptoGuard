@@ -5,9 +5,6 @@ import lombok.Value;
 
 /**
  * 叙事报告生成结果数据类。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Value
 @Builder

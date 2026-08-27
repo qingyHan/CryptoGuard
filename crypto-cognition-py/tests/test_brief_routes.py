@@ -101,6 +101,19 @@ def test_brief_response_schema_constrains_provenance_and_advisory_only():
         )
 
 
+def test_brief_request_bounds_context_fields():
+    with pytest.raises(ValidationError, match="metadata"):
+        _req(large="x" * 16_001)
+    with pytest.raises(ValidationError, match="symbol"):
+        BriefGenerateRequest(
+            alert_id="alert-1",
+            symbol="x" * 65,
+            alert_type="ARBITRAGE_OPPORTUNITY",
+            severity="HIGH",
+            trigger_time=1781275841000,
+        )
+
+
 @pytest.mark.asyncio
 async def test_generate_brief_uses_direction_signal_for_historical_hit_rate(monkeypatch):
     orchestrator = FakeOrchestrator(f"价差扩大，需要人工复核 [{DEFAULT_EVIDENCE_NODE}]。")

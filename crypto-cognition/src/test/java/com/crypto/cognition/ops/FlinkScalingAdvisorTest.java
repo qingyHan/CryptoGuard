@@ -168,4 +168,18 @@ public class FlinkScalingAdvisorTest {
         assertThrows(IllegalArgumentException.class,
                 () -> advisor.suggestScaling(metrics, List.of(invalidEventWithoutTime), 2, 1));
     }
+
+    @Test
+    void suggestScaling_对齐插槽时不应突破并行度上限() {
+        FlinkScalingAdvisor.ScalingMetrics metrics = FlinkScalingAdvisor.ScalingMetrics.builder()
+                .currentLag(60_000L)
+                .ingestionRate(100_000.0)
+                .cpuUsage(95.0)
+                .build();
+
+        FlinkScalingAdvisor.ScalingSuggestion suggestion = advisor.suggestScaling(
+                metrics, List.of(), 4, 48);
+
+        assertEquals(64, suggestion.getRecommendedParallelism());
+    }
 }

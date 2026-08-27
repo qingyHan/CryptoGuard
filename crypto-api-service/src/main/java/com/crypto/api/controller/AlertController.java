@@ -21,9 +21,6 @@ import java.util.Map;
  * <p>
  * 提供预警记录的增删改查及统计接口。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @RestController

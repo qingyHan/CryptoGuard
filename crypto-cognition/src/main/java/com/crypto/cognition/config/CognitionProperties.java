@@ -8,9 +8,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * <p>
  * 从 application-cognition.yml 中绑定 "cognition" 前缀的配置参数。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @ConfigurationProperties(prefix = "cognition")

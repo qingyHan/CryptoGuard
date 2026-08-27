@@ -27,9 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ol>
  * 所有 Javadoc 均为中文。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 class CrossSourceValidatorTest {
 

@@ -9,9 +9,6 @@ import java.util.Map;
  * <p>
  * 用于在事件发生时刻查询当时算得的多时间尺度技术指标快照（如 RSI / MACD / Trend / Volatility 等）。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface FeatureSource {
 

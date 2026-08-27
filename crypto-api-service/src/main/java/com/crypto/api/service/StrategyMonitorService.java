@@ -69,9 +69,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * - 配置来源：Flink预警引擎使用硬编码阈值，策略监控服务使用用户自定义配置
  * - 检测频率：Flink预警引擎是实时（毫秒级），策略监控服务是定时（10秒）
  * - 适用场景：Flink预警引擎适用于系统级预警（3%等固定规则），策略监控服务适用于用户个性化预警（0.1%等自定义规则）
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service
@@ -88,7 +85,7 @@ public class StrategyMonitorService {
     // 价格历史缓存（用于计算涨跌幅）—— 使用 ConcurrentLinkedDeque 保证线程安全
     private final Map<String, ConcurrentLinkedDeque<PricePoint>> priceHistory = new ConcurrentHashMap<>();
     
-    // [P1-2 FIX] 冷却期持久化到 Redis，重启不丢失
+    // 冷却期持久化到 Redis，重启不丢失
     private static final int COOLDOWN_MINUTES = 5;
     private static final long MISSING_PRICE_WARN_INTERVAL_MS = Duration.ofMinutes(1).toMillis();
     private volatile long lastMissingPriceWarnAtMs = 0L;
@@ -465,7 +462,7 @@ public class StrategyMonitorService {
     }
 
     /**
-     * [P1-1 FIX] 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为本地行情服务。
+     * 优先从 Redis 读取 Collector 已缓存的融合价格，失败时降级为本地行情服务。
      */
     Map<String, BigDecimal> fetchCurrentPrices() {
         Map<String, BigDecimal> prices = new HashMap<>();
@@ -757,7 +754,7 @@ public class StrategyMonitorService {
     }
 
     /**
-     * [P1-2 FIX] 检查冷却期 — 从 Redis 读取，重启后不丢失
+     * 检查冷却期 — 从 Redis 读取，重启后不丢失
      */
     private boolean isInCooldown(String key) {
         try {
@@ -769,7 +766,7 @@ public class StrategyMonitorService {
     }
 
     /**
-     * [P1-2 FIX] 设置冷却期 — 写入 Redis 并设置 TTL
+     * 设置冷却期 — 写入 Redis 并设置 TTL
      */
     private void setCooldown(String key) {
         try {

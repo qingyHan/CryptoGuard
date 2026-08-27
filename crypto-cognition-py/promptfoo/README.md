@@ -6,22 +6,22 @@
 
 ```
 promptfoo/
-├── promptfooconfig.yaml          # promptfoo CLI 配置（运行真 LLM 对比）
+├── promptfooconfig.yaml # promptfoo CLI 配置（运行真 LLM 对比）
 ├── golden_set/
-│   ├── cases.jsonl               # 200 条合成案例（程序生成，结构化输入）
-│   ├── reference/
-│   │   └── why_engine_reference.yaml  # 人工金标（叙事骨架），团队补到 100+ 条
-│   ├── promptfoo_tests.yaml      # 由 build_promptfoo_tests.py 生成
-│   ├── generators/
-│   │   ├── case_factory.py       # 案例生成器（8 event × 5 symbol × 5 pattern）
-│   │   └── build_promptfoo_tests.py
-│   └── last_run_report.json      # 在线评测最近一次结果（git 忽略）
+│ ├── cases.jsonl # 200 条合成案例（程序生成，结构化输入）
+│ ├── reference/
+│ │ └── why_engine_reference.yaml # 人工金标（叙事骨架），团队补到 100+ 条
+│ ├── promptfoo_tests.yaml # 由 build_promptfoo_tests.py 生成
+│ ├── generators/
+│ │ ├── case_factory.py # 案例生成器（8 event × 5 symbol × 5 pattern）
+│ │ └── build_promptfoo_tests.py
+│ └── last_run_report.json # 在线评测最近一次结果（git 忽略）
 └── README.md
 ```
 
 ## Case Library Recall@5
 
-P2-1 的 Case Library 检索质量评测入口：
+ 的 Case Library 检索质量评测入口：
 
 ```bash
 # 离线冒烟：只验证标签和 evaluator 计算链路，不代表真实 pgvector 质量
@@ -37,7 +37,7 @@ python promptfoo/evaluate_case_recall.py --backend java-api --k 5
 
 ## Golden Set 覆盖对账
 
-P2-5 的 golden set 覆盖率对账入口：
+ 的 golden set 覆盖率对账入口：
 
 ```bash
 python promptfoo/golden_set_coverage.py --production-counts /path/to/production-alert-type-counts.json
@@ -49,9 +49,9 @@ python promptfoo/golden_set_coverage.py --production-counts /path/to/production-
 
 | 层 | 工具 | 触发 | 通过条件 |
 |----|----|----|----|
-| L1 数据合规 | `pytest tests/test_golden_set.py` | 每次 PR / CI | 200 案例结构自洽 |
-| L2 Prompt 合约（离线） | 同上 | 同上 | 人工 reference skeleton 全过 CitationLinter |
-| L3 真 LLM 抽样 | `GOLDEN_RUN_LIVE=1 pytest -k test_live_llm` 或 `promptfoo eval` | Prompt / 模型升级前 | 抽样通过率 ≥ 80%（阶段 1 Exit Gate） |
+| 第一层 数据合规 | `pytest tests/test_golden_set.py` | 每次 PR / CI | 200 案例结构自洽 |
+| 第二层 Prompt 合约（离线） | 同上 | 同上 | 人工 reference skeleton 全过 CitationLinter |
+| 第三层 真 LLM 抽样 | `GOLDEN_RUN_LIVE=1 pytest -k test_live_llm` 或 `promptfoo eval` | Prompt / 模型升级前 | 抽样通过率 ≥ 80%（阶段 1 Exit Gate） |
 
 ## 常用命令
 
@@ -70,7 +70,7 @@ GOLDEN_RUN_LIVE=1 GOLDEN_SAMPLE_SIZE=30 pytest tests/test_golden_set.py::test_li
 
 # 5. promptfoo 双模型对比评测
 npx promptfoo eval -c promptfoo/promptfooconfig.yaml
-npx promptfoo view  # 浏览器看 diff
+npx promptfoo view # 浏览器看 diff
 ```
 
 ## 如何补人工金标（每周）
@@ -82,6 +82,6 @@ npx promptfoo view  # 浏览器看 diff
 
 ## 守约纪律
 
-- Prompt 模板（`src/crypto_cognition_sidecar/why_engine/prompts/*.tmpl`）改动后**必须**先跑 L1+L2，再跑 L3 抽样 ≥ 30 条
-- 模型升级（Claude / GPT 主备换）前必须跑 L3 全量并归档报告
+- Prompt 模板（`src/crypto_cognition_sidecar/why_engine/prompts/*.tmpl`）改动后**必须**先跑 第一层+第二层，再跑 第三层 抽样 ≥ 30 条
+- 模型升级（Claude / GPT 主备换）前必须跑 第三层 全量并归档报告
 - 单条 reference 弃用：把 verdict 改为 `deprecated`，保留历史

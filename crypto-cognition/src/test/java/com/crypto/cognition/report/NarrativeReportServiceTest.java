@@ -21,9 +21,6 @@ import static org.mockito.Mockito.*;
 
 /**
  * 叙事日报与周报生成服务 {@link NarrativeReportService} 单元测试类。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public class NarrativeReportServiceTest {
 

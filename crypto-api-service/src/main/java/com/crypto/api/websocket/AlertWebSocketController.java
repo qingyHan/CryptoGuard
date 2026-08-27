@@ -19,9 +19,6 @@ import java.util.Map;
  *
  * <p>
  * 处理客户端的WebSocket订阅和消息请求。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Controller
@@ -44,7 +41,7 @@ public class AlertWebSocketController {
     @SubscribeMapping("/alerts")
     public List<AlertRecordView> onSubscribeAlerts() {
         log.info("客户端订阅预警主题：/topic/alerts");
-        // [M-A4] 返回 View DTO，避免实体 metadata Map 与 MyBatis 注解外泄
+        // 返回 View DTO，避免实体 metadata Map 与 MyBatis 注解外泄
         return alertService.getRecentAlertsBySymbol("", 10).stream()
                 .map(AlertRecordView::from).toList();
     }

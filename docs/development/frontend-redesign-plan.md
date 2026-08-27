@@ -24,43 +24,43 @@
 
 ## 2. 真实落地状态
 
-| 里程碑            | 状态 | 已落地结果                                                                                                  |
+| 里程碑 | 状态 | 已落地结果 |
 | ----------------- | ---- | ----------------------------------------------------------------------------------------------------------- |
-| M1 设计系统 2.0   | 完成 | token/Element Plus 桥接、亮暗主题、4 档断点、唯一 16px 栅格 gutter、统一 focus ring；组件 `!important` 为 0 |
-| M2 组件与职责归位 | 完成 | 路由薄壳、领域 Workspace/组件/composable、4 个根共享组件；菜单由 route meta 单源派生；emoji 图标为 0        |
-| M3 页面精致化     | 完成 | 13 个业务工作区统一 PageShell、状态层级、移动布局、亮暗主题与后端不可用降级；登录/注册/404 同步纳入主题体系 |
-| M4 动效规范       | 完成 | 时长与缓动 token 化；价格、实时状态、骨架和步骤动效支持 `prefers-reduced-motion`                            |
-| M5 a11y 与质量    | 完成 | 语义按钮、跳转主内容、移动导航焦点闭环、弹层 inert、控件显式名称、Axe 门禁、19 个视觉基线                   |
+| M1 设计系统 2.0 | 完成 | token/Element Plus 桥接、亮暗主题、4 档断点、唯一 16px 栅格 gutter、统一 focus ring；组件 `!important` 为 0 |
+| M2 组件与职责归位 | 完成 | 路由薄壳、领域 Workspace/组件/composable、4 个根共享组件；菜单由 route meta 单源派生；emoji 图标为 0 |
+| M3 页面精致化 | 完成 | 13 个业务工作区统一 PageShell、状态层级、移动布局、亮暗主题与后端不可用降级；登录/注册/404 同步纳入主题体系 |
+| M4 动效规范 | 完成 | 时长与缓动 token 化；价格、实时状态、骨架和步骤动效支持 `prefers-reduced-motion` |
+| M5 a11y 与质量 | 完成 | 语义按钮、跳转主内容、移动导航焦点闭环、弹层 inert、控件显式名称、Axe 门禁、19 个视觉基线 |
 
 移动导航已从固定覆盖式侧栏改为 240px off-canvas：支持遮罩、Escape、路由切换后关闭、焦点进入/回收、背景 `inert`、`aria-expanded` 和至少 44px 的触控目标。
 
 ## 3. 技术栈与架构判断
 
-| 层   | 选型                      | 决策与原因                                                    |
+| 层 | 选型 | 决策与原因 |
 | ---- | ------------------------- | ------------------------------------------------------------- |
-| 框架 | Vue 3 + Composition API   | 保留；当前组件和组合式函数边界清晰，无迁移收益                |
-| 构建 | Vite 8                    | 保留；懒加载、分包和生产构建已验证                            |
-| UI   | Element Plus              | 保留；通过公开 CSS 变量接入设计 token，不再依赖组件级权重战争 |
-| 图表 | ECharts + vue-echarts     | 保留；注册项已 tree-shaking，画布颜色从主题 token 解析        |
-| 状态 | Pinia                     | 保留；行情高频状态使用 `shallowRef + Map` 和有界缓存          |
-| 实时 | STOMP + SockJS            | 保留；WebSocket 不可用时显示真实 polling/fallback 状态        |
-| 测试 | Vitest + Playwright + Axe | 单元、真实浏览器流程、视觉与 WCAG 自动审计互补                |
+| 框架 | Vue 3 + Composition API | 保留；当前组件和组合式函数边界清晰，无迁移收益 |
+| 构建 | Vite 8 | 保留；懒加载、分包和生产构建已验证 |
+| UI | Element Plus | 保留；通过公开 CSS 变量接入设计 token，不再依赖组件级权重战争 |
+| 图表 | ECharts + vue-echarts | 保留；注册项已 tree-shaking，画布颜色从主题 token 解析 |
+| 状态 | Pinia | 保留；行情高频状态使用 `shallowRef + Map` 和有界缓存 |
+| 实时 | STOMP + SockJS | 保留；WebSocket 不可用时显示真实 polling/fallback 状态 |
+| 测试 | Vitest + Playwright + Axe | 单元、真实浏览器流程、视觉与 WCAG 自动审计互补 |
 
 ```text
 src/
-├── views/                         路由薄壳；Login/Register 为公共入口
+├── views/ 路由薄壳；Login/Register 为公共入口
 ├── features/<domain>/
-│   ├── <Domain>Workspace.vue      页面编排和领域状态边界
-│   ├── components/                本领域展示与交互组件
-│   └── composables/               本领域数据、图表和交互逻辑
+│ ├── <Domain>Workspace.vue 页面编排和领域状态边界
+│ ├── components/ 本领域展示与交互组件
+│ └── composables/ 本领域数据、图表和交互逻辑
 ├── components/
-│   ├── layout/                    应用框架、PageShell、全局状态和主题
-│   └── *.vue                      4 个真正跨域共享组件
-├── composables/                   跨域组合能力
-├── stores/                        app / market 状态
-├── api/                           按后端领域拆分的 API
-├── utils/                         格式化、时间、采样、退避和错误上报
-└── assets/styles/                 tokens.css + global.css + 图表主题
+│ ├── layout/ 应用框架、PageShell、全局状态和主题
+│ └── *.vue 4 个真正跨域共享组件
+├── composables/ 跨域组合能力
+├── stores/ app / market 状态
+├── api/ 按后端领域拆分的 API
+├── utils/ 格式化、时间、采样、退避和错误上报
+└── assets/styles/ tokens.css + global.css + 图表主题
 ```
 
 强制依赖方向为 `views → features/Workspace → components/composables → api/store/utils`。业务域不得直接依赖另一个业务域的内部组件；确需复用时下沉为跨域共享能力。

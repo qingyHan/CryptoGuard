@@ -21,9 +21,6 @@ import java.util.List;
  * 3. 波动率计算：评估市场风险
  * 4. 支撑位/压力位识别
  * 5. 动量指标计算
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Data

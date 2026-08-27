@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-// [P5-A7] getDqSuspectEvents 契约测试在本文件尾部
+// getDqSuspectEvents 契约测试在本文件尾部
 
 const requestMock = vi.hoisted(() => vi.fn())
 const devLog = vi.hoisted(() => ({
@@ -72,7 +72,7 @@ describe('monitor api', () => {
     })
   })
 
-  it('[P5-A7] getDqSuspectEvents passes filters straight through to /monitor/dq/suspect', async () => {
+  it(' getDqSuspectEvents passes filters straight through to /monitor/dq/suspect', async () => {
     const { getDqSuspectEvents } = await import('./monitor')
     const payload = { data: { summary: {}, bySource: [], items: [] } }
     requestMock.mockResolvedValue(payload)

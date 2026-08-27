@@ -34,9 +34,6 @@ import java.util.Map;
  * <li>实时价格：优先读取 Redis 融合价/缓存快照，缺失时回退到 ClickHouse 最新 1m K 线</li>
  * <li>市场列表：优先使用 Redis + ClickHouse 聚合，必要时由 OKX fallback 补齐单个 symbol</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @RestController

@@ -11,9 +11,6 @@ import java.util.List;
  * <p>
  * 用于在事件发生时刻并行拉取智能合约、链上巨鲸充提大额划转记录，用以进行链上因果链推断。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface OnChainEventSource {
 

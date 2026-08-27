@@ -10,9 +10,6 @@ import java.util.List;
  * <p>
  * 用于并行证据收集器并行抓取触发时刻前后的 K 线蜡烛图快照数据。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface KlineSource {
 

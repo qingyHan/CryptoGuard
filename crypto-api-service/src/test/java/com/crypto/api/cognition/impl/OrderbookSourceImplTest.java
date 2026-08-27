@@ -72,7 +72,7 @@ class OrderbookSourceImplTest {
         assertThat(firstBid).hasSize(2);
         assertThat(firstBid.get(0)).isEqualTo(60000.1);
         assertThat(firstBid.get(1)).isEqualTo(1.5);
-        // [P1-4] 真实盘口附带流动性指标
+        // 真实盘口附带流动性指标
         Map<?, ?> liq = (Map<?, ?>) result.get("liquidity");
         assertThat(liq).isNotNull();
         assertThat((double) liq.get("spread")).isCloseTo(0.1, org.assertj.core.data.Offset.offset(1e-9)); // 60000.2-60000.1

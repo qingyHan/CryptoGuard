@@ -18,7 +18,7 @@ LLM DQ 响应解析和规则降级。第一次下沉虽然让控制器降到约 
 1. `CognitionController` 只承担 HTTP 参数/响应、认证上下文和公共路由适配；
 2. `CognitionKpiQueryService` 只组合四个指标族的投影，不持有 SQL、`JdbcTemplate` 或 scope 规则；
 3. ClickHouse 查询按变更原因拆为 `FeedbackKpiQuery`、`AgentExperienceKpiQuery`、
-   `DecisionQualityKpiQuery`、`PaperTradingKpiQuery`；
+ `DecisionQualityKpiQuery`、`PaperTradingKpiQuery`；
 4. 每个 query provider 自己拥有 SQL、输入归一化、缺表/空结果和本指标族的就绪语义；
 5. DQ 的跨运行时调用、结构化响应校验和确定性降级由 `DqDiagnosisService` 负责；
 6. LLM 输出必须满足受控 cause/action 枚举、0–1 confidence 和非空 reason，否则不得进入公开响应；

@@ -470,6 +470,7 @@ async def test_get_history_excludes_current_request_id():
 
     sql, args = conn.fetch_calls[0]
     assert "m.request_id IS DISTINCT FROM $3" in sql
+    assert "LIMIT 16" in sql
     assert args == ("sess-1", 42, "request-0001")
 
 
@@ -488,6 +489,7 @@ async def test_get_history_maps_rows_to_chatmessages():
     sql, args = conn.fetch_calls[0]
     assert "user_id IS NOT DISTINCT FROM" in sql
     assert "m.request_id IS DISTINCT FROM $3" in sql
+    assert "LIMIT 16" in sql
     assert args == ("sess-1", 42, None)
 
 
@@ -542,6 +544,7 @@ async def test_list_sessions_scopes_by_user_id():
     # 必须按 user_id 过滤，且把 user_id 作为唯一绑定参数下传
     sql, args = conn.fetch_calls[0]
     assert "user_id IS NOT DISTINCT FROM" in sql
+    assert "LIMIT 100" in sql
     assert args == (42,)
 
 
@@ -555,7 +558,28 @@ async def test_get_messages_enforces_ownership_predicate():
     sql, args = conn.fetch_calls[0]
     # 仅当会话归属该 user 时才返回消息
     assert "EXISTS" in sql and "user_id IS NOT DISTINCT FROM" in sql
+    assert "LIMIT 500" in sql
     assert args == ("sess-1", 7)
+
+
+@pytest.mark.asyncio
+async def test_purge_expired_sessions_removes_only_inactive_old_sessions():
+    conn = FakeConn()
+    conn.execute_returns = ["DELETE 2", "DELETE 2", "DELETE 1"]
+    store = _store_with(conn)
+
+    assert await store.purge_expired_sessions(30) == 1
+    assert len(conn.execute_calls) == 3
+    assert all(args == (30,) for _, args in conn.execute_calls)
+    assert all("status = 'RUNNING'" in sql for sql, _ in conn.execute_calls)
+
+
+@pytest.mark.asyncio
+async def test_purge_expired_sessions_rejects_non_positive_retention():
+    store = _store_with(FakeConn())
+
+    with pytest.raises(ValueError, match="retention_days"):
+        await store.purge_expired_sessions(0)
 
 
 @pytest.mark.asyncio

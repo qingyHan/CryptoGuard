@@ -8,9 +8,6 @@ import org.springframework.context.annotation.Configuration;
 /**
  * OKX API 配置属性
  * 用于管理 OKX 交易所 API 的配置信息
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Configuration

@@ -10,9 +10,9 @@ param(
     [string]$ReportPath = "deploy/reports/model-training-latest.json",
     [switch]$NoFallbackSynthetic,
     [switch]$DryRun,
-    # [F-K2] 训练完成后自动跑产物三件套校验，FAIL 时整个管线 FAIL
+    # 训练完成后自动跑产物三件套校验，FAIL 时整个管线 FAIL
     [switch]$SkipVerify,
-    # [F-K2] bootstrap 模式: 当 Python ML 依赖不可用时，回退到 generate_signal_model.py
+    # bootstrap 模式: 当 Python ML 依赖不可用时，回退到 generate_signal_model.py
     [switch]$BootstrapOnly
 )
 
@@ -96,9 +96,9 @@ if (-not $DryRun) {
         throw "Model training failed with exit code $($process.ExitCode)"
     }
 
-    # [F-K2] 训练成功后自动跑产物校验
+    # 训练成功后自动跑产物校验
     if (-not $SkipVerify) {
-        Write-Host "`n[F-K2] Verifying model artifacts..."
+        Write-Host "`nVerifying model artifacts..."
         $verifyArgs = @($verifyScript, "--models-dir", $resolvedOutputDir)
         $verifyProcess = Start-Process -FilePath "python" -ArgumentList $verifyArgs -Wait -NoNewWindow -PassThru
         $report.verify.status = if ($verifyProcess.ExitCode -eq 0) { "PASS" } else { "FAIL" }

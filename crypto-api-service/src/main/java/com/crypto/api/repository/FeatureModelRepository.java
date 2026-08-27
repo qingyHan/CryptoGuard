@@ -29,9 +29,6 @@ import java.util.regex.Pattern;
  * 特征快照与模型信号/漂移 Repository
  * <p>
  * 负责 ads_feature_snapshot_1m、ads_model_signal_1m、ads_model_drift_1h 表的读写操作。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Repository

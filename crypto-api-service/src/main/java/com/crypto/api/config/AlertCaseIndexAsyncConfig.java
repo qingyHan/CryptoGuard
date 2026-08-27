@@ -7,7 +7,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.Executor;
 
 /**
- * [P5-A5] 告警案例自动索引专用线程池（与 alert brief 隔离，互不挤占）。
+ * 告警案例自动索引专用线程池（与 alert brief 隔离，互不挤占）。
  */
 @Configuration
 public class AlertCaseIndexAsyncConfig {

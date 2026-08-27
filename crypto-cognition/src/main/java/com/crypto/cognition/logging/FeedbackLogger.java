@@ -14,9 +14,6 @@ import java.util.concurrent.CompletableFuture;
  * 将用户的反馈决策和耗时指标异步写入 ClickHouse {@code cog_feedback_log} 表。
  * 采用 CompletableFuture 异步处理，避免数据库延迟影响前端请求响应。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component

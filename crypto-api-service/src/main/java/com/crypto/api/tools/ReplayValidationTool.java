@@ -19,9 +19,9 @@ import java.util.Map;
  * 回放校验工具（告警准确率与融合稳定性）
  *
  * Usage:
- *   java ReplayValidationTool --symbol BTC-USDT --windowMinutes 120
+ * java ReplayValidationTool --symbol BTC-USDT --windowMinutes 120
  *
- * [L-A1] 说明：本类是独立 CLI 工具入口，{@code System.out.println} 直接输出到运维终端
+ * 说明：本类是独立 CLI 工具入口，{@code System.out.println} 直接输出到运维终端
  * 是预期行为，不通过 slf4j 走 logback 框架，避免 main 方法启动时无 logback 配置时丢失输出。
  */
 public class ReplayValidationTool {

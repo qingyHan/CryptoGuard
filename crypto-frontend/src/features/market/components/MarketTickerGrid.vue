@@ -151,11 +151,11 @@ const changeText = (item) => {
  * 没有任何随机/装饰元素；同 item 始终渲染同样的曲线（无 jitter）。
  *
  * 坐标系：viewBox=200×32, padding 上下各 4px
- *   - x 等距 5 点：0, 50, 100, 150, 200
- *   - y 在 [4,28] 线性映射 [max, min]，确保最高点在顶、最低点在底
- *   - 起点 open，第 2 点 high*0.6+open*0.4（视觉上升再走 high），第 3 点 high，
- *     第 4 点 low（必经验底），第 5 点 last（收盘）
- *   - 数据缺失时返回单条水平基线（避免假动画）
+ * - x 等距 5 点：0, 50, 100, 150, 200
+ * - y 在 [4,28] 线性映射 [max, min]，确保最高点在顶、最低点在底
+ * - 起点 open，第 2 点 high*0.6+open*0.4（视觉上升再走 high），第 3 点 high，
+ * 第 4 点 low（必经验底），第 5 点 last（收盘）
+ * - 数据缺失时返回单条水平基线（避免假动画）
  */
 function _samplePoints(item) {
   const open = Number(item.open24h ?? item.lastPrice)
@@ -400,7 +400,7 @@ function endpointTop(item) {
   font-variant-numeric: tabular-nums;
 }
 
-/* [P1-5 修复] 24H 高/低价只是量级参考，不携带涨跌语义——
+/* 24H 高/低价只是量级参考，不携带涨跌语义——
    历史上 high 染跌色、low 染涨色会造成"高位=看空"的误读，统一回归中性文字色。 */
 .stat-value.high,
 .stat-value.low {

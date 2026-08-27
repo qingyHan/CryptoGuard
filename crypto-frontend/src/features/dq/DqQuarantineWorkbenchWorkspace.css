@@ -131,7 +131,7 @@
     box-shadow 0.15s ease;
 }
 
-/* [P5-A7] 跨源可疑：源芯片激活态与 σ 分级着色（token 语义色，遵守色彩预算） */
+/* 跨源可疑：源芯片激活态与 σ 分级着色（token 语义色，遵守色彩预算） */
 .reason-chip.active {
   border-color: var(--color-brand-500);
   background: var(--color-brand-50);

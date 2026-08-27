@@ -29,7 +29,7 @@ public class BybitWebSocketClient extends WebSocketClient {
 
     private final List<String> symbols;
     private final Consumer<TradeEvent> messageHandler;
-    // [H-C6] 使用全局共享心跳调度器
+    // 使用全局共享心跳调度器
     private volatile ScheduledFuture<?> heartbeatTask;
 
     public BybitWebSocketClient(URI serverUri, List<String> symbols, Consumer<TradeEvent> messageHandler) {
@@ -88,7 +88,7 @@ public class BybitWebSocketClient extends WebSocketClient {
     public void onClose(int code, String reason, boolean remote) {
         log.warn("Bybit WebSocket closed: code={}, reason={}, remote={}", code, reason, remote);
         stopHeartbeat();
-        // [H-C7] 通过状态钩子主动通知监控线程立即触发重连（避免 monitor 2 分钟阈值）。
+        // 通过状态钩子主动通知监控线程立即触发重连（避免 monitor 2 分钟阈值）。
         // 若 onCloseHandler 未注入则保持现状由 monitor 周期检查。
         Runnable handler = this.onCloseHandler;
         if (remote && handler != null) {
@@ -100,7 +100,7 @@ public class BybitWebSocketClient extends WebSocketClient {
         }
     }
 
-    /** [H-C7] 由 DataCollectorService 注入，用于在远端断连时立即触发 fast-reconnect。 */
+    /** 由 DataCollectorService 注入，用于在远端断连时立即触发 fast-reconnect。 */
     private volatile Runnable onCloseHandler;
 
     public void setOnCloseHandler(Runnable handler) {
@@ -109,7 +109,7 @@ public class BybitWebSocketClient extends WebSocketClient {
 
     @Override
     public void onError(Exception ex) {
-        // [B2] 连接性错误降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
+        // 连接性错误降 WARN 不打堆栈；真实错误保留 ERROR+堆栈。
         if (WebSocketErrorClassifier.isConnectivityError(ex)) {
             log.warn("Bybit WebSocket connectivity error: {}", ex.getMessage());
         } else {
@@ -138,7 +138,7 @@ public class BybitWebSocketClient extends WebSocketClient {
     }
 
     private void stopHeartbeat() {
-        // [H-C6] 仅 cancel 本实例任务
+        // 仅 cancel 本实例任务
         cancelHeartbeatTask();
     }
 
@@ -165,7 +165,7 @@ public class BybitWebSocketClient extends WebSocketClient {
             event.setQuantity(qty);
             event.setIsBuyerMaker("Sell".equalsIgnoreCase(side));
             if (eventTime != null) {
-                // [H-C5] 同时记录有符号时钟漂移，避免领先时钟被夹为 0
+                // 同时记录有符号时钟漂移，避免领先时钟被夹为 0
                 long skew = now - eventTime;
                 event.setLatencyMs(Math.max(0L, skew));
                 event.setClockSkewMs(skew);
@@ -190,7 +190,7 @@ public class BybitWebSocketClient extends WebSocketClient {
     /**
      * 解析 Bybit tradeId 字符串为 long（仅当原值为纯数字时）。
      * <p>
-     * [L-C1] 原实现在非数字 tradeId 时返回 64-bit FNV hash 并放入同一字段，
+     * 原实现在非数字 tradeId 时返回 64-bit FNV hash 并放入同一字段，
      * 与下游"真实 tradeId 长整型"共用命名空间，存在低概率 hash 碰撞造成误去重。
      * 修复为：非数字直接返回 null（由 DWD/Collector 走 synthetic-key 路径），
      * 真正需要原始 id 时由调用方读取 {@code sourceTradeId} 字符串字段。

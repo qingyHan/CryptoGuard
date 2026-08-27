@@ -356,7 +356,7 @@ public class RedisScheduledJobCoordinator implements ScheduledJobCoordinator {
             }
             recordRedisAccessSuccess();
             recordExecutionGuardSkip(jobName);
-            // [C3] guard window skip 是正常的去重保护（尤其单实例高频调度），非异常。
+            // guard window skip 是正常的去重保护（尤其单实例高频调度），非异常。
             // 降为 DEBUG，避免刷屏；真正的争抢异常由下方 catch 的 WARN 暴露。
             log.debug("Skip scheduled job because execution guard window is still active: jobName={} runId={} guardWindowMs={}",
                     jobName, runId, guardWindowMs);

@@ -35,7 +35,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * 数据采集服务（A3 重构精简编排器）
+ * 数据采集服务（重构后的精简编排器）
  * <p>
  * 职责：WebSocket 连接生命周期管理（OKX / Binance / Bybit）。<br>
  * 事件处理由 {@link TradeEventProcessor} 负责；<br>
@@ -44,7 +44,7 @@ import java.util.function.Function;
  * 数据源健康度由 {@link SourceHealthService} 负责。
  * </p>
  *
- * <h3>重构说明（A3 & L-C3 二次拆分）</h3>
+ * <h3>重构说明</h3>
  * Flink 流状态与分布式锁拆分重构：
  * 分布式锁主备协调逻辑被提取至 {@link CollectorLeadershipCoordinator}，
  * 本类只保留 WebSocket 行情物理连接生命周期管理和状态同步镜像，遵循 SRP 原则。
@@ -76,7 +76,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     private CollectorLoadProfileMetrics loadProfileMetrics = CollectorLoadProfileMetrics.noop();
 
     /**
-     * [P0-2] 旁路盘口深度采集（独立于 trade 链路，可经 crypto.collector.depth.enabled 开关）。
+     * 旁路盘口深度采集（独立于 trade 链路，可经 crypto.collector.depth.enabled 开关）。
      * 用 setter 可选注入，避免改动本类多个构造函数重载；仅用于注入 leadership fencing。
      */
     private DepthCollectorService depthCollectorService;
@@ -266,7 +266,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     }
 
     /**
-     * [自愈] 持有 Leader 期间每个续约心跳调用：若运行时因首次启动失败/异常未激活，
+     * 持有 Leader 期间每个续约心跳调用：若运行时因首次启动失败/异常未激活，
      * 幂等地重新拉起（startCollectorRuntime 内部已有 active 守卫），
      * 根除「是 Leader 却不采集」的假健康永久卡死。
      */
@@ -338,12 +338,12 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     @PostConstruct
     public void init() {
         log.info("Initializing Data Collector Service...");
-        // [H-C3] 向 TradeEventProcessor 注入 fencing supplier；
+        // 向 TradeEventProcessor 注入 fencing supplier；
         // 旧 leader 在 GC 唤醒后 leadershipActive=false，Kafka 写入路径将自动短路。
         tradeEventProcessor.setLeadershipGate(
                 () -> leadershipActive.get() && collectorRuntimeActive.get(),
                 () -> leadershipCoordinator.getLeadershipRunId());
-        // [P0-2] depth 旁路与 trade 链路共享同一 leadership fencing，避免双写
+        // depth 旁路与 trade 链路共享同一 leadership fencing，避免双写
         if (depthCollectorService != null) {
             depthCollectorService.setLeadershipGate(
                     () -> leadershipActive.get() && collectorRuntimeActive.get());
@@ -390,7 +390,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         log.info("Starting collector runtime: reason={}, okxSymbols={}, okxGroups={}, binanceSymbols={}, binanceGroups={}, bybitSymbols={}",
                 reason, activeOkxSymbols, okxGroups.size(), activeBinanceSymbols, binanceGroups.size(), activeBybitSymbols);
 
-        // [B2] 组连接失败在 dev 无外网时每轮发生，连接性错误降 WARN（不打堆栈），真实错误 ERROR。
+        // 组连接失败在 dev 无外网时每轮发生，连接性错误降 WARN（不打堆栈），真实错误 ERROR。
         for (List<String> group : okxGroups) {
             try { connectToOkxGroup(group); }
             catch (Exception e) { logConnectFailure("OKX", group.toString(), e); }
@@ -416,7 +416,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
 
         initKafkaMonitorStats();
 
-        // [自愈安全] 若上次启动半途失败留下 daemon，先停掉避免重试时泄漏第二个 daemon
+        // 若上次启动半途失败留下 daemon，先停掉避免重试时泄漏第二个 daemon
         CollectorMonitorDaemon previousDaemon = monitorDaemon;
         if (previousDaemon != null) {
             previousDaemon.stop();
@@ -654,7 +654,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
         }
         BybitWebSocketClient client = bybitClientFactory.create(
                 new URI(baseUrl), targetSymbols, tradeEventProcessor::process);
-        // [H-C7] 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
+        // 注入 fast-reconnect 钩子：远端断开时立即重连，不再等待 monitor 2 分钟阈值
         client.setOnCloseHandler(() -> {
             log.info("Bybit fast-reconnect triggered by remote close, symbols={}", targetSymbols.size());
             if (!collectorRuntimeActive.get() || shutdownRequested.get()) {
@@ -699,7 +699,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
     // ── Utility (package‑private for tests) ───────────────────────────────────
 
     /**
-     * [B2] 统一的交易所连接失败日志：连接性错误（不可达/握手失败）降 WARN 不打堆栈，
+     * 统一的交易所连接失败日志：连接性错误（不可达/握手失败）降 WARN 不打堆栈，
      * 真实代码错误保留 ERROR + 堆栈，便于排查同时不在 dev 无外网时刷屏。
      */
     private void logConnectFailure(String exchange, String group, Exception e) {
@@ -748,7 +748,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
             replaceSharedMappings(clientMap, groupSymbols, groupSymbols, client);
             log.info("OKX WebSocket connected for group: {}", groupSymbols);
         } catch (InterruptedException e) {
-            // [C-06 修复] 与 Binance 分支对齐：中断时关闭悬挂 client 并抛出异常，
+            // 与 Binance 分支对齐：中断时关闭悬挂 client 并抛出异常，
             // 避免 monitor 误判为"连接已恢复"而错过下一轮重连。
             Thread.currentThread().interrupt();
             log.error("Interrupted while connecting OKX group {}", groupSymbols);
@@ -827,7 +827,7 @@ public class DataCollectorService implements CollectorMonitorDaemon.ReconnectDel
                 for (String symbol : connectableSymbols) {
                     binanceEndpointManager.markEndpointFailure(symbol, endpoint, e);
                 }
-                // [B2] 端点逐个回退失败是连接性事件，降 DEBUG；最终全部失败由调用方 catch 决定级别
+                // 端点逐个回退失败是连接性事件，降 DEBUG；最终全部失败由调用方 catch 决定级别
                 log.debug("Binance endpoint {} failed for group {}: {}", endpoint, connectableSymbols, e.getMessage());
                 try { client.close(); } catch (Exception ignore) { /* ignore */ }
             }

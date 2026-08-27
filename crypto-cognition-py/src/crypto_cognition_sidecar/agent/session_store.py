@@ -25,6 +25,9 @@ logger = logging.getLogger("crypto_cognition_sidecar.agent.session_store")
 _SESSION_TABLE = "cog_chat_session"
 _MESSAGE_TABLE = "cog_chat_message"
 _TURN_TABLE = "cog_chat_turn"
+_HISTORY_LIMIT = 16
+_SESSION_LIST_LIMIT = 100
+_MESSAGE_LIST_LIMIT = 500
 _LEGACY_STEP_TABLE = "cog_chat_step"
 
 
@@ -783,23 +786,28 @@ class ChatSessionStore:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 f"""
-                SELECT m.role, m.content
-                FROM {_MESSAGE_TABLE} m
-                WHERE m.session_id = $1
-                  AND m.request_id IS DISTINCT FROM $3
-                  AND (
-                      m.request_id IS NULL OR EXISTS (
-                          SELECT 1 FROM {_TURN_TABLE} t
-                          WHERE t.session_id = m.session_id
-                            AND t.request_id = m.request_id
-                            AND t.status = 'COMPLETED'
+                SELECT recent.role, recent.content
+                FROM (
+                    SELECT m.role, m.content, m.created_at, m.message_id
+                    FROM {_MESSAGE_TABLE} m
+                    WHERE m.session_id = $1
+                      AND m.request_id IS DISTINCT FROM $3
+                      AND (
+                          m.request_id IS NULL OR EXISTS (
+                              SELECT 1 FROM {_TURN_TABLE} t
+                              WHERE t.session_id = m.session_id
+                                AND t.request_id = m.request_id
+                                AND t.status = 'COMPLETED'
+                          )
                       )
-                  )
-                  AND EXISTS (
-                      SELECT 1 FROM {_SESSION_TABLE} s
-                      WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
-                  )
-                ORDER BY m.created_at ASC
+                      AND EXISTS (
+                          SELECT 1 FROM {_SESSION_TABLE} s
+                          WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                      )
+                    ORDER BY m.created_at DESC, m.message_id DESC
+                    LIMIT {_HISTORY_LIMIT}
+                ) recent
+                ORDER BY recent.created_at ASC, recent.message_id ASC
                 """,
                 session_id,
                 user_id,
@@ -829,6 +837,7 @@ class ChatSessionStore:
                 WHERE s.user_id IS NOT DISTINCT FROM $1
                 GROUP BY s.session_id
                 ORDER BY s.updated_at DESC
+                LIMIT {_SESSION_LIST_LIMIT}
                 """,
                 user_id,
             )
@@ -847,23 +856,30 @@ class ChatSessionStore:
                 return []
             rows = await conn.fetch(
                 f"""
-                SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec,
-                       m.grounded, m.evidence_count, m.data_missing_reason, m.created_at
-                FROM {_MESSAGE_TABLE} m
-                WHERE m.session_id = $1
-                  AND (
-                      m.request_id IS NULL OR EXISTS (
-                          SELECT 1 FROM {_TURN_TABLE} t
-                          WHERE t.session_id = m.session_id
-                            AND t.request_id = m.request_id
-                            AND t.status = 'COMPLETED'
+                SELECT recent.message_id, recent.session_id, recent.role, recent.content,
+                       recent.steps, recent.view_spec, recent.grounded, recent.evidence_count,
+                       recent.data_missing_reason, recent.created_at
+                FROM (
+                    SELECT m.message_id, m.session_id, m.role, m.content, m.steps, m.view_spec,
+                           m.grounded, m.evidence_count, m.data_missing_reason, m.created_at
+                    FROM {_MESSAGE_TABLE} m
+                    WHERE m.session_id = $1
+                      AND (
+                          m.request_id IS NULL OR EXISTS (
+                              SELECT 1 FROM {_TURN_TABLE} t
+                              WHERE t.session_id = m.session_id
+                                AND t.request_id = m.request_id
+                                AND t.status = 'COMPLETED'
+                          )
                       )
-                  )
-                  AND EXISTS (
-                      SELECT 1 FROM {_SESSION_TABLE} s
-                      WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
-                  )
-                ORDER BY m.created_at ASC
+                      AND EXISTS (
+                          SELECT 1 FROM {_SESSION_TABLE} s
+                          WHERE s.session_id = $1 AND s.user_id IS NOT DISTINCT FROM $2
+                      )
+                    ORDER BY m.created_at DESC, m.message_id DESC
+                    LIMIT {_MESSAGE_LIST_LIMIT}
+                ) recent
+                ORDER BY recent.created_at ASC, recent.message_id ASC
                 """,
                 session_id,
                 user_id,
@@ -910,6 +926,37 @@ class ChatSessionStore:
                 f"DELETE FROM {_SESSION_TABLE} WHERE session_id = $1", session_id
             )
         return status.split()[-1] != "0"
+
+    async def purge_expired_sessions(self, retention_days: int) -> int:
+        """清理长期未更新且没有活动 turn 的会话，返回删除数量。"""
+        if retention_days < 1:
+            raise ValueError("retention_days must be positive")
+        pool = await self._ensure()
+        async with pool.acquire() as conn, conn.transaction():
+            predicate = f"""
+                s.updated_at < clock_timestamp() - ($1::int * INTERVAL '1 day')
+                AND NOT EXISTS (
+                    SELECT 1 FROM {_TURN_TABLE} t
+                    WHERE t.session_id = s.session_id
+                      AND t.status = 'RUNNING'
+                      AND t.lease_expires_at > clock_timestamp()
+                )
+            """
+            await conn.execute(
+                f"DELETE FROM {_MESSAGE_TABLE} m USING {_SESSION_TABLE} s "
+                f"WHERE m.session_id = s.session_id AND {predicate}",
+                retention_days,
+            )
+            await conn.execute(
+                f"DELETE FROM {_TURN_TABLE} t USING {_SESSION_TABLE} s "
+                f"WHERE t.session_id = s.session_id AND {predicate}",
+                retention_days,
+            )
+            status = await conn.execute(
+                f"DELETE FROM {_SESSION_TABLE} s WHERE {predicate}",
+                retention_days,
+            )
+        return int(status.split()[-1])
 
     async def close(self) -> None:
         if self._pool is not None:

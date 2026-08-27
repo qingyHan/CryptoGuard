@@ -8,9 +8,6 @@ import java.util.List;
  * <p>
  * 包含系统通用的常量定义，如日期格式、支持的交易对、预警阈值等。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class SystemConstants {
 

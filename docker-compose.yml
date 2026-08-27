@@ -203,7 +203,7 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/init:/docker-entrypoint-initdb.d
       - ./docker/clickhouse/users.d/default-user-overrides.xml:/etc/clickhouse-server/users.d/zz-default-user-overrides.xml:ro
-      # A1: MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
+      # MergeTree 启动容错（broken parts 阈值放宽到 500，防硬重启卡死整表/全库元数据查询）
       - ./docker/clickhouse/config.d/merge_tree.xml:/etc/clickhouse-server/config.d/zz-merge-tree.xml:ro
       # Docker Desktop 小内存环境下让全局 MemoryTracker 周期性与实际 RSS 对齐，
       # 避免 tracker 长时间虚高后拒绝轻量 JDBC 连接和后台 merge。
@@ -293,7 +293,7 @@ services:
       dockerfile: Dockerfile
     image: crypto-flink-runtime:2.0.0-java21
     container_name: crypto-flink-jobmanager
-    # [B4] 缺 restart 策略导致 machine 重启后 Flink 流处理层不恢复 → 数据管道停摆
+    # machine 重启后自动恢复 Flink 流处理层，避免数据管道停摆
     restart: unless-stopped
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:18081:8081"
@@ -493,7 +493,7 @@ services:
       # Binance 在部分区域存在访问限制，主备端点可自动回退
       BINANCE_WS_BASE_URL: wss://stream.binance.us:9443
       BINANCE_WS_FALLBACK_URL_1: wss://stream.binance.com:9443
-      # P0-2/P2-G0: depth collector is opt-in, but the runtime switch must reach the container.
+      # /: depth collector is opt-in, but the runtime switch must reach the container.
       COLLECTOR_DEPTH_ENABLED: ${COLLECTOR_DEPTH_ENABLED:-false}
       COLLECTOR_DEPTH_BINANCE_WS_BASE_URL: ${COLLECTOR_DEPTH_BINANCE_WS_BASE_URL:-wss://stream.binance.us:9443}
       COLLECTOR_DEPTH_SYMBOLS: ${COLLECTOR_DEPTH_SYMBOLS:-}
@@ -527,7 +527,7 @@ services:
       crypto-api:
         condition: service_healthy
     healthcheck:
-      # [B1] 由 `pgrep java`（JVM 存活即通过，掩盖 Spring 上下文已崩的"假健康"）
+      # 由 `pgrep java`（JVM 存活即通过，掩盖 Spring 上下文已崩的"假健康"）
       # 升级为 HTTP 存活探测：/collector/health 能返回即证明应用真正在服务。
       # 注意：采集业务态（UP/DEGRADED/DOWN，受交易所可达性影响）由该端点 body 暴露给
       # 监控层，不作为容器存活判据——否则 dev 环境无外网时会被反复重启（无意义）。
@@ -728,6 +728,7 @@ services:
       FUNDING_HISTORY_INTERVAL_HOURS: ${FUNDING_HISTORY_INTERVAL_HOURS:-8}
       # Budget
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}
+      AGENT_SESSION_RETENTION_DAYS: ${AGENT_SESSION_RETENTION_DAYS:-30}
       BUDGET_DAILY_TOKENS: ${COGNITION_PY_BUDGET_DAILY:-5000000}
       BUDGET_MONTHLY_TOKENS: ${COGNITION_PY_BUDGET_MONTHLY:-150000000}
       BUDGET_SLACK_WEBHOOK_URL: ${COGNITION_PY_SLACK_WEBHOOK:-}

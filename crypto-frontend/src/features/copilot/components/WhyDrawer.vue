@@ -308,7 +308,7 @@ import EvidenceCard from './EvidenceCard.vue'
 import { Compass, Check, ChatDotRound } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
-// [卡 1.10] KPI 埋点：记录用户从看到告警到看完证据的耗时分布
+// KPI 埋点：记录用户从看到告警到看完证据的耗时分布
 // 用于计算"告警→决策耗时下降 ≥ 30%"的退出门指标
 let drawerOpenTs = 0
 
@@ -383,7 +383,7 @@ watch(
 watch(visible, (isOpen) => {
   isolateApplicationBackground(isOpen)
   if (isOpen && props.alertRecord) {
-    // [卡 1.10] 用户查看告警追因
+    // 用户查看告警追因
     drawerOpenTs = Date.now()
     alertOpenedTs.value = drawerOpenTs
     trackKpiEvent({

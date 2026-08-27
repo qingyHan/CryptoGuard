@@ -31,13 +31,13 @@ import java.util.function.ObjLongConsumer;
  * 交易事件处理器
  * <p>
  * 原 {@code DataCollectorService.handleTradeEvent()} 及相关辅助逻辑
- * 按单一职责原则（A3）提取至本类，职责包含：
+ * 按单一职责原则提取至本类，职责包含：
  * <ul>
- *   <li>事件合法性校验与 DQ 分数计算；</li>
- *   <li>标准化交易所来源标识；</li>
- *   <li>Redis 实时市场状态写入（market:source:*）；</li>
- *   <li>Kafka 异步发送及吞吐量统计；</li>
- *   <li>Redis 操作失败降级与限流日志。</li>
+ * <li>事件合法性校验与 DQ 分数计算；</li>
+ * <li>标准化交易所来源标识；</li>
+ * <li>Redis 实时市场状态写入（market:source:*）；</li>
+ * <li>Kafka 异步发送及吞吐量统计；</li>
+ * <li>Redis 操作失败降级与限流日志。</li>
  * </ul>
  * </p>
  *
@@ -56,7 +56,7 @@ public class TradeEventProcessor {
     private final SymbolMappingClient               symbolMappingClient;
     private final LakehouseArchiveService           lakehouseArchiveService;
     private final LakehouseParquetArchiveService    lakehouseParquetArchiveService;
-    /** [H-C4] DQ score / source 归一化的 SSOT；本类不再维护私有实现。 */
+    /** DQ score / source 归一化的 SSOT；本类不再维护私有实现。 */
     private final TradeEventEnricher                tradeEventEnricher;
 
     /** 全局消息计数（也由 CollectorMonitorDaemon 读取）。*/
@@ -66,11 +66,11 @@ public class TradeEventProcessor {
     private final AtomicLong throttledEventCount     = new AtomicLong(0);
     private final AtomicLong coalescedEventCount     = new AtomicLong(0);
     private final AtomicLong redisFailureCounter     = new AtomicLong(0);
-    /** [H-C2] Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
+    /** Kafka 生产失败累计；可由 CollectorMonitorDaemon 暴露到 Prometheus。 */
     private final AtomicLong kafkaSendFailureCount   = new AtomicLong(0);
 
     /**
-     * [P0-1 可观测性] 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
+     * 采集出口事件时间滞后：Kafka 发送时刻 − 交易所事件时间。
      * 端到端延迟链的第一段（后续段：Flink KafkaSource 自带 currentEmitEventTimeLag、
      * API http_server_requests 直方图、WS ws_push_event_time_lag_ms）。
      * 经 setter 可选注入（手工构造的测试无 MeterRegistry 时静默跳过）。
@@ -99,7 +99,7 @@ public class TradeEventProcessor {
     private final Map<String, IngressHotKeyTracker> ingressHotKeyTrackers = new ConcurrentHashMap<>();
 
     /**
-     * [M-C4] ingest 端 trade-id 级 LRU 去重：每 (source|symbol) 维护最近 N 个 tradeId，
+     * ingest 端 trade-id 级 LRU 去重：每 (source|symbol) 维护最近 N 个 tradeId，
      * 命中即丢弃。覆盖 WebSocket 断线重连导致交易所重放近 N 秒消息的场景。
      * 单线程 ingress worker，故无须加同步；Map 大小受 source*symbol 数控制。
      */
@@ -139,7 +139,7 @@ public class TradeEventProcessor {
     private BiConsumer<String, String> onBinanceFresh = (src, std) -> {};
 
     /**
-     * [H-C3] Fencing 入口：由 DataCollectorService 在 PostConstruct 后注入。
+     * Fencing 入口：由 DataCollectorService 在 PostConstruct 后注入。
      * 默认值为"始终是 leader"，仅在单实例/未配置 leadership 场景使用；
      * 一旦 DataCollectorService 注册了真正的 supplier，旧 leader 在 GC 唤醒后
      * 由于 leadershipActive=false 不会再向 Kafka 写入，避免 split-brain 双写。
@@ -375,7 +375,7 @@ public class TradeEventProcessor {
                 tradeEvent.setEventType("trade");
             }
 
-            // [H-C4] 富化（源归一化、symbol 映射、DQ 评分）统一委托给 TradeEventEnricher。
+            // 富化（源归一化、symbol 映射、DQ 评分）统一委托给 TradeEventEnricher。
             // 记录映射前的 sourceSymbol 用于 binance 新鲜度回调。
             String sourceSymbol = tradeEvent.getSourceSymbol();
             boolean enriched = tradeEventEnricher.enrich(tradeEvent);
@@ -388,7 +388,7 @@ public class TradeEventProcessor {
             }
             String symbol = tradeEvent.getSymbol();
 
-            // [M-C4] ingest 端 LRU 去重；命中即跳过，避免断线重连导致的重复 tradeId 流入下游
+            // ingest 端 LRU 去重；命中即跳过，避免断线重连导致的重复 tradeId 流入下游
             if (isDuplicateTradeId(source, symbol, tradeEvent.getTradeId())) {
                 ingestDedupHits.incrementAndGet();
                 if (log.isDebugEnabled()) {
@@ -413,7 +413,7 @@ public class TradeEventProcessor {
             lakehouseArchiveService.append(tradeEvent, json);
             lakehouseParquetArchiveService.append(tradeEvent);
 
-            // [H-C3] Leadership fencing：旧 leader GC 唤醒后 leadershipActive 已为 false，
+            // Leadership fencing：旧 leader GC 唤醒后 leadershipActive 已为 false，
             // 在此切断 Kafka 写入路径，避免双写造成下游乱序。
             if (!Boolean.TRUE.equals(leadershipActiveSupplier.get())) {
                 droppedEventCount.incrementAndGet();
@@ -431,7 +431,7 @@ public class TradeEventProcessor {
             if (runId != null && !runId.isBlank()) {
                 mb.setHeader("x-leadership-run-id", runId);
             }
-            // [P0-1] 出口事件时间滞后（发送发起时刻口径，不含 broker ack 往返）
+            // 出口事件时间滞后（发送发起时刻口径，不含 broker ack 往返）
             io.micrometer.core.instrument.DistributionSummary lagSummary = eventTimeLagSummary;
             if (lagSummary != null && tradeEvent.getEventTime() != null && tradeEvent.getEventTime() > 0) {
                 long lagMs = System.currentTimeMillis() - tradeEvent.getEventTime();
@@ -456,13 +456,13 @@ public class TradeEventProcessor {
             }
 
         } catch (Exception e) {
-            // [M-C3] 关键路径异常完整堆栈直接 error，便于线上排障；不再吞到 debug 级
+            // 关键路径异常完整堆栈直接 error，便于线上排障；不再吞到 debug 级
             log.error("Error processing trade event", e);
         }
     }
 
     /**
-     * [H-C2] 处理 Kafka 生产回调失败：累计 metric、限频打印完整堆栈、
+     * 处理 Kafka 生产回调失败：累计 metric、限频打印完整堆栈、
      * 尝试投递到 DLQ topic（best-effort，DLQ 也失败则只计数不递归）。
      * 当前未引入持久化 DLQ topic，先做"完整堆栈 + metric"，
      * DLQ topic 由运维侧通过 KAFKA_DLQ_TOPIC 环境变量启用。
@@ -648,7 +648,7 @@ public class TradeEventProcessor {
         return null;
     }
 
-    // [H-C4] normalizeSource / computeDqScore 已迁移到 TradeEventEnricher（SSOT）。
+    // normalizeSource / computeDqScore 已迁移到 TradeEventEnricher（SSOT）。
 
     /**
      * 将实时价格、DQ 分数及来源心跳写入 Redis（2min / 5min TTL）。
@@ -666,7 +666,7 @@ public class TradeEventProcessor {
         payload.put("eventTime",   event.getEventTime());
         payload.put("ingestTime",  now);
 
-        // [M-C2] 每个 Redis SET 独立 try-catch，避免首个失败让后续 last_seen 缺失，
+        // 每个 Redis SET 独立 try-catch，避免首个失败让后续 last_seen 缺失，
         // 触发监控系统误判"数据源静默"。失败的具体 key 写 debug，整体由
         // logRedisOperationFailure 限频汇总。
         setRedisQuiet(RedisKeys.buildMarketSourceStateKey(source, symbol), JsonUtil.toJson(payload),
@@ -685,7 +685,7 @@ public class TradeEventProcessor {
     }
 
     /**
-     * [M-C4] LRU dedup：返回 true 表示已经见过，应该丢弃。
+     * LRU dedup：返回 true 表示已经见过，应该丢弃。
      * tradeId 为 null 时不去重（避免合成 ID 误判）。
      */
     private boolean isDuplicateTradeId(String source, String symbol, Long tradeId) {

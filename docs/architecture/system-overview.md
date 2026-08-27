@@ -55,29 +55,29 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 ## 3. 系统拓扑
 
 ```text
-OKX / Binance / Bybit  (WebSocket)
-   │
-   ▼  crypto-collector  ── HA leader 租约 + fencing ──┐
-   │   · TradeEventEnricher（DQ 打分）                 │
-   │   · FusionPriceEngine（加权中位数融合，每 1s）     ├─► Redis 热状态
-   │                                                  └─► ClickHouse dws_fused_ticker_1s
-   ▼  Kafka（9 topic）
-   │
-   ▼  crypto-flink-jobs（7 个核心作业）
-   │
-   ├─► ClickHouse（ODS / DWD / DWS / ADS / COG）
-   ├─► Redis（信任分、K 线、价格）
-   └─► Kafka（下游 topic）
-   │
-   ▼  crypto-api-service  ── ONNX 推理 / 调度 / 风控 / 回测撮合
-   │        ├── MySQL（Flyway 管理的业务状态与审计）
-   │        ├── PostgreSQL pgvector（Java 拥有的案例库）
-   │        ├── STOMP WebSocket 推送
-   │        └── /api/internal/**  ◄──┐
-   │                                 │ X-Internal-Token（双向独立密钥，fail-closed）
-   │   crypto-cognition-py  ─────────┘
-   │        └── PostgreSQL（Sidecar 拥有的对话会话）
-   ▼
+OKX / Binance / Bybit (WebSocket)
+ │
+ ▼ crypto-collector ── HA leader 租约 + fencing ──┐
+ │ · TradeEventEnricher（DQ 打分） │
+ │ · FusionPriceEngine（加权中位数融合，每 1s） ├─► Redis 热状态
+ │ └─► ClickHouse dws_fused_ticker_1s
+ ▼ Kafka（9 topic）
+ │
+ ▼ crypto-flink-jobs（7 个核心作业）
+ │
+ ├─► ClickHouse（ODS / DWD / DWS / ADS / COG）
+ ├─► Redis（信任分、K 线、价格）
+ └─► Kafka（下游 topic）
+ │
+ ▼ crypto-api-service ── ONNX 推理 / 调度 / 风控 / 回测撮合
+ │ ├── MySQL（Flyway 管理的业务状态与审计）
+ │ ├── PostgreSQL pgvector（Java 拥有的案例库）
+ │ ├── STOMP WebSocket 推送
+ │ └── /api/internal/** ◄──┐
+ │ │ X-Internal-Token（双向独立密钥，fail-closed）
+ │ crypto-cognition-py ─────────┘
+ │ └── PostgreSQL（Sidecar 拥有的对话会话）
+ ▼
 crypto-frontend (Vue3) / nginx
 ```
 
@@ -122,11 +122,11 @@ Python 或部署级启停权威。
 
 ```text
 effectiveWeight = staticBaseWeight × currentDq × rollingDq × deviationTrust
-  静态权重：binance 1.05 / okx 1.00 / bybit 0.95
-  rollingDq：TrustScoreRollingJob 的 1 分钟滑动均值
-  deviationTrust：CrossSourceValidator 偏离 σ 的短期惩罚；无/旧/非法信号为 1.0
-  rollingDq × deviationTrust ≤ 0.2 → 权重强制归零（闪崩阻断）
-  Redis 未命中 → 对应动态因子回退 1.0
+ 静态权重：binance 1.05 / okx 1.00 / bybit 0.95
+ rollingDq：TrustScoreRollingJob 的 1 分钟滑动均值
+ deviationTrust：CrossSourceValidator 偏离 σ 的短期惩罚；无/旧/非法信号为 1.0
+ rollingDq × deviationTrust ≤ 0.2 → 权重强制归零（闪崩阻断）
+ Redis 未命中 → 对应动态因子回退 1.0
 confidence = avgDq × coverage
 ```
 
@@ -179,34 +179,34 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 ### 4.5 数据质量四级链路
 
 ```text
-L1 采集端打分  TradeEventEnricher
-     price/qty ≤ 0 → dqScore = 0
-     延迟 >2000 / >1000 / >500ms → -0.30 / -0.20 / -0.10（基线 1.0）
-     + tradeId LRU 去重
+第一层 采集端打分 TradeEventEnricher
+ price/qty ≤ 0 → dqScore = 0
+ 延迟 >2000 / >1000 / >500ms → -0.30 / -0.20 / -0.10（基线 1.0）
+ + tradeId LRU 去重
 
-L2 结构有效性  TradeEvent.isValid()
+第二层 结构有效性 TradeEvent.isValid()
 
-L3 DWD 质量门  DwdEtlJob    阈值 dqScore < 0.5 → 隔离
-     reasonCode: INVALID_SYMBOL / PRICE / QUANTITY / EVENT_TIME / TRADE_TIME / LOW_DQ_SCORE
-     TradeDeduplicator: key = symbol|tradeId，ValueState TTL 10min
-     Flink metrics: dwd_quality_gate.{input, passed, quarantined, late_event, reason.*}
+第三层 DWD 质量门 DwdEtlJob 阈值 dqScore < 0.5 → 隔离
+ reasonCode: INVALID_SYMBOL / PRICE / QUANTITY / EVENT_TIME / TRADE_TIME / LOW_DQ_SCORE
+ TradeDeduplicator: key = symbol|tradeId，ValueState TTL 10min
+ Flink metrics: dwd_quality_gate.{input, passed, quarantined, late_event, reason.*}
 
-L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
-     每源中位价对比“其余来源”的中位共识
-     deviationScale = max(peerStddev, |peerConsensus| × 0.5%)
-     deviationSigma = deviation / deviationScale ≥ 3.0
+L4 跨源证伪 CrossSourceValidator（生产至少 3 个源）
+ 每源中位价对比“其余来源”的中位共识
+ deviationScale = max(peerStddev, |peerConsensus| × 0.5%)
+ deviationSigma = deviation / deviationScale ≥ 3.0
 ```
 
 **隔离事件流转与自愈闭环**：
 
 ```text
 侧输出 dq-quarantine
-  ├─► ads_dq_event_quarantine（含 rawEventJson 全量证据）
-  ├─► Kafka → DqDiagnosticJob → 异步调 /api/cognition/diagnose（15s 熔断）
-  │       └─ 失败降级本地规则：clock_skew(0.90/throttle) / latency_spike(0.85/warn) / seq_gap(0.80/quarantine)
-  └─► API DqIncidentMonitorService（窗口 15min，warning 5 条 / alert 20 条）
-        └─► Redis control:collector:dq:remediation:current（TTL 5min）
-              └─► Collector 读取 → SUPPRESS_SYMBOLS / REDUCE_LOAD / PAUSE_EXCHANGE → 重建订阅
+ ├─► ads_dq_event_quarantine（含 rawEventJson 全量证据）
+ ├─► Kafka → DqDiagnosticJob → 异步调 /api/cognition/diagnose（15s 熔断）
+ │ └─ 失败降级本地规则：clock_skew(0.90/throttle) / latency_spike(0.85/warn) / seq_gap(0.80/quarantine)
+ └─► API DqIncidentMonitorService（窗口 15min，warning 5 条 / alert 20 条）
+ └─► Redis control:collector:dq:remediation:current（TTL 5min）
+ └─► Collector 读取 → SUPPRESS_SYMBOLS / REDUCE_LOAD / PAUSE_EXCHANGE → 重建订阅
 ```
 
 **信任分**：`TrustScoreRollingJob` 用 1 分钟滑窗（10s 步长）算 dqScore 均值，写 Redis（TTL 2h）；
@@ -240,12 +240,12 @@ L4 跨源证伪   CrossSourceValidator（生产至少 3 个源）
 
 ```text
 FeatureSnapshotScheduler → ads_feature_snapshot_1m
-  → RuleBasedSignalScheduler（baseline stat-v1 / canary dl-v1 灰度采样）
-     → OnnxInferenceService（读写锁热换模 + 输入输出契约校验）
-        → ads_model_signal_1m
-           → SignalOutcomeEvaluationScheduler（5min）→ ads_signal_outcome_eval_1m
-              → /api/analysis/model/outcomes（带 sampleCount / outcomeCoverage / syntheticExposure / provenance）
-                 → 前端 ModelOutcomePanel
+ → RuleBasedSignalScheduler（baseline stat-v1 / canary dl-v1 灰度采样）
+ → OnnxInferenceService（读写锁热换模 + 输入输出契约校验）
+ → ads_model_signal_1m
+ → SignalOutcomeEvaluationScheduler（5min）→ ads_signal_outcome_eval_1m
+ → /api/analysis/model/outcomes（带 sampleCount / outcomeCoverage / syntheticExposure / provenance）
+ → 前端 ModelOutcomePanel
 ```
 
 `/api/cognition/kpi` 的 `decisionQualityHorizonBreakdown` 从独立 horizon fact 读取，按
@@ -337,8 +337,8 @@ Chat 生命周期；Why 的证据继续对话会导航到工作台。工作台�
 
 - 信任分只有 dqScore 单一维度（见 §4.5）。
 - `crypto-trades-suspect` 刻意没有 Kafka 消费者，下游一律从 ClickHouse 读；`crypto-depth` 已有
-  `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
+ `DepthLiquidityJob`，但 producer/consumer 仍由统一开关默认关闭，真实连续运行尚未验收。
 - 资金费率小时链路已离线实现但默认关闭；结算周期由配置显式声明，Market 页已消费公开历史 API 展示费率、简单年化、期现基差、观测来源与无样本/失败状态。30 天连续性、告警实际送达和交易所临时调整结算周期时的运维更新仍属于真实运行验收。
 - `query_orderbook_snapshot` 已接通 Java canonical `/api/internal/orderbook`：只查询 latest canonical snapshot，优先返回 Redis 中的新鲜真实深度并标记 `OBSERVED`，缺失时只返回明确 `SYNTHETIC` 的合成盘口；工具拒绝历史 `ts`，严格校验 symbol、盘口档位和 provenance 一致性，合成数据不得暴露真实盘口专属 liquidity 指标。真实 depth producer 默认关闭及连续运行仍属于运行时验收。
-- promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 L3 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
+- promptfoo provider 已与运行时统一为 OpenAI-compatible `LLM_PRIMARY_*` 配置，并有静态守卫；真实凭据下的 第三层 Golden Set 尚未重跑，因此当前只能证明配置一致，不能声称线上模型质量已重新验证。
 - k8s HPA base 层 min=max=1（单节点模拟基线）；全量 e2e 未进 CI，CI 只跑 core 子集。

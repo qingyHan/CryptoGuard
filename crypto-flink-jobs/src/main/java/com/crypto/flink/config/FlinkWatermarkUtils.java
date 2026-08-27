@@ -6,16 +6,16 @@ import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import java.time.Duration;
 
 /**
- * [M-F5] 统一的 watermark 策略工厂，避免各作业散落不同的 OOO 容忍 / idleness 配置：
+ * 统一的 watermark 策略工厂，避免各作业散落不同的 OOO 容忍 / idleness 配置：
  * - DwdEtlJob idleness=1min、KlineAggregationJob 30s、FeatureSnapshotJob 30s、Arbitrage 2min
  * 导致跨 Job 窗口在上游 idle 时表现不一致。
  * <p>
  * 使用方式：
  * <pre>{@code
- *   WatermarkStrategy<KlineData> ws = FlinkWatermarkUtils.standardStrategy(
- *           Duration.ofSeconds(5),
- *           Duration.ofMinutes(1),
- *           (kline, ts) -> DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime()));
+ * WatermarkStrategy<KlineData> ws = FlinkWatermarkUtils.standardStrategy(
+ * Duration.ofSeconds(5),
+ * Duration.ofMinutes(1),
+ * (kline, ts) -> DateTimeUtil.utcDateTimeToTimestamp(kline.getCloseTime()));
  * }</pre>
  */
 public final class FlinkWatermarkUtils {

@@ -28,6 +28,8 @@ public class FlinkScalingAdvisor {
     private static final double BASE_PROCESSING_CAPACITY_PER_SLOT = 1500.0; // 单个 Slot 每秒基础处理能力 (1500 events/sec)
     private static final double MAX_SAFE_CPU_THRESHOLD = 80.0; // CPU 安全阈值 (80%)
     private static final double HEAVY_LAG_THRESHOLD = 50000.0; // 严重延迟累积阈值 (50000条)
+    private static final int MAX_PARALLELISM = 64;
+    private static final int MAX_SLOTS_PER_TASK_MANAGER = 64;
 
     /**
      * 根据实时指标与宏观事件计算 Flink 预测性扩缩容建议
@@ -108,12 +110,8 @@ public class FlinkScalingAdvisor {
 
             recommendedParallelism = (int) Math.ceil(targetCapacity / BASE_PROCESSING_CAPACITY_PER_SLOT);
             // 限制并行度，避免无限膨胀
-            recommendedParallelism = Math.min(64, Math.max(recommendedParallelism, currentParallelism + 1));
-            
-            // 确保并行度是 slotsPerTaskManager 的整数倍，利于任务槽均匀分布
-            if (recommendedParallelism % slotsPerTaskManager != 0) {
-                recommendedParallelism = ((recommendedParallelism / slotsPerTaskManager) + 1) * slotsPerTaskManager;
-            }
+            recommendedParallelism = alignParallelism(
+                    Math.max(recommendedParallelism, currentParallelism + 1), slotsPerTaskManager);
 
             decisionReason = String.format("系统面临过载风险！预测峰值吞吐 %.1f/s 超过当前上限 %.1f/s。%s预计30分钟积压量达 %.0f 条。建议扩容并行度以维持健康指标。",
                     predictedPeakRate, currentProcessingCapacity, macroImpactReason, projectedLag30Min);
@@ -122,9 +120,7 @@ public class FlinkScalingAdvisor {
             int minParallelism = slotsPerTaskManager; // 至少保留一个 TaskManager 的所有 slots
             recommendedParallelism = (int) Math.ceil((predictedPeakRate * 1.5) / BASE_PROCESSING_CAPACITY_PER_SLOT);
             recommendedParallelism = Math.max(minParallelism, recommendedParallelism);
-            if (recommendedParallelism % slotsPerTaskManager != 0) {
-                recommendedParallelism = ((recommendedParallelism / slotsPerTaskManager) + 1) * slotsPerTaskManager;
-            }
+            recommendedParallelism = alignParallelism(recommendedParallelism, slotsPerTaskManager);
 
             if (recommendedParallelism < currentParallelism) {
                 decisionReason = String.format("系统资源处于低负载浪费状态。当前预测峰值 %.1f/s 显著低于当前处理上限的 40%%。建议缩容以节省硬件开销。",
@@ -153,14 +149,28 @@ public class FlinkScalingAdvisor {
         if (metrics == null) {
             throw new IllegalArgumentException("metrics are required");
         }
-        if (currentParallelism <= 0 || slotsPerTaskManager <= 0) {
-            throw new IllegalArgumentException("parallelism and slotsPerTaskManager must be positive");
+        if (currentParallelism <= 0 || currentParallelism > MAX_PARALLELISM
+                || slotsPerTaskManager <= 0
+                || slotsPerTaskManager > MAX_SLOTS_PER_TASK_MANAGER) {
+            throw new IllegalArgumentException(
+                    "parallelism must be between 1 and 64 and slotsPerTaskManager must be between 1 and 64");
         }
         if (metrics.getCurrentLag() < 0 || !Double.isFinite(metrics.getIngestionRate())
                 || metrics.getIngestionRate() < 0 || !Double.isFinite(metrics.getCpuUsage())
                 || metrics.getCpuUsage() < 0 || metrics.getCpuUsage() > 100) {
             throw new IllegalArgumentException("lag, ingestionRate and cpuUsage must be within valid ranges");
         }
+    }
+
+    private int alignParallelism(int candidate, int slotsPerTaskManager) {
+        int capped = Math.min(MAX_PARALLELISM, Math.max(1, candidate));
+        int roundedUp = ((capped + slotsPerTaskManager - 1) / slotsPerTaskManager) * slotsPerTaskManager;
+        if (roundedUp <= MAX_PARALLELISM) {
+            return Math.max(slotsPerTaskManager, roundedUp);
+        }
+        // 插槽数不能整除硬上限时保留硬上限；并行度不要求是单个 TaskManager
+        // 的整倍数，降到较小倍数会把过载建议错误地变成缩容建议。
+        return MAX_PARALLELISM;
     }
 
     /**

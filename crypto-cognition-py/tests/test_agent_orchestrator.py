@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from crypto_cognition_sidecar.agent.contracts import ChatMessage, ChatRole
 from crypto_cognition_sidecar.agent.orchestrator import AgentOrchestrator
 from crypto_cognition_sidecar.agent.tools.base import Observation
 from crypto_cognition_sidecar.llm import LlmPurpose, LlmResponse, ToolCall
@@ -17,6 +18,21 @@ def _tools_for(names: list[str]) -> list[dict]:
         }
         for n in names
     ]
+
+
+def test_context_messages_are_bounded_and_keep_latest_history():
+    orchestrator = AgentOrchestrator(registry=FakeRegistry())
+    history = [
+        ChatMessage(role=ChatRole.USER, content=f"old-{index}-" + ("x" * 7_990))
+        for index in range(8)
+    ]
+
+    messages = orchestrator._bounded_context_messages(history, "BTC-USDT", "current")
+
+    assert messages[-1]["content"].endswith("current")
+    assert len(messages) <= orchestrator._history_limit + 1
+    assert sum(len(str(message["content"])) for message in messages) <= 24_000
+    assert "old-7" in messages[-2]["content"]
 
 
 class FakeRegistry:

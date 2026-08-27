@@ -18,9 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * 区域限制检测和符号级可用性抑制等功能。
  * 从 DataCollectorService 中提取，遵循单一职责原则。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component
@@ -303,7 +300,7 @@ public class BinanceEndpointManager {
         long backoffMs = computeBackoffMs(failures);
         long nextRetryAt = System.currentTimeMillis() + backoffMs;
         nextRetryAtBySymbol.put(symbol, nextRetryAt);
-        // [B2] 降噪：首次失败 WARN 一次（提示开始重连），后续退避重试降 DEBUG，
+        // 降噪：首次失败 WARN 一次（提示开始重连），后续退避重试降 DEBUG，
         // 避免无外网/交易所不可达时每 30s × N symbol 刷屏。达到抑制阈值时下方另有 WARN。
         if (failures == 1) {
             log.warn("Binance reconnect backoff started: symbol={}, backoffMs={}", symbol, backoffMs);

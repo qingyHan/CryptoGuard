@@ -225,7 +225,7 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("[P5-A4] 更新既有账户时必须保留原归属，不得用当前上下文覆写 tenant/user")
+    @DisplayName(" 更新既有账户时必须保留原归属，不得用当前上下文覆写 tenant/user")
     void saveSnapshot_shouldPreserveExistingOwnershipOnUpdate() {
         // 场景：调度线程（无认证上下文 → default tenant=1/user=null）或 ADMIN 代操作时，
         // update 覆写归属会把账户改挂到错误的 tenant/user 下。
@@ -274,7 +274,7 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("[P5-A4] listRealtimeFeedCandidates 只取 REALTIME 账户并按 limit 截断")
+    @DisplayName(" listRealtimeFeedCandidates 只取 REALTIME 账户并按 limit 截断")
     void listRealtimeFeedCandidates_shouldFilterAndLimit() {
         when(positionMapper.selectList(any())).thenReturn(List.of(
                 PaperTradingPosition.builder().accountId("acc-1").feedMode("REALTIME").build(),
@@ -286,7 +286,7 @@ class PaperTradingPersistenceServiceTest {
     }
 
     @Test
-    @DisplayName("[P5-A4] loadEngineSystem 不做用户上下文过滤（仅供调度器）")
+    @DisplayName(" loadEngineSystem 不做用户上下文过滤（仅供调度器）")
     void loadEngineSystem_shouldLoadWithoutUserContextFilter() throws Exception {
         SecurityContextHolder.clearContext();
         PaperTradingEngine engine = PaperTradingEngine.start("paper-sys", "BTC-USDT", "MANUAL", params());

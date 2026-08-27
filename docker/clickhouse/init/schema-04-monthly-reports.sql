@@ -1,4 +1,4 @@
--- [F-K4] 月度个人复盘报告表
+-- 月度个人复盘报告表
 CREATE TABLE IF NOT EXISTS crypto_data.user_monthly_reports (
     report_id String,
     user_id Int64,

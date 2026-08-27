@@ -9,9 +9,6 @@ import org.springframework.context.annotation.Configuration;
  * <p>
  * 绑定 {@link CognitionProperties} 并装配 Java 拥有的案例库持久化连接。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  * @see CognitionProperties
  */
 @Configuration

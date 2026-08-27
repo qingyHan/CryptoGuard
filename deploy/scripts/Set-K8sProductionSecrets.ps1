@@ -393,7 +393,7 @@ function Assert-SecretOwnership {
         return
     }
     if (-not $TakeOverExistingSecrets) {
-        throw "Secret $Name is not owned by crypto-secret-materializer; use the explicit handoff procedure before -TakeOverExistingSecrets"
+        throw "not owned by crypto-secret-materializer: Secret $Name; use the explicit handoff procedure before -TakeOverExistingSecrets"
     }
     $trackingId = ""
     if ($null -ne $annotationsProperty -and
@@ -1090,7 +1090,7 @@ if ($clearOnly) {
         }
         foreach ($key in @("JWT_SECRET", "COGNITION_PY_INTERNAL_TOKEN", "JAVA_API_INTERNAL_TOKEN")) {
             if ([string]$applicationSnapshot.Values[$key] -cne [string]$applicationValues[$key]) {
-                throw "active token $key cannot change during ordinary Secret reconciliation or ownership takeover"
+                throw "cannot change during ordinary Secret reconciliation: active token $key is immutable outside an explicit ownership takeover or token rotation"
             }
         }
         $phase = Get-SecretAnnotation -Snapshot $applicationSnapshot -Name $RotationPhaseAnnotation
@@ -1140,7 +1140,7 @@ foreach ($workload in $existingWorkloads) {
 foreach ($workload in $existingWorkloads) {
     & kubectl --context $Context rollout status $workload --namespace $Namespace --timeout=5m | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "workload $workload did not complete its Secret refresh rollout"
+        throw "did not complete its Secret refresh rollout: workload $workload"
     }
 }
 if ($existingWorkloads.Count -eq 0) {

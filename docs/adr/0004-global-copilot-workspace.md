@@ -26,7 +26,7 @@ Drawer 未 Teleport 到 `body`，同时 `PageShell` 入场动画保留了 `trans
 4. Alerts 的“智能协同大脑”“从告警开始对话”和 Why 的“携带证据继续对话”统一导航到 `/copilot`；
 5. Dashboard、Market、Analysis、Arbitrage、DQ 通过共享 `CopilotLaunchButton` 提供领域上下文入口；
 6. `CopilotContext` 使用封闭的 `kind`、symbol、alertId、时间锚点、证据节点和来源路由；URL 只投影稳定
-   标识，完整启动提示放在一次性 Pinia launch store 中，不进入地址栏；
+ 标识，完整启动提示放在一次性 Pinia launch store 中，不进入地址栏；
 7. Sidecar 继续独占会话和消息持久化；前端 launch store 不是第二份会话状态，消费后立即清空；
 8. Agent 继续遵守“只建议、不执行”，独立工作台不得暗示下单、配置修改或生产处置已经发生；
 9. `PageShell` 动画结束后不得保留 `transform`，避免其他固定定位 Dialog/Drawer 继承页面高度。
@@ -35,11 +35,11 @@ Drawer 未 Teleport 到 `body`，同时 `PageShell` 入场动画保留了 `trans
 
 - 智能研判成为与行情、预警、套利和 DQ 同级的产品能力，不再要求用户先进入预警管理。
 - 告警 → Why → Chat 仍保留 alertId、Trace/evidence 节点和 symbol，但转场变为显式路由，可刷新、返回和分享
-  稳定标识。
+ 稳定标识。
 - Chat 页面固定在 AppLayout 的剩余视口内，只有会话列表和消息区滚动，输入区不随源页面长度移动。
 - 新业务页无需复制 router/store 逻辑，只需使用共享启动按钮并提供 `CopilotContext`。
 - 一次性启动提示刷新后不会恢复；稳定上下文仍可由 URL 恢复。若未来要求完整上下文跨刷新，应扩展 Sidecar
-  会话元数据，而不是把提示词写入 URL 或复制服务端会话。
+ 会话元数据，而不是把提示词写入 URL 或复制服务端会话。
 
 ## 被拒方案
 

@@ -7,7 +7,7 @@ import time
 from typing import Any, Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from crypto_cognition_sidecar.agent import get_agent_orchestrator
@@ -16,6 +16,8 @@ from crypto_cognition_sidecar.why_engine.linter import extract_citations
 
 router = APIRouter(prefix="/api/cognition/brief", tags=["brief"])
 MAX_SUMMARY_CHARS = 300
+MAX_METADATA_KEYS = 100
+MAX_METADATA_CHARS = 16_000
 EvidenceProvenance = Literal["OBSERVED", "DERIVED", "SYNTHETIC"]
 
 
@@ -24,15 +26,26 @@ class _Base(BaseModel):
 
 
 class BriefGenerateRequest(_Base):
-    alert_id: str
-    symbol: str
-    alert_type: str
-    severity: str
+    alert_id: str = Field(min_length=1, max_length=128)
+    symbol: str = Field(min_length=1, max_length=64)
+    alert_type: str = Field(min_length=1, max_length=64)
+    severity: str = Field(min_length=1, max_length=32)
     trigger_time: int
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    message: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict, max_length=MAX_METADATA_KEYS)
+    message: str | None = Field(default=None, max_length=8_000)
     current_price: float | None = None
     change_percent: float | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata_size(cls, metadata: dict[str, Any]) -> dict[str, Any]:
+        try:
+            serialized = json.dumps(metadata, ensure_ascii=False)
+        except Exception as exc:
+            raise ValueError("metadata must be JSON serializable") from exc
+        if len(serialized) > MAX_METADATA_CHARS:
+            raise ValueError("metadata exceeds maximum serialized length")
+        return metadata
 
 
 class EvidenceRef(_Base):

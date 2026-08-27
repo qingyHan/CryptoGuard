@@ -28,9 +28,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * </p>
  *
  * <ul>
- *   <li>AUTH 端点 (/auth/login): configurable req/min per IP</li>
- *   <li>HEAVY 端点 (/backtest): configurable req/min per user</li>
- *   <li>GENERAL: configurable req/min per user/IP</li>
+ * <li>AUTH 端点 (/auth/login): configurable req/min per IP</li>
+ * <li>HEAVY 端点 (/backtest): configurable req/min per user</li>
+ * <li>GENERAL: configurable req/min per user/IP</li>
  * </ul>
  */
 @Slf4j
@@ -134,8 +134,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         };
     }
 
-    /** [H-A6] 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
-     *  /api/backtests/strategies 等只读端点；将来新增 @RateTier 注解可在此扩展。 */
+    /** 用 AntPathMatcher 显式匹配路径，避免 contains("/backtest") 误中
+     * /api/backtests/strategies 等只读端点；将来新增 @RateTier 注解可在此扩展。 */
     private static final org.springframework.util.AntPathMatcher PATH_MATCHER =
             new org.springframework.util.AntPathMatcher();
     private static final java.util.List<String> AUTH_PATTERNS = java.util.List.of(
@@ -168,7 +168,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        // [P1-7/S1] 经 ClientIpResolver 应用可信代理边界，防 XFF 伪造绕过限流
+        // 经 ClientIpResolver 应用可信代理边界，防 XFF 伪造绕过限流
         return clientIpResolver.resolve(request);
     }
 

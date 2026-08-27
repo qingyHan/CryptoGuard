@@ -26,9 +26,6 @@ import org.slf4j.LoggerFactory;
  *   <li>{@code state.checkpoints.dir} — checkpoint 存储目录，默认 file:///opt/flink/checkpoints</li>
  *   <li>{@code state.savepoints.dir} — savepoint 存储目录，默认 file:///opt/flink/savepoints</li>
  * </ul>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public final class FlinkCheckpointUtils {
 

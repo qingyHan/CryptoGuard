@@ -10,9 +10,6 @@ import java.util.Map;
  * <p>
  * 用于通过高维特征向量化或统计模式，从 Case Library 检索并召回与当前触发事件最相似的 K 个历史行情片段。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface CaseLibrarySource {
 

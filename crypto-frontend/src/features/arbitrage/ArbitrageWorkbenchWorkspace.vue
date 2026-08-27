@@ -520,7 +520,7 @@ const mergeLiveItem = (item) => {
     spread_pct: normalizeSpreadPct(item),
     duration_ms: item.durationMs ?? item.duration_ms ?? null,
     exchange_count: item.exchangeCount ?? item.exchange_count ?? null,
-    // [P1-1] 成本分解：WS 事件 camelCase → 统一 snake_case；roundTripCost 等为小数比例 → %
+    // 成本分解：WS 事件 camelCase → 统一 snake_case；roundTripCost 等为小数比例 → %
     net_spread_pct: pctOrNull(item.net_spread_pct ?? item.netSpreadPct),
     gross_spread_pct: pctOrNull(item.gross_spread_pct ?? item.grossSpreadPct),
     round_trip_cost_pct: scaleToPct(item.round_trip_cost_pct, item.roundTripCost),

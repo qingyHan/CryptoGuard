@@ -216,7 +216,7 @@ export const getKpiReport = (filters = {}) => {
 }
 
 /**
- * [卡 1.10] 上报告警 → 决策全生命周期事件埋点。
+ * 上报告警 → 决策全生命周期事件埋点。
  *
  * 标准事件：
  *  - alert_view       : 用户查看了告警/WhyDrawer 打开

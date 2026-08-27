@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# [B5] 全栈一键启动 / 恢复编排
+# 全栈一键启动 / 恢复编排
 # ============================================================
 # 解决问题：podman machine 重启后（rootless），即便容器有 restart: unless-stopped
 # 也不会自动拉起；Flink submitter 以守护模式补提作业，JM 重启后会自动把核心作业补齐。
 # 本脚本把「machine 刚启动」恢复到「容器健康 + 7 Flink 作业运行」一步到位，幂等可重复执行。
 #
 # 用法：
-#   bash scripts/up.sh            # 启动全栈 + 提交 Flink 作业
-#   bash scripts/up.sh --no-jobs  # 仅起容器，不提交 Flink 作业
+# bash scripts/up.sh            # 启动全栈 + 提交 Flink 作业
+# bash scripts/up.sh --no-jobs  # 仅起容器，不提交 Flink 作业
 #
 # 依赖：podman + podman compose；从仓库根目录运行（脚本会自动 cd 到根）。
 set -euo pipefail
@@ -124,8 +124,8 @@ until podman ps --filter "name=crypto-kafka" --format '{{.Status}}' | grep -q he
 $COMPOSE up -d kafka-topic-init || true
 
 # ── 3. 流处理层 (Flink) ──────────────────────────────────────
-log "启动 Flink JobManager + TaskManagers…"
-$COMPOSE up -d flink-jobmanager flink-taskmanager flink-taskmanager-2
+log "启动 Flink JobManager + TaskManager…"
+$COMPOSE up -d flink-jobmanager flink-taskmanager
 log "等待 Flink JobManager REST 就绪…"
 until curl -sf http://localhost:18081/overview >/dev/null 2>&1; do sleep 4; done
 

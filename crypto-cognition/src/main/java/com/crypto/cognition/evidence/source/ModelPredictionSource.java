@@ -9,9 +9,6 @@ import java.util.Map;
  * <p>
  * 用于在事件发生时刻查询当时决策模型、ONNX 模型或套利规则输出的预测评分及方向建议。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public interface ModelPredictionSource {
 

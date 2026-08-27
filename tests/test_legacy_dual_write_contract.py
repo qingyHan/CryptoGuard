@@ -31,7 +31,7 @@ def test_b11_inventory_documents_every_direct_production_legacy_reference():
     )
 
     missing = [path for path in expected_paths if path not in design]
-    assert not missing, "B11 inventory omits direct production legacy references: " + ", ".join(missing)
+    assert not missing, "legacy inventory omits direct production legacy references: " + ", ".join(missing)
 
 
 def test_b11_preserves_dual_writers_and_distinguishes_tick_from_bars():

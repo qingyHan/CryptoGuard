@@ -26,9 +26,6 @@ import static org.mockito.Mockito.*;
  * <p>
  * 验证 7 路并行数据收集、超时控制（TIMEOUT_MS = 750）、单路异常容错以及语义边推断规则。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("EvidenceGraphBuilder — 证据图谱构建器")

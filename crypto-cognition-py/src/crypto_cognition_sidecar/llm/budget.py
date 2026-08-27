@@ -104,13 +104,16 @@ return 1
         return BudgetController._MONTHLY_PREFIX + date.today().strftime("%Y-%m")
 
     async def current_usage(self) -> tuple[int, int]:
-        """返回 (daily_usage, monthly_usage)。Redis 不可用时降级返回 (0,0)。"""
+        """返回 (daily_usage, monthly_usage)；生产环境 Redis 不可用时拒绝继续消费。"""
         try:
             r = await self._client()
             d = int(await r.get(self._day_key()) or 0)
             m = int(await r.get(self._month_key()) or 0)
             return d, m
         except Exception as e:
+            if bool(getattr(self._settings, "is_prod", False)):
+                logger.error("Budget read failed in production; refusing spend: %s", e)
+                raise
             logger.warning("Budget read failed (fail-open): %s", e)
             return 0, 0
 
@@ -125,16 +128,19 @@ return 1
                 return False
             return True
         except Exception as e:
-            logger.warning("Budget check failed (fail-open): %s", e)
-            return True
+            production = bool(getattr(self._settings, "is_prod", False))
+            logger.warning(
+                "Budget check failed (%s): %s", "fail-closed" if production else "fail-open", e
+            )
+            return not production
 
     async def reserve(
         self, tokens: int, purpose: LlmPurpose | str = LlmPurpose.GENERIC
     ) -> BudgetReservation:
         """以 Redis Lua 原子预留预算，避免检查与记账之间的并发竞态。
 
-        Redis 不可用时保留历史 fail-open 行为，但返回 tracked=False，结算阶段会按
-        实际 token 走兼容的单次记账，不会把未成功预留的额度错误扣减。
+        开发环境 Redis 不可用时保留 fail-open 兼容行为并返回 tracked=False；生产环境
+        改为 fail-closed，避免硬上限在预算存储故障时被绕过。
         """
         if tokens <= 0:
             return BudgetReservation(allowed=True, tracked=False, tokens=0, purpose=purpose)
@@ -162,8 +168,15 @@ return 1
                 allowed=int(result) == 1, tracked=True, tokens=tokens, purpose=purpose
             )
         except Exception as e:
-            logger.warning("Atomic budget reservation failed (fail-open): %s", e)
-            return BudgetReservation(allowed=True, tracked=False, tokens=tokens, purpose=purpose)
+            production = bool(getattr(self._settings, "is_prod", False))
+            policy = "fail-closed" if production else "fail-open"
+            logger.warning("Atomic budget reservation failed (%s): %s", policy, e)
+            return BudgetReservation(
+                allowed=not production,
+                tracked=False,
+                tokens=tokens,
+                purpose=purpose,
+            )
 
     async def settle(
         self,

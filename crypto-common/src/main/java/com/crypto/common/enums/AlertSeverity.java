@@ -7,9 +7,6 @@ import lombok.Getter;
  * <p>
  * 定义预警的紧急程度，用于前端区分展示样式和通知优先级。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Getter
 public enum AlertSeverity {

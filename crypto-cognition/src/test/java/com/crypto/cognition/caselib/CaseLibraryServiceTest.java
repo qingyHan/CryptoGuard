@@ -30,9 +30,6 @@ import static org.mockito.Mockito.*;
  * 测试核心案例库的业务协调能力，包括配置开关判断、特征生成协同、事件自动存档、向量库相似度召回以及
  * 后台定时回标算术逻辑的完备性与异常容错测试。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("CaseLibraryService — 案例库核心服务与后台回标调度")

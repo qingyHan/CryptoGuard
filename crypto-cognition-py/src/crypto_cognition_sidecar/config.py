@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import quote
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -85,10 +87,10 @@ class LlmSettings(BaseSettings):
 
 
 class BudgetSettings(BaseSettings):
-    budget_daily_tokens: int = 5_000_000
-    budget_monthly_tokens: int = 150_000_000
-    budget_warn_threshold: float = 0.80
-    budget_hard_limit: float = 1.00
+    budget_daily_tokens: int = Field(default=5_000_000, ge=1, le=2_000_000_000)
+    budget_monthly_tokens: int = Field(default=150_000_000, ge=1, le=10_000_000_000)
+    budget_warn_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
+    budget_hard_limit: float = Field(default=1.00, gt=0.0, le=1.0)
     budget_slack_webhook_url: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
@@ -97,7 +99,8 @@ class BudgetSettings(BaseSettings):
 class CacheSettings(BaseSettings):
     cache_ttl_seconds: int = 21600
     cache_backend: Literal["redis", "disk"] = "redis"
-    disk_cache_path: str = "/tmp/cognition-cache"
+    # 使用平台临时目录；容器中仍解析为 /tmp，Windows 本地运行不会写入不存在的 Unix 路径。
+    disk_cache_path: str = os.path.join(tempfile.gettempdir(), "cognition-cache")
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -111,7 +114,7 @@ class RedisSettings(BaseSettings):
 
     @property
     def url(self) -> str:
-        auth = f":{self.redis_password}@" if self.redis_password else ""
+        auth = f":{quote(self.redis_password, safe='')}@" if self.redis_password else ""
         scheme = "rediss" if self.redis_ssl_enabled else "redis"
         return f"{scheme}://{auth}{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
@@ -132,8 +135,11 @@ class PostgresSettings(BaseSettings):
 
     @property
     def dsn(self) -> str:
-        auth = f"{self.pg_user}:{self.pg_password}" if self.pg_password else self.pg_user
-        return f"postgresql://{auth}@{self.pg_host}:{self.pg_port}/{self.pg_database}"
+        user = quote(self.pg_user, safe="")
+        password = quote(self.pg_password, safe="")
+        auth = f"{user}:{password}" if self.pg_password else user
+        database = quote(self.pg_database, safe="")
+        return f"postgresql://{auth}@{self.pg_host}:{self.pg_port}/{database}"
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -184,7 +190,7 @@ class ObservabilitySettings(BaseSettings):
 
     这里曾经还有 langfuse_* 与 otel_* 字段，但 ``app/`` 下从未有过任何 Instrumentor 或
     TracerProvider 初始化代码——链路追踪从未生效。2026-07-26 起按"要么真接线、要么不留配置"
-    的原则移除，避免让接手者误以为 tracing 已就绪。若future 要接 OTel，
+    的原则移除，避免让接手者误以为 tracing 已就绪。若未来要接入 OTel，
     请连同 ``app/`` 内的初始化代码一起加回，``tests/test_no_unwired_observability_config.py`` 会校验两者不脱节。
     """
 
@@ -194,14 +200,16 @@ class ObservabilitySettings(BaseSettings):
 
 
 class AgentSettings(BaseSettings):
-    agent_max_steps: int = 4
-    agent_token_budget_per_session: int = 30000
+    agent_max_steps: int = Field(default=4, ge=1, le=32)
+    agent_token_budget_per_session: int = Field(default=30_000, ge=1, le=200_000)
     # turn 所有权以 PostgreSQL DB time 为准；下限高于 asyncpg command_timeout。
     agent_turn_lease_seconds: int = Field(default=120, ge=120, le=3600)
     # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮 ReAct
-    agent_tool_timeout_seconds: float = 15.0
+    agent_tool_timeout_seconds: float = Field(default=15.0, gt=0.0, le=300.0)
     # ReAct running_context 仅保留最近 N 步，防止长会话 prompt 膨胀爆 token
-    agent_context_window_steps: int = 4
+    agent_context_window_steps: int = Field(default=4, ge=2, le=32)
+    # 已完成且长期未访问的会话自动清理，避免 chat ledger 无限增长。
+    agent_session_retention_days: int = Field(default=30, ge=1, le=3650)
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 

@@ -352,7 +352,7 @@ const renderEquityChart = () => {
   })
 }
 
-// [M-W5] 大对象 result 用 deep+immediate watch 会把图表渲染开销叠加到每次更新；
+// 大对象 result 用 deep+immediate watch 会把图表渲染开销叠加到每次更新；
 // 节流到 150ms，保留响应性的同时显著降低多次微更新触发的 setOption 抖动。
 let renderTimer = null
 const throttledRender = () => {

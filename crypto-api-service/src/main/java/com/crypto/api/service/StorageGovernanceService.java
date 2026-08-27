@@ -629,7 +629,7 @@ public class StorageGovernanceService {
         if (!Files.exists(path)) {
             return new DockerAuditReport(Map.of(), false, "MISSING_FILE", "docker-audit-report-missing");
         }
-        // [C2] \u4E0D\u53EF\u8BFB\u6743\u9650\u662F rootless \u5BB9\u5668\u7684\u9884\u671F\u73AF\u5883\u9650\u5236\uFF08\u5377\u6587\u4EF6 uid \u4E0D\u5339\u914D\uFF09\uFF0C
+        // \u4E0D\u53EF\u8BFB\u6743\u9650\u662F rootless \u5BB9\u5668\u7684\u9884\u671F\u73AF\u5883\u9650\u5236\uFF08\u5377\u6587\u4EF6 uid \u4E0D\u5339\u914D\uFF09\uFF0C
         // \u4E0D\u5E94\u6BCF\u5468\u671F\u5237 WARN\uFF1B\u964D DEBUG\uFF0C\u5E76\u7528\u660E\u786E\u72B6\u6001\u7801\u533A\u5206\u300C\u5BA1\u8BA1\u672A\u542F\u7528\u300D\u4E0E\u300C\u771F\u5B9E\u635F\u574F\u300D\u3002
         if (!Files.isReadable(path)) {
             log.debug("Docker audit report not readable (rootless env expected): {}", reportPath);

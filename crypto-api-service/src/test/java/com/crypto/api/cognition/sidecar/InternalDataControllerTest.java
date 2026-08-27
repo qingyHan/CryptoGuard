@@ -30,6 +30,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -147,6 +148,21 @@ class InternalDataControllerTest {
     }
 
     @Test
+    void getModelOutcomeHitRateShouldKeepMetricsFiniteAndBoundHitCount() {
+        InternalDataController controller = newController();
+        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+                "sample_count", 2L,
+                "hit_count", 5L,
+                "avg_aligned_return_bps", Double.NaN)));
+
+        Map<?, ?> response = controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
+
+        Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
+        assertEquals(1.0d, (Double) hitRate.get("winRate"), 1e-9);
+        assertEquals(0.0d, (Double) hitRate.get("avgReturn30m"), 1e-9);
+    }
+
+    @Test
     void getModelOutcomeHitRateShouldReturnNullWhenDirectionSignalIsUnknown() {
         InternalDataController controller = newController();
 
@@ -182,6 +198,15 @@ class InternalDataControllerTest {
         assertEquals(List.of(), response.get("klines"));
         assertEquals("internal_data_unavailable", response.get("error"));
         assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void getKlineShouldRejectMalformedTimestampInsteadOfUsingCurrentTime() {
+        InternalDataController controller = newController();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> controller.getKline("BTC-USDT", "1m", "not-a-timestamp", null, 200));
+        verifyNoInteractions(clickHouseJdbcTemplate);
     }
 
     @Test
@@ -358,6 +383,23 @@ class InternalDataControllerTest {
         assertEquals(0, response.get("count"));
         assertEquals("internal_data_unavailable", response.get("error"));
         assertEquals("RuntimeException", response.get("errorType"));
+    }
+
+    @Test
+    void recallCasesRejectsNonFiniteVectorValuesBeforeDatabaseCall() {
+        InternalDataController controller = newController();
+
+        Object response = controller.recallCases(Map.of(
+                "vector", java.util.stream.Stream.concat(
+                        java.util.stream.Stream.of(Double.NaN),
+                        java.util.stream.Stream.generate(() -> 0.1d).limit(29)
+                ).toList(),
+                "k", 5));
+
+        assertEquals(
+                Map.of("error", "vector_values_must_be_finite_numbers"),
+                ((ResponseEntity<?>) response).getBody());
+        verifyNoInteractions(pgJdbcTemplate);
     }
 
     private static RuntimeException sensitiveFailure(String tableName) {

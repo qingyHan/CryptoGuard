@@ -24,9 +24,6 @@ import java.util.List;
  * 6. ATR (平均真实波幅)
  * 7. OBV (能量潮指标)
  * 8. SMA / EMA (移动平均)
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class TechnicalIndicators {

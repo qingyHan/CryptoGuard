@@ -13,7 +13,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * [P5-B4] 撮合口径封装透明性契约。
+ * 撮合口径封装透明性契约。
  *
  * <p>调研结论（2026-07-26）：{@link PaperTradingEngine} 是 {@link BacktestTradingEngine}
  * 的薄封装，撮合口径由构造统一——不存在"第二套撮合实现"。本测试守卫的是**封装层**：

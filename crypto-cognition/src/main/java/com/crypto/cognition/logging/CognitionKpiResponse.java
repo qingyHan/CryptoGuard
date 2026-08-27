@@ -9,9 +9,6 @@ import java.util.List;
 
 /**
  * 认知层追因决策 KPI 指标报告实体。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

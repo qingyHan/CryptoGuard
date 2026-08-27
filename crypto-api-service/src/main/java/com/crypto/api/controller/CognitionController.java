@@ -32,7 +32,10 @@ import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -73,6 +76,9 @@ import com.crypto.cognition.report.MonthlyReviewService;
 @RequestMapping("/api/cognition")
 @SuppressWarnings("deprecation") // 路由所有权表仍需引用待退役的 Java 降级实现。
 public class CognitionController {
+
+    private static final int CHAT_MESSAGE_MAX_LENGTH = 8_000;
+    private static final int KPI_EVENT_EXTRA_MAX_LENGTH = 16_384;
 
     private static final java.util.regex.Pattern SESSION_ID_PATTERN =
             java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$");
@@ -196,7 +202,7 @@ public class CognitionController {
      */
     @PostMapping("/feedback")
     @com.crypto.cognition.logging.RecordDecision(actionType = "SIGNAL_VERDICT")
-    public ApiResponse<Void> submitFeedback(@RequestBody FeedbackRequest request) {
+    public ApiResponse<Void> submitFeedback(@Valid @RequestBody FeedbackRequest request) {
         log.info("接收到风控决策反馈上报请求: alertId={}, action={}", request.getAlertId(), request.getDecisionAction());
         feedbackLogger.logFeedbackAsync(request);
         return ApiResponse.success(null);
@@ -245,7 +251,7 @@ public class CognitionController {
     }
 
     /**
-     * [卡 1.10] 接收前端 KPI 事件埋点（alert_view / alert_action / evidence_drilldown 等）。
+     * 接收前端 KPI 事件埋点（alert_view / alert_action / evidence_drilldown 等）。
      * <p>
      * 设计目标：以最低代价收集"用户从看到告警 → 完成决策"全生命周期的耗时分布，
      * 为退出门指标"告警→决策耗时下降 ≥ 30%"提供基线数据。
@@ -256,7 +262,7 @@ public class CognitionController {
      * </p>
      */
     @PostMapping("/kpi/event")
-    public ApiResponse<Void> trackKpiEvent(@RequestBody KpiEventRequest request) {
+    public ApiResponse<Void> trackKpiEvent(@Valid @RequestBody KpiEventRequest request) {
         if (request == null || request.getEventType() == null || request.getEventType().isBlank()) {
             return ApiResponse.success(null);
         }
@@ -276,14 +282,21 @@ public class CognitionController {
         return ApiResponse.success(null);
     }
 
-    /** [卡 1.10] KPI 事件埋点 DTO，与前端 trackKpiEvent payload 对齐。 */
+    /** KPI 事件埋点 DTO，与前端 trackKpiEvent payload 对齐。 */
     @Data
     public static class KpiEventRequest {
+        @NotBlank
+        @Size(max = 64)
         private String eventType;
+        @Size(max = 128)
         private String alertId;
+        @Size(max = 64)
         private String symbol;
+        @PositiveOrZero
+        @Max(86_400_000)
         private Long latencyMs;
         private Long clientTs;
+        @Size(max = KPI_EVENT_EXTRA_MAX_LENGTH)
         private String extra;
     }
 
@@ -297,8 +310,10 @@ public class CognitionController {
         @Size(min = 8, max = 64)
         @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
         private String sessionId;
+        @Size(max = 64)
         private String symbol;
         @NotBlank
+        @Size(max = CHAT_MESSAGE_MAX_LENGTH)
         private String message;
         @NotBlank
         @Size(min = 8, max = 64)
@@ -505,7 +520,10 @@ public class CognitionController {
 
     @Data
     public static class CepCompileRequest {
+        @Size(max = 64)
         private String symbol;
+        @NotBlank
+        @Size(max = 4_000)
         private String rule;
     }
 
@@ -514,7 +532,7 @@ public class CognitionController {
      */
     @PostMapping("/cep/compile")
     @com.crypto.cognition.logging.RecordDecision(actionType = "CEP_CHANGE")
-    public ApiResponse<String> compileCepRule(@RequestBody CepCompileRequest request) {
+    public ApiResponse<String> compileCepRule(@Valid @RequestBody CepCompileRequest request) {
         String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
         log.info("自然语言规则编译请求: symbol={}, rule='{}'", symbol, request.getRule());
         String compiledJson = cepRuleCompiler.compile(request.getRule(), symbol);
@@ -523,6 +541,8 @@ public class CognitionController {
 
     @Data
     public static class CepDryRunRequest {
+        @NotBlank
+        @Size(max = 64_000)
         private String compiledRuleJson;
     }
 
@@ -530,7 +550,8 @@ public class CognitionController {
      * 对实际可观测 K 线窗口执行受限的 1–2 步确定性 CEP 近似评估。
      */
     @PostMapping("/cep/dryrun")
-    public ApiResponse<CepRuleDryRunService.CepDryRunResult> dryRunCepRule(@RequestBody CepDryRunRequest request) {
+    public ApiResponse<CepRuleDryRunService.CepDryRunResult> dryRunCepRule(
+            @Valid @RequestBody CepDryRunRequest request) {
         log.info("规则 Dry-run 诊断回放请求");
         CepRuleDryRunService.CepDryRunResult result = cepRuleDryRunService.dryRun(request.getCompiledRuleJson());
         return ApiResponse.success(result);
@@ -538,8 +559,11 @@ public class CognitionController {
 
     @Data
     public static class SandboxReplayRequest {
+        @Size(max = 64)
         private String symbol;
+        @Size(max = 64)
         private String targetTime;
+        @Size(max = 256)
         private String excludeWhaleTxHash;
     }
 
@@ -548,7 +572,8 @@ public class CognitionController {
      */
     @PostMapping("/sandbox/replay")
     @com.crypto.cognition.logging.RecordDecision(actionType = "REPLAY_RUN")
-    public ApiResponse<CounterfactualReplayService.ReplayResult> replayCounterfactual(@RequestBody SandboxReplayRequest request) {
+    public ApiResponse<CounterfactualReplayService.ReplayResult> replayCounterfactual(
+            @Valid @RequestBody SandboxReplayRequest request) {
         String symbol = request.getSymbol() != null ? request.getSymbol() : "BTCUSDT";
         log.info("What-If 反事实模拟沙箱请求: symbol={}, targetTime={}, excludeHash={}",
                 symbol, request.getTargetTime(), request.getExcludeWhaleTxHash());
@@ -558,11 +583,17 @@ public class CognitionController {
 
     @Data
     public static class ShareReplayRequest {
+        @Size(max = 160)
         private String title;
+        @Size(max = 4_000)
         private String description;
+        @Size(max = 64)
         private String symbol;
+        @Size(max = 64)
         private String eventTime; // ISO-8601；无时区值按 UTC 业务时间解释。
+        @Size(max = 8_000)
         private String mutationSpec;
+        @Size(max = 8_000)
         private String postOutcomeAnalysis;
     }
 
@@ -570,7 +601,7 @@ public class CognitionController {
      * 匿名分享反事实 What-If 回放至公共画廊
      */
     @PostMapping("/sandbox/share")
-    public ApiResponse<String> shareReplay(@RequestBody ShareReplayRequest request) {
+    public ApiResponse<String> shareReplay(@Valid @RequestBody ShareReplayRequest request) {
         Long userId = requireAuthenticatedUserId();
         log.info("分享反事实回放请求: userId={}, title={}, symbol={}",
                 userId, request.getTitle(), request.getSymbol());
@@ -614,7 +645,7 @@ public class CognitionController {
      * 数据质量异常因果诊断接口 (3.1)。
      */
     @PostMapping("/diagnose")
-    public ApiResponse<DqDiagnoseResponse> diagnoseDqAnomalies(@RequestBody DqDiagnoseRequest request) {
+    public ApiResponse<DqDiagnoseResponse> diagnoseDqAnomalies(@Valid @RequestBody DqDiagnoseRequest request) {
         log.info("接收到数据质量因果自愈诊断请求: symbol={}, source={}, total={}",
                 request.getSymbol(), request.getSource(), request.getTotalCount());
         return ApiResponse.success(dqDiagnosisService.diagnose(request));
@@ -626,8 +657,11 @@ public class CognitionController {
 
     @Data
     public static class OpsDiagnoseRequest {
+        @Size(max = 64)
         private String serviceName;
+        @Size(max = 8_000)
         private String errorMessage;
+        @Size(max = 16_000)
         private String stackTrace;
     }
 
@@ -635,7 +669,8 @@ public class CognitionController {
      * 手动触发 Ops Copilot 故障归因分析接口 (3.4)
      */
     @PostMapping("/ops/diagnose")
-    public ApiResponse<OpsCopilotService.DiagnosisResult> diagnoseOps(@RequestBody OpsDiagnoseRequest request) {
+    public ApiResponse<OpsCopilotService.DiagnosisResult> diagnoseOps(
+            @Valid @RequestBody OpsDiagnoseRequest request) {
         log.info("接收到 Ops Copilot 手动故障诊断请求: service={}", request.getServiceName());
         if (opsCopilotService == null) {
             throw new IllegalStateException("OpsCopilotService is not initialized");
@@ -651,8 +686,13 @@ public class CognitionController {
     @Data
     public static class ScalingSuggestionsRequest {
         private FlinkScalingAdvisor.ScalingMetrics metrics;
+        @Size(max = 100)
         private List<FlinkScalingAdvisor.MacroCalendarEvent> events;
+        @Min(1)
+        @Max(64)
         private int currentParallelism;
+        @Min(1)
+        @Max(64)
         private int slotsPerTaskManager;
     }
 
@@ -660,7 +700,8 @@ public class CognitionController {
      * Flink 预测性智能化弹性扩缩容容量建议接口 (3.8)
      */
     @PostMapping("/scaling/suggestions")
-    public ApiResponse<FlinkScalingAdvisor.ScalingSuggestion> getScalingSuggestions(@RequestBody ScalingSuggestionsRequest request) {
+    public ApiResponse<FlinkScalingAdvisor.ScalingSuggestion> getScalingSuggestions(
+            @Valid @RequestBody ScalingSuggestionsRequest request) {
         log.info("接收到 Flink 弹性扩缩容建议评估请求");
         if (flinkScalingAdvisor == null) {
             throw new IllegalStateException("FlinkScalingAdvisor is not initialized");

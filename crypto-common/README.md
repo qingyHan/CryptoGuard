@@ -25,17 +25,17 @@ crypto-common
 - **`TradeEvent.java`**：全链路流转的最核心数据载体。涵盖交易哈希/ID、有符号的毫秒级时钟时延偏移度 (`clockSkewMs`)、多交易所标化币对，并通过双精度浮点数对齐金融级 DQ 规范。
 - **`AlertRecord.java`**：连接 Flink CEP 生成警报与 API 持久化警报的数据库实体。
   - > [!IMPORTANT]
-    > **防御性拷贝约束 [H-X2]**：为防范流处理及并发读取中的内存泄露与共享数据破坏，`AlertRecord` 在 `setMetadata` 方法中进行了显式的深覆盖（采用 `Map.copyOf`），避免 Lombok 直接暴露内部非只读集合。
+    > **防御性拷贝约束 **：为防范流处理及并发读取中的内存泄露与共享数据破坏，`AlertRecord` 在 `setMetadata` 方法中进行了显式的深覆盖（采用 `Map.copyOf`），避免 Lombok 直接暴露内部非只读集合。
 - **`KlineData.java` / `DqRejectedTradeEvent.java`**：为聚合流及被数据质量规则引擎拦截的毒丸（Quarantine）事件提供清晰的强类型协议。
 
 ### 2. 单事实源配置定义 (`constants/`)
-- **`KafkaTopics.java` [M-X3]**：**全平台 Kafka 主题的 Single Source of Truth (SSOT)**。
+- **`KafkaTopics.java` **：**全平台 Kafka 主题的 Single Source of Truth (SSOT)**。
   - 不再在任何子模块的 YAML 中定义魔数主题。
   - 所有生产、消费以及死信队列（`DLQ`）主题名称均在此静态收归，支持全编译期类型安全保障。
 - **`RedisKeys.java`**：定义包括指标临时缓存、分布式协调锁前缀（Scheduler coordinator）以及 JWT 吊销黑名单键在内的严格命名空间体系，采用标准的 `:` 符号分级。
 
 ### 3. 高性能工具类 (`utils/`)
-- **`JsonUtil.java` [H-X1/M-X5]**：
+- **`JsonUtil.java` **：
   - **Jackson 全局对齐**：静态构建了高度优化的 `ObjectMapper`，全局对齐 `NON_NULL` 排除、`yyyy-MM-dd HH:mm:ss` UTC 统一格式、以及 `BigDecimal` 强转平铺字符串（防范科学计数法精度丢失）。
   - **只读隔离**：将原 `getObjectMapper()` 标记为废弃，强制使用 `getReader()` 或 `getWriter()` 暴露不可变的 Jackson 读写器，规避运行期动态配置污染。
 - **`DateTimeUtil.java`**：统一处理多数据源的 ISO-8601 与本地时间转换，强制对齐零时区（UTC）。

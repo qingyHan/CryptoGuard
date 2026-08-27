@@ -10,7 +10,7 @@
 - [x] `query_funding_rate` 对真实 Binance API 返回资金费率与期现基差。
 - [x] 本地最小栈可启动，前端/API/Python/ClickHouse/登录/Flink 核心作业通过脚本校验。
 
-G0 最终通过。过程中发现并修复一个 P0-2 收尾问题：`docker-compose.yml` 未把 `COLLECTOR_DEPTH_*` 环境变量透传给 `crypto-collector` 容器，导致宿主机设置 `COLLECTOR_DEPTH_ENABLED=true` 后容器内仍关闭 depth。
+ 最终通过。过程中发现并修复一个 收尾问题：`docker-compose.yml` 未把 `COLLECTOR_DEPTH_*` 环境变量透传给 `crypto-collector` 容器，导致宿主机设置 `COLLECTOR_DEPTH_ENABLED=true` 后容器内仍关闭 depth。
 
 ## 启动命令
 
@@ -63,7 +63,7 @@ mvn -pl crypto-collector test
 Tests run: 132, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-P2 基线 collector 为 131，本次增加到 132，测试数只增不减。
+ 基线 collector 为 131，本次增加到 132，测试数只增不减。
 
 ## Depth 真实快照
 
@@ -103,14 +103,14 @@ redis TTL market:depth:binance:BTC-USDT -> 30
 
 ```json
 {
-  "symbol": "BTC-USDT",
-  "exchange": "binance",
-  "eventTime": 1781275884392,
-  "ingestTime": 1781275884392,
-  "bids": 20,
-  "asks": 20,
-  "stalenessMs": 57,
-  "lastUpdateId": 3189045018
+ "symbol": "BTC-USDT",
+ "exchange": "binance",
+ "eventTime": 1781275884392,
+ "ingestTime": 1781275884392,
+ "bids": 20,
+ "asks": 20,
+ "stalenessMs": 57,
+ "lastUpdateId": 3189045018
 }
 ```
 
@@ -135,8 +135,8 @@ import asyncio, json
 from app.agent.tools.query_funding_rate import QueryFundingRateTool
 
 async def main():
-    result = await QueryFundingRateTool().invoke({"symbol": "BTC-USDT"})
-    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+ result = await QueryFundingRateTool().invoke({"symbol": "BTC-USDT"})
+ print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 asyncio.run(main())
 PY
@@ -146,18 +146,18 @@ PY
 
 ```json
 {
-  "as_of": 1781275841000,
-  "basis": -10.287391300000309,
-  "basis_pct": -0.016175935210010945,
-  "exchange_symbol": "BTCUSDT",
-  "funding_rate": 9.62e-06,
-  "funding_rate_annualized_pct": 1.0533899999999998,
-  "funding_rate_pct": 0.000962,
-  "index_price": 63596.8873913,
-  "mark_price": 63586.6,
-  "next_funding_time": 1781280000000,
-  "source": "binance-fapi/premiumIndex",
-  "symbol": "BTC-USDT"
+ "as_of": 1781275841000,
+ "basis": -10.287391300000309,
+ "basis_pct": -0.016175935210010945,
+ "exchange_symbol": "BTCUSDT",
+ "funding_rate": 9.62e-06,
+ "funding_rate_annualized_pct": 1.0533899999999998,
+ "funding_rate_pct": 0.000962,
+ "index_price": 63596.8873913,
+ "mark_price": 63586.6,
+ "next_funding_time": 1781280000000,
+ "source": "binance-fapi/premiumIndex",
+ "symbol": "BTC-USDT"
 }
 ```
 

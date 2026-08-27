@@ -250,6 +250,7 @@ ensure_env() {
   set_env_default HOST_BIND_IP "127.0.0.1"
   set_env_default POSTGRES_HOST_PORT "15432"
   set_env_default COGNITION_PY_WORKERS "1"
+  set_env_default JAVA_OPTS "-Xms128m -Xmx640m -XX:+UseG1GC"
   set_env_default FEATURE_SNAPSHOT_PARALLELISM "1"
   set_env_default DQ_DIAGNOSTIC_PARALLELISM "1"
   set_env_default TRUST_SCORE_PARALLELISM "1"

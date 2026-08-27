@@ -7,9 +7,6 @@ import org.apache.flink.api.java.tuple.Tuple3;
 /**
  * 价格变化计算器
  * 计算时间窗口内的首尾K线,用于计算涨跌幅
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 public class PriceChangeCalculator implements
         AggregateFunction<KlineData, PriceChangeAccumulator, Tuple3<String, KlineData, KlineData>> {

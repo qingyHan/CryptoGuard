@@ -51,14 +51,11 @@ import java.util.function.Function;
  * 数据流向: Kafka(crypto-trades) → 数据质量过滤 → 去重(tradeId) → ClickHouse(dwd_trade_norm) + Kafka(crypto-trades-dwd)
  *
  * 与 TradeIngestJob 的区别:
- *   - TradeIngestJob: 原封不动落盘 ODS（含 raw_json），不做任何过滤
- *   - DwdEtlJob: 剥离 raw_json、过滤低质量数据（dqScore < 0.5）、
- *                按 tradeId 去重（防止 Kafka 重投/多交易所同ID）
+ * - TradeIngestJob: 原封不动落盘 ODS（含 raw_json），不做任何过滤
+ * - DwdEtlJob: 剥离 raw_json、过滤低质量数据（dqScore < 0.5）、
+ * 按 tradeId 去重（防止 Kafka 重投/多交易所同ID）
  *
  * 独立 consumer group 保证 ODS 和 DWD 两条链路互不影响。
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 public class DwdEtlJob {
@@ -131,7 +128,7 @@ public class DwdEtlJob {
         }
 
         // ========== 环境 ==========
-        // [L-F4] 默认 parallelism 与下游 KlineAggregationJob 对齐为 4，避免单 task 成为
+        // 默认 parallelism 与下游 KlineAggregationJob 对齐为 4，避免单 task 成为
         // 整个 DWD 链路瓶颈；可通过 --parallelism 覆盖。
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.getConfig().setGlobalJobParameters(params);
@@ -182,7 +179,7 @@ public class DwdEtlJob {
 
         DataStream<TradeEvent> dwdStream = routedStream
                 // Step 2: 按交易所 + symbol + tradeId 去重（tradeId 仅在单个交易所内唯一）
-                // [H-F6] tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
+                // tradeId 缺失时合成键改用 BigDecimal.stripTrailingZeros().toPlainString()，
                 // 避免 1.0 与 1.00 的 hashCode 不同导致同一笔被认为不重复。
                 .keyBy(DwdEtlJob::deduplicationKey)
                 .process(new TradeDeduplicator())

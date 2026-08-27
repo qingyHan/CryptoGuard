@@ -89,7 +89,7 @@ public class BacktestRunController {
     public ApiResponse<Map<String, Object>> createRun(@Valid @RequestBody BacktestParams params) {
         Timer.Sample timerSample = Timer.start();
         try {
-            // [M-A1] 单字段校验交给 BacktestParams 上的 jakarta.validation 注解 + @Valid 处理；
+            // 单字段校验交给 BacktestParams 上的 jakarta.validation 注解 + @Valid 处理；
             // 这里只保留跨字段约束（start < end），避免与 DTO 声明重复。
             if (params.getStartTime() >= params.getEndTime()) {
                 throw new BusinessException(BizCode.BACKTEST_PARAM_INVALID, "invalid time range: start must be < end");

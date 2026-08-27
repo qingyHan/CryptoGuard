@@ -4,7 +4,7 @@ import { devError } from './devLog'
 import { createRefreshBackoff } from './refreshBackoff'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
-// [C-08 修复] accessToken 不再写入 localStorage，改为模块内存变量持有，
+// accessToken 不再写入 localStorage，改为模块内存变量持有，
 // 抗 XSS（任意脚本无法通过 localStorage 直接窃取）；refreshToken 临时保留在
 // localStorage 以支持页面刷新后静默续签——后续可由后端改为 httpOnly Cookie。
 const REFRESH_TOKEN_KEY = 'refresh_token'
@@ -53,13 +53,13 @@ request.interceptors.request.use(
 // 响应拦截器 - 最简化版，确保错误不被静默吞噬
 let lastRateLimitToast = 0
 
-// [H-W2] 业务"非错误空状态"码白名单：后端约定 204 = no-content；
+// 业务"非错误空状态"码白名单：后端约定 204 = no-content；
 // 命中后不弹错，由业务层按 res.data 自行处理。
 const BUSINESS_EMPTY_CODES = new Set([204])
 // 业务错误码不弹 toast 的列表（保留必要静默路径）
 const SILENT_BUSINESS_CODES = new Set([401, 403])
 
-// [H-W1] 401 单飞刷新：并发请求只触发一次 refresh，其他请求挂起等待
+// 401 单飞刷新：并发请求只触发一次 refresh，其他请求挂起等待
 let refreshInFlight = null
 const refreshBackoff = createRefreshBackoff()
 
@@ -86,7 +86,7 @@ request.interceptors.response.use(
   (response) => {
     const res = response.data
     if (res && res.code !== undefined && res.code !== 200) {
-      // [H-W2] 空状态/受控业务码不弹错，业务层自行判断
+      // 空状态/受控业务码不弹错，业务层自行判断
       if (BUSINESS_EMPTY_CODES.has(res.code) || SILENT_BUSINESS_CODES.has(res.code)) {
         return res
       }
@@ -116,7 +116,7 @@ request.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    // [H-W1] 401 单飞刷新 + 重放原请求
+    // 401 单飞刷新 + 重放原请求
     if (status === 401 && originalConfig && !originalConfig.__retried401) {
       originalConfig.__retried401 = true
       // 排除 refresh / login 自身，避免死循环
@@ -143,7 +143,7 @@ request.interceptors.response.use(
       return request(originalConfig)
     }
 
-    // [H-W3] 主动取消 / AbortController 触发的 cancel，不弹错
+    // 主动取消 / AbortController 触发的 cancel，不弹错
     if (error.code === 'ERR_CANCELED' || axios.isCancel?.(error)) {
       return Promise.reject(error)
     }

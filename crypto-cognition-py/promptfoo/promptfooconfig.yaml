@@ -1,13 +1,13 @@
-# Why-Engine prompt 评测 — promptfoo 配置（§17 L3）
+# Why-Engine prompt 评测 — promptfoo 配置（评测规范）
 #
 # 运行：
-#   cd crypto-cognition-py
-#   npx promptfoo eval -c promptfoo/promptfooconfig.yaml
+# cd crypto-cognition-py
+# npx promptfoo eval -c promptfoo/promptfooconfig.yaml
 #
 # 该配置直接读取我们 200 条 golden_set/cases.jsonl 作 vars，对每个 case 调
 # 主/次两个 provider，使用 javascript assertions（citation + 禁忌词）评分。
 
-description: "Why-Engine Golden Set L3 评测"
+description: "Why-Engine Golden Set 评测"
 
 prompts:
   - file://../src/crypto_cognition_sidecar/why_engine/prompts/why_narrative.tmpl

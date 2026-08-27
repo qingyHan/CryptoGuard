@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.util.UUID;
 
 /**
- * [M-X2] 每个请求注入 traceId 到 MDC，配合 logback-spring.xml 在日志中输出。
+ * 每个请求注入 traceId 到 MDC，配合 logback-spring.xml 在日志中输出。
  * 优先使用前端 / 网关传入的 X-Trace-Id；缺失则生成 16 位 hex。
  * 同时把 traceId 回写到响应头，便于前端排障关联。
  */

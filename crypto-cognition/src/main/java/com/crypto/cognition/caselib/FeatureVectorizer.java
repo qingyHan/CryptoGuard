@@ -49,9 +49,6 @@ import java.util.List;
  *   <li>过去 5 周期能量潮 (OBV) 的累计变化率</li>
  *   <li>当前平均每笔交易的成交量 (Average Trade Size: Volume / Trades)</li>
  * </ol>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Component

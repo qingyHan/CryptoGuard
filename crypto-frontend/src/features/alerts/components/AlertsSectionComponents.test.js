@@ -90,7 +90,7 @@ describe('Alerts section components', () => {
     expect(wrapper.emitted('load-alerts')).toHaveLength(1)
   })
 
-  it('[P1-6] row dropdown emits view-chart / start-chat with the row', () => {
+  it(' row dropdown emits view-chart / start-chat with the row', () => {
     const wrapper = shallowMount(AlertsManagementCard, {
       props: {
         queryForm: { symbol: '', alertType: '', severity: '', isRead: '', lifecycleStatus: '' },

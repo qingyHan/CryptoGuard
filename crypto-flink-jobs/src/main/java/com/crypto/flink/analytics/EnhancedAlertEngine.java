@@ -29,10 +29,7 @@ import java.util.Map;
  *   <li>动态阈值：基于历史波动率自适应调整</li>
  *   <li>预警冷却：避免同一类型短时内重复预警</li>
  *   <li>智能降噪：过滤数据不足时的误报</li>
- * </ol>
- *
- * @author Qingyang Han
- * @since 1.0.0 (重构于 2.1.0：统一输出 AlertRecord，消除内部枚举分裂)
+ * </ol> (重构于 2.1.0：统一输出 AlertRecord，消除内部枚举分裂)
  */
 @Slf4j
 public class EnhancedAlertEngine implements Serializable {

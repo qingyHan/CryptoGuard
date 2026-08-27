@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 启动阶段只读取并验证配置，不执行外部 I/O。
+    # 启动阶段先读取并验证配置，再完成会话存储迁移和过期数据清理。
     s = get_settings()
     logger.info(
         "Cognition-py starting: env=%s host=%s port=%s workers=%s",
@@ -45,6 +45,12 @@ async def lifespan(app: FastAPI):
 
     session_store = get_session_store()
     await session_store.initialize()
+    try:
+        purged = await session_store.purge_expired_sessions(s.agent.agent_session_retention_days)
+        if purged:
+            logger.info("清理过期认知会话: count=%s", purged)
+    except Exception:
+        logger.warning("清理过期认知会话失败，保留现有数据继续启动", exc_info=True)
     try:
         yield
     finally:

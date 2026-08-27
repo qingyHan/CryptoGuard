@@ -21,9 +21,6 @@ import java.util.concurrent.TimeUnit;
  * 当 ClickHouse / Redis 均无数据时，直接调用 OKX REST API 获取最新行情。
  * 返回的数据会缓存到 Redis 30 秒以减少外部请求频率。
  * </p>
- *
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Slf4j
 @Service

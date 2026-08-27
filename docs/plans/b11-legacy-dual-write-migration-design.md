@@ -1,8 +1,8 @@
-# B11：遗留双写 Reader 迁移准入设计
+#：遗留双写 Reader 迁移准入设计
 
 > 状态：`PARTIAL + RUNTIME_PENDING`
 > 更新日期：2026-08-07
-> 对应路线图：[B11 legacy 双写收敛](roadmap.md#B11-遗留双写收敛)；实施状态与运行时边界见[实施证据台账](implementation-evidence-ledger.md#B11legacy-双写收敛)。
+> 对应路线图：(roadmap.md)；实施状态与运行时边界见[实施证据台账](implementation-evidence-ledger.md)。
 
 ## 1. 范围和非目标
 

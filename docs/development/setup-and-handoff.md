@@ -9,12 +9,12 @@ AI 或代码代理首次接手时还必须阅读 [`ai-codebase-handoff.md`](ai-c
 
 ```text
 crypto-common
-  ↑           ↑                 ↑
-collector   flink-jobs      crypto-cognition（确定性能力与迁移期降级）
-                                  ↑
+ ↑ ↑ ↑
+collector flink-jobs crypto-cognition（确定性能力与迁移期降级）
+ ↑
 Vue / Python SDK → crypto-api-service → crypto-cognition-py
-                         ↑                  │
-                         └── /api/internal ─┘
+ ↑ │
+ └── /api/internal ─┘
 ```
 
 | 模块 | 唯一职责 | 不应承担 |
@@ -53,7 +53,7 @@ Java 模块依赖只允许指向 `crypto-common`；API 额外允许依赖迁移�
 
 ```text
 输入/配置 → 校验与规范化 → 内部模型/策略 → 存储或缓存
-         → 序列化/公开投影 → Java/Python/前端/SDK 消费者 → 测试/文档/运维
+ → 序列化/公开投影 → Java/Python/前端/SDK 消费者 → 测试/文档/运维
 ```
 
 新增字段要核查构造、默认值、校验、复制、持久化、序列化、反序列化和消费者。
@@ -104,10 +104,10 @@ JaCoCo 下限是 ratchet，不是质量目标终点。`crypto-flink-jobs/pom.xml
 
 ## 5. 评审规则
 
-- P0：正在发生的安全、数据丢失或生产关键故障。
-- P1：合并前必须解决的正确性、安全、契约或架构边界缺陷。
-- P2：应解决的可维护性、可测试性、性能或可运维性缺陷。
-- P3：局部一致性和清晰度。
+-：正在发生的安全、数据丢失或生产关键故障。
+-：合并前必须解决的正确性、安全、契约或架构边界缺陷。
+-：应解决的可维护性、可测试性、性能或可运维性缺陷。
+-：局部一致性和清晰度。
 
 每个阻塞问题必须记录证据、违反的不变量、失败方式、影响面和最低可接受修复。
 文件超过 400–500 行、函数超过 40–60 行只是调查信号；按职责和变更原因拆分，不按数字拆分。
@@ -121,10 +121,10 @@ JaCoCo 下限是 ratchet，不是质量目标终点。`crypto-flink-jobs/pom.xml
 ## 7. 接手顺序
 
 1. 阅读 `docs/README.md`、架构说明、本指南、`docs/plans/roadmap.md`、实施证据台账和有效 ADR；
-   带日期 review 只在核对当前源码/契约后作为历史证据阅读；
+ 带日期 review 只在核对当前源码/契约后作为历史证据阅读；
 2. 执行离线门禁，确认本机 JDK 21、Python 3.12、Node 22；
 3. 从 `docs/plans/roadmap.md` 选择一个具有验收口径的能力，并用
-   `docs/plans/implementation-evidence-ledger.md` 核对状态和运行时边界，不直接从历史报告复制任务；
+ `docs/plans/implementation-evidence-ledger.md` 核对状态和运行时边界，不直接从历史报告复制任务；
 4. 先画完整变更面，再修改；运行态无法验证时明确标记，不伪造完成；
 5. 提交前更新公共契约、ADR/架构或运行手册中真正受影响的部分。
 
