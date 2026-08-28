@@ -97,6 +97,7 @@ ensure_env() {
 
   set_env_default COGNITION_PY_INTERNAL_TOKEN "$(random_secret)"
   set_env_default JAVA_API_INTERNAL_TOKEN "$(random_secret)"
+  set_env_default COGNITION_PRINCIPAL_SIGNING_SECRET "$(random_secret)"
 }
 
 ensure_env

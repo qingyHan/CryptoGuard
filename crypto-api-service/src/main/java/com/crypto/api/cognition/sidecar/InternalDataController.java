@@ -26,7 +26,7 @@ import java.util.function.Supplier;
 /**
  * Internal Data API — Python AI Sidecar 回调专用
  * <p>
- * 当 Python 端的 ReAct Tool / Evidence Source 需要读取 Java 业务数据库时，
+ * 当 Python 端的受限工具/证据源需要读取 Java 业务数据库时，
  * 通过本 Controller 暴露的 /api/internal/* 接口拉取。
  * </p>
  * <p>
@@ -36,7 +36,6 @@ import java.util.function.Supplier;
  * <b>注意</b>：本接口不对外暴露，应通过 nginx / k8s NetworkPolicy 限制只允许内部容器访问。
  * </p>
  *
- * @author Qingyang Han
  */
 @Slf4j
 @RestController
@@ -337,9 +336,10 @@ public class InternalDataController {
             @RequestParam String symbol,
             @RequestParam String ts) {
         try {
-            String sql = "SELECT std_symbol AS symbol, ts AS snapshot_time, rsi, macd AS macd_hist, " +
-                    "vol AS volatility, vol AS volume_zscore, trend AS regime, " +
-                    "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash " +
+            String sql = "SELECT std_symbol AS symbol, timeframe, ts AS snapshot_time, rsi, " +
+                    "macd_ratio, realized_volatility_20, trend AS regime, vol AS volume, " +
+                    "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
+                    "closed_at, available_at, feature_spec_digest " +
                     "FROM ads_feature_snapshot_1m WHERE std_symbol = ? AND ts <= ? " +
                     "ORDER BY ts DESC LIMIT 1";
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql, symbol, parseTs(ts));
@@ -415,36 +415,56 @@ public class InternalDataController {
     }
 
     // ─────────────────────────────────────────────────────────────────
-    // 案例库召回 (POST: 30 维特征向量 + k → pgvector)
+    // 案例库召回：查询事件必须由 Java 解析，模型不得提交任意向量。
     // ─────────────────────────────────────────────────────────────────
     @PostMapping("/cases/recall")
     public Object recallCases(
             @RequestBody Map<String, Object> body) {
         try {
-            Object vec = body.get("vector");
+            Object eventIdValue = body.get("eventId");
+            if (!(eventIdValue instanceof String eventId)
+                    || eventId.isBlank()
+                    || eventId.length() > 128
+                    || !eventId.matches("[A-Za-z0-9][A-Za-z0-9._:-]*")) {
+                return ResponseEntity.status(400).body(Map.of("error", "event_id_is_invalid"));
+            }
             Object kObj = body.getOrDefault("k", 5);
             if (!(kObj instanceof Number)) {
                 return ResponseEntity.status(400).body(Map.of("error", "k_must_be_numeric"));
             }
             int k = Math.max(1, Math.min(((Number) kObj).intValue(), 20));
-            if (!(vec instanceof List<?> list) || list.size() != 30) {
-                return ResponseEntity.status(400).body(Map.of("error", "vector_must_be_30_dim"));
+            Map<String, Object> representation = pgJdbcTemplate.queryForMap(
+                    "SELECT representation_vector::text AS vector, representation_digest "
+                            + "FROM cog_case_library WHERE case_id = ? "
+                            + "AND status IN ('PENDING', 'COMPLETED') LIMIT 1",
+                    eventId);
+            String pgVec = representation == null ? null : String.valueOf(representation.get("vector"));
+            String digest = representation == null ? null : String.valueOf(representation.get("representation_digest"));
+            if (pgVec == null || pgVec.isBlank() || "null".equalsIgnoreCase(pgVec)
+                    || !com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST.equalsIgnoreCase(digest)) {
+                return Map.of(
+                        "cases", List.of(),
+                        "count", 0,
+                        "available", false,
+                        "error", "case_representation_unavailable",
+                        "representation", "case-technical-30d-l2");
             }
-            List<String> coordinates = new ArrayList<>(list.size());
-            for (Object value : list) {
-                if (!(value instanceof Number number) || !Double.isFinite(number.doubleValue())) {
-                    return ResponseEntity.status(400).body(Map.of("error", "vector_values_must_be_finite_numbers"));
-                }
-                coordinates.add(String.format(Locale.ROOT, "%.6f", number.doubleValue()));
-            }
-            String pgVec = "[" + String.join(",", coordinates) + "]";
             String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
                     "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
-                    "status, created_at, 1.0 - (feature_vector <=> ?::vector) AS similarity " +
+                    "status, created_at, 1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
                     "FROM cog_case_library WHERE status = 'COMPLETED' " +
-                    "ORDER BY feature_vector <=> ?::vector LIMIT ?";
-            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(sql, pgVec, pgVec, k);
-            return Map.of("cases", cases, "count", cases.size());
+                    "AND representation_vector IS NOT NULL " +
+                    "AND representation_digest = ? AND case_id <> ? " +
+                    "ORDER BY representation_vector <-> ?::vector LIMIT ?";
+            List<Map<String, Object>> cases = pgJdbcTemplate.queryForList(
+                    sql, pgVec, com.crypto.cognition.caselib.PgvectorClient.REPRESENTATION_DIGEST,
+                    eventId, pgVec, k);
+            return Map.of(
+                    "cases", cases,
+                    "count", cases.size(),
+                    "available", true,
+                    "representation", "case-technical-30d-l2",
+                    "provenance", "OBSERVED");
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: reason={}", failureReason(e));
             return Map.of(

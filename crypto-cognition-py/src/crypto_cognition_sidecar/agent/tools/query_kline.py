@@ -27,8 +27,17 @@ class QueryKlineTool(AbstractTool):
                     "limit": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 200},
                 },
                 "required": ["symbol"],
+                "additionalProperties": False,
             },
-            output_schema={"type": "object", "properties": {"klines": {"type": "array"}}},
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "klines": {"type": "array"},
+                    "count": {"type": "integer", "minimum": 0},
+                },
+                "required": ["klines", "count"],
+                "additionalProperties": False,
+            },
             cost_tokens_estimate=0,
             latency_p95_ms=80,
         )

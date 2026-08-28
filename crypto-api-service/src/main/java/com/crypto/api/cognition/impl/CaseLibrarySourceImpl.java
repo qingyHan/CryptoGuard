@@ -18,8 +18,6 @@ import java.util.Map;
  * 遵循平台架构设计规范。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Primary

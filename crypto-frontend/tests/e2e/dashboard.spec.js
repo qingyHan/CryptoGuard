@@ -8,9 +8,6 @@
  * 4. 服务健康灯初始渲染
  * 5. WebSocket 状态 badge 展示
  * 6. 刷新按钮触发重新请求
- *
- * @author Qingyang Han
- * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
 import { expectNoAccessibilityViolations } from './support/accessibility.js'

@@ -7,8 +7,6 @@ package com.crypto.common.utils;
  * 所有 WebSocket 客户端和服务层应使用此类，避免重复实现。
  * </p>
  *
- * @author Crypto Team
- * @since 1.0.0
  */
 public final class SymbolUtils {
 

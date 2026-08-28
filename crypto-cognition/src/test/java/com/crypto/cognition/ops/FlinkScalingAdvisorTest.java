@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * FlinkScalingAdvisor 单元测试类
  *
- * @author Qingyang Han
  */
 public class FlinkScalingAdvisorTest {
 

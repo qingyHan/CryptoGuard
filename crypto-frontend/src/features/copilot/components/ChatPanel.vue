@@ -136,7 +136,7 @@ const copyTraceId = () => {
     .then(() => ElMessage.success('Trace ID 已复制'))
     .catch(() => ElMessage.error('复制失败，请手动选择 Trace ID'))
 }
-// 长时 ReAct 推理的中止控制器 + 输入草稿持久化
+// 长时调查工作流的中止控制器 + 输入草稿持久化
 const chatAbort = ref(null)
 const DRAFT_KEY = 'copilot:chat:draft'
 
@@ -564,7 +564,7 @@ const handleSendMessage = async () => {
         messages.value.push({
           messageId: 'err-' + Date.now(),
           sender: 'agent',
-          content: `**推理大脑执行故障**:\n\n> 智能决策模块在 Thought-Action-Observation 闭环计算中由于底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
+          content: `**推理大脑执行故障**:\n\n> 智能决策模块在受限工具调用与证据校验链路中遇到底层超时或异常断流。\n\n我们将平滑降级，提示您检查 ClickHouse 数据库或大模型 API Key。`,
           createdAt: new Date().toISOString()
         })
         scrollToBottom()

@@ -17,8 +17,6 @@ import java.util.List;
  * 将 DqDiagnosticJob 计算输出的智能诊断结果及自愈联动处方持久化到 ClickHouse ads_dq_diagnosis 表中。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Slf4j
 public class DqDiagnosisClickHouseSink implements Sink<DqDiagnosisRecord> {

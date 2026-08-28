@@ -18,8 +18,6 @@ import java.sql.SQLException;
  * 实现同一 Sink 兼容所有时间周期。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 public class DwsKlineClickHouseSink implements Sink<KlineData> {

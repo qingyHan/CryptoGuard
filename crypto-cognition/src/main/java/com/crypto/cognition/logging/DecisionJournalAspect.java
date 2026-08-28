@@ -18,9 +18,6 @@ import java.util.Map;
  * 异步且不干扰主流程地将决策动作和相关特征快照记录至 MySQL 数据库。
  * </p>
  *
- * @author Qingyang Han
- * @author Antigravity
- * @since 1.0.0
  */
 @Aspect
 @Component

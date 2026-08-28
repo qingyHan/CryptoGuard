@@ -53,6 +53,20 @@ async def test_readiness_fails_when_a_required_dependency_is_unreachable(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_readiness_fails_until_session_store_migration_is_ready(monkeypatch):
+    monkeypatch.setattr(health, "get_settings", lambda: _settings(llm_configured=True))
+    monkeypatch.setattr(health, "_probe_redis", AsyncMock(return_value=True))
+    monkeypatch.setattr(health, "_probe_postgres", AsyncMock(return_value=True))
+    monkeypatch.setattr(health, "_probe_clickhouse", AsyncMock(return_value=True))
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(session_store_ready=False)))
+    result = await health.ready(request)
+
+    assert result["ready"] is False
+    assert result["checks"]["session_store_ready"] is False
+
+
+@pytest.mark.asyncio
 async def test_production_readiness_requires_llm_configuration(monkeypatch):
     monkeypatch.setattr(health, "get_settings", lambda: _settings(env="prod"))
     monkeypatch.setattr(health, "_probe_redis", AsyncMock(return_value=True))
@@ -79,3 +93,17 @@ async def test_local_no_llm_flag_overrides_dotenv_configuration(monkeypatch):
     assert result["degraded"] is True
     assert result["inferenceMode"] == "deterministic"
     assert result["checks"]["llm_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_capabilities_reports_each_ai_boundary_without_hiding_llm_absence(monkeypatch):
+    monkeypatch.setattr(health, "get_settings", lambda: _settings(llm_configured=False))
+
+    result = await health.capabilities()
+
+    assert result["factsOnly"]["status"] == "AVAILABLE"
+    assert result["agent"] == {
+        "status": "UNAVAILABLE",
+        "reason": "LLM_NOT_CONFIGURED",
+    }
+    assert result["knowledge"]["reason"] == "KNOWLEDGE_INDEX_NOT_CONFIGURED"

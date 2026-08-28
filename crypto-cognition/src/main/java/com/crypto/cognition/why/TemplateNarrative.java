@@ -46,6 +46,8 @@ public class TemplateNarrative {
                     .analogies(Collections.emptyList())
                     .nodes(Collections.emptyList())
                     .model("local_template_fallback")
+                    .executionPath("DETERMINISTIC_FALLBACK")
+                    .degradedReason(errorReason)
                     .correlationId(correlationId)
                     .build();
         }
@@ -71,6 +73,8 @@ public class TemplateNarrative {
                     .analogies(Collections.emptyList())
                     .nodes(availableNodes)
                     .model("local_template_fallback")
+                    .executionPath("DETERMINISTIC_FALLBACK")
+                    .degradedReason(errorReason)
                     .correlationId(correlationId)
                     .build();
         }
@@ -133,7 +137,8 @@ public class TemplateNarrative {
         for (EvidenceNode node : caseNodes) {
             analogies.add(WhyResponse.Analogy.builder()
                     .caseId(node.getNodeId())
-                    .postOutcomePct(0.0) // 本地模板默认设为 0.0
+                    .postOutcomePct(null)
+                    .outcomeStatus("WAITING_DATA")
                     .similarity(node.getRelevanceScore())
                     .build());
         }
@@ -162,6 +167,8 @@ public class TemplateNarrative {
                 .analogies(analogies)
                 .nodes(availableNodes)
                 .model("local_template_fallback")
+                .executionPath("DETERMINISTIC_FALLBACK")
+                .degradedReason(errorReason)
                 .correlationId(correlationId)
                 .build();
     }

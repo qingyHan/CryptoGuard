@@ -264,6 +264,32 @@
               analysisData.model || 'DeepSeek-R1'
             }}</el-tag>
           </div>
+          <div class="audit-row">
+            <span class="label">执行路径:</span>
+            <el-tag
+              size="small"
+              :type="
+                (analysisData.execution_path || analysisData.executionPath) === 'SIDECAR'
+                  ? 'success'
+                  : 'warning'
+              "
+            >
+              {{
+                (analysisData.execution_path || analysisData.executionPath) === 'SIDECAR'
+                  ? '认知引擎'
+                  : (analysisData.execution_path || analysisData.executionPath) ===
+                      'DETERMINISTIC_FALLBACK'
+                    ? '确定性降级'
+                    : '路径未知'
+              }}
+            </el-tag>
+            <span
+              v-if="analysisData.degraded_reason || analysisData.degradedReason"
+              class="degraded-reason"
+            >
+              原因：{{ analysisData.degraded_reason || analysisData.degradedReason }}
+            </span>
+          </div>
           <div class="audit-row font-mono">
             <span
               >时延:
@@ -727,8 +753,20 @@ const getNodeBriefDescription = (node) => {
           return `链上转移：巨鲸钱包地址划转 ${tx.amount} ${tx.asset}`
         }
         return '巨额加密资产链上转移事件'
-      case 'CASE_HISTORY':
-        return `相似案例：余弦相似度 ${(node.relevanceScore * 100).toFixed(0)}%，事后 30min 浮动 ${payloadObj.postOutcomePct || 0}%`
+      case 'CASE_HISTORY': {
+        const outcome = Number(payloadObj.postOutcomePct ?? payloadObj.post_outcome_pct)
+        const status = String(
+          payloadObj.outcomeStatus ?? payloadObj.outcome_status ?? 'UNAVAILABLE'
+        ).toUpperCase()
+        const outcomeText = Number.isFinite(outcome)
+          ? `${outcome >= 0 ? '+' : ''}${(outcome * 100).toFixed(2)}%`
+          : status === 'WAITING_DATA'
+            ? '待结算'
+            : status === 'UNAVAILABLE'
+              ? '不可用'
+              : '结果未知'
+        return `相似案例：余弦相似度 ${(node.relevanceScore * 100).toFixed(0)}%，事后 30min 浮动 ${outcomeText}`
+      }
       case 'MODEL_PREDICTION':
         return `量化AI预测：模型判定下一周期趋势为【${payloadObj.direction === 'UP' ? '看涨 (UP)' : '看跌 (DOWN)'}】，置信度 ${((payloadObj.confidence || 0.5) * 100).toFixed(0)}%`
       default:

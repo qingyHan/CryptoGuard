@@ -48,12 +48,14 @@ import java.util.Set;
 public class FeatureSnapshotJob {
 
     static final int MIN_REQUIRED_BARS = 30;
+    static final int MODEL_WINDOW_BARS = 120;
     static final int RSI_PERIOD = 14;
     static final int FAST_EMA_PERIOD = 12;
     static final int SLOW_EMA_PERIOD = 26;
     static final int TREND_EMA_PERIOD = 20;
     static final BigDecimal TREND_UPPER_RATIO = new BigDecimal("1.0010");
     static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
+    static final String FEATURE_SPEC_DIGEST = "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5";
 
     public static void main(String[] args) throws Exception {
         final ParameterTool params = ParameterTool.fromArgs(args);
@@ -66,7 +68,7 @@ public class FeatureSnapshotJob {
                 "jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC");
         String clickhousePassword = FlinkJobParameterUtils.resolveClickHousePassword(params);
         int lookbackBars = Math.max(MIN_REQUIRED_BARS, params.getInt("feature.lookback.bars", 120));
-        String featureVersion = params.get("feature.version", "technical-1m-v1");
+        String featureVersion = params.get("feature.version", "technical-1m");
         Set<String> enabledTimeframes = parseTimeframes(params.get("feature.timeframes", "1m"));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -135,7 +137,11 @@ public class FeatureSnapshotJob {
         if (continuous.size() < MIN_REQUIRED_BARS) {
             return null;
         }
-        int safeLookback = Math.max(MIN_REQUIRED_BARS, lookbackBars);
+        if ("1m".equals(timeframe) && continuous.size() < MODEL_WINDOW_BARS) {
+            return null;
+        }
+        int minimumWindow = "1m".equals(timeframe) ? MODEL_WINDOW_BARS : MIN_REQUIRED_BARS;
+        int safeLookback = Math.max(minimumWindow, lookbackBars);
         List<KlineData> window = continuous.subList(
                 Math.max(0, continuous.size() - safeLookback),
                 continuous.size());
@@ -151,7 +157,14 @@ public class FeatureSnapshotJob {
 
         BigDecimal rsi = TechnicalFeatureSnapshotCalculator.calculateRsi(closes, RSI_PERIOD);
         BigDecimal macd = TechnicalFeatureSnapshotCalculator.calculateMacd(closes, FAST_EMA_PERIOD, SLOW_EMA_PERIOD);
-        if (rsi == null || macd == null) {
+        BigDecimal macdRatio = "1m".equals(timeframe)
+                ? TechnicalFeatureSnapshotCalculator.calculateMacdRatio(closes, FAST_EMA_PERIOD, SLOW_EMA_PERIOD)
+                : null;
+        BigDecimal realizedVolatility20 = "1m".equals(timeframe)
+                ? TechnicalFeatureSnapshotCalculator.calculateRealizedVolatility(closes, 20)
+                : null;
+        if (rsi == null || macd == null || ("1m".equals(timeframe)
+                && (macdRatio == null || realizedVolatility20 == null))) {
             return null;
         }
         String trend = TechnicalFeatureSnapshotCalculator.detectTrend(
@@ -159,8 +172,17 @@ public class FeatureSnapshotJob {
         BigDecimal volume = safeScale(latest.getVolume(), 8);
         String featureVersion = resolveFeatureVersion(baseFeatureVersion, timeframe);
         int actualLookbackBars = window.size();
+        LocalDateTime closedAt = normalizedCloseTime(latest, timeframe);
+        if (closedAt == null) {
+            return null;
+        }
+        LocalDateTime availableAt = LocalDateTime.now(java.time.ZoneOffset.UTC);
+        if (availableAt.isBefore(closedAt)) {
+            availableAt = closedAt;
+        }
         String featureSetHash = featureSetHash(
-                stdSymbol, timeframe, ts, featureVersion, actualLookbackBars, rsi, macd, volume, trend);
+                stdSymbol, timeframe, ts, featureVersion, actualLookbackBars, rsi, macd, volume,
+                macdRatio, realizedVolatility20, trend, closedAt);
 
         return FeatureSnapshot.builder()
                 .stdSymbol(stdSymbol)
@@ -169,12 +191,17 @@ public class FeatureSnapshotJob {
                 .rsi(rsi.setScale(4, RoundingMode.HALF_UP))
                 .macd(macd.setScale(6, RoundingMode.HALF_UP))
                 .vol(volume)
+                .macdRatio(macdRatio.setScale(10, RoundingMode.HALF_UP))
+                .realizedVolatility20(realizedVolatility20.setScale(10, RoundingMode.HALF_UP))
                 .trend(trend)
                 .featureVersion(featureVersion)
                 .sourceWindowStart(normalizedOpenTime(window.get(0)))
-                .sourceWindowEnd(ts)
+                .sourceWindowEnd(closedAt)
                 .lookbackBars(actualLookbackBars)
                 .featureSetHash(featureSetHash)
+                .closedAt(closedAt)
+                .availableAt(availableAt)
+                .featureSpecDigest("1m".equals(timeframe) ? FEATURE_SPEC_DIGEST : "")
                 .build();
     }
 
@@ -195,11 +222,14 @@ public class FeatureSnapshotJob {
 
     static String resolveFeatureVersion(String baseFeatureVersion, String timeframe) {
         String base = baseFeatureVersion == null || baseFeatureVersion.isBlank()
-                ? "technical-1m-v1"
+                ? "technical-1m"
                 : baseFeatureVersion.trim();
         String safeTimeframe = normalizeTimeframe(timeframe);
         if ("1m".equalsIgnoreCase(safeTimeframe)) {
             return base;
+        }
+        if (base.endsWith("-1m")) {
+            return base.substring(0, base.length() - 2) + safeTimeframe;
         }
         if (base.contains("-1m-")) {
             return base.replace("-1m-", "-" + safeTimeframe + "-");
@@ -214,6 +244,26 @@ public class FeatureSnapshotJob {
     static LocalDateTime normalizedOpenTime(KlineData kline) {
         LocalDateTime ts = kline.getOpenTime() != null ? kline.getOpenTime() : kline.getCloseTime();
         return ts == null ? null : ts.withSecond(0).withNano(0);
+    }
+
+    static LocalDateTime normalizedCloseTime(KlineData kline, String timeframe) {
+        if (kline == null) {
+            return null;
+        }
+        LocalDateTime close = kline.getCloseTime();
+        if (close == null && kline.getOpenTime() != null) {
+            Duration interval = timeframeDuration(timeframe);
+            close = interval == null ? null : kline.getOpenTime().plus(interval);
+        }
+        return close == null ? null : close.withNano(0);
+    }
+
+    private static LocalDateTime normalizedCloseTimeFromOpen(LocalDateTime openTime, String timeframe) {
+        if (openTime == null) {
+            return null;
+        }
+        Duration interval = timeframeDuration(timeframe);
+        return interval == null ? null : openTime.plus(interval).withSecond(0).withNano(0);
     }
 
     static List<KlineData> continuousSuffix(List<KlineData> ordered, String timeframe) {
@@ -283,7 +333,10 @@ public class FeatureSnapshotJob {
             BigDecimal rsi,
             BigDecimal macd,
             BigDecimal volume,
-            String trend) {
+            BigDecimal macdRatio,
+            BigDecimal realizedVolatility20,
+            String trend,
+            LocalDateTime closedAt) {
         String payload = String.join("|",
                 stdSymbol == null ? "" : stdSymbol,
                 timeframe == null ? "" : timeframe,
@@ -293,7 +346,11 @@ public class FeatureSnapshotJob {
                 rsi == null ? "" : rsi.toPlainString(),
                 macd == null ? "" : macd.toPlainString(),
                 volume == null ? "" : volume.toPlainString(),
-                trend == null ? "" : trend);
+                macdRatio == null ? "" : macdRatio.toPlainString(),
+                realizedVolatility20 == null ? "" : realizedVolatility20.toPlainString(),
+                trend == null ? "" : trend,
+                closedAt == null ? "" : closedAt.toString(),
+                FEATURE_SPEC_DIGEST);
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
@@ -344,7 +401,8 @@ public class FeatureSnapshotJob {
             long key = openTime.atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
             String symbol = SymbolUtils.normalizeSymbol(kline.getSymbol());
             String timeframe = normalizeTimeframe(kline.getInterval());
-            windowState.put(key, new KlinePoint(symbol, timeframe, openTime, kline.getClose(), kline.getVolume()));
+            windowState.put(key, new KlinePoint(symbol, timeframe, openTime, kline.getClose(), kline.getVolume(),
+                    kline.getCloseTime()));
 
             // 收集所有 entries 排序；超出 lookback 则删除最早。
             // 对热门 symbol，一次性遍历 ~lookbackBars 个条目，开销远小于全 List 回写。
@@ -365,6 +423,7 @@ public class FeatureSnapshotJob {
                         .symbol(p.getSymbol())
                         .interval(p.getTimeframe())
                         .openTime(p.getOpenTime())
+                        .closeTime(p.getCloseTime())
                         .close(p.getClose())
                         .volume(p.getVolume())
                         .build());
@@ -413,6 +472,9 @@ public class FeatureSnapshotJob {
                         .symbol(point.getSymbol())
                         .interval(point.getTimeframe())
                         .openTime(point.getOpenTime())
+                        .closeTime(point.getCloseTime() == null
+                                ? normalizedCloseTimeFromOpen(point.getOpenTime(), point.getTimeframe())
+                                : point.getCloseTime())
                         .closeTime(point.getOpenTime() == null ? null : point.getOpenTime().plusSeconds(59))
                         .open(point.getClose())
                         .high(point.getClose())
@@ -434,18 +496,25 @@ public class FeatureSnapshotJob {
         private String symbol;
         private String timeframe;
         private LocalDateTime openTime;
+        private LocalDateTime closeTime;
         private BigDecimal close;
         private BigDecimal volume;
 
         public KlinePoint() {
         }
 
-        KlinePoint(String symbol, String timeframe, LocalDateTime openTime, BigDecimal close, BigDecimal volume) {
+        KlinePoint(String symbol, String timeframe, LocalDateTime openTime, BigDecimal close, BigDecimal volume,
+                LocalDateTime closeTime) {
             this.symbol = symbol;
             this.timeframe = timeframe;
             this.openTime = openTime;
             this.close = close;
             this.volume = volume;
+            this.closeTime = closeTime;
+        }
+
+        KlinePoint(String symbol, String timeframe, LocalDateTime openTime, BigDecimal close, BigDecimal volume) {
+            this(symbol, timeframe, openTime, close, volume, null);
         }
 
         public String getSymbol() {
@@ -470,6 +539,14 @@ public class FeatureSnapshotJob {
 
         public void setOpenTime(LocalDateTime openTime) {
             this.openTime = openTime;
+        }
+
+        public LocalDateTime getCloseTime() {
+            return closeTime;
+        }
+
+        public void setCloseTime(LocalDateTime closeTime) {
+            this.closeTime = closeTime;
         }
 
         public BigDecimal getClose() {

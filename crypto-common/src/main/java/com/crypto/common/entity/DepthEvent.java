@@ -26,8 +26,6 @@ import java.util.List;
  * <p>bids 按价格<b>降序</b>（bids[0] = 买一，最高买价）；asks 按价格<b>升序</b>
  * （asks[0] = 卖一，最低卖价）。这是交易所推流的天然顺序，下游可直接取 [0] 算价差。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Data
 @Builder

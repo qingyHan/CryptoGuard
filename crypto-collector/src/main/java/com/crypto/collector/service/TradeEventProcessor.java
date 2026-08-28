@@ -41,8 +41,6 @@ import java.util.function.ObjLongConsumer;
  * </ul>
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 @Component

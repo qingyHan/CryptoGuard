@@ -19,8 +19,6 @@ import java.util.List;
  * 至少需要 15 根 K 线（14 + 1）才能产生第一个有效 RSI 值。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Component
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)

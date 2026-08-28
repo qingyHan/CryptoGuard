@@ -22,7 +22,8 @@ import java.util.*;
  * <p>
  * 该服务实现了 {@link CaseLibrarySource} 接口，作为特征库与推理图谱的桥梁。
  * 主要职责包括：
- * 1. 实时相似案例检索召回：计算当前事件的 30 维高维手工特征向量，持久化 pending 事件，并从 pgvector 数据库中召回 Top-K 余弦相似度最高的多维度历史案例；
+ * 1. 实时相似案例检索召回：计算当前事件的 30 维技术表征，持久化待回标事件，并从 pgvector
+ *    在同一表征摘要下按 L2 距离召回 Top-K 历史案例；
  * 2. 后台定时回标：异步拉取已发生 2 小时以上的 pending 案例，通过 {@link KlineSource} 查询其后市的 K 线序列，精准计算 30 分钟和 2 小时区间的价格收益率与最大回撤（Max Drawdown），并将状态回填为 COMPLETED/FAILED。
  * </p>
  * <p>
@@ -89,7 +90,7 @@ public class CaseLibraryService implements CaseLibrarySource {
                 log.error("将当前触发案例持久化至 pgvector 失败: caseId={}", trigger.getEventId());
             }
 
-            // 4. 使用 Cosine 相似度召回 Top-K 已完成回标的历史案例
+            // 4. 使用同一表征摘要下的 L2 距离召回已完成回标的历史案例
             List<CaseRecord> similarRecords = pgvectorClient.findSimilar(featureVector, k);
             List<Map<String, Object>> resultList = new ArrayList<>();
             for (CaseRecord r : similarRecords) {
@@ -150,7 +151,7 @@ public class CaseLibraryService implements CaseLibrarySource {
     private double[] vectorizeTrigger(MarketEvent trigger) {
         List<KlineData> klines = klineSource.windowAround(trigger, 60, 0);
         if (klines == null || klines.isEmpty()) {
-            log.warn("未抓取到触发前历史 K 线，特征向量可能为默认零值。eventId={}", trigger.getEventId());
+            log.warn("未抓取到触发前历史 K 线，案例不会写入伪造的默认向量。eventId={}", trigger.getEventId());
         }
         return featureVectorizer.vectorize(klines);
     }
@@ -215,10 +216,15 @@ public class CaseLibraryService implements CaseLibrarySource {
                 List<KlineData> postKlines = klineSource.windowAround(dummyTrigger, 0, 120);
 
                 if (postKlines == null || postKlines.isEmpty()) {
-                    String errorMsg = "未获取到后市 2 小时内的 K 线序列，无法计算指标";
-                    log.warn("回标失败: caseId={}, symbol={}, error={}", pc.getCaseId(), pc.getSymbol(), errorMsg);
-                    pgvectorClient.updateStatus(pc.getCaseId(), "FAILED", null, null, null, null, errorMsg);
-                    failedCount++;
+                    String status = isPastBackfillDeadline(pc.getTriggerTime())
+                            ? "DATA_UNAVAILABLE" : "WAITING_DATA";
+                    String errorMsg = "后市 K 线窗口尚未完整或数据源暂不可用";
+                    log.warn("案例回标未完成: caseId={}, symbol={}, status={}",
+                            pc.getCaseId(), pc.getSymbol(), status);
+                    pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null, errorMsg);
+                    if ("DATA_UNAVAILABLE".equals(status)) {
+                        failedCount++;
+                    }
                     continue;
                 }
 
@@ -258,13 +264,20 @@ public class CaseLibraryService implements CaseLibrarySource {
                     KlineData lastKline2h = null;
 
                     for (KlineData k : postKlines) {
+                        if (k == null || k.getCloseTime() == null || k.getClose() == null
+                                || k.getClose().signum() <= 0) {
+                            continue;
+                        }
                         LocalDateTime kTime = k.getCloseTime();
+                        if (kTime.isBefore(triggerTime) || kTime.isAfter(limit2h)) {
+                            continue;
+                        }
                         double high = k.getHigh() != null ? k.getHigh().doubleValue() : k.getClose().doubleValue();
                         double low = k.getLow() != null ? k.getLow().doubleValue() : k.getClose().doubleValue();
                         double close = k.getClose().doubleValue();
 
-                        // 30分钟区间指标统计
-                        if (kTime.isBefore(limit30m) || kTime.isEqual(limit30m)) {
+                        // 30 分钟区间累计统计；结算收益只接受精确的 30 分钟收盘点。
+                        if (!kTime.isAfter(limit30m)) {
                             if (high > peak30m) {
                                 peak30m = high;
                             }
@@ -272,11 +285,13 @@ public class CaseLibraryService implements CaseLibrarySource {
                             if (dd > maxDD30mVal) {
                                 maxDD30mVal = dd;
                             }
-                            lastKline30m = k;
+                            if (kTime.isEqual(limit30m)) {
+                                lastKline30m = k;
+                            }
                         }
 
-                        // 2小时区间指标统计
-                        if (kTime.isBefore(limit2h) || kTime.isEqual(limit2h)) {
+                        // 2 小时区间累计统计；结算收益只接受精确的 2 小时收盘点。
+                        if (!kTime.isAfter(limit2h)) {
                             if (high > peak2h) {
                                 peak2h = high;
                             }
@@ -284,7 +299,9 @@ public class CaseLibraryService implements CaseLibrarySource {
                             if (dd > maxDD2hVal) {
                                 maxDD2hVal = dd;
                             }
-                            lastKline2h = k;
+                            if (kTime.isEqual(limit2h)) {
+                                lastKline2h = k;
+                            }
                         }
                     }
 
@@ -296,11 +313,17 @@ public class CaseLibraryService implements CaseLibrarySource {
                     if (lastKline2h != null) {
                         return2h = (lastKline2h.getClose().doubleValue() - startPrice) / startPrice;
                         maxDrawdown2h = maxDD2hVal;
-                    } else if (!postKlines.isEmpty()) {
-                        // 如果后市 K 线周期偏大或数量较少，以最末尾 K 线作为 2h 结算点
-                        KlineData finalKline = postKlines.get(postKlines.size() - 1);
-                        return2h = (finalKline.getClose().doubleValue() - startPrice) / startPrice;
-                        maxDrawdown2h = maxDD2hVal;
+                    }
+
+                    if (lastKline30m == null || lastKline2h == null) {
+                        String status = isPastBackfillDeadline(pc.getTriggerTime())
+                                ? "DATA_UNAVAILABLE" : "WAITING_DATA";
+                        String errorMsg = "后市 30 分钟或 2 小时精确结算点缺失";
+                        pgvectorClient.updateStatus(pc.getCaseId(), status, null, null, null, null, errorMsg);
+                        if ("DATA_UNAVAILABLE".equals(status)) {
+                            failedCount++;
+                        }
+                        continue;
                     }
 
                     // 4. 将计算出的指标数据更新回 PostgreSQL (状态切为 COMPLETED)
@@ -345,5 +368,9 @@ public class CaseLibraryService implements CaseLibrarySource {
         return cognitionProperties.isEnabled() &&
                 cognitionProperties.getCaselib() != null &&
                 cognitionProperties.getCaselib().isEnabled();
+    }
+
+    private boolean isPastBackfillDeadline(LocalDateTime triggerTime) {
+        return triggerTime != null && DateTimeUtil.nowUtc().isAfter(triggerTime.plusHours(24));
     }
 }

@@ -44,8 +44,6 @@ import java.util.concurrent.TimeUnit;
  * 原位于 {@code DataCollectorService}，因职责单一且可独立测试，
  * 按 SRP 提取为独立 Spring Bean。
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 @Service

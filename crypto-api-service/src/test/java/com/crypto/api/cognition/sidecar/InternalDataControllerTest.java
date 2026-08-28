@@ -371,12 +371,12 @@ class InternalDataControllerTest {
     @Test
     void recallCasesShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(pgJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("cog_case_library"));
 
         Map<?, ?> response = captureControllerLogs(() ->
                 (Map<?, ?>) controller.recallCases(Map.of(
-                        "vector", java.util.Collections.nCopies(30, 0.1d),
+                        "eventId", "evt-1",
                         "k", 5)));
 
         assertEquals(List.of(), response.get("cases"));
@@ -386,18 +386,15 @@ class InternalDataControllerTest {
     }
 
     @Test
-    void recallCasesRejectsNonFiniteVectorValuesBeforeDatabaseCall() {
+    void recallCasesRejectsArbitraryVectorInputBeforeDatabaseCall() {
         InternalDataController controller = newController();
 
         Object response = controller.recallCases(Map.of(
-                "vector", java.util.stream.Stream.concat(
-                        java.util.stream.Stream.of(Double.NaN),
-                        java.util.stream.Stream.generate(() -> 0.1d).limit(29)
-                ).toList(),
+                "vector", java.util.Collections.nCopies(30, 0.1d),
                 "k", 5));
 
         assertEquals(
-                Map.of("error", "vector_values_must_be_finite_numbers"),
+                Map.of("error", "event_id_is_invalid"),
                 ((ResponseEntity<?>) response).getBody());
         verifyNoInteractions(pgJdbcTemplate);
     }

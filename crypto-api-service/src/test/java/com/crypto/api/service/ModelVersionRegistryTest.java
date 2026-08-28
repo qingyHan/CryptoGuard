@@ -42,9 +42,9 @@ class ModelVersionRegistryTest {
                 .role("baseline")
                 .modelName("stat-v1")
                 .modelVersion("stat-v1.physical-v2")
-                .featureVersion("technical-1m-v2")
+                .featureVersion("technical-1m-v1")
                 .trainingWindow("walk-forward-2026q2")
-                .artifactUri("s3://models/stat-v1.physical-v2.onnx")
+                .artifactUri("s3://models/stat-v1.physical-v2.json")
                 .artifactSha256("sha256-physical")
                 .trainingDataset("clickhouse://ads_feature_snapshot_1m/2026q2")
                 .status("ACTIVE")
@@ -76,7 +76,7 @@ class ModelVersionRegistryTest {
                 .modelVersion("stat-v1.physical-v2")
                 .changeType("PROMOTED")
                 .status("ACTIVE")
-                .artifactUri("s3://models/stat-v1.physical-v2.onnx")
+                .artifactUri("s3://models/stat-v1.physical-v2.json")
                 .artifactSha256("sha256-stat-v1")
                 .reason("scorecard-pass")
                 .operator("mlops")
@@ -163,9 +163,9 @@ class ModelVersionRegistryTest {
                         "canary",
                         "dl-v1",
                         "dl-v1.real-20260430",
-                        "technical-1m-v2",
+                        "technical-1m-v1",
                         "2026-04-01..2026-04-30",
-                        "crypto-api-service/src/main/resources/models/signal_model.onnx",
+                        "crypto-api-service/src/main/resources/models/signal_model.json",
                         "sha256-real",
                         "clickhouse://crypto_analytics/ads_feature_snapshot_1m+dws_kline_1m",
                         "{\"accuracy\":0.61}",
@@ -197,9 +197,9 @@ class ModelVersionRegistryTest {
                         "canary",
                         "dl-v1",
                         "dl-v1.audit-failure",
-                        "technical-1m-v2",
+                        "technical-1m-v1",
                         "2026-04-01..2026-04-30",
-                        "crypto-api-service/src/main/resources/models/signal_model.onnx",
+                        "crypto-api-service/src/main/resources/models/signal_model.json",
                         "sha256-audit-failure",
                         "clickhouse://crypto_analytics/ads_feature_snapshot_1m+dws_kline_1m",
                         "{\"accuracy\":0.61}",
@@ -220,8 +220,8 @@ class ModelVersionRegistryTest {
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> registry.registerModelArtifact(new ModelVersionRegistry.ModelRegistryRegistration(
-                        "candidate", "dl-v1", "dl-v1.bypass", "technical-1m-v2",
-                        "2026-04-01..2026-04-30", "s3://models/bypass.onnx", "sha256-bypass",
+                        "candidate", "dl-v1", "dl-v1.bypass", "technical-1m-v1",
+                        "2026-04-01..2026-04-30", "s3://models/bypass.json", "sha256-bypass",
                         "clickhouse://dataset", "{}", "TRAINED", "mlops", "bypass attempt")));
 
         assertTrue(error.getMessage().contains("controlled training run"));
@@ -239,9 +239,9 @@ class ModelVersionRegistryTest {
                         "canary",
                         "dl-v1",
                         "dl-v1.hotfix-20260501",
-                        "technical-1m-v2",
+                        "technical-1m-v1",
                         "2026-04-01..2026-04-30",
-                        "crypto-api-service/src/main/resources/models/signal_model.onnx",
+                        "crypto-api-service/src/main/resources/models/signal_model.json",
                         "sha256-hotfix",
                         "clickhouse://crypto_analytics/ads_feature_snapshot_1m+dws_kline_1m",
                         "{\"hitRate\":0.64}",
@@ -386,9 +386,9 @@ class ModelVersionRegistryTest {
                 .role(role)
                 .modelName(modelName)
                 .modelVersion(version)
-                .featureVersion("technical-1m-v2")
+                .featureVersion("technical-1m-v1")
                 .trainingWindow("walk-forward-2026q2")
-                .artifactUri("s3://models/" + version + ".onnx")
+                .artifactUri("s3://models/" + version + ".json")
                 .artifactSha256("sha256-" + modelName)
                 .trainingDataset("clickhouse://ads_feature_snapshot_1m/2026q2")
                 .metricsJson("{}")

@@ -35,6 +35,48 @@ def test_context_messages_are_bounded_and_keep_latest_history():
     assert "old-7" in messages[-2]["content"]
 
 
+def test_tool_schemas_are_scoped_to_query_and_capped():
+    orchestrator = AgentOrchestrator(registry=FakeRegistry())
+
+    market = orchestrator._tool_schemas_for_query("分析当前行情")
+    market_names = {item["function"]["name"] for item in market}
+    assert len(market) <= 8
+    assert "query_kline" in market_names
+    assert "query_ops_runtime" not in market_names
+
+    operations = orchestrator._tool_schemas_for_query("检查数据质量和管线延迟")
+    operation_names = {item["function"]["name"] for item in operations}
+    assert len(operations) <= 8
+    assert "query_ops_runtime" in operation_names
+    assert "query_kline" not in operation_names
+
+
+def test_observation_payload_adds_truthful_boundary_metadata_without_overwriting_provenance():
+    payload = AgentOrchestrator._observation_payload(
+        Observation(tool_name="query_kline", success=True, result={"klines": [], "count": 0})
+    )
+    assert payload["provenance"] == "OBSERVED"
+    assert payload["source"] == "java-internal:query_kline"
+    assert payload["retrievedAt"].endswith("+00:00")
+
+    existing = {"events": [], "count": 0, "source": "exchange-feed", "provenance": "SYNTHETIC"}
+    preserved = AgentOrchestrator._observation_payload(
+        Observation(tool_name="query_alerts", success=True, result=existing)
+    )
+    assert preserved["source"] == "exchange-feed"
+    assert preserved["provenance"] == "SYNTHETIC"
+    assert "retrievedAt" in preserved
+
+    knowledge = AgentOrchestrator._observation_payload(
+        Observation(
+            tool_name="search_knowledge",
+            success=True,
+            result={"status": "OK", "hits": [{"provenance": "KNOWLEDGE"}]},
+        )
+    )
+    assert knowledge["provenance"] == "KNOWLEDGE"
+
+
 class FakeRegistry:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
@@ -134,6 +176,33 @@ async def test_agent_fallback_collects_project_grounding_evidence():
     assert response.view_spec["data"]["klines"] == [{"close": 100}]
 
 
+@pytest.mark.asyncio
+async def test_facts_only_mode_skips_llm_and_returns_deterministic_evidence():
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+
+    class MustNotCallGateway:
+        async def complete(self, req, template_fallback=None):
+            raise AssertionError("facts_only must not call the LLM gateway")
+
+    orchestrator._gateway = MustNotCallGateway()
+    response = await orchestrator.run(
+        session_id="facts-only",
+        symbol="BTC-USDT",
+        query="只返回原始项目事实",
+        mode="facts_only",
+    )
+
+    assert response.is_template_fallback is True
+    assert response.fallback_reason == "facts_only"
+    assert response.grounded is True
+    assert [name for name, _ in registry.calls] == [
+        "query_kline",
+        "query_alerts",
+        "query_arbitrage_events",
+    ]
+
+
 def _llm(tool_calls=None, text="", is_template=False, reason=None):
     return LlmResponse(
         text=text,
@@ -207,6 +276,38 @@ async def test_native_tool_calling_loop_executes_tools_then_final_answer():
     # query_kline 证据应被合成为 KLINE_TREND 视图
     assert response.view_spec is not None
     assert response.view_spec["type"] == "KLINE_TREND"
+
+
+@pytest.mark.asyncio
+async def test_agent_graph_persists_json_compatible_state_with_checkpoint():
+    """状态图可以接收 LangGraph 检查点，而不是只在内存循环中运行。"""
+    memory = pytest.importorskip("langgraph.checkpoint.memory").InMemorySaver()
+    registry = FakeRegistry()
+    orchestrator = AgentOrchestrator(registry=registry)
+    orchestrator._gateway = ScriptedGateway(
+        [
+            _llm(
+                tool_calls=[ToolCall(id="t1", name="query_kline", arguments={"symbol": "BTC-USDT"})]
+            ),
+            _llm(
+                tool_calls=[
+                    ToolCall(
+                        id="t2", name="final_answer", arguments={"answer": "已核对项目行情证据。"}
+                    )
+                ]
+            ),
+        ]
+    )
+
+    response = await orchestrator.run(
+        session_id="checkpoint-session",
+        symbol="BTC-USDT",
+        query="检查行情",
+        checkpointer=memory,
+    )
+
+    assert response.grounded is True
+    assert memory.list({"configurable": {"thread_id": "checkpoint-session"}})
 
 
 @pytest.mark.asyncio
@@ -579,7 +680,9 @@ async def test_sensitive_tool_error_is_sanitized_before_steps_and_llm_messages()
     response = await orchestrator.run(session_id="s1", symbol="BTC-USDT", query="行情")
 
     failed_step = next(s for s in response.steps if s.action_name == "query_kline")
-    assert failed_step.observation == {"error": "RuntimeError: tool_execution_failed"}
+    assert failed_step.observation["error"] == "RuntimeError: tool_execution_failed"
+    assert failed_step.observation["provenance"] == "UNKNOWN"
+    assert "retrievedAt" in failed_step.observation
     second_req = orchestrator._gateway.requests[1]
     tool_msg = next(
         m for m in second_req.messages if m.get("role") == "tool" and m.get("tool_call_id") == "t1"

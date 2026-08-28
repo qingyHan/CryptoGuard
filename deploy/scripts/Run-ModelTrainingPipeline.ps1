@@ -49,7 +49,7 @@ if (-not $PSBoundParameters.ContainsKey("MinSamples") -and -not [string]::IsNull
 }
 
 if ($BootstrapOnly) {
-    # bootstrap 路径只调用 generate_signal_model.py（仅依赖 onnx 包）
+    # bootstrap 路径只调用 generate_signal_model.py（仅依赖 Python 标准库）
     $argsList = @($bootstrapScript, "--output-dir", $resolvedOutputDir)
 } else {
     $argsList = @(

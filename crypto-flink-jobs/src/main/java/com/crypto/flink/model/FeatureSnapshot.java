@@ -26,10 +26,15 @@ public class FeatureSnapshot implements Serializable {
     private BigDecimal rsi;
     private BigDecimal macd;
     private BigDecimal vol;
+    private BigDecimal macdRatio;
+    private BigDecimal realizedVolatility20;
     private String trend;
     private String featureVersion;
     private LocalDateTime sourceWindowStart;
     private LocalDateTime sourceWindowEnd;
     private int lookbackBars;
     private String featureSetHash;
+    private LocalDateTime closedAt;
+    private LocalDateTime availableAt;
+    private String featureSpecDigest;
 }

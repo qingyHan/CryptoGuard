@@ -35,8 +35,6 @@ import java.util.stream.Collectors;
  * 旁路能力，避免动到稳定的 trade 主链路。leadership gate 经
  * {@link #setLeadershipGate} 由 DataCollectorService 注入，写入侧（DepthEventProcessor）据此 fencing。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 @Service

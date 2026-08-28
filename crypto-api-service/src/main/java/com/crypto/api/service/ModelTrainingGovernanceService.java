@@ -9,6 +9,7 @@ import com.crypto.api.repository.ModelShadowComparisonMapper;
 import com.crypto.api.repository.ModelTrainingRunMapper;
 import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -34,9 +36,12 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ModelTrainingGovernanceService {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-    private static final List<String> ALLOWED_TIMEFRAMES = List.of("1m", "5m", "15m", "1h");
+    private static final String MODEL_TIMEFRAME = "1m";
+    private static final int MODEL_HORIZON_MINUTES = 30;
     private static final long MAX_MANIFEST_BYTES = 1_048_576L;
-    private static final long MAX_ARTIFACT_BYTES = 512L * 1_048_576L;
+    // 线性 JSON 工件很小；与 Python 在线加载上限保持一致，避免治理层接受
+    // 会拖垮 API 容器内存的大文件。
+    private static final long MAX_ARTIFACT_BYTES = 1_048_576L;
 
     private final ModelProperties properties;
     private final ControlledModelTrainingExecutor executor;
@@ -145,9 +150,9 @@ public class ModelTrainingGovernanceService {
             }
             if (!execution.successful()) {
                 return fail(run, outputDirectory,
-                        execution.timedOut() ? "TRAINING_TIMEOUT" : "TRAINING_PROCESS_FAILED",
-                        execution.timedOut() ? "controlled training exceeded its full lifecycle deadline"
-                                : "controlled training exited with code " + execution.exitCode());
+                        execution.timedOut() ? "TRAINING_TIMEOUT" : "NOT_SCHEDULED",
+                        execution.timedOut() ? "training exceeded its full lifecycle deadline"
+                                : execution.output());
             }
 
             lease.assertOwned();
@@ -207,7 +212,7 @@ public class ModelTrainingGovernanceService {
         if (blank(run.getArtifactUri()) || blank(run.getArtifactSha256())) {
             throw new IllegalStateException("candidate training run has no validated artifact identity");
         }
-        BaselineWeightProvider.BaselineIdentity baselineIdentity = shadowExecutor.baselineIdentity();
+        ReadOnlyShadowComparisonExecutor.BaselineIdentity baselineIdentity = shadowExecutor.baselineIdentity();
         if (!baselineIdentity.verified()) {
             throw new IllegalStateException("packaged shadow baseline identity is not verified");
         }
@@ -215,15 +220,11 @@ public class ModelTrainingGovernanceService {
                 || !safe.baselineModelVersion().equals(baselineIdentity.modelVersion())) {
             throw new IllegalArgumentException("requested baseline does not match the packaged shadow evaluator");
         }
-        Path artifact = Path.of(run.getArtifactUri()).toAbsolutePath().normalize();
-        Path root = controlledArtifactRoot(repositoryRoot);
-        if (!artifact.startsWith(root) || !java.nio.file.Files.isRegularFile(artifact)
-                || !sha256Unchecked(artifact).equalsIgnoreCase(run.getArtifactSha256())) {
-            throw new IllegalStateException("candidate artifact identity is no longer valid for shadow comparison");
-        }
         List<Map<String, Object>> snapshots = shadowExecutor.loadFeatureSnapshots(featureModelRepository, safe.symbols(),
                 safe.start(), safe.end(), safe.timeframe(), safe.snapshotLimit());
-        ReadOnlyShadowComparisonExecutor.ShadowMetrics metrics = shadowExecutor.compare(artifact, snapshots);
+        ReadOnlyShadowComparisonExecutor.ShadowMetrics metrics = shadowExecutor.compare(
+                "shadow-" + UUID.randomUUID().toString().replace("-", ""),
+                run.getArtifactSha256(), safe.baselineModelName(), safe.baselineModelVersion(), snapshots);
         String featureSnapshotRef = "ads_feature_snapshot_1m:" + safe.timeframe() + ":"
                 + String.join(",", safe.symbols()) + ":" + safe.start() + ".." + safe.end();
         ModelShadowComparisonEntity entity = ModelShadowComparisonEntity.builder()
@@ -303,7 +304,7 @@ public class ModelTrainingGovernanceService {
         String baselineModelName = required(request.baselineModelName(), "baselineModelName");
         String baselineModelVersion = required(request.baselineModelVersion(), "baselineModelVersion");
         String timeframe = required(request.timeframe(), "timeframe");
-        if (!ALLOWED_TIMEFRAMES.contains(timeframe)) {
+        if (!MODEL_TIMEFRAME.equals(timeframe)) {
             throw new IllegalArgumentException("unsupported shadow timeframe");
         }
         if (request.start() == null || request.end() == null || !request.start().isBefore(request.end())) {
@@ -326,7 +327,7 @@ public class ModelTrainingGovernanceService {
             throw new IllegalArgumentException("training request is required");
         }
         String timeframe = required(request.timeframe(), "timeframe");
-        if (!ALLOWED_TIMEFRAMES.contains(timeframe)) {
+        if (!MODEL_TIMEFRAME.equals(timeframe)) {
             throw new IllegalArgumentException("unsupported training timeframe");
         }
         List<String> symbols = normalizeSymbols(request.symbols());
@@ -336,8 +337,8 @@ public class ModelTrainingGovernanceService {
             throw new IllegalArgumentException("lookbackDays is outside the controlled range");
         }
         int horizonMinutes = request.horizonMinutes();
-        if (horizonMinutes < 1 || horizonMinutes > 24 * 60) {
-            throw new IllegalArgumentException("horizonMinutes is outside the controlled range");
+        if (horizonMinutes != MODEL_HORIZON_MINUTES) {
+            throw new IllegalArgumentException("horizonMinutes must be 30 for the initial signal model");
         }
         int sampleLimit = request.sampleLimit();
         if (sampleLimit < properties.getTraining().getMinSamples()
@@ -411,28 +412,74 @@ public class ModelTrainingGovernanceService {
                     || !"TRAINED".equals(text(manifest.get("status")))) {
                 throw new IllegalStateException("training manifest does not match the controlled request");
             }
-            Path onnx = Path.of(required(text(artifacts.get("onnx")), "manifest.artifacts.onnx")).normalize();
-            if (!onnx.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(onnx)) {
+            Path model = Path.of(required(text(artifacts.get("model")), "manifest.artifacts.model")).normalize();
+            if (!model.startsWith(outputDirectory) || !java.nio.file.Files.isRegularFile(model)) {
                 throw new IllegalStateException("training artifact escapes controlled output directory");
             }
-            long artifactBytes = java.nio.file.Files.size(onnx);
+            long artifactBytes = java.nio.file.Files.size(model);
             if (artifactBytes <= 0L || artifactBytes > MAX_ARTIFACT_BYTES) {
                 throw new IllegalStateException("training artifact exceeds the bounded size");
             }
-            String hash = sha256(onnx, lifecycleDeadlineNanos, leaseCheck);
-            if (!hash.equalsIgnoreCase(required(text(artifacts.get("onnxSha256")), "manifest.artifacts.onnxSha256"))) {
+            String hash = sha256(model, lifecycleDeadlineNanos, leaseCheck);
+            if (!hash.equalsIgnoreCase(required(text(artifacts.get("modelSha256")), "manifest.artifacts.modelSha256"))) {
                 throw new IllegalStateException("training artifact hash does not match manifest");
             }
+            validateLinearModelArtifact(model, request.modelVersion(), lifecycleDeadlineNanos, leaseCheck);
             double accuracy = number(metrics.get("accuracy")).doubleValue();
             if (!Double.isFinite(accuracy) || accuracy < properties.getTraining().getMinAccuracy() || accuracy > 1.0d) {
                 throw new IllegalStateException("training scorecard accuracy is outside the eligible range");
             }
             return new Manifest(text(manifest.get("modelName")), text(manifest.get("modelVersion")), featureVersion,
-                    trainingWindow, trainingDataset, sampleCount, onnx.toString(), hash, toJson(metrics), toJson(dataset));
+                    trainingWindow, trainingDataset, sampleCount, model.toString(), hash, toJson(metrics), toJson(dataset));
         } catch (IllegalStateException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new IllegalStateException("controlled training manifest validation failed", ex);
+        }
+    }
+
+    private void validateLinearModelArtifact(Path model, String expectedVersion,
+            long lifecycleDeadlineNanos, ControlledModelTrainingExecutor.LeaseCheck leaseCheck) {
+        try {
+            JsonNode root = OBJECT_MAPPER.readTree(readBounded(
+                    model, MAX_ARTIFACT_BYTES, lifecycleDeadlineNanos, leaseCheck));
+            if (root == null || !SignalFeaturePreprocessor.SCHEMA_VERSION.equals(
+                    root.path("featurePreprocessingVersion").asText())) {
+                throw new IllegalStateException("training artifact preprocessing contract mismatch");
+            }
+            if (!SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST.equals(
+                    root.path("featureSpecDigest").asText())) {
+                throw new IllegalStateException("training artifact feature specification mismatch");
+            }
+            if (!expectedVersion.equals(root.path("version").asText())) {
+                throw new IllegalStateException("training artifact model version does not match request");
+            }
+            if (!"logistic_regression".equals(root.path("modelFamily").asText())) {
+                throw new IllegalStateException("training artifact model family is unsupported");
+            }
+            if (!"UP".equals(root.path("positiveLabel").asText())
+                    || !"DOWN".equals(root.path("negativeLabel").asText())) {
+                throw new IllegalStateException("training artifact label contract mismatch");
+            }
+            JsonNode featureNames = root.path("featureNames");
+            if (!featureNames.isArray() || !Arrays.equals(
+                    OBJECT_MAPPER.convertValue(featureNames, String[].class),
+                    SignalFeaturePreprocessor.FEATURE_NAMES)) {
+                throw new IllegalStateException("training artifact feature order mismatch");
+            }
+            JsonNode weights = root.path("linearWeights");
+            for (String name : SignalFeaturePreprocessor.FEATURE_NAMES) {
+                if (!weights.path(name).isNumber() || !Double.isFinite(weights.path(name).asDouble())) {
+                    throw new IllegalStateException("training artifact linear weight is invalid: " + name);
+                }
+            }
+            if (!root.path("bias").isNumber() || !Double.isFinite(root.path("bias").asDouble())) {
+                throw new IllegalStateException("training artifact bias is invalid");
+            }
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("training artifact JSON validation failed", ex);
         }
     }
 
@@ -565,14 +612,6 @@ public class ModelTrainingGovernanceService {
             }
         }
         return java.util.HexFormat.of().formatHex(digest.digest());
-    }
-
-    private String sha256Unchecked(Path path) {
-        try {
-            return sha256(path);
-        } catch (Exception ex) {
-            throw new IllegalStateException("candidate artifact hash could not be verified", ex);
-        }
     }
 
     private TrainingRunSnapshot toSnapshot(ModelTrainingRunEntity run,

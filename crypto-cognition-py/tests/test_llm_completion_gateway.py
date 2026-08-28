@@ -111,37 +111,17 @@ async def test_template_degradation_raises_so_callers_run_their_own_fallback(mon
 
 
 @pytest.mark.asyncio
-async def test_dev_without_credentials_still_returns_domain_mock(monkeypatch):
-    """本地未配置密钥时保留 mock，避免本地开发与测试被降级占位符卡住。"""
+async def test_local_no_llm_is_not_a_provider_call(monkeypatch):
+    """显式本地无模型模式不得生成伪造响应或触发 provider。"""
     monkeypatch.setenv("ENV", "dev")
-    for name in (
-        "COGNITION_LLM_PRIMARY_BASE_URL",
-        "COGNITION_LLM_PRIMARY_MODEL",
-        "COGNITION_LLM_PRIMARY_KEY",
-        "COGNITION_LLM_SECONDARY_BASE_URL",
-        "COGNITION_LLM_SECONDARY_MODEL",
-        "COGNITION_LLM_SECONDARY_KEY",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(llm_client, "PRIMARY_API_URL", "")
-    monkeypatch.setattr(llm_client, "PRIMARY_MODEL", "")
-    monkeypatch.setattr(llm_client, "PRIMARY_KEY", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_API_URL", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_MODEL", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_KEY", "")
+    monkeypatch.setenv("COGNITION_LOCAL_NO_LLM", "true")
     get_settings.cache_clear()
 
-    response = await llm_client.complete_llm(
-        system_prompt="You are a Flink CEP compiler. Return ruleName ...",
-        user_message="BTC 5 分钟涨超 3%",
-        purpose=LlmPurpose.NL_TO_RULE,
-    )
-
-    assert "ruleName" in response.content
-    assert response.model == "local-dev-mock"
-    assert response.fallback_used is True
-    assert response.tokens_in == 0
-    assert response.tokens_out == 0
-    assert response.latency_ms == 0
+    with pytest.raises(Exception, match="llm_not_configured"):
+        await llm_client.complete_llm(
+            system_prompt="system",
+            user_message="BTC 5 分钟涨超 3%",
+            purpose=LlmPurpose.NL_TO_RULE,
+        )
 
     get_settings.cache_clear()

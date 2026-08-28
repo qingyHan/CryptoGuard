@@ -21,8 +21,9 @@ class QueryAlertsTool(AbstractTool):
                     "end_ts": {"type": "string"},
                     "limit": {"type": "integer", "default": 50, "maximum": 200},
                 },
+                "additionalProperties": False,
             },
-            output_schema={"type": "object"},
+            output_schema={"type": "object", "additionalProperties": True},
             cost_tokens_estimate=0,
             latency_p95_ms=80,
         )

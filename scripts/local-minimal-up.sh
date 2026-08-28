@@ -241,6 +241,7 @@ ensure_env() {
   set_env_default JWT_SECRET "$(random_secret)$(random_secret)"
   set_env_default COGNITION_PY_INTERNAL_TOKEN "$(random_secret)"
   set_env_default JAVA_API_INTERNAL_TOKEN "$(random_secret)"
+  set_env_default COGNITION_PRINCIPAL_SIGNING_SECRET "$(random_secret)"
   set_env_default GRAFANA_PASSWORD "local_grafana_$(random_secret)"
   # 以下默认值只用于本地启动；生产环境必须注入真实密钥且不得复用这些值。
   set_env_default COGNITION_PY_ENV "dev"

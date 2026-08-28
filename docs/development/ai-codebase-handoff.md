@@ -82,14 +82,17 @@ git diff --cached --check
 
 如果分支、HEAD 或 dirty 文件集合与历史交接不同，则所有历史行号、计数和完成结论都必须重新验证。
 
-### 1.2 当前写作时的工作树事实（仅作锚点，不是未来真相）
+### 1.2 文档创建时的工作树事实（历史锚点，仅用于说明为何必须先检查）
 
-本文创建时：
+本文创建时（不是当前状态）：
 
 - 分支：`codex/frontend-optimization`；
 - 工作树存在大规模 staged + unstaged + added/deleted/renamed/untracked 修改，覆盖所有主要子系统；
 - 不能 reset、discard、stage-all 或假设 staged 内容已经构成完整提交；
 - 特别注意未跟踪文件可能包含当前实现，未来必须以最新 `git status` 为准。
+
+当前分支、提交和工作树可能已经变化；不得把上述历史锚点当作现状，必须重新执行
+1.1 的检查并以当前源码为准。
 
 ### 1.3 必须按顺序阅读
 
@@ -133,7 +136,7 @@ CryptoGuard 是一个端到端加密资产实时智能分析平台：多交易�
 1. **实时数据工程**：多源采集、解耦、分层事实数据和实时派生；
 2. **可信度治理**：四级 DQ、跨源证伪、滚动信任、隔离和处置闭环；
 3. **分析产品化**：工作台、回测、模拟盘、血缘、治理、监控和通知；
-4. **可追溯智能**：Why、ReAct Agent、证据图、案例召回、KPI 和决策质量。
+4. **可追溯智能**：Why、受限调查工作流、证据图、案例召回、KPI 和决策质量。
 
 ### 2.1 产品红线
 
@@ -155,7 +158,7 @@ CryptoGuard 是一个端到端加密资产实时智能分析平台：多交易�
 | `crypto-common` | Java library | Kafka/Redis/source 常量、共享 DTO、纯算法和值对象 | Spring、网络、SQL、业务编排 |
 | `crypto-collector` | Spring Boot | OKX/Binance/Bybit WebSocket、规范化、采集侧 DQ、leader/fencing、Kafka 原始发布和融合价 | 查询 API、Agent、模型决策 |
 | `crypto-flink-jobs` | Flink | 事件时间流处理、ODS/DWD/DWS/ADS 派生、质量门、K线、特征、信任、跨源证伪 | 用户 HTTP、权限和业务状态 |
-| `crypto-api-service` | Spring Boot | 公共 REST/STOMP、安全、业务状态、持久化协调、ONNX、回测/模拟盘、Sidecar 网关 | 新 Prompt/LLM/Agent 权威 |
+| `crypto-api-service` | Spring Boot | 公共 REST/STOMP、安全、业务状态、持久化协调、模型选择/结果校验/业务裁决、回测/模拟盘、Sidecar 网关 | 新 Prompt/LLM/Agent 权威 |
 | `crypto-cognition` | Java library | 确定性认知能力、outbound port、迁移期受控 fallback | LLM 客户端、Prompt、Python Agent 复制 |
 | `crypto-cognition-py` | FastAPI | Agent/LLM/Why/CEP/诊断/报告叙事、Sidecar 自有 chat ledger | 用户/RBAC/交易状态/Java 案例库写权威 |
 | `crypto-cognition-sdk` | Python SDK | Java 公共 cognition API 的类型化异步客户端 | 内部 token、服务端业务规则复制 |
@@ -219,7 +222,7 @@ crypto-collector
  ├─ Java-owned PostgreSQL case library
  ├─ Redis locks/cache/rate limit/revocation
  ├─ STOMP WebSocket
- ├─ ONNX / backtest / paper trading
+ ├─ 模型选择/结果校验/业务裁决 / backtest / paper trading
  └─ cognition gateway
  │ 双向独立内部 token
  ▼
@@ -369,6 +372,7 @@ Java → Python 网络调用只能经 `CognitionSidecarGateway` 适配器；Pyth
 - 用户身份由 Java 安全边界认证后传递；Sidecar 不自行信任浏览器 userId；
 - `COGNITION_PY_INTERNAL_TOKEN`：Java → Python；
 - `JAVA_API_INTERNAL_TOKEN`：Python → Java；
+- `COGNITION_PRINCIPAL_SIGNING_SECRET`：Java 为 Agent 对话和会话请求签发主体上下文，Python 仅采信签名中的用户身份；`COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION` 仅在三阶段轮换 overlap 期间配置；
 - 两个方向不得复用；outbound 只使用 active；inbound 在轮换窗口可接受 active + rotation；
 - 浏览器 token 只进入内存 `Authorization` header，不得放 URL/query；
 - 公共 SDK 不携带内部 token。
@@ -382,7 +386,7 @@ Java → Python 网络调用只能经 `CognitionSidecarGateway` 适配器；Pyth
 - `api/routes/agent.py`；
 - `agent/session_store.py`。
 
-当前是单循环原生 function-calling ReAct，不是多智能体。工具集合必须从 `ToolRegistry` 当前代码读取；工具原则上只读。关键不变量：
+当前是基于 LangGraph StateGraph 的单 Agent 受限调查工作流，不是多智能体。工具集合必须从 `ToolRegistry` 当前代码读取；工具原则上只读。关键不变量：
 
 - 最大步数、token budget、工具 timeout 和上下文窗口受配置限制；
 - 至少一次成功项目事实工具观测才能生成 grounded 金融结论；
@@ -405,7 +409,7 @@ ADR：`docs/adr/0005-agent-authenticated-sse.md`。
 
 ### 6.6 LLM
 
-Sidecar gateway 负责 cache → budget → primary → secondary → template 降级和成本审计。Java 不应再出现 LLM client、Prompt 或模型密钥。未配置价格时 `cost_usd=0` 且必须显式标记 `unpriced`，不能伪造估算成本。
+Sidecar gateway 负责 budget → primary → secondary → template 降级（不保留跨请求 LLM 内容缓存）和成本审计。Java 不应再出现 LLM client、Prompt 或模型密钥。未配置价格时 `cost_usd=0` 且必须显式标记 `unpriced`，不能伪造估算成本。
 
 ---
 
@@ -415,7 +419,7 @@ Sidecar gateway 负责 cache → budget → primary → secondary → template �
 
 读取：
 
-- `OnnxInferenceService`、`ModelVersionRegistry`、`BaselineWeightProvider`；
+- `RuleBasedSignalScheduler`、`ModelPredictionClient`、`ModelVersionRegistry`；
 - `crypto-api-service/src/main/resources/models/`；
 - `tools/model/verify_signal_model.py`；
 - Analysis OpenAPI/API.md 和模型测试。
@@ -426,10 +430,9 @@ Sidecar gateway 负责 cache → budget → primary → secondary → template �
 
 读取：
 
-- `ModelTrainingGovernanceService`；
+- `ModelTrainingGovernanceService`（只负责授权、审计和候选生命周期）；
 - `ModelTrainingPersistenceService`；
-- `ControlledModelTrainingExecutor`；
-- `ReadOnlyShadowComparisonExecutor`；
+- `ReadOnlyShadowComparisonExecutor`（Java 只读快照并调用 Python）；
 - `tools/model/train_signal_model.py`、`requirements-runtime.lock`；
 - `tests/test_model_training_deployment_contract.py`。
 

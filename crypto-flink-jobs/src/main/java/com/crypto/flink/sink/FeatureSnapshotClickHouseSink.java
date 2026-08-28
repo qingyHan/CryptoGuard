@@ -22,9 +22,10 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
     private static final long FLUSH_INTERVAL_MS = 1000L;
 
     public static final String INSERT_SQL = "INSERT INTO ads_feature_snapshot_1m "
-            + "(std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, "
-            + "source_window_start, source_window_end, lookback_bars, feature_set_hash) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, "
+            + "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, "
+            + "closed_at, available_at, feature_spec_digest) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private final String clickhouseUrl;
     private final String password;
@@ -65,12 +66,17 @@ public class FeatureSnapshotClickHouseSink implements Sink<FeatureSnapshot> {
             ps.setBigDecimal(4, safeDecimal(row.getRsi()));
             ps.setBigDecimal(5, safeDecimal(row.getMacd()));
             ps.setBigDecimal(6, safeDecimal(row.getVol()));
-            ps.setString(7, row.getTrend() == null ? "FLAT" : row.getTrend());
-            ps.setString(8, row.getFeatureVersion() == null ? "technical-1m-v1" : row.getFeatureVersion());
-            ps.setTimestamp(9, toTimestamp(row.getSourceWindowStart()));
-            ps.setTimestamp(10, toTimestamp(row.getSourceWindowEnd() == null ? row.getTs() : row.getSourceWindowEnd()));
-            ps.setInt(11, Math.max(0, row.getLookbackBars()));
-            ps.setString(12, row.getFeatureSetHash() == null ? "" : row.getFeatureSetHash());
+            ps.setBigDecimal(7, safeDecimal(row.getMacdRatio()));
+            ps.setBigDecimal(8, safeDecimal(row.getRealizedVolatility20()));
+            ps.setString(9, row.getTrend() == null ? "FLAT" : row.getTrend());
+            ps.setString(10, row.getFeatureVersion() == null ? "technical-1m" : row.getFeatureVersion());
+            ps.setTimestamp(11, toTimestamp(row.getSourceWindowStart()));
+            ps.setTimestamp(12, toTimestamp(row.getSourceWindowEnd() == null ? row.getTs() : row.getSourceWindowEnd()));
+            ps.setInt(13, Math.max(0, row.getLookbackBars()));
+            ps.setString(14, row.getFeatureSetHash() == null ? "" : row.getFeatureSetHash());
+            ps.setTimestamp(15, toTimestamp(row.getClosedAt()));
+            ps.setTimestamp(16, toTimestamp(row.getAvailableAt()));
+            ps.setString(17, row.getFeatureSpecDigest() == null ? "" : row.getFeatureSpecDigest());
         }
 
         private static BigDecimal safeDecimal(BigDecimal value) {

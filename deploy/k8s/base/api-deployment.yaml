@@ -72,6 +72,17 @@ spec:
                 secretKeyRef:
                   name: crypto-secrets
                   key: COGNITION_PY_INTERNAL_TOKEN
+            - name: COGNITION_PRINCIPAL_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PRINCIPAL_SIGNING_SECRET
+            - name: COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
+                  optional: true
             - name: JAVA_API_INTERNAL_TOKEN
               valueFrom:
                 secretKeyRef:

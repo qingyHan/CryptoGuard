@@ -6,6 +6,7 @@
 - LlmPurpose: 调用目的枚举（用于成本/缓存分桶）
 """
 
+from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 from crypto_cognition_sidecar.llm.gateway import LlmGateway, get_llm_gateway
 from crypto_cognition_sidecar.llm.schemas import (
     FallbackStrategy,
@@ -23,4 +24,5 @@ __all__ = [
     "LlmPurpose",
     "FallbackStrategy",
     "ToolCall",
+    "LlmUnavailableError",
 ]

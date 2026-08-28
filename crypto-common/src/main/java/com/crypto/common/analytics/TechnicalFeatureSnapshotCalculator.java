@@ -16,6 +16,7 @@ import java.util.List;
  */
 public final class TechnicalFeatureSnapshotCalculator {
 
+
     private TechnicalFeatureSnapshotCalculator() {
     }
 
@@ -83,6 +84,56 @@ public final class TechnicalFeatureSnapshotCalculator {
             return null;
         }
         return fast.subtract(slow).setScale(6, RoundingMode.HALF_UP);
+    }
+
+    /** MACD 相对最新收盘价，避免不同价格量级直接比较。 */
+    public static BigDecimal calculateMacdRatio(List<BigDecimal> closes, int fastPeriod, int slowPeriod) {
+        BigDecimal macd = calculateMacd(closes, fastPeriod, slowPeriod);
+        if (macd == null || closes == null || closes.isEmpty()) {
+            return null;
+        }
+        BigDecimal latest = closes.get(closes.size() - 1);
+        if (latest == null || latest.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        return macd.divide(latest, 12, RoundingMode.HALF_UP);
+    }
+
+    /** 最近 N 个对数收益率的总体标准差（ddof=0）。 */
+    public static BigDecimal calculateRealizedVolatility(List<BigDecimal> closes, int period) {
+        if (closes == null || period <= 1) {
+            return null;
+        }
+        List<BigDecimal> safe = normalizePositive(closes);
+        if (safe.size() < period + 1) {
+            return null;
+        }
+        int start = safe.size() - period - 1;
+        double[] returns = new double[period];
+        for (int i = 0; i < period; i++) {
+            double previous = safe.get(start + i).doubleValue();
+            double current = safe.get(start + i + 1).doubleValue();
+            double value = Math.log(current / previous);
+            if (!Double.isFinite(value)) {
+                return null;
+            }
+            returns[i] = value;
+        }
+        double mean = 0.0d;
+        for (double value : returns) {
+            mean += value;
+        }
+        mean /= period;
+        double variance = 0.0d;
+        for (double value : returns) {
+            double delta = value - mean;
+            variance += delta * delta;
+        }
+        double result = Math.sqrt(variance / period);
+        if (!Double.isFinite(result)) {
+            return null;
+        }
+        return BigDecimal.valueOf(result).setScale(12, RoundingMode.HALF_UP);
     }
 
     public static String detectTrend(List<BigDecimal> closes, int emaPeriod,

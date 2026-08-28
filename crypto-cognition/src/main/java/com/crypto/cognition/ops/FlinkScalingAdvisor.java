@@ -19,7 +19,6 @@ import java.util.List;
  * 预测未来 30 分钟的流量峰值，计算出推荐的 Flink 并行度及每个 TaskManager 的插槽（Slot）配置，
  * 提供前瞻性的弹性伸缩建议以保证高吞吐和低延迟。</p>
  *
- * @author Qingyang Han
  */
 @Slf4j
 @Service

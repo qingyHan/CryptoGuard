@@ -1,5 +1,5 @@
 <template>
-  <div v-if="steps.length > 0" class="react-accordion-container">
+  <div v-if="steps.length > 0" class="investigation-accordion-container">
     <div class="agent-evidence-strip">
       <span class="evidence-pill">{{ steps.length }} steps</span>
       <span class="evidence-pill">{{ toolStepCount }} tools</span>
@@ -11,12 +11,12 @@
         fallback: {{ fallbackReason || 'template' }}
       </span>
     </div>
-    <el-collapse class="react-collapse">
-      <el-collapse-item name="react-steps">
+    <el-collapse class="investigation-collapse">
+      <el-collapse-item name="investigation-steps">
         <template #title>
           <div class="collapse-header">
             <span class="gear-icon spinning">⟳</span>
-            <span>展开智能体 ReAct 推理逻辑链 (共 {{ steps.length }} 步)</span>
+            <span>展开调查工作流证据链 (共 {{ steps.length }} 步)</span>
           </div>
         </template>
         <div class="step-timeline">
@@ -92,7 +92,7 @@ const formatJsonString = (value) => {
 </script>
 
 <style scoped lang="scss">
-.react-accordion-container {
+.investigation-accordion-container {
   margin-bottom: 8px;
 
   .agent-evidence-strip {
@@ -130,7 +130,7 @@ const formatJsonString = (value) => {
     }
   }
 
-  .react-collapse.el-collapse {
+  .investigation-collapse.el-collapse {
     border: none;
     background: transparent;
 

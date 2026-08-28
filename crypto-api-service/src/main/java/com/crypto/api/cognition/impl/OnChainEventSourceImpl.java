@@ -25,8 +25,6 @@ import java.util.List;
  * 用于在事件发生时刻，提取指定交易对时间窗口内（前后各 window）的链上充提与大额转移异动。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

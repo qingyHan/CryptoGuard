@@ -485,7 +485,7 @@ public class AnalysisService {
                 effectiveRiskPct,
                 unavailable,
                 null,
-                "risk-default-v1");
+                "risk-default");
     }
 
     private void enrichConfluenceWithAccountExposure(

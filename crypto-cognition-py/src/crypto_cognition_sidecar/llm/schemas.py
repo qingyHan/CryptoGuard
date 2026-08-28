@@ -15,18 +15,12 @@ class LlmPurpose(StrEnum):
     """LLM 调用目的。用于分桶统计成本、限制配额、控制降级策略。"""
 
     WHY_ENGINE = "why_engine"
-    AGENT_PLANNER = "agent_planner"
     AGENT_REASONER = "agent_reasoner"
     REPORT_DAILY = "report_daily"
     REPORT_MONTHLY = "report_monthly"
     NL_TO_RULE = "nl_to_rule"
     DQ_DIAGNOSE = "dq_diagnose"
     OPS_DIAGNOSE = "ops_diagnose"
-    MULTI_AGENT_COORDINATOR = "multi_agent_coordinator"
-    MULTI_AGENT_RISK = "multi_agent_risk"
-    MULTI_AGENT_OPERATOR = "multi_agent_operator"
-    MULTI_AGENT_ANALYST = "multi_agent_analyst"
-    CITATION_REPAIR = "citation_repair"
     GENERIC = "generic"
 
 
@@ -34,7 +28,6 @@ class FallbackStrategy(StrEnum):
     """降级策略。primary 失败时下一步走哪。"""
 
     PRIMARY_THEN_SECONDARY = "primary_then_secondary"  # 主→次→模板
-    PRIMARY_THEN_TEMPLATE = "primary_then_template"  # 主→直接模板
     PRIMARY_ONLY = "primary_only"  # 主失败即抛错
     SECONDARY_ONLY = "secondary_only"  # 跳过主直接用次
 
@@ -65,8 +58,6 @@ class LlmRequest(BaseModel):
     response_format: str | None = Field(default=None, description='可设置 "json"')
     correlation_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     fallback_strategy: FallbackStrategy = FallbackStrategy.PRIMARY_THEN_SECONDARY
-    cache_key_override: str | None = None
-    cache_ttl_seconds: int | None = None
     # 预算必须为正数；0/负数会让 BudgetController 跳过预留，形成绕过配额的路径。
     # 上限与 max_tokens 的可接受范围一致，防止异常请求制造不受控的 Redis 计数。
     budget_tokens: int = Field(
@@ -122,3 +113,8 @@ class LlmResponse(BaseModel):
     @property
     def total_tokens(self) -> int:
         return self.tokens_in + self.tokens_out
+
+    @property
+    def content(self) -> str:
+        """兼容领域调用方的旧字段名；网关内部唯一真实字段为 ``text``。"""
+        return self.text

@@ -73,10 +73,10 @@ class BacktestRunStoreTest {
 
     @Test
     void multiplePutSameKey_overwritesPrevious() {
-        store.put("k", BacktestResult.builder().strategyName("V1").build());
-        store.put("k", BacktestResult.builder().strategyName("V2").build());
+        store.put("k", BacktestResult.builder().strategyName("baseline").build());
+        store.put("k", BacktestResult.builder().strategyName("candidate").build());
 
-        assertEquals("V2", store.get("k").getStrategyName());
+        assertEquals("candidate", store.get("k").getStrategyName());
     }
 
     /**

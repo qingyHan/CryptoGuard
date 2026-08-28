@@ -30,7 +30,6 @@ import java.util.concurrent.CompletableFuture;
  * 3. 把受限运行证据交给 Python Sidecar 生成诊断，失败时执行确定性规则降级；
  * 4. 异步持久化诊断结果至 ClickHouse (ReplacingMergeTree)。</p>
  *
- * @author Qingyang Han
  */
 @Slf4j
 @Service

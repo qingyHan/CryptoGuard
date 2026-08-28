@@ -41,7 +41,7 @@ describe('ChatWelcomePanel', () => {
     const wrapper = mountPanel()
 
     expect(wrapper.text()).toContain('加密资产智能协同大脑')
-    expect(wrapper.text()).toContain('思考-行动-观察')
+    expect(wrapper.text()).toContain('受限调查工作流')
     expect(wrapper.findAll('.command-card')).toHaveLength(3)
     expect(wrapper.text()).toContain('深度行情诊断')
     expect(wrapper.text()).toContain('自然语言规则编译')

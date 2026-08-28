@@ -20,8 +20,6 @@ import java.util.List;
  *   <li>Open/Closed Principle：对扩展开放（新策略只需实现接口），对修改关闭</li>
  * </ul>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 public interface TradingStrategy {
 

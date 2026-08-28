@@ -72,6 +72,8 @@ def render_template_narrative(
         counter_evidence=counter,
         analogies=analogies,
         nodes=ranked_nodes,
+        execution_path="DETERMINISTIC_FALLBACK",
+        degraded_reason=reason[:256],
         model="local-template",
         tokens_in=0,
         tokens_out=0,

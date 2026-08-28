@@ -21,8 +21,6 @@ import java.util.Map;
  * 用于在事件发生时刻，从 ClickHouse 查询该时刻最新的模型预测决策、推荐动作与评分。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

@@ -6,6 +6,7 @@ import pytest
 
 from crypto_cognition_sidecar.api.contracts import DriverSchema, WhyResponse
 from crypto_cognition_sidecar.llm.completion import LlmResponse
+from crypto_cognition_sidecar.llm.schemas import LlmPurpose
 from crypto_cognition_sidecar.reporting import report_aggregation
 
 
@@ -25,7 +26,12 @@ async def test_severity_distribution_is_included_in_llm_facts(monkeypatch):
 
     async def fake_complete_llm(**kwargs):
         captured["prompt"] = kwargs["user_message"]
-        return LlmResponse("# 报告\n\n正文", "fake", 0, 0, 0)
+        return LlmResponse(
+            text="# 报告\n\n正文",
+            model="fake",
+            purpose=LlmPurpose.REPORT_DAILY,
+            correlation_id="test-correlation",
+        )
 
     monkeypatch.setattr(report_aggregation, "complete_llm", fake_complete_llm)
 

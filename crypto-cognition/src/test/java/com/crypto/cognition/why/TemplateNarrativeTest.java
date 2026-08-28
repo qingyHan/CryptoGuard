@@ -34,6 +34,8 @@ class TemplateNarrativeTest {
 
         assertNotNull(response);
         assertEquals("local_template_fallback", response.getModel());
+        assertEquals("DETERMINISTIC_FALLBACK", response.getExecutionPath());
+        assertEquals("Test null graph exception", response.getDegradedReason());
         assertEquals(correlationId, response.getCorrelationId());
         assertTrue(response.getSummary().contains("证据数据源异常"));
         assertTrue(response.getDrivers().isEmpty());
@@ -57,6 +59,7 @@ class TemplateNarrativeTest {
 
         assertNotNull(response);
         assertEquals("local_template_fallback", response.getModel());
+        assertEquals("DETERMINISTIC_FALLBACK", response.getExecutionPath());
         assertEquals(correlationId, response.getCorrelationId());
         
         // 验证摘要引用了 trigger-evt-999 节点

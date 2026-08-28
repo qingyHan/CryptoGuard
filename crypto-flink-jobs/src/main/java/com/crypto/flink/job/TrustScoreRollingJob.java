@@ -47,8 +47,6 @@ import java.util.concurrent.TimeUnit;
  *   <li>dqScore 为 null 时兜底为 1.0（完全信任）</li>
  * </ul>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Slf4j
 public class TrustScoreRollingJob {

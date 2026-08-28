@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 /**
  * 模型门控监控服务。
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ModelGateMonitorService {
 
     private static final String JOB_NAME = "model-gate-monitor";
+    private static final Pattern ARTIFACT_DIGEST = Pattern.compile("[0-9a-fA-F]{64}");
     private final AnalysisService analysisService;
     private final ModelOutcomeRecommendationService recommendationService;
     private final ModelProperties modelProperties;
@@ -230,7 +232,8 @@ public class ModelGateMonitorService {
         String recommendationStatus = stringValue(safeRecommendation.get("status"));
         String recommendedModel = stringValue(safeRecommendation.get("recommendedModel"));
         Map<String, Object> best = safeScorecards.isEmpty() ? Map.of() : safeScorecards.getFirst();
-        List<String> reasons = toStringList(safeRecommendation.get("reasons"));
+        List<String> reasons = new ArrayList<>(toStringList(safeRecommendation.get("reasons")));
+        boolean canaryArtifactReady = hasUsableArtifact(canaryModelName);
 
         String gateStatus = "NO_DATA";
         String gateAction = "HOLD_BASELINE";
@@ -239,16 +242,46 @@ public class ModelGateMonitorService {
 
         switch (recommendationStatus) {
             case "PROMOTE_CANARY" -> {
-                selectedModel = recommendedModel.isBlank() ? canaryModelName : recommendedModel;
-                gateStatus = "CANARY_PROMOTED";
-                gateAction = "SWITCH_TO_CANARY";
-                switchAllowed = true;
+                String promoted = recommendedModel.isBlank() ? canaryModelName : recommendedModel;
+                if (!sameText(promoted, canaryModelName)) {
+                    selectedModel = baselineModelName;
+                    gateStatus = "MODEL_BLOCKED";
+                    gateAction = "HOLD_BASELINE";
+                    switchAllowed = false;
+                    reasons.add("recommendedModelUnsupported");
+                } else if (!canaryArtifactReady) {
+                    selectedModel = baselineModelName;
+                    gateStatus = "CANARY_BLOCKED";
+                    gateAction = "HOLD_BASELINE";
+                    switchAllowed = false;
+                    reasons.add("canaryArtifactUnavailable");
+                } else {
+                    selectedModel = recommendedModel.isBlank() ? canaryModelName : recommendedModel;
+                    gateStatus = "CANARY_PROMOTED";
+                    gateAction = "SWITCH_TO_CANARY";
+                    switchAllowed = true;
+                }
             }
             case "KEEP_CURRENT" -> {
-                selectedModel = recommendedModel.isBlank() ? baselineModelName : recommendedModel;
-                gateStatus = "FOLLOW_RECOMMENDATION";
-                gateAction = "FOLLOW_RECOMMENDATION";
-                switchAllowed = true;
+                String recommended = recommendedModel.isBlank() ? baselineModelName : recommendedModel;
+                if (!sameText(recommended, baselineModelName) && !sameText(recommended, canaryModelName)) {
+                    selectedModel = baselineModelName;
+                    gateStatus = "MODEL_BLOCKED";
+                    gateAction = "HOLD_BASELINE";
+                    switchAllowed = false;
+                    reasons.add("recommendedModelUnsupported");
+                } else if (sameText(recommended, canaryModelName) && !canaryArtifactReady) {
+                    selectedModel = baselineModelName;
+                    gateStatus = "CANARY_BLOCKED";
+                    gateAction = "HOLD_BASELINE";
+                    switchAllowed = false;
+                    reasons.add("canaryArtifactUnavailable");
+                } else {
+                    selectedModel = recommended;
+                    gateStatus = "FOLLOW_RECOMMENDATION";
+                    gateAction = "FOLLOW_RECOMMENDATION";
+                    switchAllowed = true;
+                }
             }
             case "KEEP_BASELINE" -> {
                 selectedModel = baselineModelName;
@@ -298,6 +331,16 @@ public class ModelGateMonitorService {
                 reasons,
                 best,
                 updatedAt);
+    }
+
+    private boolean hasUsableArtifact(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return false;
+        }
+        String digest = modelVersionRegistry.artifactSha256(modelName);
+        return digest != null
+                && ARTIFACT_DIGEST.matcher(digest.trim()).matches()
+                && !digest.trim().matches("0{64}");
     }
 
     private ModelGovernanceCandidate governanceCandidate(String role,

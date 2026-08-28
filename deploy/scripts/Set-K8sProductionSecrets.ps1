@@ -48,6 +48,8 @@ function Clear-ApplicationSecretEnvironment {
         "POSTGRES_PASSWORD",
         "COGNITION_PY_INTERNAL_TOKEN",
         "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+        "COGNITION_PRINCIPAL_SIGNING_SECRET",
+        "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
         "PY_SIDECAR_INTERNAL_TOKEN",
         "PY_SIDECAR_INTERNAL_TOKEN_ROTATION",
         "JAVA_API_INTERNAL_TOKEN",
@@ -590,11 +592,13 @@ if ($TakeOverExistingSecrets -and $tokenRotationModeCount -gt 0) {
 
 $values = [ordered]@{}
 if ($tokenRotationModeCount -gt 0) {
-    # 轮换只读取六个令牌，避免把数据库、LLM 与通知凭据带入当前进程。
+    # 轮换只读取鉴权与主体签名凭据，避免把数据库、LLM 与通知凭据带入当前进程。
     $values["JWT_SECRET"] = Resolve-EnvironmentValue -Name "JWT_SECRET"
     $values["JWT_SECRET_ROTATION"] = Resolve-EnvironmentValue -Name "JWT_SECRET_ROTATION"
     $values["COGNITION_PY_INTERNAL_TOKEN"] = Resolve-EnvironmentValue -Name "COGNITION_PY_INTERNAL_TOKEN"
     $values["COGNITION_PY_INTERNAL_TOKEN_ROTATION"] = Resolve-EnvironmentValue -Name "COGNITION_PY_INTERNAL_TOKEN_ROTATION"
+    $values["COGNITION_PRINCIPAL_SIGNING_SECRET"] = Resolve-EnvironmentValue -Name "COGNITION_PRINCIPAL_SIGNING_SECRET"
+    $values["COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION"] = Resolve-EnvironmentValue -Name "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION"
     $values["JAVA_API_INTERNAL_TOKEN"] = Resolve-EnvironmentValue -Name "JAVA_API_INTERNAL_TOKEN"
     $values["JAVA_API_INTERNAL_TOKEN_ROTATION"] = Resolve-EnvironmentValue -Name "JAVA_API_INTERNAL_TOKEN_ROTATION"
 } elseif ($clearOnly) {
@@ -619,6 +623,8 @@ if ($tokenRotationModeCount -gt 0) {
         POSTGRES_PASSWORD = Resolve-EnvironmentValue -Name "POSTGRES_PASSWORD"
         COGNITION_PY_INTERNAL_TOKEN = Resolve-EnvironmentValue -Name "COGNITION_PY_INTERNAL_TOKEN"
         COGNITION_PY_INTERNAL_TOKEN_ROTATION = Resolve-EnvironmentValue -Name "COGNITION_PY_INTERNAL_TOKEN_ROTATION"
+        COGNITION_PRINCIPAL_SIGNING_SECRET = Resolve-EnvironmentValue -Name "COGNITION_PRINCIPAL_SIGNING_SECRET"
+        COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION = Resolve-EnvironmentValue -Name "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION"
         JAVA_API_INTERNAL_TOKEN = Resolve-EnvironmentValue -Name "JAVA_API_INTERNAL_TOKEN"
         JAVA_API_INTERNAL_TOKEN_ROTATION = Resolve-EnvironmentValue -Name "JAVA_API_INTERNAL_TOKEN_ROTATION"
         APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD = Resolve-EnvironmentValue -Name "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD"
@@ -659,10 +665,12 @@ if ($tokenRotationModeCount -eq 0) {
 if (-not $clearOnly) {
     Assert-RandomToken -Name "JWT_SECRET" -Value $values.JWT_SECRET
     Assert-RandomToken -Name "COGNITION_PY_INTERNAL_TOKEN" -Value $values.COGNITION_PY_INTERNAL_TOKEN
+    Assert-RandomToken -Name "COGNITION_PRINCIPAL_SIGNING_SECRET" -Value $values.COGNITION_PRINCIPAL_SIGNING_SECRET
     Assert-RandomToken -Name "JAVA_API_INTERNAL_TOKEN" -Value $values.JAVA_API_INTERNAL_TOKEN
     $currentTokens = @(
         $values.JWT_SECRET,
         $values.COGNITION_PY_INTERNAL_TOKEN,
+        $values.COGNITION_PRINCIPAL_SIGNING_SECRET,
         $values.JAVA_API_INTERNAL_TOKEN
     )
     if (@($currentTokens | Sort-Object -Unique).Count -ne $currentTokens.Count) {
@@ -671,11 +679,13 @@ if (-not $clearOnly) {
     $rotationTokens = @(
         $values.JWT_SECRET_ROTATION,
         $values.COGNITION_PY_INTERNAL_TOKEN_ROTATION,
+        $values.COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION,
         $values.JAVA_API_INTERNAL_TOKEN_ROTATION
     )
     if ($tokenRotationModeCount -gt 0) {
         Assert-RandomToken -Name "JWT_SECRET_ROTATION" -Value $values.JWT_SECRET_ROTATION
         Assert-RandomToken -Name "COGNITION_PY_INTERNAL_TOKEN_ROTATION" -Value $values.COGNITION_PY_INTERNAL_TOKEN_ROTATION
+        Assert-RandomToken -Name "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION" -Value $values.COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
         Assert-RandomToken -Name "JAVA_API_INTERNAL_TOKEN_ROTATION" -Value $values.JAVA_API_INTERNAL_TOKEN_ROTATION
         $allTokens = $currentTokens + $rotationTokens
         if (@($allTokens | Sort-Object -Unique).Count -ne $allTokens.Count) {
@@ -792,6 +802,7 @@ if ($ClearTelegramCredentials) {
 $rotationTokenKeys = @(
     "JWT_SECRET_ROTATION",
     "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+    "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
     "JAVA_API_INTERNAL_TOKEN_ROTATION"
 )
 $applicationValues = $null
@@ -804,6 +815,7 @@ if (-not $clearOnly -and $tokenRotationModeCount -eq 0) {
         REDIS_PASSWORD = $values.REDIS_PASSWORD
         POSTGRES_PASSWORD = $values.POSTGRES_PASSWORD
         COGNITION_PY_INTERNAL_TOKEN = $values.COGNITION_PY_INTERNAL_TOKEN
+        COGNITION_PRINCIPAL_SIGNING_SECRET = $values.COGNITION_PRINCIPAL_SIGNING_SECRET
         JAVA_API_INTERNAL_TOKEN = $values.JAVA_API_INTERNAL_TOKEN
         APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD = $values.APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD
         COGNITION_LLM_PRIMARY_BASE_URL = $values.LLM_PRIMARY_BASE_URL
@@ -928,11 +940,13 @@ if ($clearOnly) {
         JWT_SECRET = $values.JWT_SECRET
         COGNITION_PY_INTERNAL_TOKEN = $values.COGNITION_PY_INTERNAL_TOKEN
         JAVA_API_INTERNAL_TOKEN = $values.JAVA_API_INTERNAL_TOKEN
+        COGNITION_PRINCIPAL_SIGNING_SECRET = $values.COGNITION_PRINCIPAL_SIGNING_SECRET
     }
     $rotationTokenValues = [ordered]@{
         JWT_SECRET_ROTATION = $values.JWT_SECRET_ROTATION
         COGNITION_PY_INTERNAL_TOKEN_ROTATION = $values.COGNITION_PY_INTERNAL_TOKEN_ROTATION
         JAVA_API_INTERNAL_TOKEN_ROTATION = $values.JAVA_API_INTERNAL_TOKEN_ROTATION
+        COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION = $values.COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
     }
     $allTokenValues = [ordered]@{}
     foreach ($entry in $currentTokenValues.GetEnumerator()) {
@@ -977,9 +991,11 @@ if ($clearOnly) {
             JWT_SECRET = $values.JWT_SECRET_ROTATION
             COGNITION_PY_INTERNAL_TOKEN = $values.COGNITION_PY_INTERNAL_TOKEN_ROTATION
             JAVA_API_INTERNAL_TOKEN = $values.JAVA_API_INTERNAL_TOKEN_ROTATION
+            COGNITION_PRINCIPAL_SIGNING_SECRET = $values.COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
             JWT_SECRET_ROTATION = $values.JWT_SECRET
             COGNITION_PY_INTERNAL_TOKEN_ROTATION = $values.COGNITION_PY_INTERNAL_TOKEN
             JAVA_API_INTERNAL_TOKEN_ROTATION = $values.JAVA_API_INTERNAL_TOKEN
+            COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION = $values.COGNITION_PRINCIPAL_SIGNING_SECRET
         }
         $isPredecessor = (Test-SecretTokenState `
             -Values $liveValues `
@@ -1088,7 +1104,7 @@ if ($clearOnly) {
                 throw "unfinished token rotation detected; select ActivateTokenRotation or FinalizeTokenRotation"
             }
         }
-        foreach ($key in @("JWT_SECRET", "COGNITION_PY_INTERNAL_TOKEN", "JAVA_API_INTERNAL_TOKEN")) {
+        foreach ($key in @("JWT_SECRET", "COGNITION_PY_INTERNAL_TOKEN", "COGNITION_PRINCIPAL_SIGNING_SECRET", "JAVA_API_INTERNAL_TOKEN")) {
             if ([string]$applicationSnapshot.Values[$key] -cne [string]$applicationValues[$key]) {
                 throw "cannot change during ordinary Secret reconciliation: active token $key is immutable outside an explicit ownership takeover or token rotation"
             }

@@ -24,8 +24,8 @@ public record ModelSignalRecord(
             String modelName,
             String signal,
             BigDecimal score) {
-        this(stdSymbol, "1m", ts, modelName, signal, score, modelName == null ? "unknown-model.v1" : modelName + ".v1",
-                "technical-1m-v1", ts, "unknown-training-window");
+        this(stdSymbol, "1m", ts, modelName, signal, score, modelName == null ? "unknown-model" : modelName,
+                "technical-1m", ts, "unknown-training-window");
     }
 
     public ModelSignalRecord(

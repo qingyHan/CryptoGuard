@@ -9,8 +9,6 @@ import java.util.List;
 /**
  * 盘口深度采集配置（{@code crypto.collector.depth.*}）。
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Data
 @Configuration

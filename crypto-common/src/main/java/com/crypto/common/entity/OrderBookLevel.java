@@ -10,8 +10,6 @@ import java.math.BigDecimal;
 /**
  * 盘口单档（价格 + 挂单量）。
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Data
 @NoArgsConstructor

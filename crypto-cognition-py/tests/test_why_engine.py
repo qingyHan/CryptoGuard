@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
 from crypto_cognition_sidecar.api.contracts import (
+    AnalogySchema,
     DriverSchema,
     EvidenceNodeSchema,
     MarketEventSchema,
@@ -14,6 +15,27 @@ from crypto_cognition_sidecar.why_engine.template_narrative import render_templa
 from crypto_cognition_sidecar.why_engine.why_service import WhyEngineService
 
 
+def test_analogy_outcome_status_does_not_confuse_missing_data_with_zero():
+    pending = AnalogySchema(
+        case_id="case_pending",
+        post_outcome_pct=None,
+        outcome_status="WAITING_DATA",
+        similarity=0.8,
+    )
+    assert pending.post_outcome_pct is None
+
+    with pytest.raises(ValueError, match="matured analogy must include post_outcome_pct"):
+        AnalogySchema(case_id="case_missing", post_outcome_pct=None, similarity=0.8)
+
+    with pytest.raises(ValueError, match="unmatured analogy must not include post_outcome_pct"):
+        AnalogySchema(
+            case_id="case_incomplete",
+            post_outcome_pct=0.0,
+            outcome_status="WAITING_DATA",
+            similarity=0.8,
+        )
+
+
 @pytest.mark.asyncio
 async def test_why_service_and_linter():
     # 构造模拟事件和证据节点。
@@ -21,7 +43,7 @@ async def test_why_service_and_linter():
         event_id="evt_123",
         event_type="PRICE_SPIKE",
         symbol="BTCUSDT",
-        trigger_time=datetime.now(),
+        trigger_time=datetime.now(UTC),
         message="BTC price spiked by 5%",
         payload_json="{}",
     )
@@ -32,7 +54,7 @@ async def test_why_service_and_linter():
         node_type="MARKET_EVENT",
         payload='{"message": "Whale bought BTC"}',
         relevance_score=0.9,
-        created_at=datetime.now(),
+        created_at=datetime.now(UTC),
     )
 
     request = WhyRequest(trigger=event, ranked_nodes=[node1], correlation_id="test_why")
@@ -99,12 +121,24 @@ async def test_why_service_and_linter():
     assert not linter.verify(invalid_res3, valid_node_ids)
 
 
+def test_evidence_timestamps_require_timezone():
+    with pytest.raises(ValueError, match="timestamp must include timezone"):
+        MarketEventSchema(
+            event_id="evt_1",
+            event_type="PRICE_SPIKE",
+            symbol="BTCUSDT",
+            trigger_time=datetime.now(),
+            message="event",
+            payload_json="{}",
+        )
+
+
 def test_template_fallback_passes_the_same_citation_contract():
     event = MarketEventSchema(
         event_id="evt_fallback",
         event_type="PRICE_SPIKE",
         symbol="BTCUSDT",
-        trigger_time=datetime.now(),
+        trigger_time=datetime.now(UTC),
         message="BTC price spiked",
         payload_json="{}",
     )
@@ -114,9 +148,11 @@ def test_template_fallback_passes_the_same_citation_contract():
         node_type="MARKET_EVENT",
         payload='{"message": "observed price spike"}',
         relevance_score=0.9,
-        created_at=datetime.now(),
+        created_at=datetime.now(UTC),
     )
 
     response = render_template_narrative(event, [node], "corr-fallback", "llm_gateway_error")
 
     assert CitationLinter().verify(response, {node.node_id}) is True
+    assert response.execution_path == "DETERMINISTIC_FALLBACK"
+    assert response.degraded_reason == "llm_gateway_error"

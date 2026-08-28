@@ -9,10 +9,11 @@ import os
 import asyncpg
 import httpx
 import redis.asyncio as redis
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from crypto_cognition_sidecar.config import get_settings
+from crypto_cognition_sidecar.llm.configuration import llm_configured
 
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.health")
 router = APIRouter(tags=["health"])
@@ -24,8 +25,73 @@ async def health() -> dict:
     return {"status": "UP", "engine": "python", "service": "crypto-cognition-py"}
 
 
+@router.get("/capabilities")
+async def capabilities(request: Request = None) -> dict:  # type: ignore[assignment]
+    """返回能力状态，不把依赖缺失包装成整体服务故障。"""
+    settings = get_settings()
+    app = getattr(request, "app", None) if request is not None else None
+    state = getattr(app, "state", None)
+    agent_settings = getattr(settings, "agent", None)
+    checkpoint_enabled = bool(getattr(agent_settings, "agent_checkpoint_enabled", False))
+    checkpoint_ready = bool(getattr(state, "agent_checkpoint_ready", False)) if state else False
+    session_ready = bool(getattr(state, "session_store_ready", False)) if state else False
+    has_llm = llm_configured(settings)
+    prediction_configured = bool(
+        os.getenv("COGNITION_MODEL_ARTIFACT_PATH") or os.getenv("COGNITION_MODEL_ARTIFACT_DIR")
+    )
+    java_settings = getattr(settings, "java_api", None)
+    case_recall_configured = bool(
+        str(getattr(java_settings, "java_api_base_url", "")).strip()
+        and str(getattr(java_settings, "java_api_internal_token", "")).strip()
+    )
+    session_store_status = "AVAILABLE" if session_ready else "UNAVAILABLE"
+    return {
+        "service": "crypto-cognition-py",
+        # facts-only 只依赖 Java 事实工具和本地确定性汇总，不应因持久会话库
+        # 暂时不可用而被错误标记为不可用。
+        "factsOnly": {"status": "AVAILABLE", "reason": None},
+        "sessionStore": {
+            "status": session_store_status,
+            "reason": None if session_ready else "postgres_session_store_unavailable",
+        },
+        "agent": {
+            "status": "AVAILABLE"
+            if has_llm and (not checkpoint_enabled or checkpoint_ready)
+            else "UNAVAILABLE",
+            "reason": (
+                "LLM_NOT_CONFIGURED"
+                if not has_llm
+                else "AGENT_CHECKPOINT_UNAVAILABLE"
+                if checkpoint_enabled and not checkpoint_ready
+                else None
+            ),
+        },
+        "prediction": {
+            "status": "CONFIGURED" if prediction_configured else "UNAVAILABLE",
+            "reason": None if prediction_configured else "MODEL_ARTIFACT_NOT_CONFIGURED",
+        },
+        "knowledge": {"status": "UNAVAILABLE", "reason": "KNOWLEDGE_INDEX_NOT_CONFIGURED"},
+        "caseRecall": {
+            "status": "CONFIGURED" if case_recall_configured else "UNAVAILABLE",
+            "reason": None if case_recall_configured else "JAVA_API_AUTH_NOT_CONFIGURED",
+        },
+        "checkpoint": {
+            "status": "AVAILABLE"
+            if checkpoint_enabled and checkpoint_ready
+            else "DISABLED"
+            if not checkpoint_enabled
+            else "UNAVAILABLE",
+            "reason": None
+            if checkpoint_ready or not checkpoint_enabled
+            else "POSTGRES_CHECKPOINTER_UNAVAILABLE",
+        },
+        "llmConfigured": has_llm,
+        "environment": settings.service.env,
+    }
+
+
 @router.get("/ready")
-async def ready() -> dict:
+async def ready(request: Request = None) -> dict:  # type: ignore[assignment]
     """Readiness probe — 检查关键依赖（LLM keys / Redis / PG / CH 可达性）
 
     生产环境推荐 Java 侧通过本端点判定是否流量切入。
@@ -40,24 +106,50 @@ async def ready() -> dict:
     redis_reachable, postgres_reachable, clickhouse_reachable = (
         result is True for result in probe_results
     )
-    forced_local = os.getenv("COGNITION_LOCAL_NO_LLM", "").lower() in {"1", "true", "yes"}
-    llm_configured = (not forced_local) and bool(
-        s.llm.primary_api_key and s.llm.primary_base_url and s.llm.primary_model
-    )
+    has_llm = llm_configured(s)
     llm_required = s.service.env == "prod"
+    checkpoint_enabled = bool(getattr(getattr(s, "agent", None), "agent_checkpoint_enabled", False))
+    checkpoint_ready = bool(
+        getattr(getattr(request, "app", None), "state", None)
+        and getattr(request.app.state, "agent_checkpoint_ready", False)
+    )
+    session_store_ready = bool(
+        getattr(getattr(request, "app", None), "state", None)
+        and getattr(request.app.state, "session_store_ready", False)
+    )
+    # 没有应用状态的单元调用代表 lifespan 之前的本地路径；生产请求必须经过
+    # FastAPI 生命周期并明确返回就绪状态。直接调用测试路径保持依赖探针语义，
+    # 不把不存在的 app state 误判成迁移失败。
+    if not checkpoint_enabled and request is None:
+        checkpoint_ready = True
+    if request is None:
+        session_store_ready = True
     checks = {
         "config_loaded": True,
-        "llm_configured": llm_configured,
+        "llm_configured": has_llm,
         "redis_reachable": redis_reachable,
         "postgres_reachable": postgres_reachable,
         "clickhouse_reachable": clickhouse_reachable,
+        "session_store_ready": session_store_ready,
+        "agent_checkpoint_ready": checkpoint_ready if checkpoint_enabled else True,
     }
-    dependencies_ready = redis_reachable and postgres_reachable and clickhouse_reachable
-    all_ok = dependencies_ready and (llm_configured or not llm_required)
+    dependencies_ready = (
+        redis_reachable
+        and postgres_reachable
+        and clickhouse_reachable
+        and session_store_ready
+        and (checkpoint_ready if checkpoint_enabled else True)
+    )
+    all_ok = dependencies_ready and (has_llm or not llm_required)
     return {
         "ready": all_ok,
-        "degraded": not llm_configured,
-        "inferenceMode": "llm" if llm_configured else "deterministic",
+        "degraded": not has_llm,
+        "inferenceMode": "llm" if has_llm else "deterministic",
+        "capabilities": {
+            "factsOnly": dependencies_ready,
+            "llmAssisted": has_llm,
+            "agent": has_llm,
+        },
         "checks": checks,
         "env": s.service.env,
     }

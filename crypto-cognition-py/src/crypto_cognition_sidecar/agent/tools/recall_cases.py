@@ -12,25 +12,28 @@ class RecallSimilarCasesTool(AbstractTool):
     def schema(self) -> ToolSchema:
         return ToolSchema(
             name="recall_similar_cases",
-            description="从 Java 拥有的案例库召回 Top-K 历史相似行情。",
+            description="按已授权事件 ID 从 Java 案例库召回 Top-K 历史相似行情。",
             input_schema={
                 "type": "object",
                 "properties": {
-                    "feature_vector": {
-                        "type": "array",
-                        "items": {"type": "number"},
-                        "description": "30 维归一化特征向量",
+                    "event_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "[A-Za-z0-9][A-Za-z0-9._:-]*",
                     },
                     "k": {"type": "integer", "default": 5, "maximum": 20},
                 },
-                "required": ["feature_vector"],
+                "required": ["event_id"],
+                "additionalProperties": False,
             },
+            output_schema={"type": "object", "additionalProperties": True},
             cost_tokens_estimate=0,
             latency_p95_ms=150,
         )
 
     async def invoke(self, args: dict[str, Any]) -> Any:
         cases = await get_java_client().recall_similar_cases(
-            feature_vec=args["feature_vector"], k=args.get("k", 5)
+            event_id=args["event_id"], k=args.get("k", 5)
         )
         return {"cases": cases, "count": len(cases)}

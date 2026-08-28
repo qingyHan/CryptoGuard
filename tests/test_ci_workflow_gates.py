@@ -149,10 +149,11 @@ def test_ci_enforces_declared_frontend_and_python_static_quality_gates():
 
     assert "npm run lint:check" in workflow
     assert "npm run format:check" in workflow
-    assert 'pip install -e ".[dev]"' in workflow
+    assert "python -m pip install uv==0.12.3" in workflow
+    assert "uv sync --frozen --extra dev" in workflow
     assert "crypto-cognition-py/pyproject.toml" in workflow
-    assert "python -m ruff check src tests promptfoo" in workflow
-    assert "python -m ruff format --check src tests promptfoo" in workflow
+    assert "uv run --frozen --extra dev ruff check src tests promptfoo" in workflow
+    assert "uv run --frozen --extra dev ruff format --check src tests promptfoo" in workflow
     assert "python -m ruff check src tests examples" in workflow
     assert "python -m ruff format --check src tests examples" in workflow
     assert "python tools/quality/source_conventions.py" in workflow

@@ -13,8 +13,8 @@ class SignalFeaturePreprocessorTest {
                 SignalFeaturePreprocessor.fromRaw(60.0d, 0.01d, 0.04d, "BULLISH");
 
         assertEquals(0.6224593312d, vector.normalizedRsi(), 1e-9);
-        assertEquals(0.9640275801d, vector.normalizedMacd(), 1e-9);
-        assertEquals(0.6666666667d, vector.normalizedVol(), 1e-9);
+        assertEquals(0.9640275801d, vector.normalizedMacdRatio(), 1e-9);
+        assertEquals(0.6666666667d, vector.normalizedRealizedVolatility(), 1e-9);
         assertEquals(0.5d, vector.trendBias(), 1e-9);
         assertArrayEquals(new float[] {
                 0.62245935f,
@@ -30,8 +30,8 @@ class SignalFeaturePreprocessorTest {
                 SignalFeaturePreprocessor.fromRaw(Double.NaN, Double.POSITIVE_INFINITY, -1.0d, "FLAT");
 
         assertEquals(0.5d, vector.normalizedRsi(), 1e-9);
-        assertEquals(0.0d, vector.normalizedMacd(), 1e-9);
-        assertEquals(0.0d, vector.normalizedVol(), 1e-9);
+        assertEquals(0.0d, vector.normalizedMacdRatio(), 1e-9);
+        assertEquals(0.0d, vector.normalizedRealizedVolatility(), 1e-9);
         assertEquals(0.0d, vector.trendBias(), 1e-9);
     }
 }

@@ -2,20 +2,26 @@ package com.crypto.api.service;
 
 import java.util.Locale;
 import java.util.Set;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 /**
- * Shared online feature preprocessing contract for baseline and ONNX signal inference.
+ * 线性信号推断共用的在线特征预处理契约。
  *
- * <p>The formulas intentionally mirror {@code tools/model/train_signal_model.py}.
- * Keep both sides in sync and update {@link #SCHEMA_VERSION} whenever the contract changes.</p>
+ * <p>公式必须与 {@code tools/model/train_signal_model.py} 保持一致；契约变更时同步更新
+ * {@link #SCHEMA_VERSION}，并重新生成特征摘要。</p>
  */
 public final class SignalFeaturePreprocessor {
 
-    public static final String SCHEMA_VERSION = "signal-feature-preprocess-v2";
+    public static final String SCHEMA_VERSION = "signal-feature-preprocess";
+    public static final String FEATURE_SPEC_DIGEST = sha256(
+            "rsi14|macdRatio=(ema12-ema26)/close|realizedVolatility20=log-return-stddev-ddof0|"
+                    + "trendBias|window=120|closed=closeTime|timezone=UTC");
     public static final String[] FEATURE_NAMES = {
             "normalizedRsi",
-            "normalizedMacd",
-            "normalizedVol",
+            "normalizedMacdRatio",
+            "normalizedRealizedVolatility",
             "trendBias"
     };
 
@@ -25,11 +31,11 @@ public final class SignalFeaturePreprocessor {
     private SignalFeaturePreprocessor() {
     }
 
-    public static FeatureVector fromRaw(double rsi, double macd, double vol, String trend) {
+    public static FeatureVector fromRaw(double rsi, double macdRatio, double realizedVolatility, String trend) {
         return new FeatureVector(
                 normalizeRsi(rsi),
-                normalizeMacd(macd),
-                normalizeVol(vol),
+                normalizeMacdRatio(macdRatio),
+                normalizeRealizedVolatility(realizedVolatility),
                 trendBias(trend));
     }
 
@@ -40,19 +46,19 @@ public final class SignalFeaturePreprocessor {
         return sigmoid((rsi - 50.0d) / 20.0d);
     }
 
-    public static double normalizeMacd(double macd) {
-        if (Double.isNaN(macd) || Double.isInfinite(macd)) {
+    public static double normalizeMacdRatio(double macdRatio) {
+        if (Double.isNaN(macdRatio) || Double.isInfinite(macdRatio)) {
             return 0.0d;
         }
-        return Math.tanh(macd / 0.005d);
+        return Math.tanh(macdRatio / 0.005d);
     }
 
-    public static double normalizeVol(double vol) {
-        if (Double.isNaN(vol) || Double.isInfinite(vol)) {
+    public static double normalizeRealizedVolatility(double realizedVolatility) {
+        if (Double.isNaN(realizedVolatility) || Double.isInfinite(realizedVolatility)) {
             return 0.0d;
         }
-        double safeVol = Math.max(vol, 0.0d);
-        return 1.0d - 1.0d / (1.0d + safeVol / 0.02d);
+        double safeVolatility = Math.max(realizedVolatility, 0.0d);
+        return 1.0d - 1.0d / (1.0d + safeVolatility / 0.02d);
     }
 
     public static double trendBias(String trend) {
@@ -70,17 +76,26 @@ public final class SignalFeaturePreprocessor {
         return 1.0d / (1.0d + Math.exp(-value));
     }
 
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new ExceptionInInitializerError(ex);
+        }
+    }
+
     public record FeatureVector(
             double normalizedRsi,
-            double normalizedMacd,
-            double normalizedVol,
+            double normalizedMacdRatio,
+            double normalizedRealizedVolatility,
             double trendBias) {
 
         public float[] toFloatArray() {
             return new float[] {
                     (float) normalizedRsi,
-                    (float) normalizedMacd,
-                    (float) normalizedVol,
+                    (float) normalizedMacdRatio,
+                    (float) normalizedRealizedVolatility,
                     (float) trendBias
             };
         }

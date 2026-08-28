@@ -50,8 +50,6 @@ import java.util.concurrent.ScheduledFuture;
  * }</pre>
  *
  * @param <T> 写入的记录类型
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public abstract class AbstractClickHouseSinkWriter<T> implements SinkWriter<T> {

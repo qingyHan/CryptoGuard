@@ -17,8 +17,6 @@ import java.math.RoundingMode;
  *   <li><strong>数据质量评分</strong>：综合价格、数量、延迟计算 DQ Score</li>
  * </ol>
  *
- * @author Qingyang Han
- * @since 2.0.0
  */
 @Slf4j
 @Component

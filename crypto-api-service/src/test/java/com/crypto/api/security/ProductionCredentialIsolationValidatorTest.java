@@ -18,6 +18,8 @@ class ProductionCredentialIsolationValidatorTest {
             "QrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWx";
     private static final String COGNITION_ACTIVE =
             "UvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWxYz01";
+    private static final String PRINCIPAL_ACTIVE =
+            "QwErTyUiOpAsDfGhJkLzXcVbNm1234567890_-QwErTyUi";
 
     @Test
     void acceptsPairwiseDistinctProductionRoles() {
@@ -27,6 +29,7 @@ class ProductionCredentialIsolationValidatorTest {
                 JAVA_ACTIVE,
                 JAVA_ROTATION,
                 COGNITION_ACTIVE,
+                PRINCIPAL_ACTIVE,
                 true,
                 "prod");
 
@@ -41,6 +44,7 @@ class ProductionCredentialIsolationValidatorTest {
                 JWT_ACTIVE,
                 JAVA_ROTATION,
                 COGNITION_ACTIVE,
+                PRINCIPAL_ACTIVE,
                 true,
                 "prod");
 
@@ -58,6 +62,7 @@ class ProductionCredentialIsolationValidatorTest {
                 JAVA_ACTIVE,
                 COGNITION_ACTIVE,
                 COGNITION_ACTIVE,
+                PRINCIPAL_ACTIVE,
                 true,
                 "production");
 
@@ -75,6 +80,7 @@ class ProductionCredentialIsolationValidatorTest {
                 JAVA_ACTIVE,
                 "",
                 "",
+                PRINCIPAL_ACTIVE,
                 true,
                 "prod");
 
@@ -91,6 +97,7 @@ class ProductionCredentialIsolationValidatorTest {
                 " " + JAVA_ACTIVE,
                 "",
                 COGNITION_ACTIVE,
+                PRINCIPAL_ACTIVE,
                 true,
                 "prod");
 
@@ -101,7 +108,7 @@ class ProductionCredentialIsolationValidatorTest {
 
     @Test
     void leavesDevelopmentConfigurationToExistingFailClosedComponents() {
-        var validator = validator("short", "", "", "", "", true, "dev");
+        var validator = validator("short", "", "", "", "", "", true, "dev");
 
         assertThatCode(validator::validate).doesNotThrowAnyException();
     }
@@ -112,6 +119,7 @@ class ProductionCredentialIsolationValidatorTest {
             String javaActive,
             String javaRotation,
             String cognitionActive,
+            String principalSigningSecret,
             boolean cognitionEnabled,
             String profile) {
         SecurityConfigProperties properties = new SecurityConfigProperties();
@@ -124,6 +132,8 @@ class ProductionCredentialIsolationValidatorTest {
                 javaActive,
                 javaRotation,
                 cognitionActive,
+                principalSigningSecret,
+                "",
                 cognitionEnabled,
                 environment);
     }

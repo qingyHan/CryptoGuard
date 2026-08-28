@@ -1,12 +1,11 @@
-"""LLM Gateway: 统一调用入口 + 三级降级链 + 缓存 + 预算 + 日志
+"""LLM Gateway: 统一调用入口 + 有界降级链 + 预算 + 日志
 
 降级链顺序：
-1. Cache hit          → 直接返回
-2. Primary client     → 配置的 OpenAI-compatible 主 provider/model
-3. Secondary client   → 配置的 OpenAI-compatible 备用 provider/model
-4. Template fallback  → 由调用方提供的 fallback_text（不是 None 时启用）
+1. Primary client     → 配置的 OpenAI-compatible 主 provider/model
+2. Secondary client   → 配置的 OpenAI-compatible 备用 provider/model
+3. Template fallback  → 由调用方提供的 fallback_text（不是 None 时启用）
 
-预算超限直接走 4（不消费 LLM）。
+预算超限直接走模板降级（不消费 LLM）。
 """
 
 from __future__ import annotations
@@ -16,9 +15,10 @@ from collections.abc import Callable
 
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.budget import BudgetReservation, get_budget_controller
-from crypto_cognition_sidecar.llm.cache import compute_cache_key, get_response_cache
 from crypto_cognition_sidecar.llm.call_logger import get_llm_call_logger
 from crypto_cognition_sidecar.llm.clients import LlmClient, primary_client, secondary_client
+from crypto_cognition_sidecar.llm.configuration import llm_configured, llm_forced_off
+from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 from crypto_cognition_sidecar.llm.schemas import FallbackStrategy, LlmRequest, LlmResponse
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.gateway")
@@ -31,7 +31,6 @@ class LlmGateway:
         self._primary: LlmClient | None = None
         self._secondary: LlmClient | None = None
         self._budget = get_budget_controller()
-        self._cache = get_response_cache()
         self._logger = get_llm_call_logger()
 
     def _ensure_primary(self) -> LlmClient:
@@ -56,19 +55,13 @@ class LlmGateway:
             template_fallback: 可选；返回模板文本的 callable。若 LLM 全失败且提供了此函数，
                                则用其作最终降级（不消费 LLM token）。
         """
-        # 第一步：查询缓存。
-        llm_settings = get_settings().llm
-        model_hint = (
-            llm_settings.secondary_model
-            if req.fallback_strategy == FallbackStrategy.SECONDARY_ONLY
-            else llm_settings.primary_model
-        ) or "unconfigured-model"
-        key = compute_cache_key(req, model_hint=model_hint)
-        cached = await self._cache.get(key)
-        if cached:
-            cached.cached = True
-            await self._logger.record(cached)
-            return cached
+        settings = get_settings()
+        if llm_forced_off() or (
+            not llm_configured(settings) and self._primary is None and self._secondary is None
+        ):
+            if template_fallback is not None:
+                return self._template(req, template_fallback, "llm_not_configured")
+            raise LlmUnavailableError("llm_not_configured")
 
         # 第二步：为本次可能的主/备调用一次性原子预留预算。
         attempts = 2 if req.fallback_strategy == FallbackStrategy.PRIMARY_THEN_SECONDARY else 1
@@ -97,7 +90,6 @@ class LlmGateway:
                 )
             else:
                 await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
-                await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
                 await self._logger.record(resp)
                 return resp
 
@@ -128,7 +120,6 @@ class LlmGateway:
                     resp.fallback_used = True
                     resp.fallback_reason = "primary_failure"
                     await self._budget.settle(reservation, resp.total_tokens, resp.purpose)
-                    await self._cache.put(key, resp, ttl_seconds=req.cache_ttl_seconds)
                     await self._logger.record(resp)
                     return resp
 
@@ -166,7 +157,6 @@ class LlmGateway:
 
     async def close(self) -> None:
         await self._budget.close()
-        await self._cache.close()
         await self._logger.close()
 
 

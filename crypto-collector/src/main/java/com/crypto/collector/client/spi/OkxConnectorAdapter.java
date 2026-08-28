@@ -19,8 +19,6 @@ import java.util.function.Consumer;
  * 每个 OKX symbol 对应一个独立的 {@code OkxConnectorAdapter} 实例（与原有单 symbol 一 client 的模型一致）。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public class OkxConnectorAdapter implements ExchangeConnector {

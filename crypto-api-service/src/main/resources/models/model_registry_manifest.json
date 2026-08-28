@@ -1,32 +1,29 @@
 {
-  "role": "baseline",
-  "modelName": "signal-bootstrap-2026-08",
-  "modelVersion": "bootstrap-2026-08",
-  "featureVersion": "technical-1m-v1",
-  "featurePreprocessingVersion": "signal-feature-preprocess-v2",
+  "role": "canary",
+  "modelName": "linear-candidate",
+  "modelVersion": "linear-bootstrap-2026-08",
+  "modelFamily": "logistic_regression",
+  "positiveLabel": "UP",
+  "negativeLabel": "DOWN",
+  "featureVersion": "technical-1m",
+  "featureSpecDigest": "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+  "featurePreprocessingVersion": "signal-feature-preprocess",
   "trainingWindow": "bootstrap-no-historical-data",
-  "trainingDataset": "bootstrap://generate-signal-model.py",
+  "trainingDataset": "bootstrap-no-historical-data",
   "status": "BOOTSTRAP",
   "registeredBy": "bootstrap-script",
   "artifacts": {
-    "onnx": "crypto-api-service\\src\\main\\resources\\models\\signal_model.onnx",
-    "onnxSha256": "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3",
-    "weights": "crypto-api-service\\src\\main\\resources\\models\\baseline_weights.json",
-    "weightsSha256": "0fb97253360ddab08de92c43cdf4851b6b0f4c768344de1c431843ed4bfbbe76"
+    "model": "signal_model.json",
+    "modelSha256": "57fa4ad1f3cc6625da705d30ab9cdd72794c84b5941a68ad12530af45d39c87d"
   },
   "metrics": {
     "provenance": "BOOTSTRAP",
-    "metricModel": "NOT_EVALUATED_BOOTSTRAP",
-    "deploymentModelFamily": "LINEAR_SIGMOID_RULE_OF_THUMB",
-    "accuracy": null,
-    "trainSamples": 0,
-    "testSamples": 0
+    "promotionEligible": false
   },
   "dataset": {
     "source": "bootstrap",
-    "trainingDataset": "bootstrap://generate-signal-model.py",
     "sampleCount": 0,
     "promotionEligible": false
   },
-  "generatedAt": "2026-08-25T10:37:37.880829+00:00"
+  "generatedAt": "2026-08-28T14:05:26.258450+00:00"
 }

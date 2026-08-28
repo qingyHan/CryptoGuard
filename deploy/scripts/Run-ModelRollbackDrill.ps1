@@ -5,10 +5,10 @@ param(
     [string]$ModelName = "signal-model-rollback-drill",
     [string]$ChampionVersion = "drill-champion-v1",
     [string]$ChallengerVersion = "drill-challenger-v1",
-    [string]$FeatureVersion = "technical-1m-v1",
+    [string]$FeatureVersion = "technical-1m",
     [string]$TrainingWindow = "rollback-drill-window",
     [string]$TrainingDataset = "clickhouse://ads_feature_snapshot_1m/rollback-drill",
-    [string]$ArtifactPath = "crypto-api-service/src/main/resources/models/signal_model.onnx",
+    [string]$ArtifactPath = "crypto-api-service/src/main/resources/models/signal_model.json",
     [string]$ReportPath = "reports/model-rollback-drill.md",
     [switch]$DryRun
 )

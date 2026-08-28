@@ -53,6 +53,24 @@ class TechnicalFeatureSnapshotCalculatorTest {
         assertEquals("DOWN", trend);
     }
 
+    @Test
+    void derivedModelFeaturesUseStableDefinitions() {
+        List<BigDecimal> closes = series(100, 140, 1.0);
+
+        BigDecimal macd = TechnicalFeatureSnapshotCalculator.calculateMacd(closes, 12, 26);
+        BigDecimal ratio = TechnicalFeatureSnapshotCalculator.calculateMacdRatio(closes, 12, 26);
+        BigDecimal volatility = TechnicalFeatureSnapshotCalculator.calculateRealizedVolatility(closes, 20);
+
+        assertNotNull(macd);
+        assertNotNull(ratio);
+        assertNotNull(volatility);
+        assertEquals(macd.divide(closes.getLast(), 12, java.math.RoundingMode.HALF_UP), ratio);
+        assertTrue(volatility.doubleValue() >= 0.0d);
+        assertEquals(BigDecimal.ZERO.setScale(12),
+                TechnicalFeatureSnapshotCalculator.calculateRealizedVolatility(
+                        java.util.Collections.nCopies(25, new BigDecimal("100")), 20));
+    }
+
     private List<BigDecimal> series(double start, double end, double step) {
         List<BigDecimal> values = new ArrayList<>();
         double current = start;

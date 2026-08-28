@@ -5,15 +5,14 @@ import com.crypto.common.entity.KlineData;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 市场技术特征向量化生成器 (FeatureVectorizer)。
  * <p>
  * 该类负责接收一段连续的历史 K 线数据序列，利用系统的标准技术指标算法 {@link TechnicalIndicators}，
- * 提取并提炼出一个极具代表性的高维 30 维手工量化特征向量 (Double 数组)。
- * 该特征向量用于描述当前时刻的市场微观状态，进而通过 pgvector 向量检索召回高度相似的历史案例。
+ * 提取并提炼出一个稳定的 30 维量化特征向量 (Double 数组)。
+ * 该向量使用固定表征摘要写入案例库，再由 L2 距离召回相似的历史案例。
  * </p>
  * 
  * <h3>30 维手工量化特征定义：</h3>
@@ -54,102 +53,116 @@ import java.util.List;
 @Component
 public class FeatureVectorizer {
 
-    private static final int REQUIRED_MIN_SIZE = 35; // 计算 MACD 至少需要 35 根 K 线
+    private static final int REQUIRED_MIN_SIZE = 35; // 计算 MACD 至少需要 35 根已闭合 K 线
 
     /**
      * 将一段历史 K 线快照数据序列向量化为 30 维双精度特征数组。
      *
      * @param klines 历史 K 线序列（按时间戳升序排序，最新 K 线处于列表最末端）
-     * @return 长度为 30 的特征向量双精度数组（如果 K 线序列不足，则会用默认安全的平滑值填充）
+ * @return 长度为 30 的特征向量双精度数组
+     * @throws IllegalArgumentException 当窗口不足、未按时间升序或包含无效价格时抛出；
+     *                                  不能用复制 K 线或零向量伪造案例
      */
     public double[] vectorize(List<KlineData> klines) {
-        double[] vector = new double[30];
-        if (klines == null || klines.isEmpty()) {
-            log.warn("输入的 K 线序列为空，返回全零默认特征向量。");
-            return vector;
+        if (klines == null || klines.size() < REQUIRED_MIN_SIZE) {
+            throw new IllegalArgumentException("insufficient_closed_1m_bars");
         }
-
-        // 补齐或截取 K 线数据以保证算法稳定性
-        List<KlineData> cleanKlines = new ArrayList<>(klines);
-        // 如果数据偏少，采用最前一根 K 线复制填充，保证特征计算不发生越界
-        if (cleanKlines.size() < REQUIRED_MIN_SIZE) {
-            KlineData first = cleanKlines.get(0);
-            while (cleanKlines.size() < REQUIRED_MIN_SIZE) {
-                cleanKlines.add(0, cloneKline(first));
+        for (int i = 0; i < klines.size(); i++) {
+            KlineData kline = klines.get(i);
+            if (kline == null || !"1m".equalsIgnoreCase(kline.getInterval())
+                    || kline.getOpenTime() == null || kline.getCloseTime() == null
+                    || kline.getClose() == null || kline.getHigh() == null || kline.getLow() == null
+                    || kline.getVolume() == null
+                    || !Double.isFinite(kline.getClose().doubleValue())
+                    || !Double.isFinite(kline.getHigh().doubleValue())
+                    || !Double.isFinite(kline.getLow().doubleValue())
+                    || !Double.isFinite(kline.getVolume().doubleValue())
+                    || kline.getClose().signum() <= 0
+                    || kline.getHigh().signum() <= 0
+                    || kline.getLow().signum() <= 0
+                    || kline.getVolume().signum() < 0) {
+                throw new IllegalArgumentException("invalid_closed_1m_bar");
+            }
+            if (i > 0) {
+                KlineData previous = klines.get(i - 1);
+                if (!kline.getOpenTime().isAfter(previous.getOpenTime())
+                        || !kline.getOpenTime().equals(previous.getCloseTime())) {
+                    throw new IllegalArgumentException("non_contiguous_1m_bars");
+                }
             }
         }
 
-        int latestIdx = cleanKlines.size() - 1;
-        KlineData latest = cleanKlines.get(latestIdx);
+        double[] vector = new double[30];
+        int latestIdx = klines.size() - 1;
+        KlineData latest = klines.get(latestIdx);
         double latestClose = latest.getClose().doubleValue();
         double latestVolume = latest.getVolume().doubleValue();
         double latestTrades = latest.getTrades() == null ? 0.0 : latest.getTrades().doubleValue();
 
         // 1-5. 价格累计涨跌幅 (Return)
-        vector[0] = getReturn(cleanKlines, latestIdx, 1);
-        vector[1] = getReturn(cleanKlines, latestIdx, 3);
-        vector[2] = getReturn(cleanKlines, latestIdx, 5);
-        vector[3] = getReturn(cleanKlines, latestIdx, 10);
-        vector[4] = getReturn(cleanKlines, latestIdx, 20);
+        vector[0] = getReturn(klines, latestIdx, 1);
+        vector[1] = getReturn(klines, latestIdx, 3);
+        vector[2] = getReturn(klines, latestIdx, 5);
+        vector[3] = getReturn(klines, latestIdx, 10);
+        vector[4] = getReturn(klines, latestIdx, 20);
 
         // 6-9. 成交量比率
-        vector[5] = getVolumeRatio(cleanKlines, latestIdx, 5);
-        vector[6] = getVolumeRatio(cleanKlines, latestIdx, 10);
-        vector[7] = getVolumeRatio(cleanKlines, latestIdx, 20);
-        vector[8] = getVolumeRatio(cleanKlines, latestIdx, 30);
+        vector[5] = getVolumeRatio(klines, latestIdx, 5);
+        vector[6] = getVolumeRatio(klines, latestIdx, 10);
+        vector[7] = getVolumeRatio(klines, latestIdx, 20);
+        vector[8] = getVolumeRatio(klines, latestIdx, 30);
 
         // 10. 成交笔数比率
-        vector[9] = getTradesRatio(cleanKlines, latestIdx, 10);
+        vector[9] = getTradesRatio(klines, latestIdx, 10);
 
         // 11-13. RSI 指标值
-        vector[10] = TechnicalIndicators.calculateRSI(cleanKlines, 6);
-        vector[11] = TechnicalIndicators.calculateRSI(cleanKlines, 12);
-        vector[12] = TechnicalIndicators.calculateRSI(cleanKlines, 24);
+        vector[10] = TechnicalIndicators.calculateRSI(klines, 6);
+        vector[11] = TechnicalIndicators.calculateRSI(klines, 12);
+        vector[12] = TechnicalIndicators.calculateRSI(klines, 24);
 
         // 14-16. MACD
-        TechnicalIndicators.MACDResult macd = TechnicalIndicators.calculateMACD(cleanKlines);
+        TechnicalIndicators.MACDResult macd = TechnicalIndicators.calculateMACD(klines);
         vector[13] = macd.dif().doubleValue() / (latestClose > 0 ? latestClose : 1.0);
         vector[14] = macd.dea().doubleValue() / (latestClose > 0 ? latestClose : 1.0);
         vector[15] = macd.macd().doubleValue() / (latestClose > 0 ? latestClose : 1.0);
 
         // 17-20. Bollinger Bands
-        TechnicalIndicators.EnhancedBollingerBandsResult bb = TechnicalIndicators.calculateEnhancedBollingerBands(cleanKlines, 20, 2.0);
+        TechnicalIndicators.EnhancedBollingerBandsResult bb = TechnicalIndicators.calculateEnhancedBollingerBands(klines, 20, 2.0);
         vector[16] = bb.getPercentB().doubleValue();
         vector[17] = bb.getBandwidth().doubleValue();
         vector[18] = (bb.getUpper().doubleValue() / (latestClose > 0 ? latestClose : 1.0)) - 1.0;
         vector[19] = (bb.getLower().doubleValue() / (latestClose > 0 ? latestClose : 1.0)) - 1.0;
 
         // 21-23. KDJ
-        TechnicalIndicators.KDJResult kdj = TechnicalIndicators.calculateKDJ(cleanKlines, 9);
+        TechnicalIndicators.KDJResult kdj = TechnicalIndicators.calculateKDJ(klines, 9);
         vector[20] = kdj.k().doubleValue();
         vector[21] = kdj.d().doubleValue();
         vector[22] = kdj.j().doubleValue();
 
         // 24-25. 收益率波动率 (10/20 周期)
-        vector[23] = calculateVolatility(cleanKlines, latestIdx, 10);
-        vector[24] = calculateVolatility(cleanKlines, latestIdx, 20);
+        vector[23] = calculateVolatility(klines, latestIdx, 10);
+        vector[24] = calculateVolatility(klines, latestIdx, 20);
 
         // 26. ATR-14 比例
-        double atr = TechnicalIndicators.calculateATR(cleanKlines, 14).doubleValue();
+        double atr = TechnicalIndicators.calculateATR(klines, 14).doubleValue();
         vector[25] = atr / (latestClose > 0 ? latestClose : 1.0);
 
         // 27. K 线振幅百分比
         vector[26] = latest.calculateAmplitude().doubleValue();
 
         // 28. VWAP 相对偏离度
-        double vwap = TechnicalIndicators.calculateVWAP(cleanKlines).doubleValue();
+        double vwap = TechnicalIndicators.calculateVWAP(klines).doubleValue();
         vector[27] = (vwap / (latestClose > 0 ? latestClose : 1.0)) - 1.0;
 
         // 29. OBV 5周期累计变化率
-        vector[28] = calculateOBVRate(cleanKlines, latestIdx, 5);
+        vector[28] = calculateOBVRate(klines, latestIdx, 5);
 
         // 30. 平均每笔交易成交量
         vector[29] = latestVolume / (latestTrades > 0 ? latestTrades : 1.0);
 
-        // 防御性拦截 NaN 或 无穷大
-        for (int i = 0; i < vector.length; i++) {
-            if (Double.isNaN(vector[i]) || Double.isInfinite(vector[i])) {
-                vector[i] = 0.0;
+        for (double value : vector) {
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("non_finite_feature");
             }
         }
 
@@ -231,20 +244,4 @@ public class FeatureVectorizer {
         return (obvCurrent - obvPrev) / Math.abs(obvPrev);
     }
 
-    private KlineData cloneKline(KlineData src) {
-        return KlineData.builder()
-                .symbol(src.getSymbol())
-                .interval(src.getInterval())
-                .openTime(src.getOpenTime())
-                .closeTime(src.getCloseTime())
-                .open(src.getOpen())
-                .high(src.getHigh())
-                .low(src.getLow())
-                .close(src.getClose())
-                .volume(src.getVolume())
-                .quoteVolume(src.getQuoteVolume())
-                .trades(src.getTrades())
-                .insertTime(src.getInsertTime())
-                .build();
-    }
 }

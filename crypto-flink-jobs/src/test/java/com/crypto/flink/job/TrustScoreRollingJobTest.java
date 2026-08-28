@@ -19,8 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * 确保信任评分滚动计算在各类输入下均能正确工作。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 class TrustScoreRollingJobTest {
 

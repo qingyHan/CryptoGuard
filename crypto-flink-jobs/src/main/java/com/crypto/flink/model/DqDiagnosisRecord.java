@@ -14,8 +14,6 @@ import java.util.List;
  * 用于承载对隔离主题交易事件在窗口期聚合后的诊断报告，对应 ClickHouse 表 ads_dq_diagnosis。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Data
 @Builder

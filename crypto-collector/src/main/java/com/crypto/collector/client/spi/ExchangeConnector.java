@@ -37,8 +37,6 @@ import java.util.function.Consumer;
  * connector.disconnect();
  * }</pre>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 public interface ExchangeConnector {
 

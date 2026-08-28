@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * {@link FeatureVectorizer} 单元测试类。
  * <p>
- * 测试 30 维量化技术特征提取器的计算逻辑，包括输入空防退回、少样本自动对齐补齐、NaN/Infinity 健壮防护及精确的维度验证。
+ * 测试 30 维量化技术特征提取器的计算逻辑，包括输入窗口门禁、无效行情拒绝及精确的维度验证。
  * </p>
  */
 @DisplayName("FeatureVectorizer — 技术特征向量化生成器")
@@ -30,44 +30,25 @@ class FeatureVectorizerTest {
     }
 
     @Test
-    @DisplayName("vectorize — 输入 K 线列表为空时，返回全零默认特征向量")
+    @DisplayName("vectorize — 输入 K 线列表为空时拒绝计算")
     void testVectorizeWithEmptyInput() {
-        double[] emptyVector = vectorizer.vectorize(Collections.emptyList());
-        assertNotNull(emptyVector);
-        assertEquals(30, emptyVector.length);
-        for (double val : emptyVector) {
-            assertEquals(0.0, val);
-        }
-
-        double[] nullVector = vectorizer.vectorize(null);
-        assertNotNull(nullVector);
-        assertEquals(30, nullVector.length);
-        for (double val : nullVector) {
-            assertEquals(0.0, val);
-        }
+        assertThrows(IllegalArgumentException.class, () -> vectorizer.vectorize(Collections.emptyList()));
+        assertThrows(IllegalArgumentException.class, () -> vectorizer.vectorize(null));
     }
 
     @Test
-    @DisplayName("vectorize — 样本量严重不足时（比如只有 2 根 K 线），能够利用首条记录平滑对齐补齐")
+    @DisplayName("vectorize — 样本量不足时拒绝补齐")
     void testVectorizeWithInsufficientKlines() {
         List<KlineData> klines = new ArrayList<>();
         LocalDateTime baseTime = LocalDateTime.now();
         klines.add(createKline("BTC_USDT", baseTime.minusMinutes(1), 50000.0, 50100.0, 49950.0, 50050.0, 10.0, 20));
         klines.add(createKline("BTC_USDT", baseTime, 50050.0, 50200.0, 50000.0, 50150.0, 12.0, 25));
 
-        double[] vector = vectorizer.vectorize(klines);
-        assertNotNull(vector);
-        assertEquals(30, vector.length);
-
-        // 验证 NaN 拦截：即使补齐计算产生了除 0 或无效指标，各维度也必须没有 NaN
-        for (int i = 0; i < vector.length; i++) {
-            assertFalse(Double.isNaN(vector[i]), "维度 " + i + " 包含 NaN!");
-            assertFalse(Double.isInfinite(vector[i]), "维度 " + i + " 包含 Infinity!");
-        }
+        assertThrows(IllegalArgumentException.class, () -> vectorizer.vectorize(klines));
     }
 
     @Test
-    @DisplayName("vectorize — 模拟多维度异常市场数据（分母为 0 或 NaN），能够全部防御性拦截并替换为 0.0")
+    @DisplayName("vectorize — 价格为零的行情拒绝进入案例向量")
     void testVectorizeWithNaNAndInfinityProtection() {
         List<KlineData> klines = new ArrayList<>();
         LocalDateTime baseTime = LocalDateTime.now();
@@ -76,23 +57,7 @@ class FeatureVectorizerTest {
             klines.add(createKline("BTC_USDT", baseTime.minusMinutes(40 - i), 0.0, 0.0, 0.0, 0.0, 0.0, 0));
         }
 
-        double[] vector = vectorizer.vectorize(klines);
-        assertNotNull(vector);
-        assertEquals(30, vector.length);
-
-        // 验证所有防 NaN 和 Infinity 门禁
-        for (int i = 0; i < vector.length; i++) {
-            assertFalse(Double.isNaN(vector[i]), "异常数据下维度 " + i + " 包含 NaN!");
-            assertFalse(Double.isInfinite(vector[i]), "异常数据下维度 " + i + " 包含 Infinity!");
-            if (i == 16) {
-                assertEquals(0.5, vector[i], 1e-6, "第 " + i + " 维 Bollinger %B 在极端数据下应默认为 0.5");
-            } else if (i == 18 || i == 19 || i == 27) {
-                assertEquals(-1.0, vector[i], 1e-6, "第 " + i + " 维相对偏离度在价格为 0 时应为 -1.0");
-            } else if (i != 10 && i != 11 && i != 12 && i != 20 && i != 21 && i != 22) {
-                // 排除 RSI / KDJ 这种带有内部固定默认返回（如 50.0 或 100.0）的库函数，其余计算项在全零输入下应全为 0.0
-                assertEquals(0.0, vector[i], 1e-6, "第 " + i + " 维在极端数据下未能安全清零");
-            }
-        }
+        assertThrows(IllegalArgumentException.class, () -> vectorizer.vectorize(klines));
     }
 
     @Test

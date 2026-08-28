@@ -4,6 +4,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
+from crypto_cognition_sidecar.agent.tools.base import AbstractTool, ToolSchema
 from crypto_cognition_sidecar.api.contracts import DriverSchema, WhyResponse
 from crypto_cognition_sidecar.why_engine.linter import CitationLinter
 
@@ -31,10 +32,23 @@ def test_tool_invocation_metric_helper_increments_by_outcome():
 
 @pytest.mark.asyncio
 async def test_tool_registry_dispatch_records_success_metric():
-    labels = {"tool": "get_now", "outcome": "success"}
+    class LocalTool(AbstractTool):
+        def schema(self) -> ToolSchema:
+            return ToolSchema(
+                name="local_metric_tool",
+                description="Test-only deterministic tool",
+                input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            )
+
+        async def invoke(self, args):
+            return {"ok": True}
+
+    labels = {"tool": "local_metric_tool", "outcome": "success"}
     before = _sample_value("agent_tool_invocations_total", labels)
 
-    obs = await ToolRegistry().dispatch("get_now", {})
+    registry = ToolRegistry()
+    registry.register(LocalTool())
+    obs = await registry.dispatch("local_metric_tool", {})
 
     assert obs.success is True
     assert _sample_value("agent_tool_invocations_total", labels) == before + 1

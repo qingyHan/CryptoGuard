@@ -7,9 +7,6 @@
  * 3. 行情列表渲染 BTC-USDT / ETH-USDT 两个交易对
  * 4. 点击某行触发 K 线数据请求（GET /api/market/kline）
  * 5. 页面上的 K 线图区域（canvas 或图表容器）可见
- *
- * @author Qingyang Han
- * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
 import { expectNoAccessibilityViolations } from './support/accessibility.js'

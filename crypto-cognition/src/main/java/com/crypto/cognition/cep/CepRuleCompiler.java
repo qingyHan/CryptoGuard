@@ -25,8 +25,6 @@ import java.util.regex.Pattern;
  * Sidecar 不可用时使用受限的本地正则解析器，不在 Java 中调用 LLM。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

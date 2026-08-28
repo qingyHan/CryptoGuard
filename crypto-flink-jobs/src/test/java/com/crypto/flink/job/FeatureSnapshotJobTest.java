@@ -22,58 +22,64 @@ class FeatureSnapshotJobTest {
     void sinkSqlShouldTargetFullAdsContract() {
         assertEquals(
                 "INSERT INTO ads_feature_snapshot_1m "
-                        + "(std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, "
-                        + "source_window_start, source_window_end, lookback_bars, feature_set_hash) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, "
+                        + "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, "
+                        + "closed_at, available_at, feature_spec_digest) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 FeatureSnapshotClickHouseSink.INSERT_SQL);
     }
 
     @Test
     void toFeatureSnapshotShouldBuildCanonicalRealtimeRecord() {
-        List<KlineData> klines = risingKlines(32);
+        List<KlineData> klines = risingKlines(122);
 
-        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m-v1");
+        FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m");
 
         assertNotNull(snapshot);
         assertEquals("BTC-USDT", snapshot.getStdSymbol());
         assertEquals("1m", snapshot.getTimeframe());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 31), snapshot.getTs());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 0), snapshot.getSourceWindowStart());
-        assertEquals(32, snapshot.getLookbackBars());
-        assertEquals("technical-1m-v1", snapshot.getFeatureVersion());
+        assertEquals(LocalDateTime.of(2026, 4, 16, 12, 1), snapshot.getTs());
+        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 2), snapshot.getSourceWindowStart());
+        assertEquals(120, snapshot.getLookbackBars());
+        assertEquals("technical-1m", snapshot.getFeatureVersion());
         assertEquals(new BigDecimal("88.12345679"), snapshot.getVol());
         assertTrue(snapshot.getRsi().compareTo(new BigDecimal("50")) > 0);
         assertTrue(snapshot.getMacd().compareTo(BigDecimal.ZERO) > 0);
+        assertNotNull(snapshot.getMacdRatio());
+        assertNotNull(snapshot.getRealizedVolatility20());
+        assertEquals(FeatureSnapshotJob.FEATURE_SPEC_DIGEST, snapshot.getFeatureSpecDigest());
+        assertEquals(snapshot.getClosedAt(), snapshot.getSourceWindowEnd());
+        assertTrue(!snapshot.getAvailableAt().isBefore(snapshot.getClosedAt()));
         assertEquals("UP", snapshot.getTrend());
         assertEquals(64, snapshot.getFeatureSetHash().length());
     }
 
     @Test
     void toFeatureSnapshotShouldReturnNullUntilEnoughBarsArrive() {
-        assertNull(FeatureSnapshotJob.toFeatureSnapshot(risingKlines(12), 40, "technical-1m-v1"));
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(risingKlines(12), 40, "technical-1m"));
     }
 
     @Test
     void toFeatureSnapshotShouldRejectDiscontinuousRecentBars() {
-        List<KlineData> klines = risingKlines(32);
+        List<KlineData> klines = risingKlines(122);
         klines.remove(20);
 
-        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m-v1"));
+        assertNull(FeatureSnapshotJob.toFeatureSnapshot(klines, 40, "technical-1m"));
     }
 
     @Test
     void toFeatureSnapshotShouldRecoverAfterThirtyContinuousBarsFollowingGap() {
-        List<KlineData> klines = risingKlines(40);
+        List<KlineData> klines = risingKlines(140);
         klines.remove(5);
 
         FeatureSnapshot snapshot = FeatureSnapshotJob.toFeatureSnapshot(
                 klines,
                 40,
-                "technical-1m-v1");
+                "technical-1m");
 
         assertNotNull(snapshot);
-        assertEquals(34, snapshot.getLookbackBars());
-        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 6), snapshot.getSourceWindowStart());
+        assertEquals(120, snapshot.getLookbackBars());
+        assertEquals(LocalDateTime.of(2026, 4, 16, 10, 20), snapshot.getSourceWindowStart());
     }
 
     @Test
@@ -115,9 +121,9 @@ class FeatureSnapshotJobTest {
 
     @Test
     void resolveFeatureVersionShouldMatchApiRegistryConvention() {
-        assertEquals("technical-1m-v1", FeatureSnapshotJob.resolveFeatureVersion("technical-1m-v1", "1m"));
-        assertEquals("technical-5m-v1", FeatureSnapshotJob.resolveFeatureVersion("technical-1m-v1", "5m"));
-        assertEquals("technical-v1.5m", FeatureSnapshotJob.resolveFeatureVersion("technical-v1", "5m"));
+        assertEquals("technical-1m", FeatureSnapshotJob.resolveFeatureVersion("technical-1m", "1m"));
+        assertEquals("technical-5m", FeatureSnapshotJob.resolveFeatureVersion("technical-1m", "5m"));
+        assertEquals("technical.5m", FeatureSnapshotJob.resolveFeatureVersion("technical", "5m"));
     }
 
     private List<KlineData> risingKlines(int count) {

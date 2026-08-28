@@ -7,9 +7,6 @@
  * 3. 桑基图（Sankey）视图切换正常
  * 4. 节点数量统计显示在页面上
  * 5. API 错误时展示错误占位符
- *
- * @author Qingyang Han
- * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
 

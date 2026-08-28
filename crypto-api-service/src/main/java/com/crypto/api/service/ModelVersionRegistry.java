@@ -62,7 +62,7 @@ public class ModelVersionRegistry {
     }
 
     public String featureVersion() {
-        return blankTo(properties.getFeatureVersion(), "technical-1m-v1");
+        return blankTo(properties.getFeatureVersion(), "technical-1m");
     }
 
     public String featureVersion(String timeframe) {
@@ -83,12 +83,12 @@ public class ModelVersionRegistry {
             return physicalEntry.getModelVersion().trim();
         }
         if (same(modelName, properties.getCanaryModelName())) {
-            return blankTo(properties.getCanaryModelVersion(), modelName + ".v1");
+            return blankTo(properties.getCanaryModelVersion(), modelName + "-unversioned");
         }
         if (same(modelName, properties.getBaselineModelName())) {
-            return blankTo(properties.getBaselineModelVersion(), modelName + ".v1");
+            return blankTo(properties.getBaselineModelVersion(), modelName + "-unversioned");
         }
-        return blankTo(modelName, "unknown-model") + ".v1";
+        return blankTo(modelName, "unknown-model") + "-unversioned";
     }
 
     public String trainingWindow(String modelName) {
@@ -97,12 +97,47 @@ public class ModelVersionRegistry {
             return physicalEntry.getTrainingWindow().trim();
         }
         if (same(modelName, properties.getCanaryModelName())) {
-            return blankTo(properties.getCanaryTrainingWindow(), "offline-xgboost-bootstrap");
+            return blankTo(properties.getCanaryTrainingWindow(), "training-window-unavailable");
         }
         if (same(modelName, properties.getBaselineModelName())) {
-            return blankTo(properties.getBaselineTrainingWindow(), "rule-calibrated-bootstrap");
+            return blankTo(properties.getBaselineTrainingWindow(), "deterministic-rule-spec");
         }
         return "unknown-training-window";
+    }
+
+    /**
+     * 返回已批准并处于 ACTIVE 状态的真实工件摘要。
+     *
+     * <p>启用物理注册表时，读取失败或找不到 ACTIVE 记录都返回空值，不能悄悄
+     * 使用配置文件中的候选摘要绕过审批；只有没有配置持久注册表的本地模式才
+     * 使用配置种子。</p>
+     */
+    public String artifactSha256(String modelName) {
+        if (isBlank(modelName)) {
+            return "";
+        }
+        if (registryEntryMapper != null) {
+            try {
+                ModelRegistryEntryEntity entry = registryEntryMapper.selectOne(
+                        new QueryWrapper<ModelRegistryEntryEntity>()
+                                .eq("model_name", modelName.trim())
+                                .eq("status", "ACTIVE")
+                                .orderByDesc("promoted_at")
+                                .orderByDesc("updated_at")
+                                .last("LIMIT 1"));
+                return entry == null ? "" : blankTo(entry.getArtifactSha256(), "");
+            } catch (Exception ex) {
+                log.warn("Read active model artifact identity failed: {}", ex.getMessage());
+                return "";
+            }
+        }
+        if (same(modelName, properties.getBaselineModelName())) {
+            return blankTo(properties.getBaselineArtifactSha256(), "");
+        }
+        if (same(modelName, properties.getCanaryModelName())) {
+            return blankTo(properties.getCanaryArtifactSha256(), "");
+        }
+        return "";
     }
 
     public RegistryReadiness evaluateReadiness() {
@@ -543,15 +578,15 @@ public class ModelVersionRegistry {
         return List.of(
                 ModelRegistryEntryEntity.builder()
                         .role("baseline")
-                        .modelName(blankTo(properties.getBaselineModelName(), "stat-v1"))
-                        .modelVersion(blankTo(properties.getBaselineModelVersion(), "stat-v1.technical-v1"))
-                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
-                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "bootstrap-no-historical-data"))
-                        .artifactUri(blankTo(properties.getBaselineArtifactUri(), "classpath:models/baseline_weights.json"))
+                        .modelName(blankTo(properties.getBaselineModelName(), "rule-baseline"))
+                        .modelVersion(blankTo(properties.getBaselineModelVersion(), "rule-baseline-2026-08"))
+                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m"))
+                        .trainingWindow(blankTo(properties.getBaselineTrainingWindow(), "deterministic-rule-spec"))
+                        .artifactUri(blankTo(properties.getBaselineArtifactUri(), "rules://deterministic-signal-score"))
                         .artifactSha256(blankTo(properties.getBaselineArtifactSha256(),
-                                "0fb97253360ddab08de92c43cdf4851b6b0f4c768344de1c431843ed4bfbbe76"))
+                                "c6bebea94fb82254ccfc6519877f04d42f3c093f5a638472c23445da24aff4b1"))
                         .trainingDataset(blankTo(properties.getBaselineTrainingDataset(),
-                                "bootstrap://generate-signal-model.py"))
+                                "rules://deterministic-signal-score"))
                         .metricsJson("{}")
                         .status("ACTIVE")
                         .registeredBy("system")
@@ -561,15 +596,15 @@ public class ModelVersionRegistry {
                         .build(),
                 ModelRegistryEntryEntity.builder()
                         .role("canary")
-                        .modelName(blankTo(properties.getCanaryModelName(), "dl-v1"))
-                        .modelVersion(blankTo(properties.getCanaryModelVersion(), "dl-v1.onnx-v1"))
-                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m-v1"))
-                        .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "bootstrap-no-historical-data"))
-                        .artifactUri(blankTo(properties.getCanaryArtifactUri(), "classpath:models/signal_model.onnx"))
+                        .modelName(blankTo(properties.getCanaryModelName(), "linear-candidate"))
+                        .modelVersion(blankTo(properties.getCanaryModelVersion(), "linear-candidate-2026-08"))
+                        .featureVersion(blankTo(properties.getFeatureVersion(), "technical-1m"))
+                        .trainingWindow(blankTo(properties.getCanaryTrainingWindow(), "candidate-training-not-scheduled"))
+                        .artifactUri(blankTo(properties.getCanaryArtifactUri(), "worker://training/linear-candidate"))
                         .artifactSha256(blankTo(properties.getCanaryArtifactSha256(),
-                                "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3"))
+                                "0000000000000000000000000000000000000000000000000000000000000000"))
                         .trainingDataset(blankTo(properties.getCanaryTrainingDataset(),
-                                "bootstrap://generate-signal-model.py"))
+                                "training-dataset-unavailable"))
                         .metricsJson("{}")
                         .status("REGISTERED")
                         .registeredBy("system")

@@ -866,11 +866,11 @@ public class AnalysisAdvancedController {
                 stringValue(safePayload.get("trainingWindow")),
                 firstNonBlank(
                         stringValue(safePayload.get("artifactUri")),
-                        stringValue(artifacts.get("onnx")),
+                        stringValue(artifacts.get("model")),
                         stringValue(artifacts.get("uri"))),
                 firstNonBlank(
                         stringValue(safePayload.get("artifactSha256")),
-                        stringValue(artifacts.get("onnxSha256")),
+                        stringValue(artifacts.get("modelSha256")),
                         stringValue(artifacts.get("sha256"))),
                 stringValue(safePayload.get("trainingDataset")),
                 metricsJson,

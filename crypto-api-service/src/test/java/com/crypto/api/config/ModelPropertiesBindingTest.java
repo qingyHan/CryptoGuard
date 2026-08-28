@@ -21,7 +21,6 @@ class ModelPropertiesBindingTest {
                         StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
                         Map.of(
                                 "CRYPTO_MODEL_TRAINING_ENABLED", "true",
-                                "CRYPTO_MODEL_TRAINING_PYTHON_EXECUTABLE", "/usr/local/bin/python3",
                                 "CRYPTO_MODEL_TRAINING_ARTIFACT_ROOT", "var/model-training")));
 
         ModelProperties properties = Binder.get(environment)
@@ -29,7 +28,6 @@ class ModelPropertiesBindingTest {
                 .orElseThrow(() -> new AssertionError("model properties did not bind"));
 
         assertTrue(properties.getTraining().isEnabled());
-        assertEquals("/usr/local/bin/python3", properties.getTraining().getPythonExecutable());
         assertEquals("var/model-training", properties.getTraining().getArtifactRoot());
     }
 }

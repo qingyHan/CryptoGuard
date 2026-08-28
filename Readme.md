@@ -68,4 +68,4 @@ bash scripts/up.sh
 
 `local-minimal-up.sh` 与默认 compose 只服务本地开发。生产启动前必须以 `.env.example` 为清单，通过密钥管理或部署环境注入真实配置，并显式设置 `COGNITION_PY_ENV=prod`。
 
-生产环境禁止复用本地默认值：`admin123456`、`local-placeholder`、`POSTGRES_HOST_AUTH_METHOD=trust`、`changeme*`、`replace_with*`、空 internal token、空 LLM 凭据。必须注入真实 `JWT_SECRET`、`COGNITION_PY_INTERNAL_TOKEN`、`JAVA_API_INTERNAL_TOKEN`、数据库密码和 LLM base/model/key；两个方向的内部令牌不得复用，本地脚本里的便利默认值不得作为生产推荐路径。三个对应的 `*_ROTATION` 值平时必须为空，只能按 `deploy/releases/prod/README.md` 的 prepare → activate → finalize 协议临时使用；禁止原地单阶段替换 JWT 或跨运行时令牌。
+生产环境禁止复用本地默认值：`admin123456`、`local-placeholder`、`POSTGRES_HOST_AUTH_METHOD=trust`、`changeme*`、`replace_with*`、空 internal token、空 LLM 凭据。必须注入真实 `JWT_SECRET`、`COGNITION_PY_INTERNAL_TOKEN`、`JAVA_API_INTERNAL_TOKEN`、`COGNITION_PRINCIPAL_SIGNING_SECRET`、数据库密码和 LLM base/model/key；两个方向的内部令牌不得复用，主体签名密钥也必须独立。本地脚本里的便利默认值不得作为生产推荐路径。四组对应的 `*_ROTATION` 值平时必须为空，只能按 `deploy/releases/prod/README.md` 的 prepare → activate → finalize 协议临时使用；禁止原地单阶段替换 JWT、跨运行时令牌或主体签名密钥。

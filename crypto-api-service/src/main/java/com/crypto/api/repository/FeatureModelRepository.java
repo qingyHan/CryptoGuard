@@ -69,8 +69,17 @@ public class FeatureModelRepository {
                 "argMax(rsi, ts) AS rsi, " +
                 "argMax(macd, ts) AS macd, " +
                 "argMax(vol, ts) AS vol, " +
+                "argMax(macd_ratio, ts) AS macd_ratio, " +
+                "argMax(realized_volatility_20, ts) AS realized_volatility_20, " +
                 "argMax(trend, ts) AS trend, " +
                 "argMax(feature_version, ts) AS feature_version, " +
+                "argMax(feature_spec_digest, ts) AS feature_spec_digest, " +
+                "argMax(source_window_start, ts) AS source_window_start, " +
+                "argMax(source_window_end, ts) AS source_window_end, " +
+                "argMax(lookback_bars, ts) AS lookback_bars, " +
+                "argMax(feature_set_hash, ts) AS feature_set_hash, " +
+                "argMax(closed_at, ts) AS closed_at, " +
+                "argMax(available_at, ts) AS available_at, " +
                 "max(ts) AS latest_ts " +
                 "FROM ads_feature_snapshot_1m " +
                 "WHERE std_symbol IN (" + placeholders + ") ");
@@ -116,7 +125,9 @@ public class FeatureModelRepository {
         String placeholders = String.join(",", Collections.nCopies(safeSymbols.size(), "?"));
         String safeTimeframe = sanitizeTimeframe(timeframe);
         int safeLimit = Math.max(1, Math.min(limit, 100_000));
-        String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, feature_set_hash " +
+        String sql = "SELECT std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, " +
+                "trend, feature_version, source_window_start, source_window_end, lookback_bars, " +
+                "feature_set_hash, closed_at, available_at, feature_spec_digest " +
                 "FROM ads_feature_snapshot_1m " +
                 "WHERE ts >= toDateTime(?) " +
                 "AND ts < toDateTime(?) " +
@@ -145,8 +156,10 @@ public class FeatureModelRepository {
             return;
         }
         String sql = "INSERT INTO ads_feature_snapshot_1m " +
-                "(std_symbol, timeframe, ts, rsi, macd, vol, trend, feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                "(std_symbol, timeframe, ts, rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
+                "feature_version, source_window_start, source_window_end, lookback_bars, feature_set_hash, " +
+                "closed_at, available_at, feature_spec_digest) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         clickHouseJdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
             @Override
             public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
@@ -157,12 +170,25 @@ public class FeatureModelRepository {
                 ps.setBigDecimal(4, record.rsi() == null ? BigDecimal.ZERO : record.rsi());
                 ps.setBigDecimal(5, record.macd() == null ? BigDecimal.ZERO : record.macd());
                 ps.setBigDecimal(6, record.vol() == null ? BigDecimal.ZERO : record.vol());
-                ps.setString(7, record.trend() == null ? "FLAT" : record.trend());
-                ps.setString(8, record.featureVersion() == null ? "technical-1m-v1" : record.featureVersion());
-                ps.setObject(9, record.sourceWindowStart());
-                ps.setObject(10, record.sourceWindowEnd() == null ? record.ts() : record.sourceWindowEnd());
-                ps.setInt(11, Math.max(0, record.lookbackBars()));
-                ps.setString(12, record.featureSetHash() == null ? "" : record.featureSetHash());
+                if (record.macdRatio() == null) {
+                    ps.setNull(7, java.sql.Types.DECIMAL);
+                } else {
+                    ps.setBigDecimal(7, record.macdRatio());
+                }
+                if (record.realizedVolatility20() == null) {
+                    ps.setNull(8, java.sql.Types.DECIMAL);
+                } else {
+                    ps.setBigDecimal(8, record.realizedVolatility20());
+                }
+                ps.setString(9, record.trend() == null ? "FLAT" : record.trend());
+                ps.setString(10, record.featureVersion() == null ? "technical-1m" : record.featureVersion());
+                ps.setObject(11, record.sourceWindowStart());
+                ps.setObject(12, record.sourceWindowEnd() == null ? record.ts() : record.sourceWindowEnd());
+                ps.setInt(13, Math.max(0, record.lookbackBars()));
+                ps.setString(14, record.featureSetHash() == null ? "" : record.featureSetHash());
+                ps.setObject(15, record.closedAt());
+                ps.setObject(16, record.availableAt());
+                ps.setString(17, record.featureSpecDigest() == null ? "" : record.featureSpecDigest());
             }
 
             @Override

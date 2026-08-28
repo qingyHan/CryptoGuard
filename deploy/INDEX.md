@@ -36,7 +36,7 @@
 ## Stage 环境边界
 
 `deploy/k8s/overlays/stage` 是生产相似性模板，不再继承 base 中的开发 Secret、`ENV=dev`、本地数据库、
-`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、删除两个内置 Secret、要求五个独立
+`crypto.local` 或 mutable image tag。它固定启用生产 Spring profile、删除两个内置 Secret、要求独立
 OCI digest、显式 stage MySQL JDBC/Flyway TLS endpoint、受限且 network-aligned 的 MySQL egress CIDR、真实 ingress host 和
 RWX StorageClass。CI 使用固定版本 kubectl 对真实 stage overlay 执行 Kustomize render、替换无敏感占位
 值，并通过仓库内最小本地 discovery API 执行 client dry-run；该 discovery stub 只为 kubectl 提供离线
@@ -114,9 +114,9 @@ StorageClass、Secret controller、admission 和镜像拉取仍必须另行验�
 
 | 工具 | 真实用途 | 关键参数 |
 |---|---|---|
-| `tools/model/train_signal_model.py` | 从 ClickHouse 训练，或在显式选择时使用 synthetic 样本，输出 ONNX/权重/manifest | `--source`、`--symbols`、`--lookback-days`、`--min-samples`、`--output-dir` |
+| `tools/model/train_signal_model.py` | 从 ClickHouse 训练，输出 JSON 线性模型、权重和 manifest；synthetic 仅用于不可晋升的开发验证 | `--source`、`--symbols`、`--lookback-days`、`--min-samples`、`--output-dir` |
 | `tools/model/generate_signal_model.py` | 生成明确标记为 bootstrap/synthetic 的开发产物 | `--output-dir`、`--model-name`、`--model-version`、`--role` |
-| `tools/model/verify_signal_model.py` | 校验 ONNX、权重和 manifest 的结构/哈希一致性 | `--models-dir`；生产门禁使用 `--strict` |
+| `tools/model/verify_signal_model.py` | 校验 JSON 线性模型、权重和 manifest 的结构/哈希一致性 | `--models-dir`；生产门禁使用 `--strict` |
 
 真实训练依赖安装：
 

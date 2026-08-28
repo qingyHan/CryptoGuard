@@ -80,6 +80,17 @@ spec:
                   name: crypto-secrets
                   key: COGNITION_PY_INTERNAL_TOKEN_ROTATION
                   optional: true
+            - name: COGNITION_PRINCIPAL_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PRINCIPAL_SIGNING_SECRET
+            - name: COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-secrets
+                  key: COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION
+                  optional: true
           envFrom:
             - configMapRef:
                 name: crypto-config

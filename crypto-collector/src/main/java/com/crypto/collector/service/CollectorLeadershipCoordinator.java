@@ -16,8 +16,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * 专门承担 Redis 锁的定时抢占、续约、主备角色状态流转，并通过监听器回调驱动采集运行时。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 @Component

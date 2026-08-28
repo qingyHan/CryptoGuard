@@ -125,7 +125,7 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 
 受控训练与只读影子验证（均需 `ADMIN`/`OPS`）：
 
-- `POST /api/analysis/model/training/runs`：人工显式发起固定入口的 ClickHouse 真实标签训练。该请求在受控 lifecycle deadline 内同步返回终态；候选注册事务失败会显式收口为 `FAILED/TRAINING_REGISTRATION_FAILED` 并清理该 run 的部分产物，不会遗留可复用候选。请求仅可给出
+- `POST /api/analysis/model/training/runs`：人工显式发起固定入口的 ClickHouse 真实标签训练。该请求在受控 lifecycle deadline 内同步返回终态；候选注册事务失败会显式收口为 `FAILED/TRAINING_REGISTRATION_FAILED` 并清理该 run 的部分产物，不会遗留可复用候选。首个可部署模型契约固定为 `timeframe=1m`、`horizonMinutes=30`；其他周期或标签窗口必须先建立新的特征/模型规范并单独版本化，不能由本入口生成不兼容工件。请求仅可给出
   `modelName`、`modelVersion`、`timeframe`、`symbols`、`lookbackDays`、`horizonMinutes` 与
   `sampleLimit`；不接受 shell 命令、脚本/产物路径、数据源、模型角色/状态或操作者。功能默认关闭，
   必须由部署配置 `crypto.model.training.enabled=true` 启用。成功只登记为 `CANDIDATE`，不会审批、
@@ -138,7 +138,7 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 - `GET /api/analysis/model/training/shadow-comparisons?limit=20`：只读返回影子比较审计。无自动调度、分数触发晋升或
   promotion API；候选仍必须经过人工 `APPROVED → ACTIVE` 路径。
 
-以上训练与影子比较接口完成的是离线受控实现；真实 5,000+ 标签、ClickHouse/ONNX 运行资源、长期
+以上训练与影子比较接口完成的是离线受控实现；真实 5,000+ 标签、ClickHouse 运行资源、长期
 shadow 观测和人工审批仍为 `RUNTIME_PENDING`。
 
 `/model/outcomes` 是当前决策质量 KPI 的首个观测闭环：返回命中/失误/中性、收益 bps、方向对齐收益、最大不利波动 bps、
@@ -210,9 +210,9 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
 | GET | `/why/{alertId}` | 预警归因（Why-Engine）|
 | POST | `/feedback` | 反馈 |
 | GET | `/kpi` ・ POST `/kpi/event` | KPI / 埋点 |
-| POST | `/chat` | 智能对话（ReAct 原生 function-calling）|
+| POST | `/chat` | 智能对话（受限调查工作流，原生 function-calling；`mode=agent|facts_only`）|
 | POST | `/chat/stream` | 已认证 Agent 进度 SSE（`text/event-stream`；见下文协议）|
-| GET | `/chat/sessions` ・ GET `/chat/sessions/{sessionId}/messages` ・ DELETE `/chat/sessions/{sessionId}` | 会话（按 userId 隔离）|
+| GET | `/chat/sessions` ・ GET `/chat/sessions/{sessionId}/messages` ・ DELETE `/chat/sessions/{sessionId}` | 会话（按登录主体隔离；网关向 Sidecar 传递签名主体上下文）|
 | POST | `/cep/compile` ・ `/cep/dryrun` | 自然语言 → CEP 规则；dry-run 为 1–2 步 K 线确定性近似器，非 Flink CEP 等价执行 |
 | POST | `/sandbox/replay` ・ `/sandbox/share` ・ GET `/sandbox/gallery` ・ POST `/sandbox/gallery/{id}/like` | 反事实敏感性分析（synthetic scenario，非因果声明）与分享 |
 | POST | `/diagnose` ・ `/ops/diagnose` ・ `/scaling/suggestions` | 运维/模型诊断 |
@@ -249,6 +249,12 @@ DQ 主证据不可用导致 incident status 为 `UNKNOWN` 时，ReleaseGate 会�
   该 turn 不会标为完成；Sidecar 会清理其部分消息和 `RUNNING` claim。请求在 Sidecar 打开流之前失败时，公开网关返回 HTTP `503`；流已经开始后，客户端应按
   `error`/`done` 处理失败。真实反向代理缓冲、慢客户端背压、连接阈值、长链路超时和真实 LLM 行为均为
   `RUNTIME_PENDING`，不得据此宣称线上流式能力已经验收。
+
+Agent 对话和会话端点的 Java→Python 调用同时携带 `X-Internal-Token` 与独立的
+`X-Cognition-Principal`。后者由 `COGNITION_PRINCIPAL_SIGNING_SECRET` 生成，绑定 requestId、用户主体、
+scope 和短有效期；Sidecar 在签名密钥启用时拒绝缺失、过期、scope 不匹配或篡改的上下文，并忽略请求体/
+查询参数中的 userId。密钥轮换期间可通过 `COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION` 接受旧签名，
+具体 prepare → activate → finalize 操作以部署手册为准。
 
 `/api/cognition/kpi` 返回 Why/告警追因反馈的决策质量聚合：`mttdMs`、`totalDecisions`、
 `acceptCount`、`rejectCount`、`unsureCount`、兼容旧字段 `holdCount`，以及

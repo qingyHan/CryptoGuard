@@ -20,8 +20,6 @@ import java.util.function.Consumer;
  * 与原有 {@code DataCollectorService} 中的 Bybit 接入策略一致。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public class BybitConnectorAdapter implements ExchangeConnector {

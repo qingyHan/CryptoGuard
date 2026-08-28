@@ -30,8 +30,6 @@ import java.util.regex.Pattern;
  * 默认私网 + 回环（10/8、172.16/12、192.168/16、127/8、::1），覆盖 nginx/k8s 常见前置部署。
  * 生产若代理在公网固定 IP，应显式配置其 CIDR。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 @Component

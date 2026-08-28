@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 将训练治理状态变更限制在短事务内；外部进程、ClickHouse 与 ONNX 推断不得进入这些事务。
+ * 将训练治理状态变更限制在短事务内；外部进程、ClickHouse 与候选模型推断不得进入这些事务。
  */
 @Service
 public class ModelTrainingPersistenceService {

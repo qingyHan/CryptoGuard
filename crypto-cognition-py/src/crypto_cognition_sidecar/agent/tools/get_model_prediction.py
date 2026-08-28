@@ -20,7 +20,9 @@ class GetModelPredictionTool(AbstractTool):
                     "ts": {"type": "string", "description": "ISO8601"},
                 },
                 "required": ["symbol", "ts"],
+                "additionalProperties": False,
             },
+            output_schema={"type": "object", "additionalProperties": True},
             cost_tokens_estimate=0,
             latency_p95_ms=30,
         )

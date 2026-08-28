@@ -15,9 +15,6 @@ import java.util.concurrent.CompletableFuture;
  * 及其相关的特征快照写入 MySQL 的 {@code decision_journals} 表。
  * </p>
  *
- * @author Qingyang Han
- * @author Antigravity
- * @since 1.0.0
  */
 @Slf4j
 @Service

@@ -3,8 +3,6 @@ package com.crypto.collector.service;
 /**
  * 主备角色转变及状态流转回调监听器
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 public interface LeadershipListener {
     /**

@@ -1,6 +1,6 @@
 # ============================================================================
 # Crypto Cognition Python Sidecar
-# 多阶段构建：编译期安装依赖到 venv；运行期仅 distroless 风格 slim image
+# 多阶段构建：锁定依赖安装到 venv；运行期仅保留 slim image
 # ============================================================================
 
 # ── Builder ──────────────────────────────────────────────────────────────
@@ -9,18 +9,18 @@ FROM python:3.12-slim AS builder
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip wheel \
-    && /opt/venv/bin/pip install .
+RUN pip install --no-cache-dir uv==0.12.3 \
+    && uv sync --frozen --no-dev
 
 # ── Runtime ─────────────────────────────────────────────────────────────
 FROM python:3.12-slim
@@ -41,7 +41,8 @@ RUN groupadd -r cognition --gid 10001 \
 COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 
-RUN chown -R cognition:cognition /app
+RUN mkdir -p /app/models \
+    && chown -R cognition:cognition /app
 USER cognition
 
 EXPOSE 8090
@@ -49,5 +50,5 @@ EXPOSE 8090
 HEALTHCHECK --interval=20s --timeout=5s --retries=3 --start-period=15s \
     CMD curl -fsS http://localhost:8090/health || exit 1
 
-# 生产默认 4 worker；WORKERS 可由部署环境覆盖。
-CMD ["sh", "-c", "uvicorn crypto_cognition_sidecar.main:app --host 0.0.0.0 --port 8090 --workers ${WORKERS:-4} --log-level ${LOG_LEVEL:-info}"]
+# 默认单 worker，避免本地和小规格部署重复占用模型/连接池；高规格环境可显式调大。
+CMD ["python", "-m", "crypto_cognition_sidecar"]

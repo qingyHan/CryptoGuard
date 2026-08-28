@@ -37,10 +37,13 @@ public class ClickHouseSchemaInitializer {
             klineMigration("dws_kline_1h"),
             new CanonicalTableMigration(
                     "ads_feature_snapshot_1m",
-                    List.of("std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "trend",
+                    List.of("std_symbol", "timeframe", "ts", "rsi", "macd", "vol", "macd_ratio",
+                            "realized_volatility_20", "trend",
                             "feature_version", "source_window_start", "source_window_end",
-                            "lookback_bars", "feature_set_hash", "updated_at"),
-                    List.of("std_symbol", "ts", "rsi", "macd", "vol", "trend")),
+                            "lookback_bars", "feature_set_hash", "closed_at", "available_at",
+                            "feature_spec_digest", "updated_at"),
+                    List.of("std_symbol", "ts", "rsi", "macd", "vol", "macd_ratio",
+                            "realized_volatility_20", "trend")),
             new CanonicalTableMigration(
                     "ads_model_signal_1m",
                     List.of("std_symbol", "timeframe", "ts", "model_name", "signal", "score",

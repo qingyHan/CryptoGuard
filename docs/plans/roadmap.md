@@ -162,7 +162,7 @@
 
 - **现状（IMPLEMENTED_OFFLINE + RUNTIME_PENDING）**：outcome 回算、真实离线训练脚本、物理注册表、审计和发布闸门已具备；现已补齐默认关闭、ADMIN/OPS 人工触发的受控训练与只读 shadow 执行。训练固定使用 `tools/model/train_signal_model.py --source clickhouse --no-fallback-synthetic`，验证真实数据集、样本量、可复现窗口、artifact/hash 与 scorecard 后仅登记 `CANDIDATE`。shadow 在同一 `ads_feature_snapshot_1m` 窗口执行 baseline/candidate 比较，只写不可变审计，绝不写信号路由、预警、模拟盘或发布状态。2026-07-29 删除的伪闭环不得恢复。
 - **安全边界**：没有自动训练调度、自动审批、自动 promotion 或 score 触发激活；唯一晋升路径仍是人工 `APPROVED → ACTIVE`。synthetic/bootstrap、样本不足、路径逃逸、hash/scorecard 不符、超时或非零退出均失败关闭，不创建可晋升版本。
-- **运行时后续**：真实 5,000+ 标签、ClickHouse/ONNX/Python 资源、MySQL 迁移、真实候选 artifact、长期 shadow 指标与人工审批仍待验收；不得因离线测试通过而将其表述为真实训练闭环。
+- **运行时后续**：真实 5,000+ 标签、ClickHouse/Python 资源、MySQL 迁移、真实候选 artifact、长期 shadow 指标与人工审批仍待验收；当前生产路径已移除 ONNX，不再把它列为运行时依赖。不得因离线测试通过而将其表述为真实训练闭环。
 
 ### 评测有效性对齐
 

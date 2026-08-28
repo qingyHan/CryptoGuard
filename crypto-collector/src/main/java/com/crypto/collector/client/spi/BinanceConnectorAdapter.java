@@ -18,8 +18,6 @@ import java.util.function.Consumer;
  * 每个 Binance symbol 对应一个独立的适配器实例（与原有单 symbol 一 client 的模型一致）。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public class BinanceConnectorAdapter implements ExchangeConnector {

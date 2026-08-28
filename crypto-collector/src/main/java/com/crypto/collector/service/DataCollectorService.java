@@ -49,8 +49,6 @@ import java.util.function.Function;
  * 分布式锁主备协调逻辑被提取至 {@link CollectorLeadershipCoordinator}，
  * 本类只保留 WebSocket 行情物理连接生命周期管理和状态同步镜像，遵循 SRP 原则。
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 @Service

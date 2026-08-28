@@ -540,6 +540,7 @@ async def test_stream_disconnect_cancels_producer_even_when_queue_is_full(monkey
     )
     iterator = response.body_iterator
     await iterator.__anext__()
+    await iterator.__anext__()
     await asyncio.wait_for(iterator.aclose(), timeout=1.0)
 
     assert producer_cancelled.is_set()
@@ -566,12 +567,12 @@ async def test_stream_emits_versioned_ordered_single_terminal_sequence(monkeypat
     events = [frame.split("\n", 1)[0].removeprefix("event: ") for frame in frames]
     envelopes = [json.loads(frame.split("data: ", 1)[1]) for frame in frames]
 
-    assert events == ["session", "step", "delta", "final", "done"]
-    assert [envelope["sequence"] for envelope in envelopes] == [1, 2, 3, 4, 5]
+    assert events == ["accepted", "session", "step", "delta", "final", "completed", "done"]
+    assert [envelope["sequence"] for envelope in envelopes] == [1, 2, 3, 4, 5, 6, 7]
     assert all(envelope["version"] == 1 for envelope in envelopes)
     assert events.count("done") == 1
-    assert envelopes[2]["payload"] == {"text": "基于项目证据的回答"}
-    assert "answer" not in envelopes[3]["payload"]
+    assert envelopes[3]["payload"] == {"text": "基于项目证据的回答"}
+    assert "answer" not in envelopes[4]["payload"]
     assert envelopes[-1]["payload"] == {
         "sessionId": "session-stream",
         "correlationId": "corr-1",
@@ -791,7 +792,7 @@ async def test_stream_rejects_oversized_terminal_metadata_before_completion(monk
     events = [frame.split("\n", 1)[0].removeprefix("event: ") for frame in frames]
 
     assert "final" not in events
-    assert events[-2:] == ["error", "done"]
+    assert events[-3:] == ["failed", "error", "done"]
     assert store.turns[("session-large-metadata", "request-large-metadata-0001")] == "FAILED"
     assert ("session-large-metadata", "request-large-metadata-0001") not in store.responses
 
@@ -883,7 +884,7 @@ async def test_stream_does_not_emit_final_or_success_done_after_session_invalida
     events = [frame.split("\n", 1)[0].removeprefix("event: ") for frame in frames]
 
     assert "final" not in events
-    assert events[-2:] == ["error", "done"]
+    assert events[-3:] == ["failed", "error", "done"]
     done = json.loads(frames[-1].split("data: ", 1)[1])
     assert done["payload"] == {"reason": "invalidated"}
 

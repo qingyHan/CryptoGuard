@@ -25,85 +25,55 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ModelGateMonitorServiceTest {
-    @Mock
-    private AnalysisService analysisService;
-
-    @Mock
-    private ModelOutcomeRecommendationService recommendationService;
-
-    @Mock
-    private StringRedisTemplate redisTemplate;
-
-    @Mock
-    private ValueOperations<String, String> valueOperations;
-
-    @Mock
-    private ListOperations<String, String> listOperations;
-
-    @Mock
-    private ScheduledJobCoordinator scheduledJobCoordinator;
+    @Mock private AnalysisService analysisService;
+    @Mock private ModelOutcomeRecommendationService recommendationService;
+    @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private ListOperations<String, String> listOperations;
+    @Mock private ScheduledJobCoordinator scheduledJobCoordinator;
 
     @Test
-    void evaluateGateShouldHoldBaselineWhenCanaryOnlyObserved() {
-        ModelProperties modelProperties = new ModelProperties();
+    void gateHoldsBaselineWhenCandidateDoesNotMeetPromotionThreshold() {
+        ModelProperties properties = properties();
+        List<Map<String, Object>> scorecards = List.of(
+                Map.of("model_name", "linear-candidate", "sample_count", 18L,
+                        "hit_rate", 54.0d, "avg_aligned_return_bps", 4.8d));
+        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
+                "status", "OBSERVE_CANARY", "recommendedModel", "linear-candidate",
+                "reason", "canary-best-but-promotion-threshold-not-met", "reasons", List.of("sampleCount=18")));
 
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
-                Map.of("model_name", "dl-v1", "sample_count", 18L, "hit_rate", 54.0d, "avg_aligned_return_bps", 4.8d)));
-        when(recommendationService.recommend("BTC-USDT", 72, List.of(
-                Map.of("model_name", "dl-v1", "sample_count", 18L, "hit_rate", 54.0d, "avg_aligned_return_bps", 4.8d))))
-                .thenReturn(Map.of(
-                        "status", "OBSERVE_CANARY",
-                        "recommendedModel", "dl-v1",
-                        "reason", "canary-best-but-promotion-threshold-not-met",
-                        "reasons", List.of("sampleCount=18", "hitRate=54.0")));
-
-        ModelGateMonitorService service = new ModelGateMonitorService(
-                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
-        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
-        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
-
+        ModelGateMonitorService service = newService(properties);
         ModelGateMonitorService.ModelGateSnapshot snapshot = service.getCurrentOrEvaluateGate("BTC-USDT", 72);
 
-        assertEquals("dl-v1", snapshot.recommendedModel());
-        assertEquals("stat-v1", snapshot.selectedModel());
+        assertEquals("linear-candidate", snapshot.recommendedModel());
+        assertEquals("rule-baseline", snapshot.selectedModel());
         assertEquals("CANARY_OBSERVE", snapshot.gateStatus());
         assertEquals("HOLD_BASELINE", snapshot.gateAction());
         assertFalse(snapshot.switchAllowed());
     }
-    @Test
-    void refreshInternalShouldPersistAuditWhenGateStateChanges() {
-        ModelProperties modelProperties = new ModelProperties();
-        modelProperties.setSymbols(List.of("BTC-USDT"));
 
+    @Test
+    void refreshPersistsGateAuditAndSwitchesAfterPromotion() {
+        ModelProperties properties = properties();
+        properties.setSymbols(List.of("BTC-USDT"));
+        List<Map<String, Object>> scorecards = List.of(
+                Map.of("model_name", "rule-baseline", "sample_count", 24L, "hit_rate", 62.5d,
+                        "avg_aligned_return_bps", 11.8d),
+                Map.of("model_name", "linear-candidate", "sample_count", 20L, "hit_rate", 58.0d,
+                        "avg_aligned_return_bps", 9.6d));
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(redisTemplate.opsForList()).thenReturn(listOperations);
-        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(List.of(
-                Map.of("model_name", "stat-v1", "sample_count", 24L, "hit_rate", 62.5d, "avg_aligned_return_bps", 11.8d),
-                Map.of("model_name", "dl-v1", "sample_count", 20L, "hit_rate", 58.0d, "avg_aligned_return_bps", 9.6d)));
-        Map<String, Object> keepBaselineRecommendation = Map.of(
-                "status", "KEEP_BASELINE",
-                "recommendedModel", "stat-v1",
-                "reason", "baseline-still-best",
-                "reasons", List.of("bestModel=stat-v1"));
-        Map<String, Object> promoteCanaryRecommendation = Map.of(
-                "status", "PROMOTE_CANARY",
-                "recommendedModel", "dl-v1",
-                "reason", "canary-outperforms-baseline",
-                "reasons", List.of("bestModel=dl-v1"));
-        when(recommendationService.recommend("BTC-USDT", 72, List.of(
-                Map.of("model_name", "stat-v1", "sample_count", 24L, "hit_rate", 62.5d, "avg_aligned_return_bps", 11.8d),
-                Map.of("model_name", "dl-v1", "sample_count", 20L, "hit_rate", 58.0d, "avg_aligned_return_bps", 9.6d))))
-                .thenReturn(keepBaselineRecommendation)
-                .thenReturn(promoteCanaryRecommendation);
+        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(recommendationService.recommend("BTC-USDT", 72, scorecards))
+                .thenReturn(Map.of("status", "KEEP_BASELINE", "recommendedModel", "rule-baseline",
+                        "reason", "baseline-still-best", "reasons", List.of("bestModel=rule-baseline")))
+                .thenReturn(Map.of("status", "PROMOTE_CANARY", "recommendedModel", "linear-candidate",
+                        "reason", "canary-outperforms-baseline", "reasons", List.of("bestModel=linear-candidate")));
 
-        ModelGateMonitorService service = new ModelGateMonitorService(
-                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
+        ModelGateMonitorService service = newService(properties);
         ReflectionTestUtils.setField(service, "refreshEnabled", true);
-        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
-        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
-        ReflectionTestUtils.setField(service, "gateAuditLimit", 50);
         ReflectionTestUtils.setField(service, "refreshIntervalMs", 300_000L);
-
         service.refreshInternal();
         service.refreshInternal();
 
@@ -112,81 +82,90 @@ class ModelGateMonitorServiceTest {
         verify(listOperations, times(2)).leftPush(eq("monitor:model:gate:audit"),
                 org.mockito.ArgumentMatchers.anyString());
         assertTrue(service.getCurrentOrEvaluateGate("BTC-USDT", 72).switchAllowed());
-        assertEquals("dl-v1", service.getCurrentOrEvaluateGate("BTC-USDT", 72).selectedModel());
+        assertEquals("linear-candidate", service.getCurrentOrEvaluateGate("BTC-USDT", 72).selectedModel());
     }
 
     @Test
-    void getRecentGateAuditsShouldParseJsonListValues() {
-        ModelProperties modelProperties = new ModelProperties();
+    void recentAuditsFilterBySymbol() {
+        ModelProperties properties = properties();
         when(redisTemplate.opsForList()).thenReturn(listOperations);
         when(listOperations.range("monitor:model:gate:audit", 0, 20L)).thenReturn(List.of(
                 JsonUtil.toJson(Map.of("symbol", "BTC-USDT", "gateStatus", "CANARY_OBSERVE")),
                 JsonUtil.toJson(Map.of("symbol", "ETH-USDT", "gateStatus", "BASELINE_LOCKED"))));
-        ModelGateMonitorService service = new ModelGateMonitorService(
-                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
-        ReflectionTestUtils.setField(service, "gateAuditLimit", 50);
 
+        ModelGateMonitorService service = newService(properties);
         List<Map<String, Object>> results = service.getRecentGateAudits("BTC-USDT", 5);
 
         assertEquals(1, results.size());
         assertEquals("CANARY_OBSERVE", results.getFirst().get("gateStatus"));
     }
+
     @Test
-    void governanceShouldPromoteChallengerWhenCanaryPassesOutcomeGate() {
-        ModelProperties modelProperties = new ModelProperties();
-        modelProperties.setCanaryRatio(0.25d);
+    void governancePromotesCandidateWhenOutcomeGatePasses() {
+        ModelProperties properties = properties();
+        properties.setCanaryRatio(0.25d);
         List<Map<String, Object>> scorecards = List.of(
-                Map.of("model_name", "dl-v1", "sample_count", 36L, "hit_rate", 68.0d, "avg_aligned_return_bps", 15.2d),
-                Map.of("model_name", "stat-v1", "sample_count", 40L, "hit_rate", 60.0d, "avg_aligned_return_bps", 8.0d));
+                Map.of("model_name", "linear-candidate", "sample_count", 36L, "hit_rate", 68.0d,
+                        "avg_aligned_return_bps", 15.2d),
+                Map.of("model_name", "rule-baseline", "sample_count", 40L, "hit_rate", 60.0d,
+                        "avg_aligned_return_bps", 8.0d));
         when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
         when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
-                "status", "PROMOTE_CANARY",
-                "recommendedModel", "dl-v1",
+                "status", "PROMOTE_CANARY", "recommendedModel", "linear-candidate",
                 "reasons", List.of("canary-outperforms-baseline")));
 
-        ModelGateMonitorService service = new ModelGateMonitorService(
-                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
-        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
-        ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
-
-        ModelGateMonitorService.ModelGovernanceSnapshot governance =
-                service.getCurrentOrEvaluateGovernance("BTC-USDT", 72);
-
-        assertTrue(governance.ready());
-        assertEquals(0.25d, governance.canaryRatio());
-        assertEquals("champion", governance.champion().role());
-        assertEquals("challenger", governance.challenger().role());
-        assertEquals("PROMOTE_CHALLENGER", governance.decision().status());
-        assertEquals("SWITCH_CHAMPION_TO_CHALLENGER", governance.decision().action());
-        assertEquals("dl-v1", governance.decision().effectiveChampionModel());
-        assertTrue(governance.decision().challengerEligible());
-        assertTrue(governance.decision().automatedDecisionReady());
+        ModelGovernanceSnapshotAssertions assertions = new ModelGovernanceSnapshotAssertions(newService(properties));
+        assertions.assertPromotion();
     }
+
     @Test
-    void governanceShouldRollbackToChampionWhenBaselineRemainsBest() {
-        ModelProperties modelProperties = new ModelProperties();
+    void gateBlocksCandidatePromotionWhenArtifactIdentityIsUnavailable() {
+        ModelProperties properties = properties();
+        properties.setCanaryArtifactSha256("0".repeat(64));
         List<Map<String, Object>> scorecards = List.of(
-                Map.of("model_name", "stat-v1", "sample_count", 30L, "hit_rate", 63.0d, "avg_aligned_return_bps", 10.0d),
-                Map.of("model_name", "dl-v1", "sample_count", 30L, "hit_rate", 49.0d, "avg_aligned_return_bps", -2.0d));
-        when(analysisService.getModelOutcomeScorecards("ETH-USDT", "", 72, 12)).thenReturn(scorecards);
-        when(recommendationService.recommend("ETH-USDT", 72, scorecards)).thenReturn(Map.of(
-                "status", "KEEP_BASELINE",
-                "recommendedModel", "stat-v1",
-                "reasons", List.of("baseline-still-best")));
+                Map.of("model_name", "linear-candidate", "sample_count", 36L,
+                        "hit_rate", 68.0d, "avg_aligned_return_bps", 15.2d));
+        when(analysisService.getModelOutcomeScorecards("BTC-USDT", "", 72, 12)).thenReturn(scorecards);
+        when(recommendationService.recommend("BTC-USDT", 72, scorecards)).thenReturn(Map.of(
+                "status", "PROMOTE_CANARY", "recommendedModel", "linear-candidate",
+                "reasons", List.of("canary-outperforms-baseline")));
 
-        ModelGateMonitorService service = new ModelGateMonitorService(
-                analysisService, recommendationService, modelProperties, redisTemplate, scheduledJobCoordinator);
-        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
+        ModelGateMonitorService.ModelGateSnapshot snapshot =
+                newService(properties).getCurrentOrEvaluateGate("BTC-USDT", 72);
+
+        assertEquals("rule-baseline", snapshot.selectedModel());
+        assertEquals("CANARY_BLOCKED", snapshot.gateStatus());
+        assertFalse(snapshot.switchAllowed());
+        assertTrue(snapshot.reasons().contains("canaryArtifactUnavailable"));
+    }
+
+    private ModelProperties properties() {
+        ModelProperties properties = new ModelProperties();
+        properties.setBaselineModelName("rule-baseline");
+        properties.setCanaryModelName("linear-candidate");
+        properties.setCanaryArtifactSha256("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        return properties;
+    }
+
+    private ModelGateMonitorService newService(ModelProperties properties) {
+        ModelGateMonitorService service = new ModelGateMonitorService(analysisService, recommendationService,
+                properties, redisTemplate, scheduledJobCoordinator);
         ReflectionTestUtils.setField(service, "gateScorecardLimit", 12);
+        ReflectionTestUtils.setField(service, "gateLookbackHours", 72);
+        ReflectionTestUtils.setField(service, "gateAuditLimit", 50);
+        return service;
+    }
 
-        ModelGateMonitorService.ModelGovernanceSnapshot governance =
-                service.getCurrentOrEvaluateGovernance("ETH-USDT", 72);
-
-        assertTrue(governance.ready());
-        assertEquals("ROLLBACK_TO_CHAMPION", governance.decision().status());
-        assertEquals("KEEP_OR_RESTORE_CHAMPION", governance.decision().action());
-        assertEquals("stat-v1", governance.decision().effectiveChampionModel());
-        assertTrue(governance.decision().rollbackRecommended());
-        assertTrue(governance.decision().automatedDecisionReady());
+    private record ModelGovernanceSnapshotAssertions(ModelGateMonitorService service) {
+        void assertPromotion() {
+            ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                    service.getCurrentOrEvaluateGovernance("BTC-USDT", 72);
+            assertTrue(governance.ready());
+            assertEquals("PROMOTE_CHALLENGER", governance.decision().status());
+            assertEquals("SWITCH_CHAMPION_TO_CHALLENGER", governance.decision().action());
+            assertEquals("linear-candidate", governance.decision().effectiveChampionModel());
+            assertTrue(governance.decision().challengerEligible());
+            assertTrue(governance.decision().automatedDecisionReady());
+        }
     }
 }

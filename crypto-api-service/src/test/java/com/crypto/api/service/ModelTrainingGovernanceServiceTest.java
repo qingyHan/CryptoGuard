@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -63,6 +64,22 @@ class ModelTrainingGovernanceServiceTest {
     }
 
     @Test
+    void trainingContractRejectsUnversionedTimeframeAndHorizon() {
+        ModelTrainingGovernanceService service = new ModelTrainingGovernanceService(enabledProperties(),
+                mock(ControlledModelTrainingExecutor.class), mock(ModelVersionRegistry.class),
+                successfulRunMapper(), successfulShadowMapper());
+
+        assertThrows(IllegalArgumentException.class, () -> service.startTrainingAtRepositoryRoot(
+                new ModelTrainingGovernanceService.TrainingRequest("signal-model", "candidate-1", "5m",
+                        List.of("BTC-USDT"), 30, 30, 5_000),
+                "ops", Path.of("/tmp")));
+        assertThrows(IllegalArgumentException.class, () -> service.startTrainingAtRepositoryRoot(
+                new ModelTrainingGovernanceService.TrainingRequest("signal-model", "candidate-1", "1m",
+                        List.of("BTC-USDT"), 30, 15, 5_000),
+                "ops", Path.of("/tmp")));
+    }
+
+    @Test
     void invalidLeaseOrLifecycleConfigurationMustFailBeforeDatabaseAdmission() {
         ModelProperties properties = enabledProperties();
         properties.getTraining().setLeaseDurationMs(1_000L);
@@ -72,7 +89,7 @@ class ModelTrainingGovernanceServiceTest {
                 successfulShadowMapper());
         ModelTrainingGovernanceService.TrainingRequest request =
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000);
+                        List.of("BTC-USDT"), 30, 30, 5_000);
 
         assertThrows(IllegalStateException.class,
                 () -> service.startTrainingAtRepositoryRoot(request, "ops", Path.of("/tmp")));
@@ -110,7 +127,7 @@ class ModelTrainingGovernanceServiceTest {
                 mock(ModelVersionRegistry.class), runMapper, successfulShadowMapper());
         ModelTrainingGovernanceService.TrainingRequest request =
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000);
+                        List.of("BTC-USDT"), 30, 30, 5_000);
         AtomicReference<ModelTrainingGovernanceService.TrainingRunSnapshot> first = new AtomicReference<>();
         Thread worker = Thread.ofPlatform().start(() -> first.set(
                 service.startTrainingAtRepositoryRoot(request, "ops", root)));
@@ -144,7 +161,7 @@ class ModelTrainingGovernanceServiceTest {
         assertThrows(ModelTrainingGovernanceService.TrainingLeaseLostException.class,
                 () -> service.startTrainingAtRepositoryRoot(
                         new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                                List.of("BTC-USDT"), 30, 15, 5_000),
+                                List.of("BTC-USDT"), 30, 30, 5_000),
                         "ops", root));
         verify(executor, never()).execute(any(), any(), any(), anyLong(), any());
     }
@@ -232,8 +249,8 @@ class ModelTrainingGovernanceServiceTest {
         when(executor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
             Path requestedOutput = invocation.getArgument(1);
             Files.createDirectories(requestedOutput);
-            Path requestedArtifact = requestedOutput.resolve("signal_model.onnx");
-            Files.write(requestedArtifact, new byte[] { 1, 2, 3 });
+            Path requestedArtifact = requestedOutput.resolve("signal_model.json");
+            writeValidModel(requestedArtifact, "dl-v1.real-1");
             Files.writeString(requestedOutput.resolve("model_registry_manifest.json"), """
                     {
                       "modelName":"dl-v1",
@@ -242,7 +259,7 @@ class ModelTrainingGovernanceServiceTest {
                       "trainingWindow":"2026-07-01..2026-07-31",
                       "trainingDataset":"clickhouse://crypto_data/ads_feature_snapshot_1m+dws_kline_1m",
                       "status":"TRAINED",
-                      "artifacts":{"onnx":"%s","onnxSha256":"%s"},
+                      "artifacts":{"model":"%s","modelSha256":"%s"},
                       "metrics":{"accuracy":0.72},
                       "dataset":{"source":"clickhouse","sampleCount":5000}
                     }
@@ -255,7 +272,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000),
+                        List.of("BTC-USDT"), 30, 30, 5_000),
                 "ops", root);
 
         assertEquals("REGISTERED_CANDIDATE", snapshot.status(), snapshot.failureReason());
@@ -278,13 +295,13 @@ class ModelTrainingGovernanceServiceTest {
             Path output = invocation.getArgument(1);
             outputRef.set(output);
             Files.createDirectories(output);
-            Path artifact = output.resolve("signal_model.onnx");
-            Files.write(artifact, new byte[] { 1, 2, 3 });
+            Path artifact = output.resolve("signal_model.json");
+            writeValidModel(artifact, "dl-v1.real-1");
             Files.writeString(output.resolve("model_registry_manifest.json"), """
                     {"modelName":"dl-v1","modelVersion":"dl-v1.real-1","featureVersion":"technical-1m-v1",
                      "trainingWindow":"2026-07-01..2026-07-31",
                      "trainingDataset":"clickhouse://crypto_data/ads_feature_snapshot_1m",
-                     "status":"TRAINED","artifacts":{"onnx":"%s","onnxSha256":"%s"},
+                     "status":"TRAINED","artifacts":{"model":"%s","modelSha256":"%s"},
                      "metrics":{"accuracy":0.72},"dataset":{"source":"clickhouse","sampleCount":5000}}
                     """.formatted(jsonPath(artifact), sha256(artifact)));
             return new ControlledModelTrainingExecutor.ExecutionResult(true, 0, false, "ok");
@@ -296,7 +313,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000),
+                        List.of("BTC-USDT"), 30, 30, 5_000),
                 "ops", root);
 
         assertEquals("FAILED", snapshot.status());
@@ -318,12 +335,12 @@ class ModelTrainingGovernanceServiceTest {
         when(executor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
             Path output = invocation.getArgument(1);
             Files.createDirectories(output);
-            Path artifact = output.resolve("signal_model.onnx");
-            Files.write(artifact, new byte[] { 1, 2, 3 });
+            Path artifact = output.resolve("signal_model.json");
+            writeValidModel(artifact, "dl-v1.real-1");
             Files.writeString(output.resolve("model_registry_manifest.json"), """
                     {"modelName":"dl-v1","modelVersion":"dl-v1.real-1","featureVersion":"technical-1m-v1",
                      "trainingWindow":"synthetic-samples-5000","trainingDataset":"synthetic://signal-model/bootstrap",
-                     "status":"TRAINED","artifacts":{"onnx":"%s","onnxSha256":"%s"},
+                     "status":"TRAINED","artifacts":{"model":"%s","modelSha256":"%s"},
                      "metrics":{"accuracy":0.72},"dataset":{"source":"synthetic","sampleCount":5000}}
                     """.formatted(jsonPath(artifact), sha256(artifact)));
             return new ControlledModelTrainingExecutor.ExecutionResult(true, 0, false, "ok");
@@ -333,7 +350,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000), "ops", root);
+                        List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
         assertEquals("FAILED", snapshot.status());
         assertEquals("TRAINING_ARTIFACT_INVALID", snapshot.failureCode());
@@ -352,12 +369,12 @@ class ModelTrainingGovernanceServiceTest {
         when(executor.execute(any(), any(), any(), anyLong(), any())).thenAnswer(invocation -> {
             Path output = invocation.getArgument(1);
             Files.createDirectories(output);
-            Path artifact = output.resolve("signal_model.onnx");
-            Files.write(artifact, new byte[] { 1, 2, 3 });
+            Path artifact = output.resolve("signal_model.json");
+            writeValidModel(artifact, "dl-v1.real-1");
             Files.writeString(output.resolve("model_registry_manifest.json"), """
                     {"modelName":"dl-v1","modelVersion":"dl-v1.real-1","featureVersion":"technical-1m-v1",
                      "trainingWindow":"2026-07-01..2026-07-31","trainingDataset":"clickhouse://crypto_data/ads_feature_snapshot_1m",
-                     "status":"TRAINED","artifacts":{"onnx":"%s","onnxSha256":"mismatch"},
+                     "status":"TRAINED","artifacts":{"model":"%s","modelSha256":"mismatch"},
                      "metrics":{"accuracy":0.72},"dataset":{"source":"clickhouse","sampleCount":5000}}
                     """.formatted(jsonPath(artifact)));
             return new ControlledModelTrainingExecutor.ExecutionResult(true, 0, false, "ok");
@@ -367,7 +384,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000), "ops", root);
+                        List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
         assertEquals("FAILED", snapshot.status());
         assertEquals("TRAINING_ARTIFACT_INVALID", snapshot.failureCode());
@@ -395,7 +412,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000), "ops", root);
+                        List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
         assertEquals("FAILED", snapshot.status());
         assertEquals("TRAINING_TIMEOUT", snapshot.failureCode());
@@ -417,7 +434,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000), "ops", root);
+                        List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
         assertEquals("FAILED", snapshot.status());
         assertEquals("TRAINING_EXECUTION_FAILED", snapshot.failureCode());
@@ -438,7 +455,7 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.TrainingRunSnapshot snapshot = service.startTrainingAtRepositoryRoot(
                 new ModelTrainingGovernanceService.TrainingRequest("dl-v1", "dl-v1.real-1", "1m",
-                        List.of("BTC-USDT"), 30, 15, 5_000), "ops", root);
+                        List.of("BTC-USDT"), 30, 30, 5_000), "ops", root);
 
         assertEquals(512, snapshot.failureReason().length());
         var reason = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -457,21 +474,22 @@ class ModelTrainingGovernanceServiceTest {
         Path root = Files.createTempDirectory("controlled-training-root");
         Files.createDirectories(root.resolve("tools/model"));
         Files.writeString(root.resolve("tools/model/train_signal_model.py"), "# controlled test entry point\n");
-        Path artifact = root.resolve("var/model-training/train-1/signal_model.onnx");
+        Path artifact = root.resolve("var/model-training/train-1/signal_model.json");
         Files.createDirectories(artifact.getParent());
-        Files.write(artifact, new byte[] { 1, 2, 3 });
+        writeValidModel(artifact, "dl-v1.real-1");
         ModelTrainingRunEntity run = ModelTrainingRunEntity.builder()
                 .runId("train-1").status("REGISTERED_CANDIDATE")
                 .modelName("dl-v1").modelVersion("dl-v1.real-1")
                 .artifactUri(artifact.toString()).artifactSha256(sha256(artifact))
                 .featureVersion("technical-1m-v1").build();
         when(runMapper.selectOne(any())).thenReturn(run);
-        BaselineWeightProvider baselineWeightProvider = new BaselineWeightProvider(properties);
-        baselineWeightProvider.init();
-        when(shadowExecutor.baselineIdentity()).thenReturn(baselineWeightProvider.identity());
+        when(shadowExecutor.baselineIdentity()).thenReturn(new ReadOnlyShadowComparisonExecutor.BaselineIdentity(
+                "rule-baseline", "rule-baseline-2026-08", "rules://deterministic-signal-score",
+                properties.getBaselineArtifactSha256(), SignalFeaturePreprocessor.SCHEMA_VERSION,
+                "deterministic-rule-score", true));
         when(shadowExecutor.loadFeatureSnapshots(any(), any(), any(), any(), any(), anyInt()))
                 .thenReturn(List.of(java.util.Map.of("rsi", 50.0d)));
-        when(shadowExecutor.compare(any(), any())).thenReturn(
+        when(shadowExecutor.compare(anyString(), anyString(), anyString(), anyString(), any())).thenReturn(
                 new ReadOnlyShadowComparisonExecutor.ShadowMetrics(1, 0.25d, 0.0d, 1, 0));
         ModelTrainingGovernanceService service = new ModelTrainingGovernanceService(properties,
                 mock(ControlledModelTrainingExecutor.class), registry, runMapper, shadowMapper, featureRepository,
@@ -479,8 +497,8 @@ class ModelTrainingGovernanceServiceTest {
 
         ModelTrainingGovernanceService.ShadowComparisonSnapshot snapshot =
                 service.executeReadOnlyShadowComparisonAtRepositoryRoot(
-                        new ModelTrainingGovernanceService.ShadowExecutionRequest("train-1", "stat-v1",
-                                "stat-v1.technical-v1", List.of("BTC-USDT"), "1m",
+                        new ModelTrainingGovernanceService.ShadowExecutionRequest("train-1", "rule-baseline",
+                                "rule-baseline-2026-08", List.of("BTC-USDT"), "1m",
                                 java.time.LocalDateTime.parse("2026-08-01T00:00:00"),
                                 java.time.LocalDateTime.parse("2026-08-01T01:00:00"), 10),
                         "ops", root);
@@ -491,9 +509,9 @@ class ModelTrainingGovernanceServiceTest {
         verify(shadowMapper).insert(comparison.capture());
         assertEquals("READ_ONLY_EXECUTED", new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(comparison.getValue().getDetailsJson()).get("mode").asText());
-        assertEquals("stat-v1", new com.fasterxml.jackson.databind.ObjectMapper()
+        assertEquals("rule-baseline", new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(comparison.getValue().getDetailsJson()).get("actualBaselineModelName").asText());
-        assertEquals(baselineWeightProvider.identity().artifactSha256(), new com.fasterxml.jackson.databind.ObjectMapper()
+        assertEquals(properties.getBaselineArtifactSha256(), new com.fasterxml.jackson.databind.ObjectMapper()
                 .readTree(comparison.getValue().getDetailsJson()).get("actualBaselineArtifactSha256").asText());
         verify(registry, never()).registerModelArtifact(any());
     }
@@ -555,5 +573,21 @@ class ModelTrainingGovernanceServiceTest {
 
     private String jsonPath(Path path) {
         return path.toString().replace("\\", "\\\\");
+    }
+
+    private void writeValidModel(Path path, String version) throws Exception {
+        Files.writeString(path, """
+                {
+                  "version":"%s",
+                  "modelFamily":"logistic_regression",
+                  "positiveLabel":"UP",
+                  "negativeLabel":"DOWN",
+                  "featurePreprocessingVersion":"signal-feature-preprocess",
+                  "featureSpecDigest":"836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+                  "featureNames":["normalizedRsi","normalizedMacdRatio","normalizedRealizedVolatility","trendBias"],
+                  "linearWeights":{"normalizedRsi":0.1,"normalizedMacdRatio":0.2,"normalizedRealizedVolatility":-0.3,"trendBias":0.4},
+                  "bias":0.0
+                }
+                """.formatted(version));
     }
 }

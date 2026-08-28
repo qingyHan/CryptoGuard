@@ -23,6 +23,8 @@ public class ProductionCredentialIsolationValidator {
     private final String javaActiveToken;
     private final String javaRotationToken;
     private final String cognitionOutboundToken;
+    private final String cognitionPrincipalSigningSecret;
+    private final String cognitionPrincipalSigningSecretRotation;
     private final boolean cognitionEnabled;
     private final Environment environment;
 
@@ -31,12 +33,16 @@ public class ProductionCredentialIsolationValidator {
             @Value("${cognition.internal-api-token:}") String javaActiveToken,
             @Value("${cognition.internal-api-rotation-token:}") String javaRotationToken,
             @Value("${cognition.py.outbound-token:}") String cognitionOutboundToken,
+            @Value("${cognition.py.principal-signing-secret:}") String cognitionPrincipalSigningSecret,
+            @Value("${cognition.py.principal-signing-secret-rotation:}") String cognitionPrincipalSigningSecretRotation,
             @Value("${cognition.py.enabled:true}") boolean cognitionEnabled,
             Environment environment) {
         this.securityProperties = securityProperties;
         this.javaActiveToken = nullToEmpty(javaActiveToken);
         this.javaRotationToken = nullToEmpty(javaRotationToken);
         this.cognitionOutboundToken = nullToEmpty(cognitionOutboundToken);
+        this.cognitionPrincipalSigningSecret = nullToEmpty(cognitionPrincipalSigningSecret);
+        this.cognitionPrincipalSigningSecretRotation = nullToEmpty(cognitionPrincipalSigningSecretRotation);
         this.cognitionEnabled = cognitionEnabled;
         this.environment = environment;
     }
@@ -54,8 +60,12 @@ public class ProductionCredentialIsolationValidator {
         addOptional(tokens, "JAVA_API_INTERNAL_TOKEN_ROTATION", javaRotationToken);
         if (cognitionEnabled) {
             addRequired(tokens, "COGNITION_PY_INTERNAL_TOKEN", cognitionOutboundToken);
+            addRequired(tokens, "COGNITION_PRINCIPAL_SIGNING_SECRET", cognitionPrincipalSigningSecret);
+            addOptional(tokens, "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION", cognitionPrincipalSigningSecretRotation);
         } else {
             addOptional(tokens, "COGNITION_PY_INTERNAL_TOKEN", cognitionOutboundToken);
+            addOptional(tokens, "COGNITION_PRINCIPAL_SIGNING_SECRET", cognitionPrincipalSigningSecret);
+            addOptional(tokens, "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION", cognitionPrincipalSigningSecretRotation);
         }
 
         for (int left = 0; left < tokens.size(); left++) {

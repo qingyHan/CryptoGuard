@@ -25,8 +25,6 @@ import java.util.List;
  * 至少需要 10 根 K 线（period=9 + 1）。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Component
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)

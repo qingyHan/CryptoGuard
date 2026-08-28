@@ -9,8 +9,6 @@ import org.springframework.web.client.RestTemplate;
 /**
  * RestTemplate配置类
  * 
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Configuration
 public class RestTemplateConfig {

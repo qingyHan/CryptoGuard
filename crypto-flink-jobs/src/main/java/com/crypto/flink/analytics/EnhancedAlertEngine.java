@@ -187,11 +187,10 @@ public class EnhancedAlertEngine implements Serializable {
         };
         int score = (int) (severityScore * confidence);
 
-        // confidence 和 score 存入 metadata（AlertRecord 标准字段中无此语义的字段）
+        // confidence 和 score 存入 metadata（AlertRecord 标准字段中无此语义的字段）。
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("confidence", confidence);
         metadata.put("score", score);
-        metadata.put("engineVersion", "enhanced-v2");
 
         AlertRecord record = AlertRecord.builder()
                 .alertId(AlertRecord.generateAlertId())

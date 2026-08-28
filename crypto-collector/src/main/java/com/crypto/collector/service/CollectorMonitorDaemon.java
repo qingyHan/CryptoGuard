@@ -34,8 +34,6 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@code updateKafkaMonitoringStats()} 三段逻辑按 SRP 从
  * {@code DataCollectorService} 中提取。
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public class CollectorMonitorDaemon {

@@ -16,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -27,7 +28,7 @@ import static org.mockito.Mockito.*;
  * {@link PgvectorClient} 单元测试类。
  * <p>
  * 采用 Mockito 对 {@link JdbcTemplate} 进行精准模拟，校验参数化绑定、防 SQL 注入 SQL 预编译格式、
- * 官方推荐的向量转换为 `[0.1, 0.2, ...]` 的 String 表示形式以及余弦距离匹配的 RowMapper 映射器。
+ * 向量转换为 `[0.1, 0.2, ...]` 的 String 表示形式以及 L2 距离匹配的 RowMapper 映射器。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -57,32 +58,23 @@ class PgvectorClientTest {
                 .status("PENDING")
                 .build();
 
-        when(jdbcTemplate.update(anyString(), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(1);
+        doReturn(1).when(jdbcTemplate).update(anyString(), any(Object[].class));
 
         boolean result = pgvectorClient.save(record);
         assertTrue(result);
 
         // 捕获传递给 JdbcTemplate.update 的参数列表进行严格校验
-        ArgumentCaptor<Object> paramCaptor = ArgumentCaptor.forClass(Object.class);
+        ArgumentCaptor<Object[]> paramCaptor = ArgumentCaptor.forClass(Object[].class);
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         
-        verify(jdbcTemplate).update(sqlCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture(), 
-                paramCaptor.capture()
-        );
+        verify(jdbcTemplate).update(sqlCaptor.capture(), paramCaptor.capture());
 
         String capturedSql = sqlCaptor.getValue();
         // 校验 SQL 必须明确指定 ?::vector 转换，保障强类型操作安全性
         assertTrue(capturedSql.contains("?::vector"));
         assertTrue(capturedSql.contains("INSERT INTO cog_case_library"));
 
-        List<Object> capturedArgs = paramCaptor.getAllValues();
+        List<Object> capturedArgs = Arrays.asList(paramCaptor.getValue());
         assertEquals("test-case-001", capturedArgs.get(0));
         assertEquals("BTC_USDT", capturedArgs.get(1));
         assertEquals(Timestamp.valueOf(record.getTriggerTime()), capturedArgs.get(2));
@@ -90,7 +82,10 @@ class PgvectorClientTest {
         assertEquals("BTC 资金费率暴涨", capturedArgs.get(4));
         // 特征向量必须以 pgvector 支持的标准 "[0.12, -0.34, 0.56, 0.0]" 纯 String 载荷绑定
         assertEquals("[0.12, -0.34, 0.56, 0.0]", capturedArgs.get(5));
-        assertEquals("PENDING", capturedArgs.get(6));
+        assertEquals(PgvectorClient.REPRESENTATION_VERSION, capturedArgs.get(6));
+        assertEquals(PgvectorClient.REPRESENTATION_DIGEST, capturedArgs.get(7));
+        assertEquals("[0.12, -0.34, 0.56, 0.0]", capturedArgs.get(8));
+        assertEquals("PENDING", capturedArgs.get(9));
     }
 
     @Test
@@ -105,20 +100,20 @@ class PgvectorClientTest {
                 .build();
 
         // 模拟外部网络或数据库连接报错
-        when(jdbcTemplate.update(anyString(), (Object[]) any()))
-                .thenThrow(new RuntimeException("PostgreSQL Connection Refused"));
+        doThrow(new RuntimeException("PostgreSQL Connection Refused"))
+                .when(jdbcTemplate).update(anyString(), any(Object[].class));
 
         boolean result = pgvectorClient.save(record);
         assertFalse(result);
     }
 
     @Test
-    @DisplayName("findSimilar — 校验使用 1.0 - (v <=> ?::vector) 余弦相似度召回的参数传递正确性")
+    @DisplayName("findSimilar — 校验同一表征摘要下使用 L2 距离召回")
     void testFindSimilarSuccess() {
         double[] queryVector = new double[]{0.5, 0.5};
         int k = 5;
 
-        when(jdbcTemplate.query(anyString(), MockitoGenericSupport.<CaseRecord>anyRowMapper(), any(), any(), anyInt()))
+        when(jdbcTemplate.query(anyString(), MockitoGenericSupport.<CaseRecord>anyRowMapper(), any(), any(), any(), anyInt()))
                 .thenReturn(Collections.emptyList());
 
         List<CaseRecord> results = pgvectorClient.findSimilar(queryVector, k);
@@ -132,17 +127,19 @@ class PgvectorClientTest {
                 MockitoGenericSupport.<CaseRecord>anyRowMapper(),
                 paramCaptor.capture(),
                 paramCaptor.capture(),
+                paramCaptor.capture(),
                 eq(5));
 
         String sql = sqlCaptor.getValue();
-        // 校验 SQL 余弦距离表达式是否满足 pgvector Cosine 规范： ORDER BY <=> 和 SELECT 1.0 - (<=>)
-        assertTrue(sql.contains("1.0 - (feature_vector <=> ?::vector) AS similarity"));
-        assertTrue(sql.contains("ORDER BY feature_vector <=> ?::vector"));
+        assertTrue(sql.contains("1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity"));
+        assertTrue(sql.contains("representation_digest = ?"));
+        assertTrue(sql.contains("ORDER BY representation_vector <-> ?::vector"));
         assertTrue(sql.contains("LIMIT ?"));
 
         List<Object> args = paramCaptor.getAllValues();
         assertEquals("[0.5, 0.5]", args.get(0));
-        assertEquals("[0.5, 0.5]", args.get(1));
+        assertEquals(PgvectorClient.REPRESENTATION_DIGEST, args.get(1));
+        assertEquals("[0.5, 0.5]", args.get(2));
     }
 
     @Test
@@ -156,7 +153,7 @@ class PgvectorClientTest {
         assertNotNull(pending);
 
         verify(jdbcTemplate).query(
-                contains("WHERE status = 'PENDING' AND trigger_time <= ?"), 
+                contains("WHERE status IN ('PENDING', 'WAITING_DATA') AND trigger_time <= ?"),
                 MockitoGenericSupport.<CaseRecord>anyRowMapper(),
                 eq(Timestamp.valueOf(cutoff))
         );

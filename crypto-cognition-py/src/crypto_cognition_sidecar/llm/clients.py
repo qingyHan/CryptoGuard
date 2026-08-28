@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Protocol
 
@@ -23,6 +24,35 @@ from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.schemas import LlmRequest, LlmResponse, ToolCall
 
 logger = logging.getLogger("crypto_cognition_sidecar.llm.clients")
+
+_SENSITIVE_KEY = re.compile(
+    r"(?:api[_-]?key|authorization|cookie|credential|password|private[_-]?key|secret|token|dsn|connection[_-]?string)$",
+    re.IGNORECASE,
+)
+_SENSITIVE_VALUE = (
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)\b(?:api[_-]?key|password|secret|token)\b\s*[:=]\s*[^\s,;]+"),
+    re.compile(r"(?i)\bpostgres(?:ql)?://[^\s]+"),
+)
+
+
+def redact_provider_payload(value):
+    """发送到外部模型前移除凭据、连接串和授权头。"""
+    if isinstance(value, dict):
+        return {
+            key: "[REDACTED]" if _SENSITIVE_KEY.search(str(key)) else redact_provider_payload(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_provider_payload(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(redact_provider_payload(item) for item in value)
+    if isinstance(value, str):
+        redacted = value
+        for pattern in _SENSITIVE_VALUE:
+            redacted = pattern.sub("[REDACTED]", redacted)
+        return redacted
+    return value
 
 
 class LlmClient(Protocol):
@@ -55,12 +85,14 @@ class OpenAICompatibleClient:
         # 原生 messages 优先：提供时直接使用（多轮 / 工具调用增量数组），
         # 否则退回到 system_prompt + prompt 的两段式拼装（向后兼容旧调用方）。
         if req.messages is not None:
-            messages = req.messages
+            messages = redact_provider_payload(req.messages)
         else:
             messages = []
             if req.system_prompt:
-                messages.append({"role": "system", "content": req.system_prompt})
-            messages.append({"role": "user", "content": req.prompt})
+                messages.append(
+                    {"role": "system", "content": redact_provider_payload(req.system_prompt)}
+                )
+            messages.append({"role": "user", "content": redact_provider_payload(req.prompt)})
 
         retryer = AsyncRetrying(
             stop=stop_after_attempt(s.llm.llm_max_retries + 1),

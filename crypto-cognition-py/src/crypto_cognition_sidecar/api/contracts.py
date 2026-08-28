@@ -1,13 +1,20 @@
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 
 class BaseSchema(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+
+
+def normalize_utc(value: datetime) -> datetime:
+    """所有跨服务事实时间必须携带时区，并在边界统一为 UTC。"""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must include timezone")
+    return value.astimezone(UTC)
 
 
 class MarketEventSchema(BaseSchema):
@@ -18,6 +25,11 @@ class MarketEventSchema(BaseSchema):
     message: str = Field(max_length=8_000)
     payload_json: str = Field(max_length=16_000)
 
+    @field_validator("trigger_time")
+    @classmethod
+    def require_aware_trigger_time(cls, value: datetime) -> datetime:
+        return normalize_utc(value)
+
 
 class EvidenceNodeSchema(BaseSchema):
     graph_id: str = Field(min_length=1, max_length=128)
@@ -25,7 +37,14 @@ class EvidenceNodeSchema(BaseSchema):
     node_type: str = Field(min_length=1, max_length=64)
     payload: str = Field(max_length=16_000)
     relevance_score: float = Field(ge=0.0, le=1.0)
+    # 缺少来源不能被当作观测事实；UNKNOWN 只允许进入降级叙事，不得提高证据可信度。
+    provenance: Literal["OBSERVED", "DERIVED", "SYNTHETIC", "UNKNOWN"] = "UNKNOWN"
     created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def require_aware_created_at(cls, value: datetime) -> datetime:
+        return normalize_utc(value)
 
 
 # Why-Engine 契约
@@ -36,20 +55,29 @@ class WhyRequest(BaseSchema):
 
 
 class DriverSchema(BaseSchema):
-    claim: str
-    evidence_ids: list[str]
-    confidence: float
+    claim: str = Field(min_length=1, max_length=4_000)
+    evidence_ids: list[str] = Field(min_length=1, max_length=32)
+    confidence: float = Field(ge=0.0, le=1.0)
 
 
 class CounterEvidenceSchema(BaseSchema):
-    claim: str
-    evidence_ids: list[str]
+    claim: str = Field(min_length=1, max_length=4_000)
+    evidence_ids: list[str] = Field(min_length=1, max_length=32)
 
 
 class AnalogySchema(BaseSchema):
-    case_id: str
-    post_outcome_pct: float
-    similarity: float
+    case_id: str = Field(min_length=1, max_length=128)
+    post_outcome_pct: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    outcome_status: Literal["MATURED", "WAITING_DATA", "UNAVAILABLE"] = "MATURED"
+    similarity: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> "AnalogySchema":
+        if self.outcome_status == "MATURED" and self.post_outcome_pct is None:
+            raise ValueError("matured analogy must include post_outcome_pct")
+        if self.outcome_status != "MATURED" and self.post_outcome_pct is not None:
+            raise ValueError("unmatured analogy must not include post_outcome_pct")
+        return self
 
 
 class WhyResponse(BaseSchema):
@@ -58,6 +86,9 @@ class WhyResponse(BaseSchema):
     counter_evidence: list[CounterEvidenceSchema]
     analogies: list[AnalogySchema]
     nodes: list[EvidenceNodeSchema] | None = None
+    # 运行路径是服务端审计结果，不接受模型自行声明；Why-Engine 在返回前覆盖它。
+    execution_path: Literal["SIDECAR", "DETERMINISTIC_FALLBACK"] | None = None
+    degraded_reason: str | None = Field(default=None, max_length=256)
     model: str | None = None
     tokens_in: int | None = 0
     tokens_out: int | None = 0
@@ -114,9 +145,28 @@ class DqDiagnoseRequest(BaseSchema):
     low_dq_score_count: int = Field(default=0, ge=0)
     invalid_payload_count: int = Field(default=0, ge=0)
     unknown_reason_count: int = Field(default=0, ge=0)
-    avg_dq_score: float = Field(ge=0.0, le=1.0)
+    avg_dq_score: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     reason_codes: list[str] | None = Field(default=None, max_length=100)
     reason_details: list[str] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_event_time_and_counts(self) -> "DqDiagnoseRequest":
+        # 统一使用 epoch 毫秒；小于 1e11 的秒级或测试占位值一律拒绝。
+        if self.event_time < 100_000_000_000:
+            raise ValueError("event_time must be epoch milliseconds")
+        classified = sum(
+            (
+                self.clock_skew_count,
+                self.latency_spike_count,
+                self.seq_gap_count,
+                self.low_dq_score_count,
+                self.invalid_payload_count,
+                self.unknown_reason_count,
+            )
+        )
+        if classified > self.total_count:
+            raise ValueError("diagnostic reason counts exceed total_count")
+        return self
 
     @field_validator("reason_codes")
     @classmethod
@@ -152,9 +202,9 @@ class OpsDiagnoseRequest(BaseSchema):
     service_name: str = Field(min_length=1, max_length=120)
     error_message: str = Field(default="", max_length=2000)
     stack_trace: str = Field(default="", max_length=12000)
-    cpu_usage: float = Field(ge=0.0, le=100.0)
-    physical_memory_usage: float = Field(ge=0.0, le=100.0)
-    jvm_heap_usage: float = Field(ge=0.0, le=100.0)
+    cpu_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+    physical_memory_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+    jvm_heap_usage: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
     runtime_evidence: dict[str, Any] = Field(default_factory=dict, max_length=100)
 
     @field_validator("runtime_evidence")

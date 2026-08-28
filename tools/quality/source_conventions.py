@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHINESE_RE = re.compile(r"[\u3400-\u9fff]")
-PYTHON_NAME_RE = re.compile(r"(?:__init__|conftest|test_[a-z0-9_]+|[a-z][a-z0-9_]*)\.py$")
+PYTHON_NAME_RE = re.compile(r"(?:__init__|__main__|conftest|test_[a-z0-9_]+|[a-z][a-z0-9_]*)\.py$")
 JAVA_NAME_RE = re.compile(r"[A-Z][A-Za-z0-9]*\.java$")
 VUE_NAME_RE = re.compile(r"[A-Z][A-Za-z0-9]*\.vue$")
 COMMENT_DIRECTIVES = ("#!", "# -*-", "# coding", "# noqa", "# type:", "# nosec", "# fmt:")

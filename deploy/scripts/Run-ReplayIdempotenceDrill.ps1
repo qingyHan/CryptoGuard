@@ -78,10 +78,10 @@ CREATE TABLE IF NOT EXISTS ads_model_signal_active_1m_probe (
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (std_symbol, timeframe, ts)
 "@ `
-        -OldRowSql "INSERT INTO ads_model_signal_active_1m_probe VALUES ('REPLAY-PROBE-USDT', '1m', toDateTime('2026-04-30 00:00:00'), 'stat-v1', 'BUY', toDateTime('2026-04-30 00:01:00'))" `
-        -NewRowSql "INSERT INTO ads_model_signal_active_1m_probe VALUES ('REPLAY-PROBE-USDT', '1m', toDateTime('2026-04-30 00:00:00'), 'dl-v1', 'SELL', toDateTime('2026-04-30 00:02:00'))" `
+        -OldRowSql "INSERT INTO ads_model_signal_active_1m_probe VALUES ('REPLAY-PROBE-USDT', '1m', toDateTime('2026-04-30 00:00:00'), 'rule-baseline', 'BUY', toDateTime('2026-04-30 00:01:00'))" `
+        -NewRowSql "INSERT INTO ads_model_signal_active_1m_probe VALUES ('REPLAY-PROBE-USDT', '1m', toDateTime('2026-04-30 00:00:00'), 'linear-candidate', 'SELL', toDateTime('2026-04-30 00:02:00'))" `
         -AssertSql "SELECT concat(model_name, ':', signal) FROM ads_model_signal_active_1m_probe FINAL WHERE std_symbol='REPLAY-PROBE-USDT' AND timeframe='1m' AND ts=toDateTime('2026-04-30 00:00:00')" `
-        -ExpectedValue "dl-v1:SELL"),
+        -ExpectedValue "linear-candidate:SELL"),
     (New-ProbeDefinition `
         -Name "ads_onchain_flow_replacing_key" `
         -CreateSql @"

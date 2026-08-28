@@ -25,8 +25,6 @@ import java.util.List;
  * 过滤低频低额噪点交易，帮助大模型回溯、推演最微观的买卖单博弈特征。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

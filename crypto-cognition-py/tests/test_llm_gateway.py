@@ -54,19 +54,19 @@ def _resp(text="ok", provider="openai-compatible"):
 
 
 @pytest.mark.asyncio
-async def test_cache_hit_short_circuits(fresh_gateway):
-    """缓存命中应直接返回，不调任何 client"""
+async def test_cross_request_cache_is_not_used(fresh_gateway):
+    """跨请求缓存不参与推理，避免旧证据污染新请求。"""
     cached = _resp(text="from-cache")
     fresh_gateway._cache.get = AsyncMock(return_value=cached)
     primary = MagicMock()
-    primary.complete = AsyncMock()
+    primary.complete = AsyncMock(return_value=_resp(text="from-primary"))
     primary.model_id = "primary-model"
     fresh_gateway._primary = primary
 
     result = await fresh_gateway.complete(_req())
-    assert result.text == "from-cache"
-    assert result.cached is True
-    primary.complete.assert_not_called()
+    assert result.text == "from-primary"
+    assert result.cached is False
+    fresh_gateway._cache.get.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -133,7 +133,7 @@ async def test_budget_exceeded_template(fresh_gateway):
         return_value=BudgetReservation(allowed=False, tracked=True, tokens=100)
     )
     primary = MagicMock()
-    primary.complete = AsyncMock()
+    primary.complete = AsyncMock(return_value=_resp(text="unused"))
     primary.model_id = "primary-model"
     fresh_gateway._primary = primary
 
@@ -148,20 +148,15 @@ async def test_budget_exceeded_template(fresh_gateway):
 
 
 @pytest.mark.asyncio
-async def test_budget_exceeded_does_not_require_primary_client_configuration(fresh_gateway):
-    fresh_gateway._budget.reserve = AsyncMock(
-        return_value=BudgetReservation(allowed=False, tracked=True, tokens=100)
-    )
-    fresh_gateway._ensure_primary = MagicMock(side_effect=RuntimeError("missing llm config"))
-
+async def test_missing_llm_configuration_is_reported_before_budget(fresh_gateway):
     result = await fresh_gateway.complete(
         _req(),
-        template_fallback=lambda: "BUDGET-BLOCKED",
+        template_fallback=lambda: "LLM-BLOCKED",
     )
 
-    assert result.text == "BUDGET-BLOCKED"
-    assert result.fallback_reason == "budget_exceeded"
-    fresh_gateway._ensure_primary.assert_not_called()
+    assert result.text == "LLM-BLOCKED"
+    assert result.fallback_reason == "llm_not_configured"
+    fresh_gateway._budget.reserve.assert_not_called()
 
 
 @pytest.mark.asyncio

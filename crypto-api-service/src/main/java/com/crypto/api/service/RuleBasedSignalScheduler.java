@@ -31,10 +31,8 @@ import java.util.Objects;
  * 生成 BUY / SELL / HOLD 信号并写入 ClickHouse ads_model_signal_1m 表；
  * 同时检测特征分布漂移（PSI 代理统计），写入 ads_model_drift_1h 表。
  *
- * <p><strong>注意</strong>：此类名中的"推断"含义为"规则推断"，而非机器学习模型推断。
- * 评分函数使用 sigmoid / tanh，不依赖外部模型文件（ONNX / PMML 等）。
- * 若引入真实 ML 模型，{@link OnnxInferenceService} 在 classpath 存在模型文件时将自动接管
- * {@link #computeCanaryScore} 推断路径；不存在时自动回退到规则评分，无需代码改动。
+ * <p>基线使用经过校验的确定性分数，候选学习模型由 Python sidecar 执行；候选工件
+ * 不可用时不会伪造候选信号，也不会把规则分数标成模型结果。
  */
 @Slf4j
 @Service
@@ -47,31 +45,28 @@ public class RuleBasedSignalScheduler {
     private final ModelProperties properties;
     private final ScheduledJobCoordinator scheduledJobCoordinator;
     private final ModelGateMonitorService modelGateMonitorService;
-    private final BaselineWeightProvider baselineWeightProvider;
     private final ModelVersionRegistry modelVersionRegistry;
+    private final ModelPredictionClient modelPredictionClient;
 
     @Value("${crypto.model.gate.lookbackHours:72}")
     private int gateLookbackHours;
 
     /**
-     * ONNX 推断端口（可选注入）。若 {@link OnnxInferenceService#isReady()} 为 false
-     * 或 Bean 缺失，Canary 评分自动回退到规则引擎。
+     * 候选模型推断端口（可选注入）。模型未就绪时本轮只写基线信号。
      */
-    @Nullable
-    @Autowired(required = false)
-    private SignalInferencePort inferencePort;
-
+    @Autowired
     public RuleBasedSignalScheduler(FeatureModelRepository featureModelRepository,
             ModelProperties properties,
             ScheduledJobCoordinator scheduledJobCoordinator,
             ModelGateMonitorService modelGateMonitorService,
-            BaselineWeightProvider baselineWeightProvider) {
+            ModelPredictionClient modelPredictionClient,
+            ModelVersionRegistry modelVersionRegistry) {
         this.featureModelRepository = featureModelRepository;
         this.properties = properties;
         this.scheduledJobCoordinator = scheduledJobCoordinator;
         this.modelGateMonitorService = modelGateMonitorService;
-        this.baselineWeightProvider = baselineWeightProvider;
-        this.modelVersionRegistry = new ModelVersionRegistry(properties);
+        this.modelPredictionClient = modelPredictionClient;
+        this.modelVersionRegistry = modelVersionRegistry;
     }
 
     @Scheduled(fixedRateString = "${crypto.model.inferenceIntervalMs:60000}")
@@ -99,6 +94,11 @@ public class RuleBasedSignalScheduler {
             if (!snapshot.isValid()) {
                 continue;
             }
+            if (!snapshot.hasModelFeatures()) {
+                log.warn("特征快照缺少新模型输入契约，跳过推断: symbol={}, ts={}",
+                        snapshot.symbol(), snapshot.ts());
+                continue;
+            }
 
             ModelGateMonitorService.ModelGateSnapshot gateSnapshot =
                     modelGateMonitorService.getCurrentOrEvaluateGate(snapshot.symbol(), Math.max(24, gateLookbackHours));
@@ -108,7 +108,7 @@ public class RuleBasedSignalScheduler {
                     ? baselineModel
                     : gateSnapshot.selectedModel();
 
-            double baselineScore = computeBaselineScore(snapshot);
+            BigDecimal baselineScore = toScore(computeBaselineScore(snapshot));
             String baselineSignal = toSignal(baselineScore);
             ModelSignalRecord baselineRecord = new ModelSignalRecord(
                     snapshot.symbol(),
@@ -116,7 +116,7 @@ public class RuleBasedSignalScheduler {
                     snapshot.ts(),
                     baselineModel,
                     baselineSignal,
-                    toScore(baselineScore),
+                    baselineScore,
                     modelVersionRegistry.modelVersion(baselineModel),
                     snapshot.featureVersion(),
                     snapshot.ts(),
@@ -129,21 +129,25 @@ public class RuleBasedSignalScheduler {
             boolean canarySampled = properties.getCanaryRatio() > 0 && isCanary(snapshot);
             boolean canarySelected = canaryModel != null && canaryModel.equalsIgnoreCase(selectedModel);
             if ((properties.getCanaryRatio() > 0 && canarySampled) || canarySelected) {
-                double canaryScore = computeCanaryScore(snapshot);
-                String canarySignal = toSignal(canaryScore);
-                canaryRecord = new ModelSignalRecord(
-                        snapshot.symbol(),
-                        snapshot.timeframe(),
-                        snapshot.ts(),
-                        canaryModel,
-                        canarySignal,
-                        toScore(canaryScore),
-                        modelVersionRegistry.modelVersion(canaryModel),
-                        snapshot.featureVersion(),
-                        snapshot.ts(),
-                        modelVersionRegistry.trainingWindow(canaryModel));
-                if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel, snapshot.ts())) {
-                    signals.add(canaryRecord);
+                BigDecimal canaryScore = computeCanaryScore(snapshot);
+                if (canaryScore == null) {
+                    log.warn("候选模型不可用，跳过候选信号: symbol={}, ts={}", snapshot.symbol(), snapshot.ts());
+                } else {
+                    String canarySignal = toSignal(canaryScore);
+                    canaryRecord = new ModelSignalRecord(
+                            snapshot.symbol(),
+                            snapshot.timeframe(),
+                            snapshot.ts(),
+                            canaryModel,
+                            canarySignal,
+                            canaryScore,
+                            modelVersionRegistry.modelVersion(canaryModel),
+                            snapshot.featureVersion(),
+                            snapshot.ts(),
+                            modelVersionRegistry.trainingWindow(canaryModel));
+                    if (!featureModelRepository.existsModelSignal(snapshot.symbol(), snapshot.timeframe(), canaryModel, snapshot.ts())) {
+                        signals.add(canaryRecord);
+                    }
                 }
             }
 
@@ -195,10 +199,7 @@ public class RuleBasedSignalScheduler {
                 return canaryRecord;
             }
         }
-        if (canaryRecord != null && canaryRecord.modelName() != null && canaryRecord.modelName().equalsIgnoreCase(selectedModel)) {
-            return canaryRecord;
-        }
-        return baselineRecord;
+        return null;
     }
 
     private boolean sameActiveSignal(Map<String, Object> current, ActiveModelSignalRecord next) {
@@ -332,53 +333,43 @@ public class RuleBasedSignalScheduler {
 
     private double computeBaselineScore(FeatureSnapshot snapshot) {
         SignalFeaturePreprocessor.FeatureVector features = SignalFeaturePreprocessor.fromRaw(
-                snapshot.rsi(), snapshot.macd(), snapshot.vol(), snapshot.trend());
-        double logit = baselineWeightProvider.computeLogit(
-                features.normalizedRsi(),
-                features.normalizedMacd(),
-                features.normalizedVol(),
-                features.trendBias());
-        return sigmoid(logit);
+                snapshot.rsi(), snapshot.macdRatio(), snapshot.realizedVolatility20(), snapshot.trend());
+        // 这是可解释的业务规则分数，不是学习模型：它只作为模型不可用时的事实层参考，
+        // 不应被标记为候选模型预测，也不参与 Python 工件身份校验。
+        double score = 0.5d
+                + 0.10d * (features.normalizedRsi() - 0.5d)
+                + 0.20d * features.normalizedMacdRatio()
+                + 0.25d * features.trendBias()
+                - 0.05d * features.normalizedRealizedVolatility();
+        return Math.max(0.0d, Math.min(1.0d, score));
     }
 
     /**
-     * Canary 模型评分：优先使用 ONNX 推断服务，否则回退到非线性规则分数。
-     *
-     * <p>ONNX 特征向量（见 {@link SignalFeaturePreprocessor#SCHEMA_VERSION}）：
-     * [normalizedRsi, normalizedMacd, normalizedVol, trendBias]
+     * 候选模型评分；模型未就绪返回空值，调用方不会写入伪造候选信号。
      */
-    private double computeCanaryScore(FeatureSnapshot snapshot) {
-        SignalFeaturePreprocessor.FeatureVector features = SignalFeaturePreprocessor.fromRaw(
-                snapshot.rsi(), snapshot.macd(), snapshot.vol(), snapshot.trend());
-
-        // 提取到局部变量：避免 @Nullable 字段在 null-check 后仍被编译器认为可能为 null
-        SignalInferencePort port = this.inferencePort;
-        if (port != null && port.isReady()) {
-            try {
-                float onnxScore = port.infer(features.toFloatArray());
-                log.debug("ONNX canary score for {}: {}", snapshot.symbol(), onnxScore);
-                return Math.max(0.0, Math.min(1.0, onnxScore));
-            } catch (SignalInferencePort.InferenceException e) {
-                log.warn("ONNX inference failed for {}, falling back to rule score: {}",
-                        snapshot.symbol(), e.getMessage());
-            }
+    private BigDecimal computeCanaryScore(FeatureSnapshot snapshot) {
+        ModelPredictionClient client = this.modelPredictionClient;
+        if (client == null) {
+            return null;
         }
-
-        // 规则回退（原非线性评分函数）
-        double nonlinear = Math.tanh(features.normalizedMacd() * 1.3 + features.normalizedRsi() * 0.9)
-                - 0.35 * features.normalizedVol()
-                + features.trendBias();
-        double logit = nonlinear + 0.12 * Math.sin(features.normalizedRsi() * Math.PI);
-        return sigmoid(logit);
+        String artifactDigest = modelVersionRegistry.artifactSha256(properties.getCanaryModelName());
+        if (artifactDigest == null || artifactDigest.isBlank()) {
+            return null;
+        }
+        String requestId = "prediction-" + artifactDigest.substring(0, 16) + "-" + snapshot.snapshotDigest();
+        return client.predict(requestId, artifactDigest, snapshot.toPredictionSnapshot())
+                .map(ModelPredictionClient.Prediction::decisionScore)
+                .map(this::toScore)
+                .orElse(null);
     }
 
-    private String toSignal(double score) {
-        double buy = properties.getSignal().getBuyThreshold();
-        double sell = properties.getSignal().getSellThreshold();
-        if (score >= buy) {
+    private String toSignal(BigDecimal score) {
+        BigDecimal buy = BigDecimal.valueOf(properties.getSignal().getBuyThreshold());
+        BigDecimal sell = BigDecimal.valueOf(properties.getSignal().getSellThreshold());
+        if (score.compareTo(buy) >= 0) {
             return "BUY";
         }
-        if (score <= sell) {
+        if (score.compareTo(sell) <= 0) {
             return "SELL";
         }
         return "HOLD";
@@ -400,8 +391,8 @@ public class RuleBasedSignalScheduler {
         return BigDecimal.valueOf(value).setScale(6, RoundingMode.HALF_UP);
     }
 
-    private double sigmoid(double logit) {
-        return 1.0 / (1.0 + Math.exp(-logit));
+    private BigDecimal toScore(BigDecimal value) {
+        return value == null ? null : value.setScale(6, RoundingMode.HALF_UP);
     }
 
     private record FeatureSnapshot(
@@ -411,8 +402,17 @@ public class RuleBasedSignalScheduler {
             double rsi,
             double macd,
             double vol,
+            Double macdRatio,
+            Double realizedVolatility20,
+            String featureSpecDigest,
             String trend,
-            String featureVersion) {
+            String featureVersion,
+            LocalDateTime sourceWindowStart,
+            LocalDateTime sourceWindowEnd,
+            LocalDateTime closedAt,
+            LocalDateTime availableAt,
+            int lookbackBars,
+            String snapshotDigest) {
         static FeatureSnapshot from(Map<String, Object> row) {
             String symbol = asString(row.get("std_symbol"));
             String timeframe = asString(row.get("timeframe"));
@@ -423,14 +423,67 @@ public class RuleBasedSignalScheduler {
             double rsi = asDouble(row.get("rsi"));
             double macd = asDouble(row.get("macd"));
             double vol = asDouble(row.get("vol"));
+            Double macdRatio = asNullableDouble(row.get("macd_ratio"));
+            Double realizedVolatility20 = asNullableDouble(row.get("realized_volatility_20"));
+            String featureSpecDigest = asString(row.get("feature_spec_digest"));
             String trend = asString(row.get("trend"));
             String featureVersion = asString(row.get("feature_version"));
-            return new FeatureSnapshot(symbol, timeframe == null || timeframe.isBlank() ? "1m" : timeframe, ts, rsi, macd, vol, trend,
-                    featureVersion == null || featureVersion.isBlank() ? "technical-1m-v1" : featureVersion);
+            LocalDateTime sourceWindowStart = asTime(row.get("source_window_start"));
+            LocalDateTime sourceWindowEnd = asTime(row.get("source_window_end"));
+            LocalDateTime closedAt = asTime(row.get("closed_at"));
+            LocalDateTime availableAt = asTime(row.get("available_at"));
+            int lookbackBars = asInt(row.get("lookback_bars"));
+            String snapshotDigest = asString(row.get("feature_set_hash"));
+            return new FeatureSnapshot(symbol, timeframe == null || timeframe.isBlank() ? "1m" : timeframe, ts, rsi, macd, vol,
+                    macdRatio, realizedVolatility20, featureSpecDigest, trend,
+                    featureVersion == null || featureVersion.isBlank() ? "technical-1m" : featureVersion,
+                    sourceWindowStart, sourceWindowEnd, closedAt, availableAt, lookbackBars, snapshotDigest);
         }
 
         boolean isValid() {
             return symbol != null && !symbol.isBlank() && ts != null;
+        }
+
+        boolean hasModelFeatures() {
+            return Double.isFinite(rsi)
+                    && rsi >= 0.0d && rsi <= 100.0d
+                    && macdRatio != null && Double.isFinite(macdRatio)
+                    && realizedVolatility20 != null && Double.isFinite(realizedVolatility20)
+                    && realizedVolatility20 >= 0.0d
+                    && recognizedTrend(trend)
+                    && SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST.equals(featureSpecDigest)
+                    && "1m".equals(timeframe)
+                    && sourceWindowStart != null
+                    && sourceWindowEnd != null
+                    && closedAt != null
+                    && availableAt != null
+                    && lookbackBars == 120
+                    && snapshotDigest != null
+                    && !snapshotDigest.isBlank()
+                    && snapshotDigest.matches("[0-9a-fA-F]{64}")
+                    && sourceWindowEnd.equals(closedAt)
+                    && !availableAt.isBefore(closedAt);
+        }
+
+        ModelPredictionClient.Snapshot toPredictionSnapshot() {
+            double trendBias = switch (trend == null ? "" : trend.toUpperCase(java.util.Locale.ROOT)) {
+                case "UP" -> 0.5d;
+                case "DOWN" -> -0.5d;
+                case "FLAT" -> 0.0d;
+                default -> Double.NaN;
+            };
+            return new ModelPredictionClient.Snapshot(
+                    snapshotId(), snapshotDigest, symbol, timeframe, sourceWindowStart, sourceWindowEnd,
+                    availableAt, lookbackBars, "VALID", rsi, macdRatio, realizedVolatility20, trendBias);
+        }
+
+        String snapshotId() {
+            return symbol + ":" + timeframe + ":" + ts;
+        }
+
+        private static boolean recognizedTrend(String value) {
+            return "UP".equalsIgnoreCase(value) || "DOWN".equalsIgnoreCase(value)
+                    || "FLAT".equalsIgnoreCase(value);
         }
     }
 
@@ -445,7 +498,8 @@ public class RuleBasedSignalScheduler {
         }
 
         boolean isValid() {
-            return symbol != null && !symbol.isBlank() && ts != null;
+            return symbol != null && !symbol.isBlank() && ts != null
+                    && Double.isFinite(rsi) && Double.isFinite(macd) && Double.isFinite(vol);
         }
     }
 
@@ -533,7 +587,7 @@ public class RuleBasedSignalScheduler {
 
     private static double asDouble(Object value) {
         if (value == null) {
-            return 0.0;
+            return Double.NaN;
         }
         if (value instanceof Number number) {
             return number.doubleValue();
@@ -541,8 +595,27 @@ public class RuleBasedSignalScheduler {
         try {
             return Double.parseDouble(value.toString());
         } catch (Exception e) {
-            return 0.0;
+            return Double.NaN;
         }
+    }
+
+    private static int asInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static Double asNullableDouble(Object value) {
+        if (value == null) {
+            return null;
+        }
+        double parsed = asDouble(value);
+        return Double.isFinite(parsed) ? parsed : null;
     }
 
     private static BigDecimal asBigDecimal(Object value) {

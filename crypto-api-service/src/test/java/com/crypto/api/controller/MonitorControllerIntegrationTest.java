@@ -357,8 +357,8 @@ class MonitorControllerIntegrationTest {
                                 new ModelVersionRegistry.ModelRegistryEntry(
                                         "canary",
                                         "dl-v1",
-                                        "dl-v1.onnx-v1",
-                                        "offline-xgboost-bootstrap")),
+                                        "dl-v1.linear-v1",
+                                        "bootstrap-no-historical-data")),
                         List.of()),
                 new SchedulerCoordinatorMonitorService.CoordinatorHealthSnapshot(
                         "RUNNING",
@@ -416,7 +416,7 @@ class MonitorControllerIntegrationTest {
 
     @Test
     @WithMockUser
-    void legacyV2MonitorRouteShouldBeRetired() throws Exception {
+    void legacyVersionedMonitorRouteShouldBeRetired() throws Exception {
         mockMvc.perform(get("/api/v2/monitor/release-gate"))
                 .andExpect(status().isNotFound());
     }

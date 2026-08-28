@@ -10,8 +10,6 @@ import java.util.Map;
  * 避免在多个类中重复定义导致不一致。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 public final class SourceConstants {
 

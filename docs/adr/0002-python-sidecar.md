@@ -31,8 +31,10 @@ Vue / Python SDK → Java API（认证、公共契约、业务与数据所有权
 - Java → Python 只能依赖 `CognitionSidecarGateway`；基础地址、HTTP、超时、令牌和传输指标由
  `CognitionPyClient` 唯一实现。
 - Python → Java 只能通过 `integrations/java_api` 的受控内部端口。两个方向分别使用
- `COGNITION_PY_INTERNAL_TOKEN` 与 `JAVA_API_INTERNAL_TOKEN`，不得互作兼容别名。轮换时发送方只使用
- active，接收方临时接受 active 与对应 `*_ROTATION`，并由生产 Secret 三阶段状态机约束 overlap 生命周期。
+ `COGNITION_PY_INTERNAL_TOKEN` 与 `JAVA_API_INTERNAL_TOKEN`，不得互作兼容别名。Java → Python
+ 的用户请求还必须携带由 `COGNITION_PRINCIPAL_SIGNING_SECRET` 签名的短时主体上下文；该密钥不承担
+ 传输认证，也不得与任一内部令牌复用。轮换时发送方只使用 active，接收方临时接受 active 与对应
+ `*_ROTATION`，并由生产 Secret 三阶段状态机约束 overlap 生命周期。
 - Java 降级只允许出现在路由所有权表声明的能力中，且必须是无模型、确定性的保底实现。
 - 公共 SDK 只访问 Java API，不得接触 Sidecar 内部令牌或 `/api/internal/**`。
 - 新 AI 能力不得加入 Java；Java 确定性业务能力无需为“迁移完整”被强行改写为 Python。

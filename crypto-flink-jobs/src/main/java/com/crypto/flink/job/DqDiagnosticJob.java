@@ -46,8 +46,6 @@ import java.util.concurrent.TimeUnit;
  * 最终，将智能诊断数据批量存入 ClickHouse ads_dq_diagnosis 表。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Slf4j
 public class DqDiagnosticJob {

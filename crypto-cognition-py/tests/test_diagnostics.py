@@ -26,7 +26,7 @@ async def test_data_quality_diagnosis_returns_controlled_vocabulary(monkeypatch)
     request = DqDiagnoseRequest(
         symbol="BTC-USDT",
         source="BINANCE",
-        eventTime=1,
+        eventTime=1_700_000_000_000,
         totalCount=10,
         clockSkewCount=0,
         latencySpikeCount=0,
@@ -57,7 +57,7 @@ async def test_data_quality_diagnosis_rejects_uncontrolled_model_action(monkeypa
     request = DqDiagnoseRequest(
         symbol="BTC-USDT",
         source="BINANCE",
-        eventTime=1,
+        eventTime=1_700_000_000_000,
         totalCount=1,
         clockSkewCount=0,
         latencySpikeCount=0,
@@ -89,7 +89,7 @@ async def test_data_quality_diagnosis_accepts_producer_reason_categories(monkeyp
     request = DqDiagnoseRequest(
         symbol="BTC-USDT",
         source="OKX",
-        eventTime=1,
+        eventTime=1_700_000_000_000,
         totalCount=2,
         clockSkewCount=0,
         latencySpikeCount=0,
@@ -105,6 +105,32 @@ async def test_data_quality_diagnosis_accepts_producer_reason_categories(monkeyp
 
     assert response.cause == "invalid_payload"
     assert "非法载荷=2" in captured["user_message"]
+
+
+def test_data_quality_request_rejects_non_millisecond_time_and_impossible_counts():
+    with pytest.raises(ValidationError, match="epoch milliseconds"):
+        DqDiagnoseRequest(
+            symbol="BTC-USDT",
+            source="BINANCE",
+            eventTime=1,
+            totalCount=1,
+            clockSkewCount=0,
+            latencySpikeCount=0,
+            seqGapCount=0,
+            avgDqScore=1.0,
+        )
+
+    with pytest.raises(ValidationError, match="exceed total_count"):
+        DqDiagnoseRequest(
+            symbol="BTC-USDT",
+            source="BINANCE",
+            eventTime=1_700_000_000_000,
+            totalCount=1,
+            clockSkewCount=1,
+            latencySpikeCount=1,
+            seqGapCount=0,
+            avgDqScore=1.0,
+        )
 
 
 @pytest.mark.asyncio

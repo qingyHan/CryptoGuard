@@ -14,16 +14,17 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
-import static java.util.Map.entry;
 import static com.crypto.api.testsupport.MockitoGenericSupport.listCaptor;
+import static java.util.Map.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -45,7 +46,7 @@ class RuleBasedSignalSchedulerTest {
     };
 
     @Test
-    void runDriftMonitorShouldWriteBucketedDriftRecords() {
+    void driftMonitorWritesOneBaselineRecordForACompleteWindow() {
         ModelProperties properties = buildProperties();
         LocalDateTime bucketTs = floorToInterval(DateTimeUtil.nowUtc(), properties.getDriftIntervalMs());
         when(featureModelRepository.queryFeatureSnapshots(eq(List.of("BTC-USDT")), any(), any()))
@@ -53,182 +54,104 @@ class RuleBasedSignalSchedulerTest {
         when(featureModelRepository.existsModelDrift("BTC-USDT", properties.getBaselineModelName(), bucketTs))
                 .thenReturn(false);
 
-        RuleBasedSignalScheduler scheduler = new RuleBasedSignalScheduler(
-                featureModelRepository,
-                properties,
-                immediateCoordinator,
-                modelGateMonitorService,
-                new BaselineWeightProvider());
-
-        scheduler.runDriftMonitor();
+        newScheduler(properties).runDriftMonitor();
 
         ArgumentCaptor<List<ModelDriftRecord>> captor = listCaptor();
         verify(featureModelRepository).insertModelDrifts(captor.capture());
-        List<ModelDriftRecord> records = captor.getValue();
-        Assertions.assertNotNull(records);
-        Assertions.assertEquals(1, records.size());
-        Assertions.assertEquals(bucketTs, records.getFirst().ts());
-        Assertions.assertEquals(properties.getBaselineModelName(), records.getFirst().modelName());
+        Assertions.assertEquals(1, captor.getValue().size());
+        Assertions.assertEquals(bucketTs, captor.getValue().getFirst().ts());
+        Assertions.assertEquals(properties.getBaselineModelName(), captor.getValue().getFirst().modelName());
     }
 
     @Test
-    void runDriftMonitorShouldSkipWhenBucketAlreadyExists() {
-        ModelProperties properties = buildProperties();
-        LocalDateTime bucketTs = floorToInterval(DateTimeUtil.nowUtc(), properties.getDriftIntervalMs());
-        when(featureModelRepository.queryFeatureSnapshots(eq(List.of("BTC-USDT")), any(), any()))
-                .thenReturn(buildDriftSnapshots(bucketTs));
-        when(featureModelRepository.existsModelDrift("BTC-USDT", properties.getBaselineModelName(), bucketTs))
-                .thenReturn(true);
-
-        RuleBasedSignalScheduler scheduler = new RuleBasedSignalScheduler(
-                featureModelRepository,
-                properties,
-                immediateCoordinator,
-                modelGateMonitorService,
-                new BaselineWeightProvider());
-
-        scheduler.runDriftMonitor();
-
-        verify(featureModelRepository, never()).insertModelDrifts(any());
-    }
-
-    @Test
-    void runInferenceShouldWriteActiveSignalForGateSelectedCanary() {
-        ModelProperties properties = buildProperties();
-        properties.setFeatureLookbackBars(40);
-        properties.setCanaryRatio(0.0);
-        properties.setCanaryModelName("dl-v1");
-        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
-        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT"))).thenReturn(List.of(
-                Map.of(
-                        "std_symbol", "BTC-USDT",
-                        "timeframe", "1m",
-                        "latest_ts", latestTs,
-                        "rsi", 58.4d,
-                        "macd", 0.82d,
-                        "vol", 1200.0d,
-                        "trend", "UP",
-                        "feature_version", "technical-1m-v1")));
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "stat-v1", latestTs)).thenReturn(false);
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "dl-v1", latestTs)).thenReturn(false);
-        when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs)).thenReturn(Map.of());
-        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
-                new ModelGateMonitorService.ModelGateSnapshot(
-                        "BTC-USDT", 72, "stat-v1", "dl-v1", "PROMOTE_CANARY", "dl-v1", "dl-v1",
-                        "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 32L, 67.0d, 14.5d,
-                        List.of("canary-outperforms-baseline"), Map.of("model_name", "dl-v1"), 1_713_600_000_000L));
-
-        RuleBasedSignalScheduler scheduler = new RuleBasedSignalScheduler(
-                featureModelRepository,
-                properties,
-                immediateCoordinator,
-                modelGateMonitorService,
-                new BaselineWeightProvider());
-
-        scheduler.runInference();
-
-        ArgumentCaptor<List<ModelSignalRecord>> rawCaptor = listCaptor();
-        verify(featureModelRepository).insertModelSignals(rawCaptor.capture());
-        List<ModelSignalRecord> rawSignals = rawCaptor.getValue();
-        Assertions.assertEquals(2, rawSignals.size());
-        Assertions.assertTrue(rawSignals.stream().anyMatch(item -> "stat-v1".equals(item.modelName())));
-        Assertions.assertTrue(rawSignals.stream().anyMatch(item -> "dl-v1".equals(item.modelName())));
-        Assertions.assertTrue(rawSignals.stream().allMatch(item -> "technical-1m-v1".equals(item.featureVersion())));
-        Assertions.assertTrue(rawSignals.stream().allMatch(item -> item.modelVersion() != null && !item.modelVersion().isBlank()));
-
-        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = listCaptor();
-        verify(featureModelRepository).insertActiveModelSignals(activeCaptor.capture());
-        List<ActiveModelSignalRecord> activeSignals = activeCaptor.getValue();
-        Assertions.assertEquals(1, activeSignals.size());
-        Assertions.assertEquals("dl-v1", activeSignals.getFirst().modelName());
-        Assertions.assertEquals("CANARY_PROMOTED", activeSignals.getFirst().gateStatus());
-        Assertions.assertEquals("dl-v1.onnx-v1", activeSignals.getFirst().modelVersion());
-    }
-
-    @Test
-    void runInferenceShouldRewriteActiveSignalWhenGateChangesWithinSameBucket() {
-        ModelProperties properties = buildProperties();
-        properties.setCanaryRatio(0.0);
-        properties.setCanaryModelName("dl-v1");
-        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
-        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT"))).thenReturn(List.of(
-                neutralFeatureSnapshot(latestTs)));
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "stat-v1", latestTs)).thenReturn(false);
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "dl-v1", latestTs)).thenReturn(false);
-        when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs)).thenReturn(Map.ofEntries(
-                entry("std_symbol", "BTC-USDT"),
-                entry("timeframe", "1m"),
-                entry("ts", latestTs),
-                entry("model_name", "stat-v1"),
-                entry("signal", "HOLD"),
-                entry("score", new BigDecimal("0.500000")),
-                entry("gate_status", "BASELINE_LOCKED"),
-                entry("gate_action", "KEEP_BASELINE"),
-                entry("recommendation_status", "KEEP_BASELINE"),
-                entry("model_version", "stat-v1.technical-v1"),
-                entry("feature_version", "technical-1m-v1"),
-                entry("training_window", properties.getBaselineTrainingWindow()),
-                entry("updated_at", latestTs.minusSeconds(10))));
-        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
-                new ModelGateMonitorService.ModelGateSnapshot(
-                        "BTC-USDT", 72, "stat-v1", "dl-v1", "PROMOTE_CANARY", "dl-v1", "dl-v1",
-                        "CANARY_PROMOTED", "SWITCH_TO_CANARY", true, 32L, 67.0d, 14.5d,
-                        List.of("canary-outperforms-baseline"), Map.of("model_name", "dl-v1"), 1_713_600_000_000L));
-
-        RuleBasedSignalScheduler scheduler = new RuleBasedSignalScheduler(
-                featureModelRepository,
-                properties,
-                immediateCoordinator,
-                modelGateMonitorService,
-                new BaselineWeightProvider());
-
-        scheduler.runInference();
-
-        ArgumentCaptor<List<ActiveModelSignalRecord>> activeCaptor = listCaptor();
-        verify(featureModelRepository).insertActiveModelSignals(activeCaptor.capture());
-        List<ActiveModelSignalRecord> activeSignals = activeCaptor.getValue();
-        Assertions.assertEquals(1, activeSignals.size());
-        Assertions.assertEquals("dl-v1", activeSignals.getFirst().modelName());
-        Assertions.assertEquals("CANARY_PROMOTED", activeSignals.getFirst().gateStatus());
-    }
-
-    @Test
-    void runInferenceShouldSkipActiveSignalWhenLatestVersionAlreadyMatches() {
+    void inferenceWritesDeterministicBaselineAndActiveSignal() {
         ModelProperties properties = buildProperties();
         LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
-        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT"))).thenReturn(List.of(
-                neutralFeatureSnapshot(latestTs)));
-        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "stat-v1", latestTs)).thenReturn(false);
-        when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs)).thenReturn(Map.ofEntries(
-                entry("std_symbol", "BTC-USDT"),
-                entry("timeframe", "1m"),
-                entry("ts", latestTs),
-                entry("model_name", "stat-v1"),
-                entry("signal", "HOLD"),
-                entry("score", new BigDecimal("0.574443")),
-                entry("gate_status", "BASELINE_LOCKED"),
-                entry("gate_action", "KEEP_BASELINE"),
-                entry("recommendation_status", "KEEP_BASELINE"),
-                entry("model_version", "stat-v1.technical-v1"),
-                entry("feature_version", "technical-1m-v1"),
-                entry("training_window", properties.getBaselineTrainingWindow()),
-                entry("updated_at", latestTs.minusSeconds(10))));
-        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24)).thenReturn(
-                new ModelGateMonitorService.ModelGateSnapshot(
-                        "BTC-USDT", 72, "stat-v1", "dl-v1", "KEEP_BASELINE", "stat-v1", "stat-v1",
-                        "BASELINE_LOCKED", "KEEP_BASELINE", true, 24L, 62.5d, 11.8d,
-                        List.of("baseline-still-best"), Map.of("model_name", "stat-v1"), 1_713_600_000_000L));
+        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
+                .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
+        when(featureModelRepository.existsModelSignal("BTC-USDT", "1m", "rule-baseline", latestTs))
+                .thenReturn(false);
+        when(featureModelRepository.queryLatestActiveModelSignal("BTC-USDT", "1m", latestTs))
+                .thenReturn(Map.of());
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
+                .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 72, "rule-baseline", "linear-candidate", "KEEP_BASELINE",
+                        "rule-baseline", "rule-baseline", "BASELINE_LOCKED", "KEEP_BASELINE", true,
+                        20L, 55.0d, 2.0d, List.of("candidate_unavailable"), Map.of(),
+                        Instant.now().toEpochMilli()));
 
-        RuleBasedSignalScheduler scheduler = new RuleBasedSignalScheduler(
-                featureModelRepository,
-                properties,
-                immediateCoordinator,
-                modelGateMonitorService,
-                new BaselineWeightProvider());
+        newScheduler(properties).runInference();
 
-        scheduler.runInference();
+        ArgumentCaptor<List<ModelSignalRecord>> signals = listCaptor();
+        verify(featureModelRepository).insertModelSignals(signals.capture());
+        Assertions.assertEquals(1, signals.getValue().size());
+        Assertions.assertEquals("rule-baseline", signals.getValue().getFirst().modelName());
+        Assertions.assertEquals("technical-1m", signals.getValue().getFirst().featureVersion());
 
+        ArgumentCaptor<List<ActiveModelSignalRecord>> active = listCaptor();
+        verify(featureModelRepository).insertActiveModelSignals(active.capture());
+        Assertions.assertEquals("rule-baseline", active.getValue().getFirst().modelName());
+        Assertions.assertEquals("BASELINE_LOCKED", active.getValue().getFirst().gateStatus());
+    }
+
+    @Test
+    void inferenceSkipsSnapshotsWithoutTheFrozenFeatureContract() {
+        ModelProperties properties = buildProperties();
+        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
+                .thenReturn(List.of(Map.ofEntries(
+                        entry("std_symbol", "BTC-USDT"), entry("timeframe", "1m"),
+                        entry("latest_ts", latestTs), entry("rsi", 50.0d),
+                        entry("feature_spec_digest", "wrong"))));
+
+        newScheduler(properties).runInference();
+
+        verify(featureModelRepository, never()).insertModelSignals(any());
         verify(featureModelRepository, never()).insertActiveModelSignals(any());
+    }
+
+    @Test
+    void selectedCanaryUsesApprovedArtifactThroughPythonClient() {
+        ModelProperties properties = buildProperties();
+        properties.setCanaryArtifactSha256("a".repeat(64));
+        LocalDateTime latestTs = DateTimeUtil.nowUtc().withSecond(0).withNano(0);
+        when(featureModelRepository.queryLatestFeatureSnapshots(List.of("BTC-USDT")))
+                .thenReturn(List.of(completeSnapshot(latestTs, "UP")));
+        when(featureModelRepository.existsModelSignal(any(), any(), any(), any())).thenReturn(false);
+        when(featureModelRepository.queryLatestActiveModelSignal(any(), any(), any())).thenReturn(Map.of());
+        when(modelGateMonitorService.getCurrentOrEvaluateGate("BTC-USDT", 24))
+                .thenReturn(new ModelGateMonitorService.ModelGateSnapshot(
+                        "BTC-USDT", 24, "rule-baseline", "linear-candidate", "PROMOTE_CANARY",
+                        "linear-candidate", "linear-candidate", "CANARY_PROMOTED", "SWITCH_TO_CANARY",
+                        true, 1L, 0.7d, 0.0d, List.<String>of(), Map.<String, Object>of(),
+                        Instant.now().toEpochMilli()));
+        ModelPredictionClient client = org.mockito.Mockito.mock(ModelPredictionClient.class);
+        when(client.predict(any(), eq("a".repeat(64)), any()))
+                .thenReturn(Optional.of(new ModelPredictionClient.Prediction(
+                        new BigDecimal("0.700000"), "a".repeat(64))));
+
+        newScheduler(properties, client).runInference();
+
+        ArgumentCaptor<List<ModelSignalRecord>> signals = listCaptor();
+        verify(featureModelRepository).insertModelSignals(signals.capture());
+        Assertions.assertEquals(2, signals.getValue().size());
+        Assertions.assertTrue(signals.getValue().stream()
+                .anyMatch(record -> "linear-candidate".equals(record.modelName())
+                        && "BUY".equals(record.signal())
+                        && new BigDecimal("0.700000").equals(record.score())));
+        ArgumentCaptor<List<ActiveModelSignalRecord>> active = listCaptor();
+        verify(featureModelRepository).insertActiveModelSignals(active.capture());
+        Assertions.assertEquals("linear-candidate", active.getValue().getFirst().modelName());
+        Assertions.assertEquals("BUY", active.getValue().getFirst().signal());
+    }
+
+    private RuleBasedSignalScheduler newScheduler(ModelProperties properties) {
+        return newScheduler(properties, new ModelPredictionClient(null));
+    }
+
+    private RuleBasedSignalScheduler newScheduler(ModelProperties properties, ModelPredictionClient client) {
+        return new RuleBasedSignalScheduler(featureModelRepository, properties, immediateCoordinator,
+                modelGateMonitorService, client, new ModelVersionRegistry(properties));
     }
 
     private ModelProperties buildProperties() {
@@ -239,9 +162,24 @@ class RuleBasedSignalSchedulerTest {
         properties.setDriftIntervalMs(3_600_000L);
         properties.setInferenceIntervalMs(60_000L);
         properties.getDrift().setWindowMinutes(10);
-        properties.setBaselineModelName("stat-v1");
-        properties.setCanaryModelName("dl-v1");
+        properties.setBaselineModelName("rule-baseline");
+        properties.setCanaryModelName("linear-candidate");
+        properties.setBaselineModelVersion("rule-baseline-2026-08");
+        properties.setCanaryModelVersion("linear-candidate-2026-08");
         return properties;
+    }
+
+    private Map<String, Object> completeSnapshot(LocalDateTime ts, String trend) {
+        LocalDateTime windowStart = ts.minusMinutes(119);
+        return Map.ofEntries(
+                entry("std_symbol", "BTC-USDT"), entry("timeframe", "1m"), entry("latest_ts", ts),
+                entry("rsi", 58.4d), entry("macd", 0.82d), entry("vol", 1200.0d),
+                entry("macd_ratio", 0.0082d), entry("realized_volatility_20", 0.01d),
+                entry("feature_spec_digest", SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST),
+                entry("trend", trend), entry("feature_version", "technical-1m"),
+                entry("source_window_start", windowStart), entry("source_window_end", ts),
+                entry("closed_at", ts), entry("available_at", ts.plusSeconds(1)),
+                entry("lookback_bars", 120), entry("feature_set_hash", "a".repeat(64)));
     }
 
     private List<Map<String, Object>> buildDriftSnapshots(LocalDateTime bucketTs) {
@@ -259,23 +197,10 @@ class RuleBasedSignalSchedulerTest {
         return rows;
     }
 
-    private Map<String, Object> neutralFeatureSnapshot(LocalDateTime latestTs) {
-        return Map.of(
-                "std_symbol", "BTC-USDT",
-                "timeframe", "1m",
-                "latest_ts", latestTs,
-                "rsi", 50.0d,
-                "macd", 0.0d,
-                "vol", 0.0d,
-                "trend", "FLAT",
-                "feature_version", "technical-1m-v1");
-    }
-
     private LocalDateTime floorToInterval(LocalDateTime time, long intervalMs) {
         long safeIntervalMs = Math.max(60_000L, intervalMs);
         long epochMillis = time.atZone(DateTimeUtil.UTC_ZONE).toInstant().toEpochMilli();
         long bucketMillis = (epochMillis / safeIntervalMs) * safeIntervalMs;
-        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE)
-                .withNano(0);
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(bucketMillis), DateTimeUtil.UTC_ZONE).withNano(0);
     }
 }

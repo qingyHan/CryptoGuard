@@ -2,9 +2,6 @@
 -- 案例库 pgvector 初始化 DDL
 -- ==========================================
 -- 绑定 PostgreSQL 向量检索案例库 schema
--- 
--- @author Qingyang Han
--- @since 1.0.0
 
 -- 1. 启用 pgvector 扩展
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -16,8 +13,11 @@ CREATE TABLE IF NOT EXISTS cog_case_library (
     trigger_time TIMESTAMP NOT NULL,
     event_type VARCHAR(64) NOT NULL,
     message TEXT,
-    -- 30维手工量化特征向量
+    -- 兼容历史数据的旧向量列；新写入同时写 representation_vector。
     feature_vector vector(30) NOT NULL,
+    representation_version VARCHAR(64) NOT NULL DEFAULT 'case-technical-30d-l2-2026-08',
+    representation_digest CHAR(64) NOT NULL DEFAULT 'a0f77871005dfdf6b60a8e37677830b6351041fc7c81f1970afe1d8d27a57011',
+    representation_vector vector(30),
     -- 后续回填标签
     post_return_30m DECIMAL(12, 6),
     post_return_2h DECIMAL(12, 6),
@@ -30,13 +30,20 @@ CREATE TABLE IF NOT EXISTS cog_case_library (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
+-- 已存在的开发数据库也能安全加载新元数据；历史向量保持不可检索，等待重新向量化。
+ALTER TABLE cog_case_library ADD COLUMN IF NOT EXISTS representation_version VARCHAR(64)
+    NOT NULL DEFAULT 'legacy-unavailable';
+ALTER TABLE cog_case_library ADD COLUMN IF NOT EXISTS representation_digest CHAR(64)
+    NOT NULL DEFAULT 'legacy-unavailable';
+ALTER TABLE cog_case_library ADD COLUMN IF NOT EXISTS representation_vector vector(30);
+
 -- 3. 创建核心索引提升检索与标签匹配吞吐
 CREATE INDEX IF NOT EXISTS idx_cog_case_library_symbol ON cog_case_library(symbol);
 CREATE INDEX IF NOT EXISTS idx_cog_case_library_status ON cog_case_library(status);
 CREATE INDEX IF NOT EXISTS idx_cog_case_library_trigger_time ON cog_case_library(trigger_time);
 
--- 4. 创建基于余弦距离的 IVFFLAT 索引，用于加速 30 维向量召回检索
--- 根据 pgvector 规范，使用 1 - (vector <=> ?::vector) 时推荐使用 ivfflat (vector_cosine_ops)
--- 为了防止空表建立索引抛出异常，通常在生产环境中在有一定数据后才建议建立此索引。此处在 DDL 中添加，确保架构规范性。
-CREATE INDEX IF NOT EXISTS idx_cog_case_library_vector ON cog_case_library 
-USING ivfflat (feature_vector vector_cosine_ops) WITH (lists = 100);
+-- 4. 新表征只使用 L2 距离；旧 cosine 列不再参与线上召回。
+CREATE INDEX IF NOT EXISTS idx_cog_case_library_representation_l2 ON cog_case_library
+USING hnsw (representation_vector vector_l2_ops)
+WHERE representation_vector IS NOT NULL
+  AND representation_digest = 'a0f77871005dfdf6b60a8e37677830b6351041fc7c81f1970afe1d8d27a57011';

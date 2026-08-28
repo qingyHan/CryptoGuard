@@ -178,6 +178,34 @@ class CognitionControllerTest {
     }
 
     @Test
+    void chatShouldAttachSignedPrincipalContextWhenConfigured() throws Exception {
+        CognitionController.ChatRequest request = new CognitionController.ChatRequest();
+        request.setSessionId("session-signed-1");
+        request.setSymbol("BTC-USDT");
+        request.setMessage("读取当前证据");
+        request.setRequestId("request-signed-1");
+        when(cognitionPyClient.isPrincipalSigningConfigured()).thenReturn(true);
+        when(cognitionPyClient.post(
+                eq("/api/cognition/agent/chat"), any(), any(CognitionPyClient.PrincipalContext.class)))
+                .thenReturn(objectMapper.readTree("{\"sessionId\":\"session-signed-1\",\"answer\":\"ok\"}"));
+
+        var response = controller.runChatSession(request);
+
+        assertEquals(200, response.getStatusCode().value());
+        ArgumentCaptor<CognitionPyClient.PrincipalContext> contextCaptor =
+                ArgumentCaptor.forClass(CognitionPyClient.PrincipalContext.class);
+        verify(cognitionPyClient).post(
+                eq("/api/cognition/agent/chat"), any(), contextCaptor.capture());
+        CognitionPyClient.PrincipalContext context = contextCaptor.getValue();
+        assertEquals("request-signed-1", context.requestId());
+        assertEquals("USER", context.principalType());
+        assertEquals(1001L, context.userId());
+        assertEquals("agent.chat", context.scope());
+        assertTrue(context.expiresAt() > context.issuedAt());
+        verify(cognitionPyClient, never()).post(eq("/api/cognition/agent/chat"), any());
+    }
+
+    @Test
     void persistedChatShouldRejectMissingRequestIdBeforeCallingSidecar() {
         CognitionController.ChatRequest request = new CognitionController.ChatRequest();
         request.setMessage("请诊断当前行情");
@@ -441,6 +469,23 @@ class CognitionControllerTest {
         assertNoFallbackMetadata(response);
 
         verify(alertService).updateAlertExplanation(789L, whyResponse.getSummary());
+    }
+
+    @Test
+    void shouldRejectWhyAnalysisWhenAlertHasNoTriggerTime() {
+        AlertRecord record = AlertRecord.builder()
+                .id(124L)
+                .alertId("alert-without-time")
+                .alertType(AlertType.PRICE_SPIKE)
+                .symbol("BTC_USDT")
+                .build();
+        when(alertService.getAlertById(124L)).thenReturn(record);
+
+        var error = assertThrows(com.crypto.api.exception.BusinessException.class,
+                () -> controller.getWhyAnalysis("124"));
+
+        assertEquals("预警缺少有效触发时间", error.getMessage());
+        verifyNoInteractions(whyEngineService);
     }
 
     @Test

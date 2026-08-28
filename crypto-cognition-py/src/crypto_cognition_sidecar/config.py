@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
@@ -22,7 +21,9 @@ class ServiceSettings(BaseSettings):
 
     host: str = "0.0.0.0"
     port: int = 8090
-    workers: int = 4
+    # Sidecar 使用单进程，避免 Windows selector loop、会话池和 LangGraph
+    # 检查点在多 worker 下各自初始化后互相覆盖。完成容量实测后才允许显式扩容。
+    workers: int = Field(default=1, ge=1, le=8)
     log_level: str = "info"
     env: Literal["dev", "test", "prod"] = "dev"
 
@@ -92,15 +93,6 @@ class BudgetSettings(BaseSettings):
     budget_warn_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
     budget_hard_limit: float = Field(default=1.00, gt=0.0, le=1.0)
     budget_slack_webhook_url: str = ""
-
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
-
-
-class CacheSettings(BaseSettings):
-    cache_ttl_seconds: int = 21600
-    cache_backend: Literal["redis", "disk"] = "redis"
-    # 使用平台临时目录；容器中仍解析为 /tmp，Windows 本地运行不会写入不存在的 Unix 路径。
-    disk_cache_path: str = os.path.join(tempfile.gettempdir(), "cognition-cache")
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -181,6 +173,20 @@ class SecuritySettings(BaseSettings):
             "PY_SIDECAR_INTERNAL_TOKEN_ROTATION",
         ),
     )
+    principal_signing_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "COGNITION_PRINCIPAL_SIGNING_SECRET",
+            "PY_SIDECAR_PRINCIPAL_SIGNING_SECRET",
+        ),
+    )
+    principal_signing_secret_rotation: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
+            "PY_SIDECAR_PRINCIPAL_SIGNING_SECRET_ROTATION",
+        ),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -204,12 +210,20 @@ class AgentSettings(BaseSettings):
     agent_token_budget_per_session: int = Field(default=30_000, ge=1, le=200_000)
     # turn 所有权以 PostgreSQL DB time 为准；下限高于 asyncpg command_timeout。
     agent_turn_lease_seconds: int = Field(default=120, ge=120, le=3600)
-    # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮 ReAct
+    # 单工具执行超时(秒)：防止某工具阻塞拖垮整轮调查
     agent_tool_timeout_seconds: float = Field(default=15.0, gt=0.0, le=300.0)
-    # ReAct running_context 仅保留最近 N 步，防止长会话 prompt 膨胀爆 token
+    # 调查上下文仅保留最近 N 步，防止长会话 prompt 膨胀爆 token
     agent_context_window_steps: int = Field(default=4, ge=2, le=32)
     # 已完成且长期未访问的会话自动清理，避免 chat ledger 无限增长。
     agent_session_retention_days: int = Field(default=30, ge=1, le=3650)
+    # 生产环境必须显式打开 LangGraph PostgreSQL 检查点；开发环境默认关闭，
+    # 避免没有数据库时阻塞 facts-only 本地调试。
+    agent_checkpoint_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "COGNITION_AGENT_CHECKPOINT_ENABLED", "AGENT_CHECKPOINT_ENABLED"
+        ),
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
@@ -221,33 +235,6 @@ class WhyEngineSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
 
 
-class FundingSettings(BaseSettings):
-    """资金费率/期现基差数据源（Binance USDⓈ-M 期货公开 REST）。"""
-
-    # premiumIndex 给出 markPrice / indexPrice / lastFundingRate / nextFundingTime
-    base_url: str = Field(
-        default="https://fapi.binance.com",
-        validation_alias=AliasChoices("FUNDING_BASE_URL", "COGNITION_FUNDING_BASE_URL"),
-    )
-    timeout_seconds: float = Field(
-        default=6.0,
-        validation_alias=AliasChoices(
-            "FUNDING_TIMEOUT_SECONDS",
-        ),
-    )
-    interval_hours: int = Field(
-        default=8,
-        ge=1,
-        le=24,
-        validation_alias=AliasChoices(
-            "FUNDING_HISTORY_INTERVAL_HOURS",
-            "FUNDING_INTERVAL_HOURS",
-        ),
-    )
-
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
-
-
 class Settings:
     """聚合配置入口；通过 lru_cache 保证单例。"""
 
@@ -255,7 +242,6 @@ class Settings:
         ("service", ServiceSettings),
         ("llm", LlmSettings),
         ("budget", BudgetSettings),
-        ("cache", CacheSettings),
         ("redis", RedisSettings),
         ("postgres", PostgresSettings),
         ("clickhouse", ClickHouseSettings),
@@ -264,7 +250,6 @@ class Settings:
         ("observability", ObservabilitySettings),
         ("agent", AgentSettings),
         ("why_engine", WhyEngineSettings),
-        ("funding", FundingSettings),
     )
 
     WEAK_PROD_VALUE_PATTERNS = (
@@ -300,6 +285,7 @@ class Settings:
         required_settings = {
             "COGNITION_PY_INTERNAL_TOKEN/PY_SIDECAR_INTERNAL_TOKEN": self.security.internal_token,
             "JAVA_API_INTERNAL_TOKEN": self.java_api.java_api_internal_token,
+            "COGNITION_PRINCIPAL_SIGNING_SECRET": self.security.principal_signing_secret,
             "COGNITION_LLM_PRIMARY_BASE_URL/LLM_PRIMARY_BASE_URL/OPENAI_BASE_URL": self.llm.primary_base_url,
             "COGNITION_LLM_PRIMARY_MODEL/LLM_PRIMARY_MODEL/OPENAI_MODEL": self.llm.primary_model,
             "COGNITION_LLM_PRIMARY_KEY/LLM_PRIMARY_API_KEY/OPENAI_API_KEY": self.llm.primary_api_key,
@@ -357,11 +343,32 @@ class Settings:
                 "Production cognition sidecar directional internal tokens must be distinct"
             )
 
+    def _validate_principal_signing_secret(self) -> None:
+        active = self.security.principal_signing_secret
+        rotation = self.security.principal_signing_secret_rotation
+        values = [("COGNITION_PRINCIPAL_SIGNING_SECRET", active)]
+        if rotation:
+            values.append(("COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION", rotation))
+        for name, value in values:
+            if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", value):
+                raise RuntimeError(
+                    f"{name} must contain 43 to 128 unpadded base64url characters in production"
+                )
+            if len(set(value)) < self.MIN_DISTINCT_TOKEN_CHARACTERS:
+                raise RuntimeError(
+                    f"{name} must contain at least 12 distinct characters in production"
+                )
+        if rotation and rotation == active:
+            raise RuntimeError(
+                "Production principal signing active and rotation secrets must differ"
+            )
+
     def _validate_prod_runtime(self) -> None:
         if not self.is_prod:
             return
         self._validate_required_settings()
         self._validate_internal_tokens()
+        self._validate_principal_signing_secret()
 
 
 @lru_cache(maxsize=1)

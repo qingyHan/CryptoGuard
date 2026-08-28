@@ -18,7 +18,12 @@ public record FeatureSnapshotRecord(
         LocalDateTime sourceWindowStart,
         LocalDateTime sourceWindowEnd,
         int lookbackBars,
-        String featureSetHash) {
+        String featureSetHash,
+        BigDecimal macdRatio,
+        BigDecimal realizedVolatility20,
+        LocalDateTime closedAt,
+        LocalDateTime availableAt,
+        String featureSpecDigest) {
 
     public FeatureSnapshotRecord(
             String stdSymbol,
@@ -27,7 +32,8 @@ public record FeatureSnapshotRecord(
             BigDecimal macd,
             BigDecimal vol,
             String trend) {
-        this(stdSymbol, "1m", ts, rsi, macd, vol, trend, "technical-1m-v1", null, ts, 0, "");
+        this(stdSymbol, "1m", ts, rsi, macd, vol, trend, "technical-1m", null, ts, 0, "",
+                null, null, null, null, "");
     }
 
     public FeatureSnapshotRecord(
@@ -43,6 +49,6 @@ public record FeatureSnapshotRecord(
             int lookbackBars,
             String featureSetHash) {
         this(stdSymbol, "1m", ts, rsi, macd, vol, trend, featureVersion, sourceWindowStart, sourceWindowEnd,
-                lookbackBars, featureSetHash);
+                lookbackBars, featureSetHash, null, null, null, null, "");
     }
 }

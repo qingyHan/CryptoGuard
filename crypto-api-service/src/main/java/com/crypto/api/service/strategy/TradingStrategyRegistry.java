@@ -22,8 +22,6 @@ import java.util.stream.Collectors;
  * </pre>
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 @Component

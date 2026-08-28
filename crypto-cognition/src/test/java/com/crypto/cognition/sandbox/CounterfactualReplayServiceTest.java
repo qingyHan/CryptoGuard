@@ -22,8 +22,6 @@ import static org.mockito.Mockito.when;
  * CounterfactualReplayService 单元测试。
  * 覆盖鲸鱼大额成交剔除、瞬间市场冲击平移、指数衰减收敛，以及双轨 RSI 指标重算与偏离对齐判定。
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @DisplayName("CounterfactualReplayService — 反事实 What-If 回放沙箱")
 class CounterfactualReplayServiceTest {

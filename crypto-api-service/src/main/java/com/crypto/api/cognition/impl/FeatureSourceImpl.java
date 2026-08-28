@@ -21,8 +21,6 @@ import java.util.Map;
  * 用于在事件发生时刻，从 ClickHouse 查询该时刻最新的技术指标特征快照（如 RSI, MACD, Trend, Vol 等）。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service
@@ -61,7 +59,8 @@ public class FeatureSourceImpl implements FeatureSource {
         String timeStr = toClickHouseDateTime(triggerTime);
         log.debug("开始抓取特征快照：交易对={}, 截止时间={}", symbol, timeStr);
 
-        String sql = "SELECT rsi, macd, vol, trend, feature_version, ts, timeframe " +
+        String sql = "SELECT rsi, macd, vol, macd_ratio, realized_volatility_20, trend, " +
+                "feature_version, ts, timeframe, closed_at, available_at, feature_spec_digest " +
                 "FROM ads_feature_snapshot_1m " +
                 "WHERE std_symbol = ? " +
                 "  AND ts <= toDateTime(?) " +
@@ -75,10 +74,17 @@ public class FeatureSourceImpl implements FeatureSource {
                         map.put("rsi", rs.getBigDecimal("rsi"));
                         map.put("macd", rs.getBigDecimal("macd"));
                         map.put("vol", rs.getBigDecimal("vol"));
+                        map.put("macd_ratio", rs.getBigDecimal("macd_ratio"));
+                        map.put("realized_volatility_20", rs.getBigDecimal("realized_volatility_20"));
                         map.put("trend", rs.getString("trend"));
                         map.put("feature_version", rs.getString("feature_version"));
                         map.put("ts", rs.getTimestamp("ts") != null ? rs.getTimestamp("ts").toLocalDateTime() : null);
                         map.put("timeframe", rs.getString("timeframe"));
+                        map.put("closed_at", rs.getTimestamp("closed_at") != null
+                                ? rs.getTimestamp("closed_at").toLocalDateTime() : null);
+                        map.put("available_at", rs.getTimestamp("available_at") != null
+                                ? rs.getTimestamp("available_at").toLocalDateTime() : null);
+                        map.put("feature_spec_digest", rs.getString("feature_spec_digest"));
                         return map;
                     },
                     symbol,

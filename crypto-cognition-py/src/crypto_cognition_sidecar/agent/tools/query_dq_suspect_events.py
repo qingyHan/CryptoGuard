@@ -21,8 +21,9 @@ class QueryDqSuspectEventsTool(AbstractTool):
                     "end_ts": {"type": "string"},
                 },
                 "required": ["symbol"],
+                "additionalProperties": False,
             },
-            output_schema={"type": "object"},
+            output_schema={"type": "object", "additionalProperties": True},
             cost_tokens_estimate=0,
             latency_p95_ms=100,
         )

@@ -5,11 +5,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
 
-import uvicorn
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
@@ -18,6 +18,7 @@ from crypto_cognition_sidecar.api.routes import agent as router_agent
 from crypto_cognition_sidecar.api.routes import brief as router_brief
 from crypto_cognition_sidecar.api.routes import cognition as cognition_routes
 from crypto_cognition_sidecar.api.routes import health as router_health
+from crypto_cognition_sidecar.api.routes import models as router_models
 from crypto_cognition_sidecar.api.security import install_internal_auth_middleware
 from crypto_cognition_sidecar.config import get_settings
 
@@ -31,7 +32,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 启动阶段先读取并验证配置，再完成会话存储迁移和过期数据清理。
+    # 先绑定 HTTP/健康探针，再在后台完成 PostgreSQL 会话表迁移；
+    # 数据库暂时不可达不应阻塞 liveness 和 facts-only 能力。
     s = get_settings()
     logger.info(
         "Cognition-py starting: env=%s host=%s port=%s workers=%s",
@@ -40,20 +42,59 @@ async def lifespan(app: FastAPI):
         s.service.port,
         s.service.workers,
     )
-    # 对话账本是 Sidecar 的强依赖；schema/index 迁移必须在开始接收请求前完成。
+    from crypto_cognition_sidecar.agent.checkpoint import get_agent_checkpoint_manager
     from crypto_cognition_sidecar.agent.session_store import get_session_store
 
     session_store = get_session_store()
-    await session_store.initialize()
-    try:
-        purged = await session_store.purge_expired_sessions(s.agent.agent_session_retention_days)
-        if purged:
-            logger.info("清理过期认知会话: count=%s", purged)
-    except Exception:
-        logger.warning("清理过期认知会话失败，保留现有数据继续启动", exc_info=True)
+    app.state.session_store_ready = False
+    app.state.session_store_error = None
+    checkpoint_manager = get_agent_checkpoint_manager()
+    app.state.agent_checkpoint_ready = False
+    app.state.agent_checkpoint_error = None
+
+    async def initialize_store() -> None:
+        try:
+            await session_store.initialize()
+            app.state.session_store_ready = True
+            try:
+                purged = await session_store.purge_expired_sessions(
+                    s.agent.agent_session_retention_days
+                )
+                if purged:
+                    logger.info("清理过期认知会话: count=%s", purged)
+            except Exception:
+                logger.warning("清理过期认知会话失败，保留现有数据继续启动", exc_info=True)
+        except Exception as exc:
+            app.state.session_store_error = type(exc).__name__
+            logger.warning("PostgreSQL 会话存储尚未就绪，chat 将返回 503: %s", type(exc).__name__)
+
+    store_task = asyncio.create_task(initialize_store(), name="cognition-session-store-init")
+
+    async def initialize_checkpoint() -> None:
+        if not s.agent.agent_checkpoint_enabled:
+            return
+        try:
+            await checkpoint_manager.initialize()
+            app.state.agent_checkpoint_ready = True
+        except Exception as exc:
+            app.state.agent_checkpoint_error = type(exc).__name__
+            logger.warning(
+                "LangGraph PostgreSQL checkpointer 尚未就绪，Agent 将返回 503: %s",
+                type(exc).__name__,
+            )
+
+    checkpoint_task = asyncio.create_task(
+        initialize_checkpoint(), name="cognition-agent-checkpoint-init"
+    )
     try:
         yield
     finally:
+        if not store_task.done():
+            store_task.cancel()
+            await asyncio.gather(store_task, return_exceptions=True)
+        if not checkpoint_task.done():
+            checkpoint_task.cancel()
+            await asyncio.gather(checkpoint_task, return_exceptions=True)
         # shutdown — 优雅释放持久化池、LLM 网关与 Java 客户端连接
         from crypto_cognition_sidecar.integrations.java_api import get_java_client
         from crypto_cognition_sidecar.llm import get_llm_gateway
@@ -62,6 +103,10 @@ async def lifespan(app: FastAPI):
             await session_store.close()
         except Exception:
             logger.warning("关闭 chat session store 失败", exc_info=True)
+        try:
+            await checkpoint_manager.close()
+        except Exception:
+            logger.warning("关闭 Agent checkpointer 失败", exc_info=True)
         try:
             await get_llm_gateway().close()
         except Exception:
@@ -76,7 +121,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Crypto Cognition Python Engine",
     description=(
-        "Python AI Sidecar — LLM Gateway, Why-Engine, Agent ReAct, "
+        "Python AI Sidecar — LLM Gateway, Why-Engine, 受限调查工作流, "
         "NL→CEP Compiler, DQ/Ops diagnosis, Narrative Reports"
     ),
     version=__version__,
@@ -87,6 +132,7 @@ install_internal_auth_middleware(app)
 
 # 全部端点在各自路由模块声明，组合根仅负责注册。
 app.include_router(router_health.router)
+app.include_router(router_models.router)
 app.include_router(router_agent.router)
 app.include_router(router_brief.router)
 app.include_router(cognition_routes.router)
@@ -98,15 +144,4 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "Internal Server Error"},
-    )
-
-
-if __name__ == "__main__":
-    s = get_settings()
-    uvicorn.run(
-        "crypto_cognition_sidecar.main:app",
-        host=s.service.host,
-        port=s.service.port,
-        reload=(s.service.env == "dev"),
-        log_level=s.service.log_level.lower(),
     )

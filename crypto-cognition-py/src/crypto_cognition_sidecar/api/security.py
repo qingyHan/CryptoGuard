@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import hmac
+import json
+import re
+import time
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request
@@ -11,8 +15,23 @@ from fastapi.responses import JSONResponse, Response
 from crypto_cognition_sidecar.config import get_settings
 
 PUBLIC_PATHS = {"/health", "/metrics"}
-PROTECTED_PREFIXES = ("/api/cognition",)
-PROTECTED_PATHS = {"/ready"}
+PROTECTED_PREFIXES = ("/api/cognition", "/internal")
+PROTECTED_PATHS = {"/ready", "/capabilities"}
+PRINCIPAL_CONTEXT_HEADER = "x-cognition-principal"
+_PRINCIPAL_PATH_PREFIXES = (
+    "/api/cognition/agent/chat",
+    "/api/cognition/agent/sessions",
+)
+_PRINCIPAL_FIELDS = {
+    "expiresAt",
+    "issuedAt",
+    "principalType",
+    "requestId",
+    "scope",
+    "userId",
+}
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$")
+_SAFE_SCOPE = re.compile(r"^agent\.(chat|sessions)$")
 
 
 def install_internal_auth_middleware(app: FastAPI) -> None:
@@ -44,6 +63,14 @@ def install_internal_auth_middleware(app: FastAPI) -> None:
         if not valid:
             return _reject("internal_token_invalid")
 
+        if _requires_principal_context(request.url.path):
+            principal_secret = get_settings().security.principal_signing_secret.strip()
+            if principal_secret:
+                context = _verify_principal_context(request, principal_secret)
+                if context is None:
+                    return _reject("principal_context_invalid")
+                request.state.principal_context = context
+
         return await call_next(request)
 
 
@@ -60,6 +87,81 @@ def _extract_token(request: Request) -> str:
     if header_token:
         return header_token.strip()
     return ""
+
+
+def _requires_principal_context(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(prefix + "/") for prefix in _PRINCIPAL_PATH_PREFIXES
+    )
+
+
+def _verify_principal_context(request: Request, active_secret: str) -> dict | None:
+    encoded = request.headers.get(PRINCIPAL_CONTEXT_HEADER, "").strip()
+    if not encoded or len(encoded) > 4096:
+        return None
+    parts = encoded.split(".")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    try:
+        payload_bytes = _decode_base64url(parts[0])
+        signature = _decode_base64url(parts[1])
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or set(payload) != _PRINCIPAL_FIELDS:
+        return None
+
+    canonical = base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
+    # 验签前重新编码，拒绝带填充或非规范文本，避免同一上下文出现多种签名表示。
+    if canonical != parts[0]:
+        return None
+    secrets = [active_secret]
+    rotation = get_settings().security.principal_signing_secret_rotation.strip()
+    if rotation:
+        secrets.append(rotation)
+    valid = False
+    for secret in secrets:
+        expected = hmac.new(secret.encode("utf-8"), parts[0].encode("ascii"), "sha256").digest()
+        valid |= hmac.compare_digest(expected, signature)
+    if not valid:
+        return None
+
+    request_id = payload.get("requestId")
+    principal_type = payload.get("principalType")
+    scope = payload.get("scope")
+    user_id = payload.get("userId")
+    issued_at = payload.get("issuedAt")
+    expires_at = payload.get("expiresAt")
+    if (
+        not isinstance(request_id, str)
+        or not _SAFE_REQUEST_ID.fullmatch(request_id)
+        or principal_type not in {"USER", "SERVICE"}
+        or not isinstance(scope, str)
+        or not _SAFE_SCOPE.fullmatch(scope)
+        or not isinstance(issued_at, int)
+        or isinstance(issued_at, bool)
+        or not isinstance(expires_at, int)
+        or isinstance(expires_at, bool)
+        or expires_at <= issued_at
+        or expires_at - issued_at > 120
+        or issued_at > int(time.time()) + 30
+        or expires_at <= int(time.time())
+    ):
+        return None
+    if principal_type == "USER" and (
+        not isinstance(user_id, int) or isinstance(user_id, bool) or user_id <= 0
+    ):
+        return None
+    if principal_type == "SERVICE" and user_id is not None:
+        return None
+    return payload
+
+
+def _decode_base64url(value: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("invalid base64url")
+    padding = "=" * (-len(value) % 4)
+    return base64.urlsafe_b64decode(value + padding)
 
 
 def _reject(error: str) -> JSONResponse:

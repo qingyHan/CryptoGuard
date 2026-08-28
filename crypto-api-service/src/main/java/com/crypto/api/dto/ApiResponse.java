@@ -15,8 +15,6 @@ import java.time.Instant;
  * 用于封装所有API接口的返回数据
  *
  * @param <T> 响应数据类型
- * @author Qingyang Han
- * @since 1.0.0
  */
 @Data
 @Builder

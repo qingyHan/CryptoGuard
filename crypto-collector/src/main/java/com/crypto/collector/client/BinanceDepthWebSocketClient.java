@@ -28,8 +28,6 @@ import java.util.function.Consumer;
  * combined-stream 的 {@code stream} 字段（如 {@code btcusdt@depth20@100ms}）。本客户端从
  * {@code stream} 名解析 symbol；单流模式（无 stream 字段）回落到构造时传入的单 symbol。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 public class BinanceDepthWebSocketClient extends WebSocketClient {

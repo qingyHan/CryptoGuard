@@ -30,8 +30,6 @@ import java.util.Set;
  * 返回值会显式携带引擎类型、覆盖窗口和限制，避免把近似结果误解为线上等价性证明。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

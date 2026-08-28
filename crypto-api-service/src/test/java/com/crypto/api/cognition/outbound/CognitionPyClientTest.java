@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -118,7 +119,7 @@ class CognitionPyClientTest {
             }
 
             assertEquals("text/event-stream", accept.get());
-            assertEquals("crypto-api/1.0", caller.get());
+            assertEquals("crypto-api", caller.get());
             assertEquals("internal-test-token", token.get());
             assertEquals("{\"requestId\":\"request-0001\"}", requestBody.get());
             assertEquals("event: done\\ndata: {\\\"version\\\":1}\\n\\n", response);
@@ -134,6 +135,45 @@ class CognitionPyClientTest {
                     registry.timer(
                             "cognition.sidecar.stream.lifecycle",
                             "outcome", "completed").count());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void principalContextHeaderUsesCanonicalHmacEnvelope() throws Exception {
+        AtomicReference<String> principal = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/cognition/agent/chat", exchange -> {
+            principal.set(exchange.getRequestHeaders().getFirst("X-Cognition-Principal"));
+            byte[] payload = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, payload.length);
+            exchange.getResponseBody().write(payload);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String secret = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ABcdefgh";
+            CognitionPyClient client = new CognitionPyClient(
+                    new ObjectMapper(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    true,
+                    1_000,
+                    "internal-test-token",
+                    secret,
+                    new SimpleMeterRegistry());
+            long issuedAt = Instant.now().getEpochSecond();
+
+            client.post("/api/cognition/agent/chat", Map.of("query", "hello"),
+                    new CognitionPyClient.PrincipalContext(
+                            "request-0001", "USER", 1001L, "agent.chat", issuedAt, issuedAt + 90));
+
+            assertEquals(2, principal.get().split("\\.").length);
+            String encodedPayload = principal.get().split("\\.")[0];
+            encodedPayload += "=".repeat((4 - encodedPayload.length() % 4) % 4);
+            assertEquals("USER", new ObjectMapper().readTree(
+                    new String(java.util.Base64.getUrlDecoder().decode(encodedPayload), StandardCharsets.UTF_8))
+                    .get("principalType").asText());
         } finally {
             server.stop(0);
         }

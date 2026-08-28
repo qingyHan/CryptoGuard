@@ -49,7 +49,7 @@ class JavaApiClient:
         GET  /api/internal/model/prediction?symbol=BTC&ts=...
         GET  /api/internal/feature/snapshot?symbol=BTC&ts=...
         GET  /api/internal/orderbook?symbol=BTC
-        GET  /api/internal/cases/recall?vector=...&k=5
+        POST /api/internal/cases/recall {eventId, k}
         GET  /api/internal/alert/{alertId}
         GET  /api/internal/suspect?symbol=BTC&start=...&end=...
         GET  /api/internal/ops/runtime
@@ -214,10 +214,8 @@ class JavaApiClient:
                 return None
             raise
 
-    async def recall_similar_cases(
-        self, feature_vec: list[float], k: int = 5
-    ) -> list[dict[str, Any]]:
-        data = await self._post("/api/internal/cases/recall", {"vector": feature_vec, "k": k})
+    async def recall_similar_cases(self, event_id: str, k: int = 5) -> list[dict[str, Any]]:
+        data = await self._post("/api/internal/cases/recall", {"eventId": event_id, "k": k})
         return data.get("cases", []) if isinstance(data, dict) else data
 
     async def get_suspect_events(

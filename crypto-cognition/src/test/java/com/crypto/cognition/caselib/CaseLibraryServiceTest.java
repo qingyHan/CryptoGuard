@@ -141,10 +141,10 @@ class CaseLibraryServiceTest {
     }
 
     @Test
-    @DisplayName("backfillPendingCases — 后台回标未抓取到后市 K 线，标记为 FAILED 异常退场")
+    @DisplayName("backfillPendingCases — 后市数据暂不可用时保留 WAITING_DATA，不伪造失败")
     void testBackfillPendingCasesFetchNoKlines() {
         CaseRecord pending = CaseRecord.builder()
-                .caseId("pending-fail")
+                .caseId("pending-waiting")
                 .symbol("BTC_USDT")
                 .triggerTime(LocalDateTime.now().minusHours(3))
                 .status("PENDING")
@@ -156,13 +156,13 @@ class CaseLibraryServiceTest {
         service.backfillPendingCases();
 
         verify(pgvectorClient).updateStatus(
-                eq("pending-fail"),
-                eq("FAILED"),
+                eq("pending-waiting"),
+                eq("WAITING_DATA"),
                 isNull(),
                 isNull(),
                 isNull(),
                 isNull(),
-                contains("未获取到后市 2 小时内的 K 线序列")
+                eq("后市 K 线窗口尚未完整或数据源暂不可用")
         );
     }
 
@@ -179,15 +179,12 @@ class CaseLibraryServiceTest {
                 .build();
 
         List<KlineData> postKlines = new ArrayList<>();
-        // 制造以 100.0 起步，30分钟跌到最低 90.0（最大回撤 10%），收盘 95.0；2小时涨到最高 120.0，跌回最低 85.0，最终收在 110.0 的连续行情
-        // K 线 1：12:00 -> 开 100，收 98，低 98，高 100
+        // 制造以 100.0 起步，30 分钟跌到最低 90.0（最大回撤 10%），收盘 95.0；
+        // 2 小时内再涨到 120.0，跌到 85.0，最终收在 110.0。closeTime 必须包含精确结算点。
         postKlines.add(createKline(triggerTime, 100.0, 100.0, 98.0, 98.0));
-        // K 线 2：12:20 -> 开 98，收 95，低 90.0，高 99.0
-        postKlines.add(createKline(triggerTime.plusMinutes(20), 98.0, 99.0, 90.0, 95.0)); // 30m 内最低 90，在此处 peak=100，低点=90，回撤=10%
-        // K 线 3：12:50 -> 开 95，收 115，低 93.0，高 120.0 (超过 30m 边界，但在 2h 内，触发新高 peak=120)
-        postKlines.add(createKline(triggerTime.plusMinutes(50), 95.0, 120.0, 93.0, 115.0));
-        // K 线 4：13:30 -> 开 115，收 110，低 85.0，高 115.0 (2h 内最低 85.0，此处相对于 peak=120 的回撤为 (120-85)/120 = 29.167%)
-        postKlines.add(createKline(triggerTime.plusHours(1).plusMinutes(30), 115.0, 115.0, 85.0, 110.0));
+        postKlines.add(createKline(triggerTime.plusMinutes(20), 98.0, 99.0, 90.0, 95.0));
+        postKlines.add(createKline(triggerTime.plusMinutes(29), 95.0, 95.0, 93.0, 95.0));
+        postKlines.add(createKline(triggerTime.plusHours(1).plusMinutes(59), 115.0, 120.0, 85.0, 110.0));
 
         when(pgvectorClient.findPendingCases(any(LocalDateTime.class))).thenReturn(List.of(pending));
         when(klineSource.windowAround(any(MarketEvent.class), eq(0), eq(120))).thenReturn(postKlines);

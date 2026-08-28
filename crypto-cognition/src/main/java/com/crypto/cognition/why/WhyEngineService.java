@@ -107,6 +107,9 @@ public class WhyEngineService {
             if (whyResponse.getCorrelationId() == null) {
                 whyResponse.setCorrelationId(correlationId);
             }
+            // 执行路径由 Java 编排层确认，不能信任 Sidecar/模型自行声明。
+            whyResponse.setExecutionPath("SIDECAR");
+            whyResponse.setDegradedReason(null);
             
             long latencyMs = System.currentTimeMillis() - startTime;
             whyResponse.setLatencyMs(latencyMs);

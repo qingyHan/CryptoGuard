@@ -88,7 +88,7 @@
     <div class="config-row">
       <div>
         <span>配置版本</span>
-        <strong>{{ riskConfig.configVersion || 'risk-default-v1' }}</strong>
+        <strong>{{ riskConfig.configVersion || 'risk-default' }}</strong>
       </div>
       <div>
         <span>配置来源</span>

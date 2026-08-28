@@ -17,8 +17,6 @@ import java.util.List;
  * 用于在事件分析时，从 ClickHouse 提取指定交易对在触发时刻前后的 1m 级高精 K 线蜡烛图明细。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

@@ -189,8 +189,8 @@ const errors = reactive({ username: '', password: '' })
 const bootlog = [
   '多源行情接入：OKX · BINANCE · BYBIT',
   '数据质量评分与发布门禁',
-  'ONNX 模型信号与版本治理',
-  'ReAct 智能协同大脑'
+  '模型信号与版本治理',
+  '受限调查智能协同大脑'
 ]
 const candles = [
   { h: 26, b: 30, up: true },

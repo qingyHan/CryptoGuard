@@ -32,8 +32,6 @@ import java.util.*;
  * {@code provenance=SYNTHETIC}，证据图与叙事层据此如实披露其为模拟数据，绝不冒充观测。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

@@ -7,9 +7,6 @@
  * 3. 提交 MACD 回测 → POST /api/backtests/runs 拦截并返回 mock
  * 4. 回测结果摘要（收益率、夏普率、交易次数）渲染到页面
  * 5. 权益曲线区域（equity chart）可见
- *
- * @author Qingyang Han
- * @since 2.2.0
  */
 import { expect, test } from '@playwright/test'
 

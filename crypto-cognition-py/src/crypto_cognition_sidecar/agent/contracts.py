@@ -50,7 +50,7 @@ class ChatSession(_BaseSchema):
 
 
 class ChatStep(_BaseSchema):
-    """ReAct 单步推理结果（Thought / Action / Observation / Answer）"""
+    """受限调查工作流的一步（工具调用、观察或最终草案）。"""
 
     step_index: int
     thought: str | None = None
@@ -62,9 +62,10 @@ class ChatStep(_BaseSchema):
 
 
 class AgentResponse(_BaseSchema):
-    """Agent 完整推理输出"""
+    """Agent 完整工作流输出。"""
 
     session_id: str
+    mode: str = Field(default="agent", pattern=r"^(agent|facts_only)$")
     answer: str
     steps: list[ChatStep] = Field(default_factory=list)
     total_tokens: int = 0
@@ -76,6 +77,6 @@ class AgentResponse(_BaseSchema):
     evidence_count: int = 0
     data_missing_reason: str | None = None
     truncated: bool = False
-    # 由 orchestrator 从 ReAct 证据(query_kline 等)合成的动态视图规格，
+    # 由 orchestrator 从项目证据（query_kline 等）合成的动态视图规格，
     # 前端 DynamicViewRenderer 直接据此渲染图表（{type,title,data}）。无可视化证据时为 None。
     view_spec: dict[str, Any] | None = None

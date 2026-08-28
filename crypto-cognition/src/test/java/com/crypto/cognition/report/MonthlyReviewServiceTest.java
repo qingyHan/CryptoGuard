@@ -19,8 +19,6 @@ import static org.mockito.Mockito.*;
 /**
  * MonthlyReviewService 单元测试类。
  *
- * @author Antigravity
- * @since 1.0.0
  */
 class MonthlyReviewServiceTest {
 

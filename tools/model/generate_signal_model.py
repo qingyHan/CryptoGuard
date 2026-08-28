@@ -1,26 +1,7 @@
-"""
-Bootstrap signal model 生成脚本（无需 sklearn）。
+"""生成不可晋升的本地线性模型引导工件。
 
-适用场景:
-  - 全新仓库初始化: 在没有真实训练样本时，生成一个最小可用的线性 ONNX 模型，
-    让 OnnxInferenceService 能立即加载并执行推断（替代 ONNX 缺失时的规则回退）。
-  - CI 烟囱测试: 用最少依赖（只需要 onnx 包）验证 ONNX 编排链路。
-
-非适用场景:
-  - 生产模型训练 — 请使用 tools/model/train_signal_model.py（真实 ClickHouse 样本 + 时间隔离验证）
-
-输出与 train_signal_model.py 保持同样的"产物三件套"契约:
-  1. signal_model.onnx          — ONNX 模型文件
-  2. baseline_weights.json      — 线性权重 + featurePreprocessingVersion 元数据
-  3. model_registry_manifest.json — 模型注册凭证（含 SHA-256 / 训练窗口 / 数据集）
-
-这样 BootstrapWeightProvider / OnnxInferenceService / ModelVersionRegistry 三方
-都能在 bootstrap 状态下走完整的产物校验链路，避免"占位 onnx + 占位 manifest"
-之间的契约偏差。
-
-使用:
-  python tools/model/generate_signal_model.py
-  python tools/model/generate_signal_model.py --output-dir <custom-dir>
+该脚本只用于开发环境的启动与契约测试。没有真实历史标签时，工件明确标记为
+``promotionEligible=false``，不会被生产模型治理流程批准。
 """
 
 from __future__ import annotations
@@ -28,237 +9,92 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import pathlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
-import onnx
-from onnx import TensorProto, helper
-
-
-# 与 SignalFeaturePreprocessor.SCHEMA_VERSION (Java) 必须严格一致 —
-# 升级前先 bump SCHEMA_VERSION，再同步本常量。
-FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess-v2"
-FEATURE_NAMES = ["normalizedRsi", "normalizedMacd", "normalizedVol", "trendBias"]
-
-# 启发式权重: 与 RuleBasedSignalScheduler.computeBaselineScore() 中的硬编码值一致；
-# 在没有真实训练数据时这是合理的 placeholder。
-BOOTSTRAP_LINEAR_WEIGHTS = {
+FEATURE_PREPROCESSING_VERSION = "signal-feature-preprocess"
+FEATURE_SPEC_DIGEST = "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5"
+FEATURE_NAMES = ["normalizedRsi", "normalizedMacdRatio", "normalizedRealizedVolatility", "trendBias"]
+WEIGHTS = {
     "normalizedRsi": 0.6,
-    "normalizedMacd": 0.9,
-    "normalizedVol": -0.3,
+    "normalizedMacdRatio": 0.9,
+    "normalizedRealizedVolatility": -0.3,
     "trendBias": 1.0,
 }
-BOOTSTRAP_BIAS = 0.0
-BOOTSTRAP_MODEL_NAME = "stat-v1"
-BOOTSTRAP_MODEL_VERSION = "stat-v1.bootstrap-v1"
 
 
-def build_onnx_model(
-    weights: dict[str, float],
-    bias: float,
-    model_version: str = BOOTSTRAP_MODEL_VERSION,
-) -> onnx.ModelProto:
-    """构造与 train_signal_model.build_onnx_model 输出兼容的最小 ONNX 图。"""
-    w_vals = [float(weights[name]) for name in FEATURE_NAMES]
-
-    input_tensor = helper.make_tensor_value_info("features", TensorProto.FLOAT, [1, 4])
-    output_tensor = helper.make_tensor_value_info("score", TensorProto.FLOAT, [1, 1])
-
-    weight_init = helper.make_tensor(
-        "linear_weight",
-        TensorProto.FLOAT,
-        dims=[4, 1],
-        vals=w_vals,
-    )
-    bias_init = helper.make_tensor(
-        "linear_bias",
-        TensorProto.FLOAT,
-        dims=[1],
-        vals=[float(bias)],
-    )
-
-    graph = helper.make_graph(
-        [
-            helper.make_node(
-                "MatMul", ["features", "linear_weight"], ["linear_output"]
-            ),
-            helper.make_node("Add", ["linear_output", "linear_bias"], ["logit"]),
-            helper.make_node("Sigmoid", ["logit"], ["score"]),
-        ],
-        "signal_model_v2",
-        [input_tensor],
-        [output_tensor],
-        [weight_init, bias_init],
-    )
-
-    model = helper.make_model(
-        graph,
-        producer_name="crypto-bootstrap",
-        opset_imports=[helper.make_opsetid("", 17)],
-    )
-    model.ir_version = 9
-
-    helper.set_model_props(
-        model,
-        {
-            "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
-            # ONNX metadata values只能是字符串；特征列表统一编码为 JSON，
-            # 与训练脚本、Java 推理端和严格验证器使用同一份契约。
-            "featureNames": json.dumps(FEATURE_NAMES, separators=(",", ":")),
-            "modelVersion": model_version,
-        },
-    )
-    onnx.checker.check_model(model)
-    return model
-
-
-def write_baseline_weights(
-    output_path: pathlib.Path,
-    model_version: str,
-    weights: dict[str, float],
-    bias: float,
-) -> dict:
-    """写出线性权重 JSON。结构兼容 train_signal_model.py 的 baseline_weights.json。"""
-    weights_data = {
+def artifact(model_version: str) -> dict:
+    return {
         "version": model_version,
+        "positiveLabel": "UP",
+        "negativeLabel": "DOWN",
+        "labelDefinition": "1=UP, 0=DOWN; neutral samples excluded",
         "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
+        "featureSpecDigest": FEATURE_SPEC_DIGEST,
         "featureNames": FEATURE_NAMES,
-        # bootstrap 模型没有 importance / 标准化权重信息，但保留字段供契约一致
-        "featureImportances": {name: 0.25 for name in FEATURE_NAMES},
-        "normalizedWeights": {name: 0.25 for name in FEATURE_NAMES},
-        "linearWeights": {
-            name: round(float(weights[name]), 6) for name in FEATURE_NAMES
-        },
-        "bias": float(bias),
+        "modelFamily": "logistic_regression",
+        "linearWeights": WEIGHTS,
+        "bias": 0.0,
         "metadata": {
             "source": "bootstrap",
-            "trainingDataset": "bootstrap://generate-signal-model.py",
+            "trainingDataset": "bootstrap-no-historical-data",
             "trainingWindow": "bootstrap-no-historical-data",
             "sampleCount": 0,
-            "accuracy": None,
-            "labelRule": "rule-of-thumb-weights",
-            "generatedAt": datetime.now(timezone.utc).isoformat(),
+            "promotionEligible": False,
+            "generatedAt": datetime.now(UTC).isoformat(),
         },
     }
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        json.dumps(weights_data, indent=2, ensure_ascii=False), encoding="utf-8"
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate a bootstrap JSON signal model.")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[2]
+        / "crypto-api-service"
+        / "src"
+        / "main"
+        / "resources"
+        / "models",
     )
-    print(f"wrote {output_path}")
-    return weights_data
+    parser.add_argument("--model-version", default="linear-bootstrap-2026-08")
+    args = parser.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
 
-
-def sha256_file(path: pathlib.Path) -> str:
-    """计算文件 SHA-256，用于 model_registry_manifest 凭证。"""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def write_registry_manifest(
-    output_path: pathlib.Path,
-    weights_path: pathlib.Path,
-    onnx_path: pathlib.Path,
-    role: str,
-    model_name: str,
-    model_version: str,
-) -> dict:
-    """写出 model_registry_manifest.json，结构兼容 train_signal_model.py。"""
+    payload = artifact(args.model_version)
+    model_path = args.output_dir / "signal_model.json"
+    manifest_path = args.output_dir / "model_registry_manifest.json"
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    model_path.write_text(serialized, encoding="utf-8")
     manifest = {
-        "role": role,
-        "modelName": model_name,
-        "modelVersion": model_version,
-        "featureVersion": "technical-1m-v1",
+        "role": "canary",
+        "modelName": "linear-candidate",
+        "modelVersion": args.model_version,
+        "modelFamily": "logistic_regression",
+        "positiveLabel": "UP",
+        "negativeLabel": "DOWN",
+        "featureVersion": "technical-1m",
+        "featureSpecDigest": FEATURE_SPEC_DIGEST,
         "featurePreprocessingVersion": FEATURE_PREPROCESSING_VERSION,
         "trainingWindow": "bootstrap-no-historical-data",
-        "trainingDataset": "bootstrap://generate-signal-model.py",
+        "trainingDataset": "bootstrap-no-historical-data",
         "status": "BOOTSTRAP",
         "registeredBy": "bootstrap-script",
         "artifacts": {
-            "onnx": str(onnx_path),
-            "onnxSha256": sha256_file(onnx_path),
-            "weights": str(weights_path),
-            "weightsSha256": sha256_file(weights_path),
+            "model": model_path.name,
+            "modelSha256": sha256(model_path),
         },
-        "metrics": {
-            "provenance": "BOOTSTRAP",
-            "metricModel": "NOT_EVALUATED_BOOTSTRAP",
-            "deploymentModelFamily": "LINEAR_SIGMOID_RULE_OF_THUMB",
-            "accuracy": None,
-            "trainSamples": 0,
-            "testSamples": 0,
-        },
-        "dataset": {
-            "source": "bootstrap",
-            "trainingDataset": "bootstrap://generate-signal-model.py",
-            "sampleCount": 0,
-            "promotionEligible": False,
-        },
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "metrics": {"provenance": "BOOTSTRAP", "promotionEligible": False},
+        "dataset": {"source": "bootstrap", "sampleCount": 0, "promotionEligible": False},
+        "generatedAt": datetime.now(UTC).isoformat(),
     }
-    output_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
-    print(f"wrote {output_path}")
-    return manifest
-
-
-def parse_args() -> argparse.Namespace:
-    repo_root = pathlib.Path(__file__).resolve().parents[2]
-    # 默认写入 tools/model/output/ 而不是 src/main/resources/models/，避免覆盖
-    # 已有的生产模型产物。如需替换 classpath 模型，使用 --output-dir 显式指定。
-    default_output = repo_root / "tools" / "model" / "output"
-    parser = argparse.ArgumentParser(
-        description="Generate bootstrap signal model artifacts."
-    )
-    parser.add_argument("--output-dir", type=pathlib.Path, default=default_output)
-    parser.add_argument("--model-name", default=BOOTSTRAP_MODEL_NAME)
-    parser.add_argument("--model-version", default=BOOTSTRAP_MODEL_VERSION)
-    parser.add_argument(
-        "--role",
-        default="baseline",
-        choices=["baseline", "canary", "challenger"],
-    )
-    return parser.parse_args()
-
-
-def main():
-    args = parse_args()
-    output_dir: pathlib.Path = args.output_dir
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    onnx_path = output_dir / "signal_model.onnx"
-    weights_path = output_dir / "baseline_weights.json"
-    manifest_path = output_dir / "model_registry_manifest.json"
-
-    onnx.save(
-        build_onnx_model(
-            BOOTSTRAP_LINEAR_WEIGHTS,
-            BOOTSTRAP_BIAS,
-            args.model_version,
-        ),
-        onnx_path,
-    )
-    print(f"wrote {onnx_path}")
-
-    write_baseline_weights(
-        weights_path, args.model_version, BOOTSTRAP_LINEAR_WEIGHTS, BOOTSTRAP_BIAS
-    )
-    write_registry_manifest(
-        manifest_path,
-        weights_path,
-        onnx_path,
-        role=args.role,
-        model_name=args.model_name,
-        model_version=args.model_version,
-    )
-    print("\nbootstrap artifacts ready.")
-    print("Next steps:")
-    print("  1. Inspect baseline_weights.json + model_registry_manifest.json")
-    print("  2. (Optional) Register via POST /api/analysis/model/registry/register")
-    print("  3. Use tools/model/train_signal_model.py for production-quality training")
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"JSON model artifacts written to {args.output_dir}")
 
 
 if __name__ == "__main__":

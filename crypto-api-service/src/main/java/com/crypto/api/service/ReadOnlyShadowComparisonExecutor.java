@@ -1,126 +1,186 @@
 package com.crypto.api.service;
 
-import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OrtEnvironment;
-import ai.onnxruntime.OrtSession;
+import com.crypto.api.config.ModelProperties;
 import com.crypto.api.repository.FeatureModelRepository;
+import com.crypto.cognition.port.outbound.CognitionSidecarGateway;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
-import java.nio.FloatBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 仅用于候选模型离线影子比较的受控推断执行器。
+ * 只读候选比较适配器。
  *
- * <p>该组件只读取特征快照和候选 ONNX 产物，且仅将聚合结果交给训练治理服务审计；
- * 不写模型信号、活动路由、预警或模拟盘。</p>
+ * <p>Java 只查询业务快照并负责审计落库；候选工件加载、归一化和评分全部由
+ * Python sidecar 完成，避免两个运行时维护容易漂移的推断实现。</p>
  */
 @Component
 public class ReadOnlyShadowComparisonExecutor {
 
-    private static final String INPUT_NAME = "features";
-    private static final String OUTPUT_NAME = "score";
-    private static final long[] INPUT_SHAPE = {1L, 4L};
+    private static final String PATH = "/internal/models/shadow-comparisons";
+    private static final DateTimeFormatter RFC3339 = DateTimeFormatter.ISO_INSTANT;
+    private final ModelProperties modelProperties;
+    private final CognitionSidecarGateway gateway;
 
-    private final BaselineWeightProvider baselineWeightProvider;
-
-    public ReadOnlyShadowComparisonExecutor(BaselineWeightProvider baselineWeightProvider) {
-        this.baselineWeightProvider = baselineWeightProvider;
+    public ReadOnlyShadowComparisonExecutor(ModelProperties modelProperties,
+            @Nullable CognitionSidecarGateway gateway) {
+        this.modelProperties = modelProperties;
+        this.gateway = gateway;
     }
 
-    public List<Map<String, Object>> loadFeatureSnapshots(FeatureModelRepository repository, List<String> symbols,
-            java.time.LocalDateTime start, java.time.LocalDateTime end, String timeframe, int limit) {
+    public List<Map<String, Object>> loadFeatureSnapshots(FeatureModelRepository repository,
+            List<String> symbols, LocalDateTime start, LocalDateTime end,
+            String timeframe, int limit) {
         return repository.queryFeatureSnapshots(symbols, start, end, timeframe, limit);
     }
 
-    public BaselineWeightProvider.BaselineIdentity baselineIdentity() {
-        return baselineWeightProvider.identity();
+    public BaselineIdentity baselineIdentity() {
+        return new BaselineIdentity(modelProperties.getBaselineModelName(),
+                modelProperties.getBaselineModelVersion(), modelProperties.getBaselineArtifactUri(),
+                modelProperties.getBaselineArtifactSha256(), SignalFeaturePreprocessor.SCHEMA_VERSION,
+                "deterministic-rule-score", true);
     }
 
-    public ShadowMetrics compare(Path candidateArtifact, List<Map<String, Object>> snapshots) {
+    public ShadowMetrics compare(String requestId, String artifactDigest,
+            String baselineModelName, String baselineModelVersion,
+            List<Map<String, Object>> snapshots) {
+        if (gateway == null || !gateway.isEnabled()) {
+            throw new IllegalStateException("shadow worker is unavailable");
+        }
         if (snapshots == null || snapshots.isEmpty()) {
             throw new IllegalStateException("shadow comparison has no feature snapshots");
         }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("requestId", requestId);
+        body.put("artifactDigest", artifactDigest);
+        body.put("featureSpecDigest", SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST);
+        body.put("baselineModelName", baselineModelName);
+        body.put("baselineModelVersion", baselineModelVersion);
+        body.put("samples", snapshots.stream().map(this::toPredictionSample).toList());
+        JsonNode response = gateway.post(PATH, body);
+        if (response == null || !requestId.equals(response.path("requestId").asText())) {
+            throw new IllegalStateException("shadow worker response identity mismatch");
+        }
+        String status = response.path("status").asText();
+        if (!"COMPLETED".equals(status)) {
+            String error = response.path("errorCode").asText("");
+            throw new IllegalStateException(error.isBlank() ? "shadow worker did not complete" : error);
+        }
+        String actualDigest = response.path("candidateArtifactDigest").asText();
+        if (!artifactDigest.equalsIgnoreCase(actualDigest)
+                || !SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST.equals(response.path("featureSpecDigest").asText())) {
+            throw new IllegalStateException("shadow worker artifact or feature identity mismatch");
+        }
+        int coverage = response.path("coverageCount").asInt(-1);
+        int source = response.path("sourceSnapshotCount").asInt(-1);
+        int failed = response.path("failedSnapshotCount").asInt(-1);
+        double difference = response.path("differenceRate").asDouble(Double.NaN);
+        double failure = response.path("failureRate").asDouble(Double.NaN);
+        if (source < 0 || failed < 0 || coverage < 0 || failed + coverage != source
+                || !Double.isFinite(difference) || difference < 0.0d || difference > 1.0d
+                || !Double.isFinite(failure) || failure < 0.0d || failure > 1.0d) {
+            throw new IllegalStateException("shadow worker metrics violate bounded contract");
+        }
+        return new ShadowMetrics(
+                coverage, difference, failure, source, failed);
+    }
+
+    private Map<String, Object> toPredictionSample(Map<String, Object> row) {
+        Map<String, Object> sample = new LinkedHashMap<>();
+        String symbol = text(row.get("std_symbol"));
+        String end = timestamp(first(row, "source_window_end", "closed_at", "ts"));
+        String start = timestamp(first(row, "source_window_start", "ts"));
+        String snapshotDigest = textOr(row.get("feature_set_hash"), "missing");
+        sample.put("snapshotId", symbol + ":" + end);
+        sample.put("snapshotDigest", snapshotDigest);
+        sample.put("symbol", symbol);
+        sample.put("timeframe", textOr(row.get("timeframe"), "1m"));
+        sample.put("windowStart", start);
+        sample.put("windowEnd", end);
+        sample.put("availableAt", timestamp(first(row, "available_at", "closed_at", "ts")));
+        sample.put("lookbackBars", number(row.get("lookback_bars"), 0));
+        sample.put("qualityStatus", validRow(row) ? "VALID" : "INVALID");
+        sample.put("rsi14", number(row.get("rsi"), 0.0d));
+        sample.put("macdRatio", number(row.get("macd_ratio"), 0.0d));
+        sample.put("realizedVolatility20", number(row.get("realized_volatility_20"), 0.0d));
+        sample.put("trendBias", trendBias(row.get("trend")));
+        return sample;
+    }
+
+    private boolean validRow(Map<String, Object> row) {
+        return SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST.equals(text(row.get("feature_spec_digest")))
+                && number(row.get("lookback_bars"), 0) == 120
+                && Double.isFinite(number(row.get("rsi"), Double.NaN))
+                && Double.isFinite(number(row.get("macd_ratio"), Double.NaN))
+                && Double.isFinite(number(row.get("realized_volatility_20"), Double.NaN));
+    }
+
+    private double trendBias(Object value) {
+        return switch (text(value).toUpperCase(java.util.Locale.ROOT)) {
+            case "BULLISH", "UP", "BUY" -> 0.5d;
+            case "BEARISH", "DOWN", "SELL" -> -0.5d;
+            default -> 0.0d;
+        };
+    }
+
+    private Object first(Map<String, Object> row, String... names) {
+        for (String name : names) {
+            Object value = row.get(name);
+            if (value != null && !text(value).isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private String timestamp(Object value) {
+        if (value instanceof LocalDateTime local) {
+            return local.toInstant(ZoneOffset.UTC).atOffset(ZoneOffset.UTC).format(RFC3339);
+        }
+        String valueText = text(value);
+        if (valueText.isBlank()) {
+            return "1970-01-01T00:00:00Z";
+        }
         try {
-            byte[] modelBytes = Files.readAllBytes(candidateArtifact);
-            OrtEnvironment environment = OrtEnvironment.getEnvironment();
-            try (OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-                    OrtSession session = environment.createSession(modelBytes, options)) {
-                validateModelContract(session);
-                int valid = 0;
-                int failed = 0;
-                int different = 0;
-                for (Map<String, Object> snapshot : snapshots) {
-                    try {
-                        SignalFeaturePreprocessor.FeatureVector features = SignalFeaturePreprocessor.fromRaw(
-                                decimal(snapshot.get("rsi")), decimal(snapshot.get("macd")), decimal(snapshot.get("vol")),
-                                text(snapshot.get("trend")));
-                        double baselineScore = sigmoid(baselineWeightProvider.computeLogit(
-                                features.normalizedRsi(), features.normalizedMacd(), features.normalizedVol(),
-                                features.trendBias()));
-                        float candidateScore = infer(session, environment, features.toFloatArray());
-                        if (!Float.isFinite(candidateScore) || candidateScore < 0.0f || candidateScore > 1.0f) {
-                            throw new IllegalStateException("candidate emitted an invalid score");
-                        }
-                        valid++;
-                        if ((baselineScore >= 0.5d) != (candidateScore >= 0.5f)) {
-                            different++;
-                        }
-                    } catch (RuntimeException ex) {
-                        failed++;
-                    }
-                }
-                if (valid == 0) {
-                    throw new IllegalStateException("all shadow feature snapshots failed inference");
-                }
-                int total = valid + failed;
-                return new ShadowMetrics(valid, (double) different / valid, (double) failed / total, total, failed);
-            }
-        } catch (IllegalStateException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new IllegalStateException("controlled shadow inference failed", ex);
+            return LocalDateTime.parse(valueText.replace(' ', 'T'))
+                    .toInstant(ZoneOffset.UTC).atOffset(ZoneOffset.UTC).format(RFC3339);
+        } catch (RuntimeException ignored) {
+            return valueText;
         }
     }
 
-    private void validateModelContract(OrtSession session) throws Exception {
-        String schemaVersion = session.getMetadata().getCustomMetadata()
-                .getOrDefault("featurePreprocessingVersion", "");
-        if (!SignalFeaturePreprocessor.SCHEMA_VERSION.equals(schemaVersion)) {
-            throw new IllegalStateException("candidate ONNX preprocessing contract does not match shadow evaluator");
-        }
-    }
-
-    private float infer(OrtSession session, OrtEnvironment environment, float[] features) throws Exception {
-        try (OnnxTensor input = OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), INPUT_SHAPE);
-                OrtSession.Result result = session.run(Map.of(INPUT_NAME, input))) {
-            float[][] output = (float[][]) result.get(OUTPUT_NAME).orElseThrow().getValue();
-            if (output.length != 1 || output[0].length != 1) {
-                throw new IllegalStateException("candidate ONNX output shape is invalid");
-            }
-            return output[0][0];
-        }
-    }
-
-    private static double decimal(Object value) {
+    private double number(Object value, double fallback) {
         if (value instanceof Number number) {
             return number.doubleValue();
         }
-        return Double.parseDouble(String.valueOf(value));
+        try {
+            return Double.parseDouble(text(value));
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
     }
 
-    private static String text(Object value) {
-        return value == null ? "" : String.valueOf(value);
+    private String textOr(Object value, String fallback) {
+        String valueText = text(value);
+        return valueText.isBlank() ? fallback : valueText;
     }
 
-    private static double sigmoid(double value) {
-        return 1.0d / (1.0d + Math.exp(-value));
+    private String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     public record ShadowMetrics(int coverageCount, double differenceRate, double failureRate,
             int sourceSnapshotCount, int failedSnapshotCount) {
+    }
+
+    public record BaselineIdentity(String modelName, String modelVersion, String artifactUri,
+            String artifactSha256, String featurePreprocessingVersion, String weightsVersion,
+            boolean verified) {
     }
 }

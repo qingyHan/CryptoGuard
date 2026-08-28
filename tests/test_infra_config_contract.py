@@ -38,6 +38,14 @@ WORKLOAD_SECRET_ALLOWLISTS = {
         "JWT_SECRET": ("JWT_SECRET", False),
         "JWT_SECRET_ROTATION": ("JWT_SECRET_ROTATION", True),
         "COGNITION_PY_INTERNAL_TOKEN": ("COGNITION_PY_INTERNAL_TOKEN", False),
+        "COGNITION_PRINCIPAL_SIGNING_SECRET": (
+            "COGNITION_PRINCIPAL_SIGNING_SECRET",
+            False,
+        ),
+        "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION": (
+            "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
+            True,
+        ),
         "JAVA_API_INTERNAL_TOKEN": ("JAVA_API_INTERNAL_TOKEN", False),
         "JAVA_API_INTERNAL_TOKEN_ROTATION": ("JAVA_API_INTERNAL_TOKEN_ROTATION", True),
         "APP_CONFIG_BOOTSTRAP_ADMIN_PASSWORD": (
@@ -64,6 +72,14 @@ WORKLOAD_SECRET_ALLOWLISTS = {
             "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
             True,
         ),
+        "COGNITION_PRINCIPAL_SIGNING_SECRET": (
+            "COGNITION_PRINCIPAL_SIGNING_SECRET",
+            False,
+        ),
+        "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION": (
+            "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
+            True,
+        ),
     },
     "collector-deployment.yaml": {
         "CLICKHOUSE_PASSWORD": ("CLICKHOUSE_PASSWORD", False),
@@ -79,7 +95,7 @@ WORKLOAD_SECRET_ALLOWLISTS = {
 def test_token_rotation_reads_only_directional_token_inputs():
     """令牌轮换不得把数据库、LLM、通知或迁移凭据读入 PowerShell 内存。"""
     source = PRODUCTION_SECRET_MATERIALIZER.read_text(encoding="utf-8")
-    marker = "# 轮换只读取六个令牌，避免把数据库、LLM 与通知凭据带入当前进程。"
+    marker = "# 轮换只读取鉴权与主体签名凭据，避免把数据库、LLM 与通知凭据带入当前进程。"
     assert source.count(marker) == 1, "token-only 输入分支必须保持唯一且可审计"
     token_branch = source.split(marker, 1)[1].split("} elseif ($clearOnly) {", 1)[0]
     resolved_names = set(
@@ -91,6 +107,8 @@ def test_token_rotation_reads_only_directional_token_inputs():
         "JWT_SECRET_ROTATION",
         "COGNITION_PY_INTERNAL_TOKEN",
         "COGNITION_PY_INTERNAL_TOKEN_ROTATION",
+        "COGNITION_PRINCIPAL_SIGNING_SECRET",
+        "COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION",
         "JAVA_API_INTERNAL_TOKEN",
         "JAVA_API_INTERNAL_TOKEN_ROTATION",
     }

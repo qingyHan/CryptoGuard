@@ -22,8 +22,6 @@ import java.util.List;
  * 至少需要 34 根 K 线才能完成预热。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Component
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)

@@ -117,12 +117,13 @@ const normalizeKpiExtra = (extra) => {
   }
 }
 
-// viewSpec：后端 orchestrator 从 ReAct 证据合成的动态视图规格({type,title,data})。
+// viewSpec：后端工作流从项目证据合成的动态视图规格({type,title,data})。
 // DynamicViewRenderer 接受对象或字符串，直接透传即可（无证据时为 null，前端优雅跳过）。
 const normalizeAgentResponse = (resp) => ({
   messageId: `agent-${Date.now()}`,
   sessionId: resp?.sessionId,
   sender: 'agent',
+  mode: resp?.mode ?? 'agent',
   content: resp?.answer ?? '',
   viewSpec: resp?.viewSpec ?? null,
   steps: (resp?.steps ?? []).map(normalizeStep),
@@ -138,6 +139,7 @@ const normalizeStoredMessage = (m) => ({
   messageId: m.messageId,
   sessionId: m.sessionId,
   sender: roleToSender(m.role),
+  mode: m.mode ?? undefined,
   content: m.content ?? '',
   viewSpec: m.viewSpec ?? null,
   steps: (m.steps ?? []).map(normalizeStep),
@@ -258,11 +260,11 @@ export const trackKpiEvent = (payload) => {
 }
 
 /**
- * 发起多轮智能对话 (ReAct 推理大脑)。
+ * 发起多轮智能对话（受限调查工作流）。
  * 转发 Python Sidecar /agent/chat（有状态：Sidecar 自动持久化会话/消息/步骤）。
  *
  * @param {Object} data { sessionId, symbol, message }
- * @param {AbortSignal} [signal] 可选中止信号，支持用户取消长时 ReAct 推理
+ * @param {AbortSignal} [signal] 可选中止信号，支持用户取消长时调查工作流
  * @returns {Promise<Object>} 归一化后的 agent 消息 { messageId, sessionId, sender, content, steps[] }
  */
 export const sendChatMessage = async (data, signal) => {
@@ -277,7 +279,21 @@ export const sendChatMessage = async (data, signal) => {
 
 const streamBaseUrl = () => import.meta.env.VITE_API_BASE_URL || '/api'
 
-const STREAM_EVENT_TYPES = new Set(['session', 'step', 'delta', 'final', 'error', 'done'])
+const STREAM_EVENT_TYPES = new Set([
+  'accepted',
+  'session',
+  'stage',
+  'step',
+  'tool_status',
+  'evidence',
+  'delta',
+  'final',
+  'completed',
+  'failed',
+  'cancelled',
+  'error',
+  'done'
+])
 
 const streamProtocolError = (reason) => {
   const error = new Error(`chat_stream_protocol_error:${reason}`)
@@ -366,7 +382,7 @@ export const streamChatMessage = async (data, { signal, onEvent } = {}) => {
     if (doneReceived) {
       throw streamProtocolError('event_after_done')
     }
-    if (finalResponse && event !== 'done') {
+    if (finalResponse && !['completed', 'done'].includes(event)) {
       throw streamProtocolError('event_after_final')
     }
     lastSequence = envelope.sequence

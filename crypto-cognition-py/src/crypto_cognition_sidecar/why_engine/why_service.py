@@ -44,7 +44,7 @@ STRICT RULES:
   "summary": "one paragraph; each sentence cites at least one [node_id]",
   "drivers": [{"claim": "string with [node_id]", "evidenceIds": ["node_id"], "confidence": 0.0-1.0}],
   "counterEvidence": [{"claim": "string with [node_id]", "evidenceIds": ["node_id"]}],
-  "analogies": [{"caseId": "string", "postOutcomePct": -1~1, "similarity": 0~1}]
+  "analogies": [{"caseId": "string", "postOutcomePct": -1~1 or null, "outcomeStatus": "MATURED|WAITING_DATA|UNAVAILABLE", "similarity": 0~1}]
 }
 
 EVENT:
@@ -173,6 +173,9 @@ class WhyEngineService:
 
         # 阶段 6：补充可观测元数据。
         response.nodes = ranked_nodes
+        # 路径和降级原因由服务端写入，不能信任模型返回同名字段。
+        response.execution_path = "SIDECAR"
+        response.degraded_reason = None
         response.model = llm_resp.model
         response.tokens_in = llm_resp.tokens_in
         response.tokens_out = llm_resp.tokens_out

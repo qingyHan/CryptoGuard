@@ -24,8 +24,6 @@ import static org.mockito.Mockito.when;
  * CepRuleDryRunService 核心指标模拟器测试类。
  * 精确回放 1m K线，模拟 NFA 状态转移、双步消抖以及滑动窗口下的告警诊断策略。
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @DisplayName("CepRuleDryRunService — CEP 30天历史回放诊断器")
 class CepRuleDryRunServiceTest {

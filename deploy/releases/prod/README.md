@@ -33,8 +33,8 @@ a Secret write alone is not rollout evidence. Until that external coordination i
 cluster, production rotation is supported only through the fallback. The fallback refuses controller-owned or
 foreign-managed objects and requires PowerShell 7.2+, an explicit kube context, the expected API server, the pre-existing
 `crypto` namespace UID, `-Apply`, and `-RestartWorkloads`. Full reconciliation reads the complete credential
-set, notification retirement reads only notification credentials, and token-only phases read only the six
-active/overlap token inputs. Values are removed from the child-process environment before any `kubectl`
+set, notification retirement reads only notification credentials, and token-only phases read only the
+four active/rotation credential pairs. Values are removed from the child-process environment before any `kubectl`
 invocation, so kubeconfig exec credential plugins do not inherit application credentials. It verifies the written key
 names and values. Existing Secret-consuming Deployments are restarted and awaited; during a fresh
 bootstrap, no rollout is attempted because GitOps will create the Deployments with the verified values.

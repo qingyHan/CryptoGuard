@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import numpy as np
-
-from tools.model.train_signal_model import TrainingDataset, split_dataset
+import pytest
+from tools.model.train_signal_model import TrainingDataset, normalize_features, split_dataset
+from tools.model.verify_signal_model import check_manifest
 
 
 def test_split_dataset_is_chronological_and_purges_label_overlap():
@@ -23,10 +24,38 @@ def test_split_dataset_is_chronological_and_purges_label_overlap():
         metadata={"timeframe": "1m", "horizonMinutes": 3},
     )
 
-    X_train, X_test, y_train, y_test = split_dataset(dataset)
+    x_train, x_test, y_train, y_test = split_dataset(dataset)
 
-    assert X_train[:, 0].max() < X_test[:, 0].min()
-    assert X_test[:, 0].min() - X_train[:, 0].max() == 4
+    assert x_train[:, 0].max() < x_test[:, 0].min()
+    assert x_test[:, 0].min() - x_train[:, 0].max() == 4
     assert set(y_train.tolist()) == {0, 1}
     assert set(y_test.tolist()) == {0, 1}
     assert dataset.metadata["validation"]["method"] == "CHRONOLOGICAL_PURGED_HOLDOUT"
+
+
+def test_normalize_features_rejects_invalid_market_facts():
+    with pytest.raises(ValueError, match="realizedVolatility20"):
+        normalize_features(
+            np.asarray([50.0]),
+            np.asarray([0.0]),
+            np.asarray([-0.1]),
+            ["FLAT"],
+        )
+
+    with pytest.raises(ValueError, match="trend"):
+        normalize_features(
+            np.asarray([50.0]),
+            np.asarray([0.0]),
+            np.asarray([0.1]),
+            ["UNKNOWN"],
+        )
+
+
+def test_manifest_rejects_machine_specific_artifact_path(tmp_path):
+    (tmp_path / "model.json").write_bytes(b"model")
+    (tmp_path / "model_registry_manifest.json").write_text(
+        '{"artifacts":{"model":"E:\\\\desktop\\\\model.json","modelSha256":"x"}}',
+        encoding="utf-8",
+    )
+    errors = check_manifest(tmp_path, strict=True)
+    assert any("not portable" in error for error in errors)

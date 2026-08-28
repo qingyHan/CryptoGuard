@@ -26,8 +26,6 @@ import java.util.List;
  * 是前视偏差——现实中无法在刚观测到的收盘价上成交，动量类策略收益会被系统性高估。
  * 序列末尾仍未成交的登记信号被丢弃（没有下一根 bar 可成交）。</p>
  *
- * @author System
- * @since 1.0.0
  */
 @Slf4j
 public class BacktestTradingEngine {

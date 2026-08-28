@@ -8,9 +8,6 @@ import java.lang.annotation.*;
  * 用于标记控制器或服务层方法，自动拦截并记录用户决策行为至 MySQL 数据库。
  * </p>
  *
- * @author Qingyang Han
- * @author Antigravity
- * @since 1.0.0
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

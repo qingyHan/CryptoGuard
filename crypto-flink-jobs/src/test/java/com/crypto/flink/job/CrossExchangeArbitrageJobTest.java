@@ -30,8 +30,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * 所有测试方法和 Javadoc 均采用中文编写。
  * </p>
  * 
- * @author Antigravity
- * @since 1.0.0
  */
 public class CrossExchangeArbitrageJobTest {
 

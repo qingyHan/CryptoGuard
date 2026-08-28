@@ -29,8 +29,6 @@ import java.util.UUID;
  * Python 或模型不可用时，Java 生成字段兼容且不调用模型的本地模板报告。
  * </p>
  *
- * @author Antigravity
- * @since 1.0.0
  */
 @Slf4j
 @Service

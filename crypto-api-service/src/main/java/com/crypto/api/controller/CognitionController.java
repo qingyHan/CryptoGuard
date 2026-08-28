@@ -28,7 +28,6 @@ import com.crypto.cognition.sandbox.ReplayShareService;
 import com.crypto.cognition.why.WhyEngineService;
 import com.crypto.cognition.why.model.WhyResponse;
 import com.crypto.common.entity.AlertRecord;
-import com.crypto.common.utils.DateTimeUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -54,6 +53,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 
 import com.crypto.cognition.ops.OpsCopilotService;
@@ -67,9 +67,6 @@ import com.crypto.cognition.report.MonthlyReviewService;
  * 历史 Dry-run 诊断沙箱以及反事实 (What-If) 指标轨迹对比回放。
  * </p>
  *
- * @author Qingyang Han
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @RestController
@@ -167,6 +164,11 @@ public class CognitionController {
             log.warn("未找到对应的预警记录，alertId={}", alertId);
             throw BusinessException.notFound("预警记录");
         }
+        if (alert.getTriggerTime() == null) {
+            // 追因查询必须围绕真实发生时间取证；不能用当前时间伪造历史窗口。
+            log.warn("预警缺少触发时间，拒绝构建追因证据图，alertId={}", alertId);
+            throw BusinessException.badRequest("预警缺少有效触发时间");
+        }
 
         String payloadJson = "";
         try {
@@ -179,7 +181,7 @@ public class CognitionController {
                 .eventId(alert.getAlertId())
                 .eventType(alert.getAlertType() != null ? alert.getAlertType().name() : "ALERT")
                 .symbol(alert.getSymbol())
-                .triggerTime(alert.getTriggerTime() != null ? alert.getTriggerTime() : DateTimeUtil.nowUtc())
+                .triggerTime(alert.getTriggerTime())
                 .message(alert.getMessage())
                 .payloadJson(payloadJson)
                 .build();
@@ -319,10 +321,12 @@ public class CognitionController {
         @Size(min = 8, max = 64)
         @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$")
         private String requestId;
+        @Pattern(regexp = "^(agent|facts_only)$")
+        private String mode = "agent";
     }
 
     /**
-     * 发起多轮智能对话（执行 ReAct 闭环思考行动观察循环，返回推理过程及答案）
+     * 发起多轮智能对话（执行受限调查循环，返回工具步骤及答案）
      */
     @PostMapping("/chat")
     public ResponseEntity<ApiResponse<JsonNode>> runChatSession(@Valid @RequestBody ChatRequest request) {
@@ -338,9 +342,13 @@ public class CognitionController {
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
+        payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, request.getRequestId(), "agent.chat");
         return forwardToPyPreservingConflict(
-                () -> cognitionPyClient.post(pythonPath("/api/cognition/chat"), payload),
+                () -> postToPy(pythonPath("/api/cognition/chat"), payload, principal),
                 "对话");
     }
 
@@ -389,9 +397,14 @@ public class CognitionController {
         payload.put("symbol", request.getSymbol() != null ? request.getSymbol() : "BTC-USDT");
         payload.put("query", request.getMessage());
         payload.put("requestId", request.getRequestId());
+        payload.put("mode", request.getMode() != null ? request.getMode() : "agent");
+        // 兼容旧版 sidecar 字段；启用签名密钥后 Python 只采信主体上下文头。
         payload.put("userId", userId);
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, request.getRequestId(), "agent.chat");
         try {
-            var upstream = cognitionPyClient.postStream(pythonPath("/api/cognition/chat/stream"), payload);
+            var upstream = postStreamToPy(
+                    pythonPath("/api/cognition/chat/stream"), payload, principal);
             StreamingResponseBody body = outputStream -> {
                 try (permit) {
                     cognitionPyClient.transferStream(upstream.body(), outputStream);
@@ -430,8 +443,11 @@ public class CognitionController {
 
     @GetMapping("/chat/sessions")
     public ApiResponse<JsonNode> listSessions() {
-        String q = userIdQuery();
-        return forwardToPy(() -> cognitionPyClient.get(pythonPath("/api/cognition/chat/sessions") + q), "会话列表");
+        Long userId = requireAuthenticatedUserId();
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, UUID.randomUUID().toString(), "agent.sessions");
+        return forwardToPy(
+                () -> getFromPy(pythonPath("/api/cognition/chat/sessions"), principal), "会话列表");
     }
 
     /**
@@ -440,11 +456,13 @@ public class CognitionController {
     @GetMapping("/chat/sessions/{sessionId}/messages")
     public ApiResponse<JsonNode> getSessionMessages(@PathVariable("sessionId") String sessionId) {
         requireValidSessionId(sessionId);
-        String q = userIdQuery();
+        Long userId = requireAuthenticatedUserId();
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, UUID.randomUUID().toString(), "agent.sessions");
         return forwardToPy(
-                () -> cognitionPyClient.get(
+                () -> getFromPy(
                         pythonPath("/api/cognition/chat/sessions/{sessionId}/messages",
-                                Map.of("sessionId", sessionId)) + q),
+                                Map.of("sessionId", sessionId)), principal),
                 "会话消息");
     }
 
@@ -454,10 +472,12 @@ public class CognitionController {
     @DeleteMapping("/chat/sessions/{sessionId}")
     public ResponseEntity<ApiResponse<JsonNode>> deleteSession(@PathVariable("sessionId") String sessionId) {
         requireValidSessionId(sessionId);
-        String q = userIdQuery();
+        Long userId = requireAuthenticatedUserId();
+        CognitionPyClient.PrincipalContext principal = principalContext(
+                userId, UUID.randomUUID().toString(), "agent.sessions");
         return forwardToPyPreservingConflict(
-                () -> cognitionPyClient.delete(pythonPath("/api/cognition/chat/sessions/{sessionId}",
-                        Map.of("sessionId", sessionId)) + q),
+                () -> deleteFromPy(pythonPath("/api/cognition/chat/sessions/{sessionId}",
+                        Map.of("sessionId", sessionId)), principal),
                 "删除会话");
     }
 
@@ -469,9 +489,40 @@ public class CognitionController {
         return CognitionRouteOwnership.require(javaPath).pythonPath(pathVariables);
     }
 
-    /** 当前登录用户 id 的查询串（?userId=N）；缺少登录态时拒绝继续转发。 */
-    private String userIdQuery() {
-        return "?userId=" + requireAuthenticatedUserId();
+    private CognitionPyClient.PrincipalContext principalContext(
+            Long userId, String requestId, String scope) {
+        if (userId == null) {
+            throw BusinessException.unauthenticated("缺少有效登录用户上下文");
+        }
+        return CognitionPyClient.PrincipalContext.user(userId, requestId, scope);
+    }
+
+    private JsonNode postToPy(String path, Object payload,
+            CognitionPyClient.PrincipalContext principal) throws CognitionPyClient.CognitionPyException {
+        return cognitionPyClient.isPrincipalSigningConfigured()
+                ? cognitionPyClient.post(path, payload, principal)
+                : cognitionPyClient.post(path, payload);
+    }
+
+    private java.net.http.HttpResponse<java.io.InputStream> postStreamToPy(String path, Object payload,
+            CognitionPyClient.PrincipalContext principal) throws CognitionPyClient.CognitionPyException {
+        return cognitionPyClient.isPrincipalSigningConfigured()
+                ? cognitionPyClient.postStream(path, payload, principal)
+                : cognitionPyClient.postStream(path, payload);
+    }
+
+    private JsonNode getFromPy(String path, CognitionPyClient.PrincipalContext principal)
+            throws CognitionPyClient.CognitionPyException {
+        return cognitionPyClient.isPrincipalSigningConfigured()
+                ? cognitionPyClient.get(path, principal)
+                : cognitionPyClient.get(path);
+    }
+
+    private JsonNode deleteFromPy(String path, CognitionPyClient.PrincipalContext principal)
+            throws CognitionPyClient.CognitionPyException {
+        return cognitionPyClient.isPrincipalSigningConfigured()
+                ? cognitionPyClient.delete(path, principal)
+                : cognitionPyClient.delete(path);
     }
 
     /** 统一的 Python Sidecar 转发包装：保留安全客户端状态，其余异常收敛为 503。 */

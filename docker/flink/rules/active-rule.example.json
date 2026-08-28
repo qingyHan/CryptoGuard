@@ -1,6 +1,6 @@
 {
   "ruleId": "btc-drop-volume",
-  "ruleVersion": "v1",
+  "ruleVersion": "rule-2026-08",
   "ruleName": "BTC 跌幅超过 2% 后放量 3 倍",
   "symbol": "BTC-USDT",
   "windowSizeMinutes": 5,

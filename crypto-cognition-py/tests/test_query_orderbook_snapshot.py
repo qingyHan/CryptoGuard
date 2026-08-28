@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from crypto_cognition_sidecar.agent.tool_registry import ToolRegistry
 from crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot import (
     QueryOrderbookSnapshotTool,
 )
@@ -46,6 +47,34 @@ async def test_orderbook_tool_returns_observed_snapshot_with_liquidity(monkeypat
     assert result["synthetic"] is False
     assert result["liquidity"] == {"relativeSpread": 0.000166}
     assert result["bids"] == [[60_000.0, 1.5]]
+
+
+@pytest.mark.asyncio
+async def test_registry_accepts_complete_orderbook_output(monkeypatch):
+    client = FakeJavaClient(
+        {
+            "symbol": "BTC-USDT",
+            "bids": [[60_000, 1.5]],
+            "asks": [[60_010, 2.0]],
+            "basePrice": 60_005,
+            "exchange": "binance",
+            "timestamp": 1_786_000_000_000,
+            "asOf": 1_786_000_000_000,
+            "staleness": 120,
+            "synthetic": False,
+            "provenance": "OBSERVED",
+            "liquidity": {"relativeSpread": 0.000166},
+        }
+    )
+    monkeypatch.setattr(
+        "crypto_cognition_sidecar.agent.tools.query_orderbook_snapshot.get_java_client",
+        lambda: client,
+    )
+
+    observation = await ToolRegistry().dispatch("query_orderbook_snapshot", {"symbol": "BTC-USDT"})
+
+    assert observation.success is True
+    assert observation.result["provenance"] == "OBSERVED"
 
 
 @pytest.mark.asyncio

@@ -72,8 +72,6 @@ import java.util.Objects;
  * --arbitrage.min.duration.ms 5000
  * </pre>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 public class CrossExchangeArbitrageJob {

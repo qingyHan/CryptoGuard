@@ -14,11 +14,11 @@ Java 只负责认证并透传服务端派生的用户身份。
 ```text
 src/crypto_cognition_sidecar/
 ├── api/                 # HTTP 契约、鉴权和路由适配器
-├── agent/               # ReAct 编排、会话与只读工具
+├── agent/               # 受限调查编排、会话与只读工具
 ├── cep/                 # 自然语言到受限 CEP IR
 ├── diagnostics/         # 数据质量与运维结构化诊断
 ├── integrations/java_api/ # Java 内部只读数据端口客户端
-├── llm/                 # 模型客户端、预算、缓存、日志与降级
+├── llm/                 # 受控模型调用、预算、日志与降级（不做跨请求内容缓存）
 ├── observability/       # Prometheus 指标
 ├── reporting/           # 月度复盘与报告聚合
 ├── why_engine/          # 证据约束的 Why 叙事
@@ -40,15 +40,20 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
 
-uvicorn crypto_cognition_sidecar.main:app --app-dir src --reload --port 8090
+python -m crypto_cognition_sidecar
 python -m ruff check src tests promptfoo
 python -m ruff format --check src tests promptfoo
 python -m pytest
 ```
 
-依赖只在 `pyproject.toml` 声明：`project.dependencies` 是运行时依赖，`dev` extra 是测试与静态检查依赖。
-Dockerfile 是 Sidecar 镜像的构建入口；根目录 `docker/` 与 `docker-compose.yml` 负责整个平台的运行编排，
-两者不是重复配置。
+Windows 使用 `py -3.12 -m venv .venv` 创建环境，并以
+`py -3.12 -m crypto_cognition_sidecar` 启动；启动入口固定为单 worker，避免
+Windows 事件循环和会话连接池被多进程重复初始化。
+
+依赖只在 `pyproject.toml` 声明：`project.dependencies` 是运行时依赖，`dev` extra 是测试与静态检查依赖；
+`uv.lock` 是由该声明生成并提交的传递依赖与哈希锁，更新依赖后必须重新锁定并运行完整门禁。
+Dockerfile 使用 `uv sync --frozen --no-dev` 构建可复现的 Sidecar 镜像；根目录 `docker/` 与
+`docker-compose.yml` 负责整个平台的运行编排，两者不是重复配置。
 
 根目录 `.env.example` 是 Compose/平台部署的输入，Compose 会把 `LLM_PRIMARY_*` 等平台变量映射为
 Sidecar 进程内的 `COGNITION_LLM_*`；本目录 `.env.example` 只用于脱离 Compose 单独启动 Sidecar，
@@ -59,6 +64,13 @@ Sidecar → Java 内部数据端口，两者职责不同且不得复用。轮换
 `*_ROTATION`，发送方始终只发送 active；临时 overlap 只能按
 `deploy/releases/prod/README.md` 的 prepare → activate → finalize 协议建立和清除。除 `/health` 和
 `/metrics` 外，Sidecar 路由需携带 `X-Internal-Token`，网络层仍应限制为内部可达。
+
+有状态 Agent 路由还要求 Java 网关提供独立的 `X-Cognition-Principal` 主体上下文。该头部是由
+`COGNITION_PRINCIPAL_SIGNING_SECRET` 生成的规范化 HMAC 信封，包含请求标识、主体类型、用户标识、
+scope 和有限有效期；Python 只采信签名中的 `userId`，不采信请求体或查询参数中的同名字段。
+`COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION` 仅用于轮换 overlap，发送方仍只使用 active。生产环境
+必须同时配置 active 签名密钥和内部令牌，并通过部署脚本的三阶段轮换流程更新；本地直接启动 Sidecar
+的受限脚本会显式关闭主体签名，避免绕过 Java 网关时误把开发参数当作可信身份。
 
 ## 内部端点
 
@@ -71,6 +83,9 @@ Sidecar → Java 内部数据端口，两者职责不同且不得复用。轮换
 | `POST /api/cognition/brief/generate` | 告警简报 |
 | `POST /api/cognition/review/monthly`、`/report/aggregate` | 报告叙事 |
 | `POST /api/cognition/dq/diagnose`、`/ops/diagnose` | 受控结构化诊断 |
+| `POST /internal/models/predict` | 校验工件身份后执行批量线性推断（不启动训练） |
+| `POST /internal/models/training-jobs` | 训练任务接纳入口；未配置独立 worker 时明确返回 `NOT_SCHEDULED` |
+| `GET /capabilities` | 各 AI 能力及其缺失原因（服务间鉴权） |
 | `GET /health`、`/ready`、`/metrics` | 存活、就绪和指标 |
 
 不存在公共案例库、反事实回放或交易执行路由。所有 LLM 调用必须经过 `llm/gateway.py`；所有外部

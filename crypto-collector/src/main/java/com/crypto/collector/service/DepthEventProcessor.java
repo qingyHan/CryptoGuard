@@ -29,8 +29,6 @@ import java.util.function.Supplier;
  *
  * <p>写入路径受 leadership gate 约束：非 leader 实例不写 Redis/Kafka，避免 split-brain 双写。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 @Slf4j
 @Component

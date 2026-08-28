@@ -7,9 +7,6 @@
  *
  * <p>选择 sessionStorage 而非 localStorage 是为了避免跨标签页污染，与
  * 1.3 战略规划中 "信号叠加切换状态保留 session 期间" 一致。</p>
- *
- * @author Qingyang Han
- * @since 1.3
  */
 import { ref, computed, watch } from 'vue'
 import { getModelSignals, getSupportResistanceLevels } from '@/api/analysis'

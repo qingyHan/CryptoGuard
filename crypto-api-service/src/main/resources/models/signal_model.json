@@ -1,0 +1,30 @@
+{
+  "version": "linear-bootstrap-2026-08",
+  "positiveLabel": "UP",
+  "negativeLabel": "DOWN",
+  "labelDefinition": "1=UP, 0=DOWN; neutral samples excluded",
+  "featurePreprocessingVersion": "signal-feature-preprocess",
+  "featureSpecDigest": "836f7d75621701789876f9cb1bf5dcda7d5b91e83f79535d8514e00b1cfde3f5",
+  "featureNames": [
+    "normalizedRsi",
+    "normalizedMacdRatio",
+    "normalizedRealizedVolatility",
+    "trendBias"
+  ],
+  "modelFamily": "logistic_regression",
+  "linearWeights": {
+    "normalizedRsi": 0.6,
+    "normalizedMacdRatio": 0.9,
+    "normalizedRealizedVolatility": -0.3,
+    "trendBias": 1.0
+  },
+  "bias": 0.0,
+  "metadata": {
+    "source": "bootstrap",
+    "trainingDataset": "bootstrap-no-historical-data",
+    "trainingWindow": "bootstrap-no-historical-data",
+    "sampleCount": 0,
+    "promotionEligible": false,
+    "generatedAt": "2026-08-28T14:05:26.237518+00:00"
+  }
+}

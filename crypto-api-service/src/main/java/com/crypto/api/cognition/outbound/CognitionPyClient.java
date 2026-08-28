@@ -21,8 +21,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.Map;
+import java.util.TreeMap;
+import javax.crypto.Mac;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -46,7 +52,6 @@ import java.util.concurrent.TimeoutException;
  * </ul>
  * </p>
  *
- * @author Qingyang Han
  */
 @Slf4j
 @Component
@@ -64,6 +69,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
     private final Duration timeout;
     private final Duration streamIdleTimeout;
     private final String internalToken;
+    private final String principalSigningSecret;
     private final MeterRegistry meterRegistry;
 
     @SuppressFBWarnings(
@@ -77,6 +83,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
             @Value("${cognition.py.timeout-ms:30000}") long timeoutMs,
             @Value("${cognition.py.stream-idle-timeout-ms:180000}") long streamIdleTimeoutMs,
             @Value("${cognition.py.outbound-token:}") String internalToken,
+            @Value("${cognition.py.principal-signing-secret:}") String principalSigningSecret,
             MeterRegistry meterRegistry) {
         this.objectMapper = objectMapper;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -84,6 +91,7 @@ public class CognitionPyClient implements CognitionSidecarGateway {
         this.timeout = Duration.ofMillis(Math.max(1000, timeoutMs));
         this.streamIdleTimeout = Duration.ofMillis(Math.max(1, streamIdleTimeoutMs));
         this.internalToken = internalToken == null ? "" : internalToken;
+        this.principalSigningSecret = principalSigningSecret == null ? "" : principalSigningSecret;
         this.meterRegistry = meterRegistry;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3))
@@ -93,11 +101,27 @@ public class CognitionPyClient implements CognitionSidecarGateway {
 
     CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
             String internalToken, MeterRegistry meterRegistry) {
-        this(objectMapper, baseUrl, enabled, timeoutMs, 180_000L, internalToken, meterRegistry);
+        this(objectMapper, baseUrl, enabled, timeoutMs, 180_000L, internalToken, "", meterRegistry);
+    }
+
+    CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
+            long streamIdleTimeoutMs, String internalToken, MeterRegistry meterRegistry) {
+        this(objectMapper, baseUrl, enabled, timeoutMs, streamIdleTimeoutMs, internalToken, "", meterRegistry);
+    }
+
+    CognitionPyClient(ObjectMapper objectMapper, String baseUrl, boolean enabled, long timeoutMs,
+            String internalToken, String principalSigningSecret, MeterRegistry meterRegistry) {
+        this(objectMapper, baseUrl, enabled, timeoutMs, 180_000L, internalToken,
+                principalSigningSecret, meterRegistry);
     }
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /** 是否已配置独立的主体上下文签名密钥。生产环境必须为 true。 */
+    public boolean isPrincipalSigningConfigured() {
+        return !principalSigningSecret.isBlank();
     }
 
     public String getBaseUrl() {
@@ -118,9 +142,14 @@ public class CognitionPyClient implements CognitionSidecarGateway {
 
     /** GET 调用；返回原始 JsonNode。 */
     public JsonNode get(String path) throws CognitionPyException {
+        return get(path, null);
+    }
+
+    /** GET 调用，并可附带经过签名的终端用户上下文。 */
+    public JsonNode get(String path, PrincipalContext principalContext) throws CognitionPyException {
         ensureEnabled(path, "GET");
         try {
-            HttpResponse<String> resp = doGet(path, timeout);
+            HttpResponse<String> resp = doGet(path, timeout, principalContext);
             assertOk(path, resp);
             JsonNode result = objectMapper.readTree(resp.body());
             record(path, "GET", "success");
@@ -136,18 +165,22 @@ public class CognitionPyClient implements CognitionSidecarGateway {
 
     /** POST 调用；body 为任意 Java 对象（用 Jackson 序列化）。 */
     public JsonNode post(String path, Object body) throws CognitionPyException {
+        return post(path, body, (PrincipalContext) null);
+    }
+
+    /** POST 调用，并可附带经过签名的终端用户上下文。 */
+    public JsonNode post(String path, Object body, PrincipalContext principalContext)
+            throws CognitionPyException {
         ensureEnabled(path, "POST");
         try {
             String json = body == null ? "{}" : objectMapper.writeValueAsString(body);
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .header("X-Internal-Caller", "crypto-api/1.0")
+                    .header("X-Internal-Caller", "crypto-api")
                     .timeout(timeout)
                     .POST(HttpRequest.BodyPublishers.ofString(json));
-            if (!internalToken.isEmpty()) {
-                reqBuilder.header("X-Internal-Token", internalToken);
-            }
+            applyAuthenticationHeaders(reqBuilder, principalContext);
             HttpResponse<String> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
             assertOk(path, resp);
             JsonNode result = objectMapper.readTree(resp.body());
@@ -167,18 +200,22 @@ public class CognitionPyClient implements CognitionSidecarGateway {
      * transferStream 在终态统一关闭上游并记录完整生命周期。
      */
     public HttpResponse<InputStream> postStream(String path, Object body) throws CognitionPyException {
+        return postStream(path, body, null);
+    }
+
+    /** 打开 Sidecar SSE 流，并可附带经过签名的终端用户上下文。 */
+    public HttpResponse<InputStream> postStream(String path, Object body, PrincipalContext principalContext)
+            throws CognitionPyException {
         ensureEnabled(path, "POST_STREAM");
         try {
             String json = body == null ? "{}" : objectMapper.writeValueAsString(body);
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
-                    .header("X-Internal-Caller", "crypto-api/1.0")
+                    .header("X-Internal-Caller", "crypto-api")
                     .timeout(timeout)
                     .POST(HttpRequest.BodyPublishers.ofString(json));
-            if (!internalToken.isEmpty()) {
-                reqBuilder.header("X-Internal-Token", internalToken);
-            }
+            applyAuthenticationHeaders(reqBuilder, principalContext);
             HttpResponse<InputStream> response = httpClient.send(
                     reqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -337,16 +374,19 @@ public class CognitionPyClient implements CognitionSidecarGateway {
 
     /** DELETE 调用；返回原始 JsonNode。 */
     public JsonNode delete(String path) throws CognitionPyException {
+        return delete(path, null);
+    }
+
+    /** DELETE 调用，并可附带经过签名的终端用户上下文。 */
+    public JsonNode delete(String path, PrincipalContext principalContext) throws CognitionPyException {
         ensureEnabled(path, "DELETE");
         try {
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                     .header("Accept", "application/json")
-                    .header("X-Internal-Caller", "crypto-api/1.0")
+                    .header("X-Internal-Caller", "crypto-api")
                     .timeout(timeout)
                     .DELETE();
-            if (!internalToken.isEmpty()) {
-                reqBuilder.header("X-Internal-Token", internalToken);
-            }
+            applyAuthenticationHeaders(reqBuilder, principalContext);
             HttpResponse<String> resp = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
             assertOk(path, resp);
             JsonNode result = objectMapper.readTree(resp.body());
@@ -402,15 +442,70 @@ public class CognitionPyClient implements CognitionSidecarGateway {
     }
 
     private HttpResponse<String> doGet(String path, Duration to) throws Exception {
+        return doGet(path, to, null);
+    }
+
+    private HttpResponse<String> doGet(String path, Duration to, PrincipalContext principalContext)
+            throws Exception {
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(baseUrl + path))
                 .header("Accept", "application/json")
-                .header("X-Internal-Caller", "crypto-api/1.0")
+                .header("X-Internal-Caller", "crypto-api")
                 .timeout(to)
                 .GET();
-        if (!internalToken.isEmpty()) {
-            reqBuilder.header("X-Internal-Token", internalToken);
-        }
+        applyAuthenticationHeaders(reqBuilder, principalContext);
         return httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void applyAuthenticationHeaders(HttpRequest.Builder request, PrincipalContext principalContext) {
+        if (!internalToken.isEmpty()) {
+            request.header("X-Internal-Token", internalToken);
+        }
+        if (principalContext != null && !principalSigningSecret.isBlank()) {
+            request.header("X-Cognition-Principal", signPrincipalContext(principalContext));
+        }
+    }
+
+    private String signPrincipalContext(PrincipalContext context) {
+        if (context.requestId() == null || context.requestId().isBlank()
+                || context.principalType() == null || context.principalType().isBlank()
+                || context.scope() == null || context.scope().isBlank()
+                || context.expiresAt() <= context.issuedAt()) {
+            throw new IllegalArgumentException("invalid cognition principal context");
+        }
+        Map<String, Object> payload = new TreeMap<>();
+        payload.put("expiresAt", context.expiresAt());
+        payload.put("issuedAt", context.issuedAt());
+        payload.put("principalType", context.principalType());
+        payload.put("requestId", context.requestId());
+        payload.put("scope", context.scope());
+        payload.put("userId", context.userId());
+        try {
+            byte[] canonical = objectMapper.writeValueAsBytes(payload);
+            String encodedPayload = Base64.getUrlEncoder().withoutPadding().encodeToString(canonical);
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(
+                    principalSigningSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String signature = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    mac.doFinal(encodedPayload.getBytes(StandardCharsets.US_ASCII)));
+            return encodedPayload + "." + signature;
+        } catch (GeneralSecurityException | IOException exception) {
+            throw new IllegalStateException("cognition principal context signing failed", exception);
+        }
+    }
+
+    /** Java 网关向 Python 传递的不可伪造主体上下文。时间字段使用 epoch seconds。 */
+    public record PrincipalContext(
+            String requestId,
+            String principalType,
+            Long userId,
+            String scope,
+            long issuedAt,
+            long expiresAt
+    ) {
+        public static PrincipalContext user(long userId, String requestId, String scope) {
+            long issuedAt = Instant.now().getEpochSecond();
+            return new PrincipalContext(requestId, "USER", userId, scope, issuedAt, issuedAt + 90);
+        }
     }
 
     private CognitionPyException upstreamException(

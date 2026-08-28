@@ -21,7 +21,9 @@ class FetchOnChainNearTool(AbstractTool):
                     "window_seconds": {"type": "integer", "default": 300, "maximum": 3600},
                 },
                 "required": ["symbol", "ts"],
+                "additionalProperties": False,
             },
+            output_schema={"type": "object", "additionalProperties": True},
             cost_tokens_estimate=0,
             latency_p95_ms=200,
         )

@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * 机器学习模型预测信号的 SPI 接口。
  * <p>
- * 用于在事件发生时刻查询当时决策模型、ONNX 模型或套利规则输出的预测评分及方向建议。
+ * 用于在事件发生时刻查询当时决策模型、线性模型或套利规则输出的预测评分及方向建议。
  * </p>
  */
 public interface ModelPredictionSource {

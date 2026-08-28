@@ -838,7 +838,7 @@
     ]
   },
   "timezone": "browser",
-  "title": "Crypto 智能分析平台 v2.1 - LLM 成本与时延审计面板",
+  "title": "Crypto 智能分析平台 - LLM 成本与时延审计面板",
   "uid": "llm-audit-dashboard",
   "version": 1
 }

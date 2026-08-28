@@ -136,7 +136,7 @@ class ModelTrainingPersistenceServiceTest {
     private ModelVersionRegistry.ModelRegistryRegistration registration() {
         return new ModelVersionRegistry.ModelRegistryRegistration(
                 "candidate", "dl-v1", "dl-v1.real-1", "technical-1m-v1",
-                "2026-07-01..2026-07-31", "/tmp/model.onnx", "hash",
+                "2026-07-01..2026-07-31", "/tmp/model.json", "hash",
                 "clickhouse://dataset", "{}", "CANDIDATE", "ops", "validated run");
     }
 

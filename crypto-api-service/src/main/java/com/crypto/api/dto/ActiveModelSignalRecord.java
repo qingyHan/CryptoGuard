@@ -36,8 +36,8 @@ public record ActiveModelSignalRecord(
             String recommendationStatus,
             LocalDateTime updatedAt) {
         this(stdSymbol, "1m", ts, modelName, signal, score, gateStatus, gateAction, recommendationStatus, updatedAt,
-                modelName == null ? "unknown-model.v1" : modelName + ".v1",
-                "technical-1m-v1", ts, "unknown-training-window");
+                modelName == null ? "unknown-model" : modelName,
+                "technical-1m", ts, "unknown-training-window");
     }
 
     public ActiveModelSignalRecord(

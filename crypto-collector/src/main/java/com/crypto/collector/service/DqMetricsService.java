@@ -26,8 +26,6 @@ import java.util.concurrent.atomic.AtomicLong;
      * <h3>提取背景</h3>
  * 原散布在 {@code DataCollectorService} 的 DQ/Latency 相关方法按 SRP 提取为独立 Bean。
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 @Service

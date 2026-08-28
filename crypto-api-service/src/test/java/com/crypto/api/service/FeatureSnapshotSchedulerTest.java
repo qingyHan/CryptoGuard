@@ -57,8 +57,8 @@ class FeatureSnapshotSchedulerTest {
                 immediateCoordinator);
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
-        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
-                .thenReturn(buildKlines(latestTime, new BigDecimal("-5")));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(latestTime, new BigDecimal("-5"), 1));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(false);
 
         scheduler.buildFeatureSnapshots();
@@ -71,9 +71,12 @@ class FeatureSnapshotSchedulerTest {
         assertEquals("1m", record.timeframe());
         assertEquals(latestTime, record.ts());
         assertEquals(new BigDecimal("0E-8"), record.vol());
-        assertEquals("technical-1m-v1", record.featureVersion());
-        assertEquals(latestTime.minusMinutes(39), record.sourceWindowStart());
-        assertEquals(40, record.lookbackBars());
+        assertEquals("technical-1m", record.featureVersion());
+        assertEquals(latestTime.minusMinutes(119), record.sourceWindowStart());
+        assertEquals(120, record.lookbackBars());
+        assertNotNull(record.macdRatio());
+        assertNotNull(record.realizedVolatility20());
+        assertEquals("1m", record.timeframe());
         assertEquals(64, record.featureSetHash().length());
     }
 
@@ -93,8 +96,8 @@ class FeatureSnapshotSchedulerTest {
                 immediateCoordinator);
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
-        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
-                .thenReturn(buildKlines(latestTime, new BigDecimal("100")));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(latestTime, new BigDecimal("100"), 1));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(true);
 
         scheduler.buildFeatureSnapshots();
@@ -118,10 +121,10 @@ class FeatureSnapshotSchedulerTest {
                 immediateCoordinator);
 
         LocalDateTime latestTime = LocalDateTime.of(2026, 4, 16, 20, 0);
-        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(40)))
-                .thenReturn(buildKlines(latestTime, new BigDecimal("100")));
-        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("5m"), isNull(), isNull(), eq(40)))
-                .thenReturn(buildKlines(latestTime, new BigDecimal("120")));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("1m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(latestTime, new BigDecimal("100"), 1));
+        when(clickHouseRepository.queryCanonicalKlineData(eq("BTC-USDT"), eq("5m"), isNull(), isNull(), eq(120)))
+                .thenReturn(buildKlines(latestTime, new BigDecimal("120"), 5));
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "1m", latestTime)).thenReturn(false);
         when(featureModelRepository.existsFeatureSnapshot("BTC-USDT", "5m", latestTime)).thenReturn(false);
 
@@ -135,21 +138,21 @@ class FeatureSnapshotSchedulerTest {
         assertEquals(List.of("1m", "5m"), timeframes);
     }
 
-    private List<KlineData> buildKlines(LocalDateTime latestOpenTime, BigDecimal latestVolume) {
+    private List<KlineData> buildKlines(LocalDateTime latestOpenTime, BigDecimal latestVolume, int intervalMinutes) {
         List<KlineData> klines = new ArrayList<>();
-        LocalDateTime start = latestOpenTime.minusMinutes(39);
-        for (int i = 0; i < 40; i++) {
-            LocalDateTime openTime = start.plusMinutes(i);
+        LocalDateTime start = latestOpenTime.minusMinutes((120L - 1) * intervalMinutes);
+        for (int i = 0; i < 120; i++) {
+            LocalDateTime openTime = start.plusMinutes((long) i * intervalMinutes);
             klines.add(KlineData.builder()
                     .symbol("BTC-USDT")
-                    .interval("1m")
+                    .interval(intervalMinutes + "m")
                     .openTime(openTime)
-                    .closeTime(openTime.plusSeconds(59))
+                    .closeTime(openTime.plusMinutes(intervalMinutes).minusSeconds(1))
                     .open(BigDecimal.valueOf(100 + i))
                     .high(BigDecimal.valueOf(101 + i))
                     .low(BigDecimal.valueOf(99 + i))
                     .close(BigDecimal.valueOf(100 + i))
-                    .volume(i == 39 ? latestVolume : BigDecimal.valueOf(10 + i))
+                    .volume(i == 119 ? latestVolume : BigDecimal.valueOf(10 + i))
                     .quoteVolume(BigDecimal.valueOf(1000 + i))
                     .trades(10 + i)
                     .build());

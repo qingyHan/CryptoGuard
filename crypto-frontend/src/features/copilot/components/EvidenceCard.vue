@@ -138,11 +138,14 @@
           <div class="analogy-field">
             <span class="label">30min 后资产变幅:</span>
             <span
+              v-if="caseOutcomePct !== null"
               class="value font-bold"
-              :class="(parsedPayload.postOutcomePct || 0) >= 0 ? 'text-up' : 'text-down'"
+              :class="caseOutcomePct >= 0 ? 'text-up' : 'text-down'"
             >
-              {{ (parsedPayload.postOutcomePct || 0) >= 0 ? '+' : ''
-              }}{{ (parsedPayload.postOutcomePct || 0).toFixed(2) }}%
+              {{ caseOutcomePct >= 0 ? '+' : '' }}{{ (caseOutcomePct * 100).toFixed(2) }}%
+            </span>
+            <span v-else class="value outcome-pending">
+              {{ caseOutcomeStatusLabel }}
             </span>
           </div>
         </div>
@@ -252,6 +255,25 @@ const parsedPayload = computed(() => {
     devWarn('解析节点 payload 失败:', e)
     return {}
   }
+})
+
+const caseOutcomePct = computed(() => {
+  if (props.node.nodeType !== 'CASE_HISTORY') return null
+  const value = Number(parsedPayload.value?.postOutcomePct ?? parsedPayload.value?.post_outcome_pct)
+  return Number.isFinite(value) ? value : null
+})
+
+const caseOutcomeStatusLabel = computed(() => {
+  const status = String(
+    parsedPayload.value?.outcomeStatus ?? parsedPayload.value?.outcome_status ?? 'UNAVAILABLE'
+  ).toUpperCase()
+  return (
+    {
+      WAITING_DATA: '待结算',
+      UNAVAILABLE: '不可用',
+      MATURED: '结果缺失'
+    }[status] || '结果未知'
+  )
 })
 
 // 帮助函数：节点类型名称与颜色映射
@@ -495,6 +517,11 @@ const similarityGaugeOption = computed(() => {
   font-size: 11px;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
+}
+
+.outcome-pending {
+  color: var(--color-text-secondary);
+  font-weight: 600;
 }
 
 .header-right {

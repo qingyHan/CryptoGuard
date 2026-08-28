@@ -107,6 +107,9 @@ $env:JAVA_API_BASE_URL = "http://127.0.0.1:18080"
 $env:JAVA_API_INTERNAL_TOKEN = if ($values.ContainsKey("JAVA_API_INTERNAL_TOKEN")) { $values["JAVA_API_INTERNAL_TOKEN"] } else { "local-java-disabled" }
 $env:COGNITION_PY_INTERNAL_TOKEN = if ($values.ContainsKey("COGNITION_PY_INTERNAL_TOKEN")) { $values["COGNITION_PY_INTERNAL_TOKEN"] } else { "local-cognition-token" }
 $env:COGNITION_PY_INTERNAL_TOKEN_ROTATION = ""
+# 受限本地模式不经过 Java 网关，不启用主体签名校验；生产部署必须显式注入该密钥。
+$env:COGNITION_PRINCIPAL_SIGNING_SECRET = ""
+$env:COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION = ""
 $env:COGNITION_LOCAL_NO_LLM = "true"
 # Pydantic 设置会将仓库 .env 作为回退来源；显式清空所有 LLM 别名，确保受限阶段不会
 # 从该文件或机器环境继承模型提供商密钥。

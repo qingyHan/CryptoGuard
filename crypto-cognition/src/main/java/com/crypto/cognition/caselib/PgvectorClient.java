@@ -27,6 +27,9 @@ import java.util.List;
 @Repository
 public class PgvectorClient {
 
+    public static final String REPRESENTATION_VERSION = "case-technical-30d-l2-2026-08";
+    public static final String REPRESENTATION_DIGEST = "a0f77871005dfdf6b60a8e37677830b6351041fc7c81f1970afe1d8d27a57011";
+
     private final JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -59,8 +62,9 @@ public class PgvectorClient {
      */
     public boolean save(CaseRecord record) {
         String sql = "INSERT INTO cog_case_library " +
-                "(case_id, symbol, trigger_time, event_type, message, feature_vector, status, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?::vector, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
+                "(case_id, symbol, trigger_time, event_type, message, feature_vector, " +
+                "representation_version, representation_digest, representation_vector, status, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?::vector, ?, ?, ?::vector, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
         
         try {
             String vectorStr = toPgVectorString(record.getFeatureVector());
@@ -70,6 +74,9 @@ public class PgvectorClient {
                     Timestamp.valueOf(record.getTriggerTime()),
                     record.getEventType(),
                     record.getMessage(),
+                    vectorStr,
+                    REPRESENTATION_VERSION,
+                    REPRESENTATION_DIGEST,
                     vectorStr,
                     record.getStatus()
             );
@@ -82,11 +89,8 @@ public class PgvectorClient {
     }
 
     /**
-     * 根据输入特征向量，使用余弦相似度召回最接近的 Top-K 个已回标历史案例。
-     * <p>
-     * 采用 pgvector 官方推荐的余弦距离操作符 `<=>` 进行相似度计算：
-     * <code>Cosine Similarity = 1.0 - Cosine Distance</code>
-     * </p>
+     * 根据输入特征向量，使用同一表征摘要下的 L2 距离召回 Top-K 个已回标案例。
+     * 相似度展示为 {@code 1 / (1 + distance)}，只用于排序和解释，不与旧 cosine 分数混用。
      *
      * @param queryVector 30 维查询特征向量
      * @param k           召回数量
@@ -96,18 +100,20 @@ public class PgvectorClient {
         String sql = "SELECT case_id, symbol, trigger_time, event_type, message, " +
                 "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
                 "status, created_at, updated_at, " +
-                "1.0 - (feature_vector <=> ?::vector) AS similarity " +
+                "1.0 / (1.0 + (representation_vector <-> ?::vector)) AS similarity " +
                 "FROM cog_case_library " +
-                "WHERE status = 'COMPLETED' " +
-                "ORDER BY feature_vector <=> ?::vector " +
+                "WHERE status = 'COMPLETED' AND representation_vector IS NOT NULL " +
+                "AND representation_digest = ? " +
+                "ORDER BY representation_vector <-> ?::vector " +
                 "LIMIT ?";
 
         long startTime = System.currentTimeMillis();
         try {
             String vectorStr = toPgVectorString(queryVector);
-            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(), vectorStr, vectorStr, k);
+            List<CaseRecord> results = jdbcTemplate.query(sql, new CaseRecordRowMapper(),
+                    vectorStr, REPRESENTATION_DIGEST, vectorStr, k);
             long cost = System.currentTimeMillis() - startTime;
-            log.info("pgvector 余弦距离查询完成: 召回数量={}, 耗时={}ms", results.size(), cost);
+            log.info("pgvector L2 距离查询完成: 召回数量={}, 耗时={}ms", results.size(), cost);
             return results;
         } catch (Exception e) {
             log.error("查询 pgvector 相似案例失败, error={}", e.getMessage(), e);
@@ -126,7 +132,7 @@ public class PgvectorClient {
                 "post_return_30m, post_return_2h, max_drawdown_30m, max_drawdown_2h, " +
                 "status, created_at, updated_at, 1.0 AS similarity " +
                 "FROM cog_case_library " +
-                "WHERE status = 'PENDING' AND trigger_time <= ? " +
+                "WHERE status IN ('PENDING', 'WAITING_DATA') AND trigger_time <= ? " +
                 "ORDER BY trigger_time ASC";
         
         try {

@@ -2,7 +2,7 @@
 
 > **本文定位**：项目的常青架构说明——讲"系统是什么、数据怎么流"。
 > 当前任务和验收口径见 `../plans/roadmap.md`；历史审查证据见 `../reviews/`。
-> 最近源码级核实：2026-08-13。凡与历史文档冲突处，以当前源码与可执行契约为准。
+> 最近源码级核实：2026-08-29。凡与历史文档冲突处，以当前源码与可执行契约为准。
 
 ---
 
@@ -25,7 +25,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 1. **实时数据工程** — 三所采集、Kafka 解耦、Flink ODS/DWD/DWS/ADS 分层
 2. **可信度治理** — DQ 四级质量门、跨源证伪、滚动信任分、隔离台、自愈闭环
 3. **分析产品化** — 行情/套利/告警/策略/回测/模拟盘/血缘/存储治理/监控
-4. **可追溯智能** — Why 引擎、ReAct Agent、证据图谱、案例库 RAG、决策质量 KPI
+4. **可追溯智能** — Why 引擎、受限调查工作流、证据图谱、案例库 RAG、决策质量 KPI
 
 ---
 
@@ -35,7 +35,7 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 |---|---|
 | 规模 | Maven 5 模块 + Python sidecar/SDK + Vue 工作台；精确文件数进入带日期审查，不在架构文档固化 |
 | 构建 | Maven 5 模块；**JDK 21 强制**（enforcer 锁 `[21,24)`，Lombok 在 24+ 崩溃） |
-| 后端 | Spring Boot 3.5.11、Flink 2.0.0、Kafka 3.9.0、MyBatis-Plus + Druid、ONNX Runtime |
+| 后端 | Spring Boot 3.5.11、Flink 2.0.0、Kafka 3.9.0、MyBatis-Plus + Druid；学习型模型由 Python Sidecar 推断，Java 负责模型选择、结果校验与业务裁决 |
 | AI 侧 | FastAPI + openai SDK + asyncpg + Redis + tenacity |
 | 前端 | Vue 3.4 + Vite 8 + Pinia 2 + Element Plus 2.5 + ECharts 5 + STOMP/SockJS（纯 JS） |
 
@@ -44,11 +44,11 @@ CryptoGuard 是一个端到端的加密资产实时智能分析平台：从多�
 | `crypto-common` | 共享 DTO、`KafkaTopics` 契约（topic 生命周期单一事实源）、`RedisKeys`、`SourceConstants` |
 | `crypto-collector` | 三所 WebSocket 采集、源健康、融合定价、Kafka 生产 |
 | `crypto-flink-jobs` | 实时 ETL / DQ 门禁 / K 线 / 特征 / 信任分 / 交叉证伪 |
-| `crypto-api-service` | REST/WebSocket 门面、业务服务、ONNX 推理、认知网关（27 个 Controller） |
+| `crypto-api-service` | REST/WebSocket 门面、业务服务、模型选择/结果校验/业务裁决、认知网关 |
 | `crypto-cognition` | Java 确定性认知能力、出站端口与迁移期降级实现 |
 | `crypto-cognition-py` | Agent/LLM/Why/CEP/诊断/报告 AI 主路径（:8090）；K8s 独立 Deployment/ClusterIP Service |
 | `crypto-cognition-sdk` | Java 公共认知 API 的类型化异步客户端 |
-| `crypto-frontend` | 13 个受保护工作台 + 登录/注册/404 三个公开入口 |
+| `crypto-frontend` | 受保护工作台与登录、注册、404 等公开入口 |
 
 ---
 
@@ -61,21 +61,22 @@ OKX / Binance / Bybit (WebSocket)
  │ · TradeEventEnricher（DQ 打分） │
  │ · FusionPriceEngine（加权中位数融合，每 1s） ├─► Redis 热状态
  │ └─► ClickHouse dws_fused_ticker_1s
- ▼ Kafka（9 topic）
+ ▼ Kafka（原始与派生 topic）
  │
- ▼ crypto-flink-jobs（7 个核心作业）
+ ▼ crypto-flink-jobs（核心流处理作业）
  │
  ├─► ClickHouse（ODS / DWD / DWS / ADS / COG）
  ├─► Redis（信任分、K 线、价格）
  └─► Kafka（下游 topic）
  │
- ▼ crypto-api-service ── ONNX 推理 / 调度 / 风控 / 回测撮合
+ ▼ crypto-api-service ── 模型选择 / 结果校验 / 业务裁决 / 调度 / 风控 / 回测撮合
  │ ├── MySQL（Flyway 管理的业务状态与审计）
  │ ├── PostgreSQL pgvector（Java 拥有的案例库）
  │ ├── STOMP WebSocket 推送
  │ └── /api/internal/** ◄──┐
  │ │ X-Internal-Token（双向独立密钥，fail-closed）
  │ crypto-cognition-py ─────────┘
+ │ └─ Python 原生线性模型推断、Agent/LLM 与认知编排
  │ └── PostgreSQL（Sidecar 拥有的对话会话）
  ▼
 crypto-frontend (Vue3) / nginx
@@ -171,7 +172,7 @@ collector/API 共享的 source/fusion、DQ 汇总、source-health 与 last-seen 
 | 可选 | CrossExchangeArbitrageJob | `FLINK_INCLUDE_ARBITRAGE_JOB`，默认 **false** |
 | 可选 | CepRuleRuntimeJob | `FLINK_INCLUDE_CEP_JOB`；`crypto-kline` → `crypto-alerts` + `crypto-kline-late`，默认 **false** |
 
-常驻提交 7 个核心作业；价格突破、波动率与量能告警统一由 `KlineAggregationJob` 内置
+常驻提交核心流处理作业；价格突破、波动率与量能告警统一由 `KlineAggregationJob` 内置
 `EnhancedAlertEngine` 负责。原 `PriceAnomalyDetectionJob` / `VolumeAnalysisJob` / `PriceCepAlertJob`
 已删除，避免保留不部署的重复实现。旧 `DwdToKlineAggJob` 会把查询结果整体装入 JVM
 并在算子中直接写库，现已删除；有界 JDBC Source 的 `HistoryBackfillJob` 是唯一手动回填入口。
@@ -240,8 +241,8 @@ L4 跨源证伪 CrossSourceValidator（生产至少 3 个源）
 
 ```text
 FeatureSnapshotScheduler → ads_feature_snapshot_1m
- → RuleBasedSignalScheduler（baseline stat-v1 / canary dl-v1 灰度采样）
- → OnnxInferenceService（读写锁热换模 + 输入输出契约校验）
+ → RuleBasedSignalScheduler（确定性规则基线 + candidate sidecar 灰度采样）
+ → ModelPredictionClient（将已校验快照送至 Python sidecar，核对工件/特征身份）
  → ads_model_signal_1m
  → SignalOutcomeEvaluationScheduler（5min）→ ads_signal_outcome_eval_1m
  → /api/analysis/model/outcomes（带 sampleCount / outcomeCoverage / syntheticExposure / provenance）
@@ -256,7 +257,7 @@ FeatureSnapshotScheduler → ads_feature_snapshot_1m
 horizon 和 lookback 范围；响应回显规范化后的实际过滤值，避免报告把不同策略或账户的样本混为一体。
 
 配套：`ModelVersionRegistry`（注册 → 审批 → 晋升 → 回滚，全事务 + 审计）、
-`RuleBasedSignalScheduler` 的统计漂移记录、`ModelGateMonitorService`（发布闸门）。仓库内置的 baseline/ONNX
+`RuleBasedSignalScheduler` 的统计漂移记录、`ModelGateMonitorService`（发布闸门）。仓库内置的 baseline/线性模型
 均是 synthetic/bootstrap 产物。默认关闭的 ADMIN/OPS 受控训练可从固定 ClickHouse 数据集生成并验证候选产物，
 只注册 `CANDIDATE`；read-only shadow 会以受治理 packaged baseline 与候选 artifact 做 feature/window 对齐比较并写入
 不可变审计。**未实现且禁止**的是自动调度训练、自动审批和自动晋升；任何 `APPROVED → ACTIVE` 仍需人工操作，
@@ -296,16 +297,17 @@ LLM 返回越出受控 cause/action/置信度范围时不得直接成为 API 事
 > 调用失败、响应越界和确定性降级。两个指标均只接受受控低基数标签，不写用户、会话或异常消息。
 > HTTP 响应不再把“具备降级能力”错标为“本次已降级”。
 
-**Python Agent**：单循环原生 function-calling ReAct（非多智能体；`/agent/federate` 四智能体已于 2026-06-08 退役）。护栏 = 最多 4 步 + 30k token/会话 + 单工具 15s + 历史窗口 4 条。项目事实工具经 `/api/internal/**` 读取 Java 数据；`recall_similar_cases` 也通过 Java 案例库端口召回。`query_funding_rate` 先读 Java/ClickHouse 小时历史，只有历史不可用或无样本时才降级读取 Binance 公共接口，并显式返回降级原因。
+**Python Agent**：基于 LangGraph StateGraph 的单 Agent 受限调查工作流（非多智能体；`/agent/federate` 四智能体已于 2026-06-08 退役）。护栏 = 最多 4 步 + 30k token/会话 + 单工具 15s + 历史窗口 4 条。项目事实工具经 `/api/internal/**` 读取 Java 数据；`recall_similar_cases` 也通过 Java 案例库端口召回。`query_funding_rate` 只读取 Java/ClickHouse 小时历史；历史不可用或无样本时返回明确缺失状态，不在 Sidecar 直连公共交易所。
 
-**Sidecar LLM 调用统一经 Python gateway**：缓存 → 预算 → primary → secondary → 模板五步降级，并写入
+**Sidecar LLM 调用统一经 Python gateway**：预算 → primary → secondary → 模板四步降级；不保留跨请求的
+LLM 内容缓存，并写入
 `cog_llm_call_log`。Java 中已无 LLM 客户端、Prompt 或模型密钥配置；CEP dry-run、扩缩容建议等确定性计算不调用
 LLM。成本按 `COGNITION_LLM_PRICE_*_PER_1M_USD` 折算；**未配置单价时 `cost_usd` 保持 0 且
 `status=unpriced`**，不用估算值冒充真实成本。
 
 ### 4.9 前端
 
-16 条页面懒加载路由（13 个受保护工作台 + 3 个公开入口）；views 已薄壳化（除 Login），实现下沉到
+页面采用懒加载路由；views 已薄壳化（除 Login），实现下沉到
 `features/<domain>/`。WebSocket 客户端有连接引用计数（避免单个 Workspace 卸载导致全员断线）、
 指数退避 3s→30s + jitter、feature 级懒订阅。Pinia 的 app/market store 持有运行态，Copilot launch store
 只传递下一次路由跳转的富上下文且消费即清空；Sidecar 仍是会话与消息唯一所有者。`realtimePrices` 用

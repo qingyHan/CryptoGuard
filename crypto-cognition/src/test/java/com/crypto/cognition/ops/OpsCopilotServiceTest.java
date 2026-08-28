@@ -19,7 +19,6 @@ import static org.mockito.Mockito.*;
 /**
  * OpsCopilotService 单元测试类
  *
- * @author Qingyang Han
  */
 @ExtendWith(MockitoExtension.class)
 public class OpsCopilotServiceTest {
@@ -59,7 +58,7 @@ public class OpsCopilotServiceTest {
         // Arrange
         String serviceName = "crypto-api-service";
         String errorMessage = "java.lang.OutOfMemoryError: Java heap space";
-        String stackTrace = "at com.crypto.api.service.OnnxInferenceService.infer(OnnxInferenceService.java:45)\n" +
+        String stackTrace = "at com.crypto.api.service.FeatureSnapshotScheduler.buildRecord(FeatureSnapshotScheduler.java:145)\n" +
                 "at com.crypto.api.controller.CognitionController.diagnoseDqAnomalies(CognitionController.java:400)";
 
         OpsCopilotService.DiagnosisResult sidecarResponse = OpsCopilotService.DiagnosisResult.builder()

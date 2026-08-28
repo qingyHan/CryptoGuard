@@ -14,8 +14,6 @@ import java.util.List;
  * 在 5秒翻滚窗口内对 (stdSymbol, sourceExchange) 进行指标归口，用于后续大模型诊断。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Data
 @Builder

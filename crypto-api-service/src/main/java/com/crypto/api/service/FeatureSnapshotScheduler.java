@@ -17,6 +17,8 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -41,6 +43,8 @@ public class FeatureSnapshotScheduler {
     private static final int FAST_EMA_PERIOD = 12;
     private static final int SLOW_EMA_PERIOD = 26;
     private static final int TREND_EMA_PERIOD = 20;
+    private static final int MODEL_WINDOW_BARS = 120;
+    private static final String FEATURE_SPEC_DIGEST = SignalFeaturePreprocessor.FEATURE_SPEC_DIGEST;
     private static final BigDecimal TREND_UPPER_RATIO = new BigDecimal("1.0010");
     private static final BigDecimal TREND_LOWER_RATIO = new BigDecimal("0.9990");
 
@@ -75,7 +79,7 @@ public class FeatureSnapshotScheduler {
             return;
         }
 
-        int lookbackBars = Math.max(40, modelProperties.getFeatureLookbackBars());
+        int lookbackBars = Math.max(MODEL_WINDOW_BARS, modelProperties.getFeatureLookbackBars());
         List<String> timeframes = resolveFeatureTimeframes();
         List<FeatureSnapshotRecord> records = new ArrayList<>();
 
@@ -107,17 +111,25 @@ public class FeatureSnapshotScheduler {
         String safeTimeframe = normalizeTimeframe(timeframe);
 
         List<KlineData> klines = clickHouseRepository.queryCanonicalKlineData(stdSymbol, safeTimeframe, null, null, lookbackBars);
-        if (klines == null || klines.size() < 30) {
+        if (klines == null || klines.size() < MODEL_WINDOW_BARS) {
             return null;
         }
 
         List<KlineData> ordered = new ArrayList<>(klines);
         ordered.sort(Comparator.comparing(KlineData::getOpenTime));
+        // 学习型模型的正式输入固定为最近 120 根 1m K 线；查询可以多取数据，
+        // 但不能把更长窗口的统计值标记成同一份模型特征契约。
+        if ("1m".equals(safeTimeframe) && ordered.size() > MODEL_WINDOW_BARS) {
+            ordered = new ArrayList<>(ordered.subList(ordered.size() - MODEL_WINDOW_BARS, ordered.size()));
+        }
         KlineData latest = ordered.get(ordered.size() - 1);
         if (latest == null || latest.getOpenTime() == null) {
             return null;
         }
 
+        if (!isContinuousClosedWindow(ordered, safeTimeframe)) {
+            return null;
+        }
         LocalDateTime ts = latest.getOpenTime().withSecond(0).withNano(0);
         if (featureModelRepository.existsFeatureSnapshot(stdSymbol, safeTimeframe, ts)) {
             return null;
@@ -141,6 +153,15 @@ public class FeatureSnapshotScheduler {
             return null;
         }
 
+        BigDecimal latestClose = latest.getClose();
+        BigDecimal macdRatio = latestClose == null || latestClose.compareTo(BigDecimal.ZERO) <= 0
+                ? null
+                : macd.divide(latestClose, 16, RoundingMode.HALF_UP);
+        BigDecimal realizedVolatility20 = calculateRealizedVolatility20(closes);
+        if ("1m".equals(safeTimeframe) && (macdRatio == null || realizedVolatility20 == null)) {
+            return null;
+        }
+
         BigDecimal volume = latest.getVolume() == null ? BigDecimal.ZERO : latest.getVolume();
         if (volume.compareTo(BigDecimal.ZERO) < 0) {
             volume = BigDecimal.ZERO;
@@ -150,7 +171,12 @@ public class FeatureSnapshotScheduler {
                 ? ts
                 : ordered.get(0).getOpenTime().withSecond(0).withNano(0);
         String featureVersion = modelVersionRegistry.featureVersion(safeTimeframe);
-        String featureSetHash = featureSetHash(stdSymbol, safeTimeframe, ts, featureVersion, lookbackBars, rsi, macd, volume, trend);
+        String featureSpecDigest = "1m".equals(safeTimeframe) ? FEATURE_SPEC_DIGEST : "";
+        LocalDateTime closedAt = latest.getCloseTime();
+        LocalDateTime availableAt = LocalDateTime.now(ZoneOffset.UTC).withNano(0);
+        String featureSetHash = featureSetHash(stdSymbol, safeTimeframe, ts, featureVersion,
+                ordered.size(), rsi, macd, volume, trend, macdRatio, realizedVolatility20,
+                closedAt, featureSpecDigest);
 
         return new FeatureSnapshotRecord(
                 stdSymbol,
@@ -162,9 +188,75 @@ public class FeatureSnapshotScheduler {
                 trend,
                 featureVersion,
                 sourceWindowStart,
-                ts,
-                lookbackBars,
-                featureSetHash);
+                closedAt == null ? ts : closedAt,
+                ordered.size(),
+                featureSetHash,
+                macdRatio == null ? null : macdRatio.setScale(10, RoundingMode.HALF_UP),
+                realizedVolatility20 == null ? null : realizedVolatility20.setScale(10, RoundingMode.HALF_UP),
+                closedAt,
+                availableAt,
+                featureSpecDigest);
+    }
+
+    private boolean isContinuousClosedWindow(List<KlineData> ordered, String timeframe) {
+        Duration expectedStep = timeframeDuration(timeframe);
+        if (expectedStep == null || ordered.size() < MODEL_WINDOW_BARS) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        KlineData previous = null;
+        for (KlineData current : ordered) {
+            if (current == null || current.getOpenTime() == null || current.getCloseTime() == null
+                    || current.getClose() == null || current.getClose().compareTo(BigDecimal.ZERO) <= 0
+                    || current.getCloseTime().isAfter(now)) {
+                return false;
+            }
+            if (previous != null && !current.getOpenTime().equals(previous.getOpenTime().plus(expectedStep))) {
+                return false;
+            }
+            previous = current;
+        }
+        return true;
+    }
+
+    private Duration timeframeDuration(String timeframe) {
+        return switch (timeframe) {
+            case "1m" -> Duration.ofMinutes(1);
+            case "5m" -> Duration.ofMinutes(5);
+            case "15m" -> Duration.ofMinutes(15);
+            case "1h" -> Duration.ofHours(1);
+            default -> null;
+        };
+    }
+
+    private BigDecimal calculateRealizedVolatility20(List<BigDecimal> closes) {
+        if (closes == null || closes.size() < 21) {
+            return null;
+        }
+        int start = closes.size() - 21;
+        double[] returns = new double[20];
+        for (int i = 0; i < returns.length; i++) {
+            BigDecimal previous = closes.get(start + i);
+            BigDecimal current = closes.get(start + i + 1);
+            if (previous == null || current == null || previous.signum() <= 0 || current.signum() <= 0) {
+                return null;
+            }
+            returns[i] = Math.log(current.doubleValue() / previous.doubleValue());
+            if (!Double.isFinite(returns[i])) {
+                return null;
+            }
+        }
+        double mean = 0.0d;
+        for (double value : returns) {
+            mean += value;
+        }
+        mean /= returns.length;
+        double variance = 0.0d;
+        for (double value : returns) {
+            double delta = value - mean;
+            variance += delta * delta;
+        }
+        return BigDecimal.valueOf(Math.sqrt(variance / returns.length));
     }
 
     private List<String> resolveFeatureTimeframes() {
@@ -194,7 +286,11 @@ public class FeatureSnapshotScheduler {
             BigDecimal rsi,
             BigDecimal macd,
             BigDecimal volume,
-            String trend) {
+            String trend,
+            BigDecimal macdRatio,
+            BigDecimal realizedVolatility20,
+            LocalDateTime closedAt,
+            String featureSpecDigest) {
         String payload = String.join("|",
                 stdSymbol == null ? "" : stdSymbol,
                 timeframe == null ? "" : timeframe,
@@ -204,12 +300,20 @@ public class FeatureSnapshotScheduler {
                 rsi == null ? "" : rsi.toPlainString(),
                 macd == null ? "" : macd.toPlainString(),
                 volume == null ? "" : volume.toPlainString(),
-                trend == null ? "" : trend);
+                macdRatio == null ? "" : macdRatio.toPlainString(),
+                realizedVolatility20 == null ? "" : realizedVolatility20.toPlainString(),
+                trend == null ? "" : trend,
+                closedAt == null ? "" : closedAt.toString(),
+                featureSpecDigest == null ? "" : featureSpecDigest);
+        return sha256(payload);
+    }
+
+    private static String sha256(String value) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception ex) {
-            return Integer.toHexString(payload.hashCode());
+            throw new IllegalStateException("SHA-256 is required for feature identity", ex);
         }
     }
 }

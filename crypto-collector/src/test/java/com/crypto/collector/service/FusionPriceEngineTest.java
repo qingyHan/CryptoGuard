@@ -24,7 +24,6 @@ import static org.mockito.Mockito.*;
 /**
  * {@link FusionPriceEngine} 的单元测试，验证动态加权及安全防线。
  *
- * @author Antigravity
  */
 @ExtendWith(MockitoExtension.class)
 class FusionPriceEngineTest {

@@ -111,7 +111,7 @@ class ModelRegistrySecurityIntegrationTest {
                                   "timeframe":"1m",
                                   "symbols":["BTC-USDT"],
                                   "lookbackDays":30,
-                                  "horizonMinutes":15,
+                                  "horizonMinutes":30,
                                   "sampleLimit":5000
                                 }
                                 """))
@@ -158,7 +158,7 @@ class ModelRegistrySecurityIntegrationTest {
                                   "timeframe":"1m",
                                   "symbols":["BTC-USDT"],
                                   "lookbackDays":30,
-                                  "horizonMinutes":15,
+                                  "horizonMinutes":30,
                                   "sampleLimit":5000
                                 }
                                 """))
@@ -185,7 +185,7 @@ class ModelRegistrySecurityIntegrationTest {
                                   "timeframe":"1m",
                                   "symbols":["BTC-USDT"],
                                   "lookbackDays":30,
-                                  "horizonMinutes":15,
+                                  "horizonMinutes":30,
                                   "sampleLimit":5000
                                 }
                                 """))
@@ -208,7 +208,7 @@ class ModelRegistrySecurityIntegrationTest {
                                   "timeframe":"1m",
                                   "symbols":["BTC-USDT"],
                                   "lookbackDays":30,
-                                  "horizonMinutes":15,
+                                  "horizonMinutes":30,
                                   "sampleLimit":5000
                                 }
                                 """))
@@ -264,9 +264,9 @@ class ModelRegistrySecurityIntegrationTest {
                         "canary",
                         "dl-v1",
                         "dl-v1.real-20260430",
-                        "technical-1m-v2",
+                        "technical-1m-v1",
                         "2026-04-01..2026-04-30",
-                        "models/signal_model.onnx",
+                        "models/signal_model.json",
                         "sha256-real",
                         "clickhouse://dataset",
                         "{}",

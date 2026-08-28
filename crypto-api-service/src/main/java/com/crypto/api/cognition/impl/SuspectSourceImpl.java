@@ -20,8 +20,6 @@ import java.util.Map;
  * 用于在异常事件发生时刻，从 ClickHouse 中提取指定交易对在触发时刻附近（前后1分钟）的共识偏离异常（3-sigma）事件。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 @Slf4j
 @Service

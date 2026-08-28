@@ -4,6 +4,8 @@ import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.AssertTrue;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.util.List;
@@ -14,6 +16,7 @@ public class DqDiagnoseRequest {
     private String symbol;
     @Size(max = 64)
     private String source;
+    @Min(100_000_000_000L)
     private long eventTime;
     @Min(0)
     private int totalCount;
@@ -51,5 +54,17 @@ public class DqDiagnoseRequest {
 
     public void setReasonDetails(List<String> reasonDetails) {
         this.reasonDetails = reasonDetails == null ? null : List.copyOf(reasonDetails);
+    }
+
+    @AssertTrue(message = "diagnostic reason counts must not exceed totalCount")
+    @JsonIgnore
+    public boolean isReasonCountsValid() {
+        long classified = (long) clockSkewCount
+                + latencySpikeCount
+                + seqGapCount
+                + lowDqScoreCount
+                + invalidPayloadCount
+                + unknownReasonCount;
+        return classified <= totalCount;
     }
 }

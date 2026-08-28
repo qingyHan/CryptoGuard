@@ -21,8 +21,6 @@ import java.util.Map;
  * {@link #computeSignal(List, int)} 两个方法。
  * </p>
  *
- * @author Qingyang Han
- * @since 2.1.0
  */
 @Slf4j
 public abstract class AbstractTradingStrategy implements TradingStrategy {

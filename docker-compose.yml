@@ -414,7 +414,7 @@ services:
       FEATURE_KLINE_TOPIC: ${FEATURE_KLINE_TOPIC:-crypto-kline}
       FEATURE_TIMEFRAMES: ${FEATURE_TIMEFRAMES:-1m}
       FEATURE_LOOKBACK_BARS: ${FEATURE_LOOKBACK_BARS:-120}
-      FEATURE_VERSION: ${FEATURE_VERSION:-technical-1m-v1}
+      FEATURE_VERSION: ${FEATURE_VERSION:-technical-1m}
       FEATURE_SNAPSHOT_PARALLELISM: ${FEATURE_SNAPSHOT_PARALLELISM:-2}
       KLINE_AGGREGATION_PARALLELISM: ${KLINE_AGGREGATION_PARALLELISM:-2}
       CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/crypto_data?serverTimezone=UTC
@@ -599,6 +599,8 @@ services:
       COGNITION_PY_TIMEOUT_MS: ${COGNITION_PY_TIMEOUT_MS:-60000}
       COGNITION_PY_STREAM_IDLE_TIMEOUT_MS: ${COGNITION_PY_STREAM_IDLE_TIMEOUT_MS:-180000}
       COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
+      COGNITION_PRINCIPAL_SIGNING_SECRET: ${COGNITION_PRINCIPAL_SIGNING_SECRET:?Set COGNITION_PRINCIPAL_SIGNING_SECRET in .env}
+      COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION: ${COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION:-}
       JAVA_API_INTERNAL_TOKEN: ${JAVA_API_INTERNAL_TOKEN:?Set JAVA_API_INTERNAL_TOKEN in .env}
       JAVA_API_INTERNAL_TOKEN_ROTATION: ${JAVA_API_INTERNAL_TOKEN_ROTATION:-}
       # 告警外送渠道（默认关闭，启用时从根目录 .env 注入）
@@ -681,7 +683,7 @@ services:
 
   # ========================================
   # Crypto Cognition Python AI Sidecar
-  # Why-Engine / Agent ReAct / LLM Gateway / Case Library / Narrative Reports
+  # Why-Engine / 受限调查工作流 / LLM Gateway / Case Library / Narrative Reports
   # AI 会话由 Sidecar 独占写入 PostgreSQL；其他业务状态仍由 Java 拥有
   # ========================================
   crypto-cognition-py:
@@ -694,14 +696,17 @@ services:
     environment:
       ENV: ${COGNITION_PY_ENV:-dev}
       LOG_LEVEL: ${COGNITION_PY_LOG_LEVEL:-info}
-      WORKERS: ${COGNITION_PY_WORKERS:-4}
+      WORKERS: ${COGNITION_PY_WORKERS:-1}
       # LLM API (OpenAI-compatible)
-      COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL:?Set LLM_PRIMARY_BASE_URL in .env}
-      COGNITION_LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL:?Set LLM_PRIMARY_MODEL in .env}
-      COGNITION_LLM_PRIMARY_KEY: ${LLM_PRIMARY_API_KEY:?Set LLM_PRIMARY_API_KEY in .env}
+      # LLM 是可选能力；缺少 provider 时 Sidecar 仍可运行 facts-only/模板路径。
+      COGNITION_LLM_PRIMARY_BASE_URL: ${LLM_PRIMARY_BASE_URL:-}
+      COGNITION_LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL:-}
+      COGNITION_LLM_PRIMARY_KEY: ${LLM_PRIMARY_API_KEY:-}
       COGNITION_LLM_SECONDARY_BASE_URL: ${LLM_SECONDARY_BASE_URL:-}
       COGNITION_LLM_SECONDARY_MODEL: ${LLM_SECONDARY_MODEL:-}
       COGNITION_LLM_SECONDARY_KEY: ${LLM_SECONDARY_API_KEY:-}
+      # 通过只读挂载共享已审核的默认模型工件；训练 worker 产物应发布到同一内容寻址目录。
+      COGNITION_MODEL_ARTIFACT_PATH: /app/models/signal_model.json
       # Infra
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -723,9 +728,8 @@ services:
       # Java→Python 与 Python→Java 使用不同令牌，缩小单个凭据泄露的影响面。
       COGNITION_PY_INTERNAL_TOKEN: ${COGNITION_PY_INTERNAL_TOKEN:?Set COGNITION_PY_INTERNAL_TOKEN in .env}
       COGNITION_PY_INTERNAL_TOKEN_ROTATION: ${COGNITION_PY_INTERNAL_TOKEN_ROTATION:-}
-      # Java 历史无样本时的公共源降级与主链使用同一来源和结算周期开关。
-      COGNITION_FUNDING_BASE_URL: ${FUNDING_HISTORY_SOURCE_BASE_URL:-https://fapi.binance.com}
-      FUNDING_HISTORY_INTERVAL_HOURS: ${FUNDING_HISTORY_INTERVAL_HOURS:-8}
+      COGNITION_PRINCIPAL_SIGNING_SECRET: ${COGNITION_PRINCIPAL_SIGNING_SECRET:?Set COGNITION_PRINCIPAL_SIGNING_SECRET in .env}
+      COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION: ${COGNITION_PRINCIPAL_SIGNING_SECRET_ROTATION:-}
       # Budget
       AGENT_MAX_STEPS: ${AGENT_MAX_STEPS:-4}
       AGENT_SESSION_RETENTION_DAYS: ${AGENT_SESSION_RETENTION_DAYS:-30}
@@ -737,6 +741,8 @@ services:
       PROMETHEUS_ENABLED: "true"
     networks:
       - crypto-network
+    volumes:
+      - ./crypto-api-service/src/main/resources/models/signal_model.json:/app/models/signal_model.json:ro
     depends_on:
       redis:
         condition: service_healthy

@@ -52,7 +52,7 @@ describe('ChatStepTimeline', () => {
     expect(wrapper.text()).toContain('1 tools')
     expect(wrapper.text()).toContain('项目证据 1 项')
     expect(wrapper.text()).toContain('fallback: template_low_confidence')
-    expect(wrapper.text()).toContain('展开智能体 ReAct 推理逻辑链 (共 2 步)')
+    expect(wrapper.text()).toContain('展开调查工作流证据链 (共 2 步)')
     expect(wrapper.text()).toContain('第 1 步推理 (耗时: 12ms)')
     expect(wrapper.text()).toContain('读取行情')
     expect(wrapper.text()).toContain('query_market({"symbol":"BTC-USDT"})')
@@ -62,7 +62,7 @@ describe('ChatStepTimeline', () => {
   it('omits the timeline when there are no steps', () => {
     const wrapper = mountTimeline({ steps: [] })
 
-    expect(wrapper.find('.react-accordion-container').exists()).toBe(false)
+    expect(wrapper.find('.investigation-accordion-container').exists()).toBe(false)
   })
 
   it('shows an explicit missing evidence marker for ungrounded fallback answers', () => {

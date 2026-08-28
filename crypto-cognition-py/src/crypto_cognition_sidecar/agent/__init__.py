@@ -1,5 +1,10 @@
-"""Agent 子包 — ReAct Orchestrator + Tool Registry + 多 Agent 协作"""
+"""Agent 子包：受限状态图、工具注册和可恢复会话。"""
 
+from crypto_cognition_sidecar.agent.checkpoint import (
+    AgentCheckpointManager,
+    CheckpointUnavailableError,
+    get_agent_checkpoint_manager,
+)
 from crypto_cognition_sidecar.agent.contracts import (
     AgentResponse,
     ChatMessage,
@@ -22,4 +27,7 @@ __all__ = [
     "ChatMessage",
     "ChatStep",
     "AgentResponse",
+    "AgentCheckpointManager",
+    "CheckpointUnavailableError",
+    "get_agent_checkpoint_manager",
 ]

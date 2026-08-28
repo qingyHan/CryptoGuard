@@ -32,7 +32,7 @@ class _Store(_Closeable):
 
 
 @pytest.mark.asyncio
-async def test_lifespan_initializes_session_store_before_serving_and_closes_resources(monkeypatch):
+async def test_lifespan_starts_without_blocking_on_session_store(monkeypatch):
     store = _Store()
     gateway = _Closeable()
     client = _Closeable()
@@ -41,7 +41,6 @@ async def test_lifespan_initializes_session_store_before_serving_and_closes_reso
     monkeypatch.setattr(java_api, "get_java_client", lambda: client)
 
     async with main.lifespan(main.app):
-        assert store.initialized is True
         assert store.closed is False
 
     assert store.closed is True
@@ -50,12 +49,11 @@ async def test_lifespan_initializes_session_store_before_serving_and_closes_reso
 
 
 @pytest.mark.asyncio
-async def test_lifespan_fails_startup_when_session_schema_migration_fails(monkeypatch):
+async def test_lifespan_keeps_http_available_when_session_schema_migration_fails(monkeypatch):
     store = _Store(fail_initialize=True)
     monkeypatch.setattr(session_store_module, "get_session_store", lambda: store)
 
-    with pytest.raises(RuntimeError, match="postgres migration failed"):
-        async with main.lifespan(main.app):
-            pytest.fail("application must not serve before session schema is ready")
+    async with main.lifespan(main.app):
+        await __import__("asyncio").sleep(0)
 
-    assert store.closed is False
+    assert store.closed is True

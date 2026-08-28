@@ -4,6 +4,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from crypto_cognition_sidecar.llm.completion import complete_llm
+from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 from crypto_cognition_sidecar.llm.schemas import LlmPurpose
 
 logger = logging.getLogger("cep.cep_compiler")
@@ -117,6 +118,11 @@ class CepRuleCompiler:
             # 返回字段顺序和格式稳定的 JSON 字符串。
             return json.dumps(root, ensure_ascii=False)
 
+        except LlmUnavailableError:
+            # 无模型时只编译明确支持的简单规则；不再返回伪造的固定 BTC 阈值。
+            root = self._compile_deterministic(natural_language, default_symbol)
+            self._validate_rule(root)
+            return json.dumps(root, ensure_ascii=False)
         except ValueError as e:
             raise e
         except Exception as e:
@@ -125,6 +131,78 @@ class CepRuleCompiler:
                 exc_info=True,
             )
             raise RuntimeError(f"大模型编译 JSON IR 格式错乱，原因为: {str(e)}") from e
+
+    def _compile_deterministic(self, natural_language: str, default_symbol: str) -> dict:
+        """把有限、无歧义的中英文规则编译为同一 IR；无法识别时拒绝猜测。"""
+        text = str(natural_language or "").strip()
+        symbol_match = re.search(r"\b([A-Za-z]{2,12}[-_]?(?:USDT|USDC|USD|BTC))\b", text, re.I)
+        symbol = (
+            (symbol_match.group(1) if symbol_match else default_symbol).replace("_", "-").upper()
+        )
+        if not re.fullmatch(r"[A-Z0-9-]{2,64}", symbol):
+            raise ValueError("无法从规则中确定安全的交易对")
+
+        window_match = re.search(r"(\d{1,4})\s*(?:分钟|分|min(?:ute)?s?|m)\b", text, re.I)
+        window = int(window_match.group(1)) if window_match else 10
+        steps: list[dict[str, str]] = []
+        volume_match = re.search(
+            r"(?:volume|成交量|放量)[^\d]{0,24}(\d+(?:\.\d+)?)\s*(?:x|倍)", text, re.I
+        )
+        if volume_match:
+            steps.append(
+                {
+                    "patternName": "volume",
+                    "conditionType": "VOLUME_ANOMALY",
+                    "operator": "GREATER_THAN_OR_EQUAL",
+                    "value": volume_match.group(1),
+                }
+            )
+
+        price_match = re.search(
+            r"(?:above|break(?:s|out)?|高于|突破|超过)[^\d]{0,16}(\d+(?:\.\d+)?)", text, re.I
+        )
+        drop_match = re.search(r"(?:drop|跌|下跌|跌幅)[^\d]{0,16}(\d+(?:\.\d+)?)\s*%?", text, re.I)
+        spike_match = re.search(
+            r"(?:spike|surge|涨|上涨|暴涨)[^\d]{0,16}(\d+(?:\.\d+)?)\s*%?", text, re.I
+        )
+        if price_match:
+            steps.append(
+                {
+                    "patternName": "price",
+                    "conditionType": "PRICE_ABOVE",
+                    "operator": "GREATER_THAN_OR_EQUAL",
+                    "value": price_match.group(1),
+                }
+            )
+        elif drop_match:
+            steps.append(
+                {
+                    "patternName": "drop",
+                    "conditionType": "PRICE_DROP",
+                    "operator": "GREATER_THAN_OR_EQUAL",
+                    "value": drop_match.group(1),
+                }
+            )
+        elif spike_match:
+            steps.append(
+                {
+                    "patternName": "spike",
+                    "conditionType": "PRICE_SPIKE",
+                    "operator": "GREATER_THAN_OR_EQUAL",
+                    "value": spike_match.group(1),
+                }
+            )
+        if not steps:
+            raise ValueError("当前规则超出无 LLM 确定性编译范围，请配置 LLM 或使用受支持条件")
+        if len(steps) > 2:
+            steps = steps[:2]
+        return {
+            "ruleName": text[:160],
+            "symbol": symbol,
+            "interval": "1m",
+            "windowSizeMinutes": window,
+            "steps": steps,
+        }
 
     def _validate_rule(self, root: object) -> None:
         if not isinstance(root, dict):

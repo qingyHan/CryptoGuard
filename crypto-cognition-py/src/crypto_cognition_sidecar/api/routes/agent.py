@@ -1,7 +1,7 @@
-"""Agent ReAct 路由
+"""受限调查工作流路由
 
 Python 认知 Sidecar 独占拥有 agent 推理与对话状态：
-- /run      无状态 ReAct（调用方自带 chat_history）
+- /run      无状态调查工作流（调用方自带 chat_history）
 - /chat     有状态多轮对话（Sidecar 负责持久化会话/消息/步骤）
 - /sessions 会话 CRUD
 api-service 仅作网关转发，Java agent 实现已全面退役。
@@ -14,8 +14,9 @@ import hashlib
 import json
 import logging
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
@@ -27,6 +28,11 @@ from crypto_cognition_sidecar.agent import (
     ChatStep,
     get_agent_orchestrator,
     get_tool_registry,
+)
+from crypto_cognition_sidecar.agent.checkpoint import (
+    CheckpointUnavailableError,
+    get_agent_checkpoint_manager,
+    postgres_lease_verifier,
 )
 from crypto_cognition_sidecar.agent.session_store import (
     RequestIdConflictError,
@@ -55,6 +61,7 @@ class AgentRunRequest(_Base):
     symbol: str = Field(default="BTC-USDT", max_length=64)
     query: str = Field(min_length=1, max_length=_MAX_QUERY_CHARS)
     chat_history: list[ChatMessage] = Field(default_factory=list, max_length=_MAX_HISTORY_MESSAGES)
+    mode: Literal["agent", "facts_only"] = "agent"
 
     @field_validator("chat_history")
     @classmethod
@@ -71,7 +78,8 @@ class AgentChatRequest(_Base):
     symbol: str = Field(default="BTC-USDT", max_length=64)
     query: str = Field(min_length=1, max_length=_MAX_QUERY_CHARS)
     request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
-    # 由 api-service 网关透传的登录用户 id，用于会话归属隔离（None=匿名/内部调用）
+    mode: Literal["agent", "facts_only"] = "agent"
+    # 仅为开发环境和旧客户端保留；配置主体签名后必须忽略此字段。
     user_id: int | None = None
 
 
@@ -92,9 +100,17 @@ class ToolListResponse(_Base):
     tools: list[dict] = Field(default_factory=list)
 
 
-def _request_fingerprint(req: AgentChatRequest) -> str:
+def _request_fingerprint(req: AgentChatRequest, user_id: int | None = None) -> str:
+    if user_id is None:
+        user_id = req.user_id
     canonical = json.dumps(
-        {"version": 1, "query": req.query, "symbol": req.symbol},
+        {
+            "contract": "agent-chat",
+            "query": req.query,
+            "symbol": req.symbol,
+            "mode": req.mode,
+            "userId": user_id,
+        },
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
@@ -163,12 +179,46 @@ async def _run_with_lease_guard(awaitable, lease_lost: asyncio.Event):
         await asyncio.gather(lost, return_exceptions=True)
 
 
-async def _prepare_persisted_chat(req: AgentChatRequest):
+def _effective_user_id(
+    request: Request | None,
+    supplied_user_id: int | None,
+    expected_scope: str,
+    expected_request_id: str | None = None,
+) -> int | None:
+    context = getattr(request.state, "principal_context", None) if request is not None else None
+    if context is not None:
+        if context.get("scope") != expected_scope:
+            raise HTTPException(status_code=403, detail="principal_scope_invalid")
+        if expected_request_id is not None and context.get("requestId") != expected_request_id:
+            raise HTTPException(status_code=403, detail="principal_request_mismatch")
+        if expected_scope in {"agent.chat", "agent.sessions"}:
+            principal_type = context.get("principalType")
+            principal_user_id = context.get("userId")
+            if (
+                principal_type != "USER"
+                or not isinstance(principal_user_id, int)
+                or isinstance(principal_user_id, bool)
+                or principal_user_id <= 0
+            ):
+                raise HTTPException(status_code=403, detail="principal_user_required")
+        return context.get("userId")
+    settings = get_settings()
+    if settings.is_prod or settings.security.principal_signing_secret.strip():
+        raise HTTPException(status_code=401, detail="principal_context_missing")
+    return supplied_user_id
+
+
+async def _prepare_persisted_chat(req: AgentChatRequest, user_id: int | None):
     """在响应头提交前完成会话归属校验和 turn claim。"""
     store = get_session_store()
     session_id = req.session_id
     title = (req.query or "").strip().replace("\n", " ")[:40] or None
-    owned = await store.upsert_session(session_id, req.symbol, req.user_id, title)
+    try:
+        owned = await store.upsert_session(session_id, req.symbol, user_id, title)
+    except RuntimeError as exc:
+        if "chat_session_store_not_initialized" in str(exc):
+            raise HTTPException(status_code=503, detail="chat_session_store_unavailable") from exc
+        raise
     if not owned:
         # 对调用方隐藏会话是否真实存在，避免用 sessionId 探测其他用户数据。
         raise HTTPException(status_code=404, detail="chat_session_not_found")
@@ -177,8 +227,8 @@ async def _prepare_persisted_chat(req: AgentChatRequest):
         claim = await store.begin_turn(
             session_id,
             req.request_id,
-            _request_fingerprint(req),
-            req.user_id,
+            _request_fingerprint(req, user_id),
+            user_id,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=404, detail="chat_session_not_found") from exc
@@ -220,6 +270,7 @@ def _validate_persisted_response(payload: dict) -> AgentResponse:
 
 async def _run_persisted_chat(
     req: AgentChatRequest,
+    user_id: int | None,
     on_event=None,
     before_complete=None,
     prepared=None,
@@ -231,7 +282,7 @@ async def _run_persisted_chat(
     仍可能在执行中。SSE 调用方在返回 StreamingResponse 前传入 prepared，确保
     request-id 和活动 turn 冲突仍能通过 HTTP 状态与 Retry-After 表达。
     """
-    store, session_id, title, claim = prepared or await _prepare_persisted_chat(req)
+    store, session_id, title, claim = prepared or await _prepare_persisted_chat(req, user_id)
     if claim.status == "COMPLETED":
         if claim.response is None:
             raise SessionInvalidatedError("chat_completed_response_invalid")
@@ -256,35 +307,50 @@ async def _run_persisted_chat(
                 session_id,
                 req.symbol,
                 title,
-                req.user_id,
+                user_id,
                 req.request_id,
                 owner_token,
             ),
             lease_lost,
         )
-        history = await store.get_history(
-            session_id, req.user_id, exclude_request_id=req.request_id
-        )
+        history = await store.get_history(session_id, user_id, exclude_request_id=req.request_id)
         await store.add_message(
             session_id,
             "user",
             req.query,
             request_id=req.request_id,
             owner_token=owner_token,
-            user_id=req.user_id,
+            user_id=user_id,
         )
 
         orch = get_agent_orchestrator()
-        resp = await _run_with_lease_guard(
-            orch.run(
-                session_id=session_id,
-                symbol=req.symbol,
-                query=req.query,
-                chat_history=history,
-                on_event=on_event,
-            ),
-            lease_lost,
-        )
+        settings = get_settings()
+        checkpoint_manager = get_agent_checkpoint_manager()
+        if settings.agent.agent_checkpoint_enabled and not checkpoint_manager.available:
+            raise HTTPException(status_code=503, detail="agent_checkpoint_unavailable")
+
+        async def run_agent(checkpointer=None):
+            return await _run_with_lease_guard(
+                orch.run(
+                    session_id=session_id,
+                    thread_id=req.request_id,
+                    symbol=req.symbol,
+                    query=req.query,
+                    chat_history=history,
+                    on_event=on_event,
+                    mode=req.mode,
+                    checkpointer=checkpointer,
+                ),
+                lease_lost,
+            )
+
+        if settings.agent.agent_checkpoint_enabled:
+            async with checkpoint_manager.saver(
+                postgres_lease_verifier(session_id, req.request_id, owner_token)
+            ) as checkpointer:
+                resp = await run_agent(checkpointer)
+        else:
+            resp = await run_agent()
         response_payload = _persisted_response_payload(resp)
         if before_complete is not None:
             await before_complete(resp)
@@ -300,13 +366,23 @@ async def _run_persisted_chat(
                 grounded=resp.grounded,
                 evidence_count=resp.evidence_count,
                 data_missing_reason=resp.data_missing_reason,
-                user_id=req.user_id,
+                user_id=user_id,
             ),
             lease_lost,
         )
         heartbeat_stop.set()
         await heartbeat
         return resp
+    except CheckpointUnavailableError as exc:
+        heartbeat_stop.set()
+        if not heartbeat.done():
+            heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
+        await _bounded_shielded_cleanup(
+            store.fail_turn(session_id, req.request_id, owner_token),
+            description="Agent turn checkpoint failure cleanup",
+        )
+        raise HTTPException(status_code=503, detail="agent_checkpoint_unavailable") from exc
     except (Exception, asyncio.CancelledError):
         heartbeat_stop.set()
         if not heartbeat.done():
@@ -415,13 +491,14 @@ class _ClaimedStreamingResponse(StreamingResponse):
 
 
 @router.post("/chat/stream")
-async def stream_chat(req: AgentChatRequest) -> StreamingResponse:
+async def stream_chat(req: AgentChatRequest, request: Request = None) -> StreamingResponse:  # type: ignore[assignment]
     """流式传输一条已持久化 Agent turn，浏览器凭据不进入 URL。
 
     事件数据刻意保持有界，终态响应复用 JSON 对话合同。该传输不提供回放保证：
     浏览器断开后应加载已持久化会话或提交新 turn，而非尝试 token 回放。
     """
-    prepared = await _prepare_persisted_chat(req)
+    user_id = _effective_user_id(request, req.user_id, "agent.chat", req.request_id)
+    prepared = await _prepare_persisted_chat(req, user_id)
     store, session_id, _, claim = prepared
     event_queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue(maxsize=32)
     consumer_closed = asyncio.Event()
@@ -458,22 +535,33 @@ async def stream_chat(req: AgentChatRequest) -> StreamingResponse:
 
     async def run_turn() -> None:
         try:
-            response = await _run_persisted_chat(req, publish, validate_terminal, prepared=prepared)
+            response = await _run_persisted_chat(
+                req, user_id, publish, validate_terminal, prepared=prepared
+            )
             await publish_terminal(response)
+            await publish(
+                "completed",
+                {"sessionId": response.session_id, "correlationId": response.correlation_id},
+            )
             await publish(
                 "done", {"sessionId": response.session_id, "correlationId": response.correlation_id}
             )
         except asyncio.CancelledError:
+            if not consumer_closed.is_set():
+                await publish("cancelled", {"reason": "client_cancelled"})
             raise
         except SessionInvalidatedError:
+            await publish("failed", {"code": 409, "reason": "chat_session_invalidated"})
             await publish("error", {"code": 409, "reason": "chat_session_invalidated"})
             await publish("done", {"reason": "invalidated"})
         except HTTPException as exc:
             reason = exc.detail if isinstance(exc.detail, str) else "agent_stream_rejected"
+            await publish("failed", {"code": exc.status_code, "reason": reason})
             await publish("error", {"code": exc.status_code, "reason": reason})
             await publish("done", {"reason": "rejected"})
         except Exception as exc:
             logger.exception("Agent stream failed: %s", type(exc).__name__)
+            await publish("failed", {"code": 503, "reason": "agent_stream_unavailable"})
             await publish("error", {"code": 503, "reason": "agent_stream_unavailable"})
             await publish("done", {"reason": "failed"})
         finally:
@@ -500,6 +588,11 @@ async def stream_chat(req: AgentChatRequest) -> StreamingResponse:
         if claim.status != "COMPLETED" and claim.owner_token is not None:
             await store.fail_turn(session_id, req.request_id, claim.owner_token)
 
+    await publish(
+        "accepted",
+        {"sessionId": session_id, "requestId": req.request_id, "mode": req.mode},
+    )
+
     return _ClaimedStreamingResponse(
         event_generator(),
         on_unstarted_close=release_unstarted_claim,
@@ -510,23 +603,26 @@ async def stream_chat(req: AgentChatRequest) -> StreamingResponse:
 
 
 @router.post("/run", response_model=AgentResponse)
-async def run_react(req: AgentRunRequest) -> AgentResponse:
-    """无状态 ReAct 推理（调用方负责提供历史，不落库）。"""
+async def run_investigation(req: AgentRunRequest) -> AgentResponse:
+    """无状态调查工作流（调用方负责提供历史，不落库）。"""
     orch = get_agent_orchestrator()
     session_id = req.session_id or "anon-session"
     return await orch.run(
         session_id=session_id,
+        thread_id=f"run-{__import__('uuid').uuid4().hex}",
         symbol=req.symbol,
         query=req.query,
         chat_history=req.chat_history,
+        mode=req.mode,
     )
 
 
 @router.post("/chat", response_model=AgentResponse)
-async def chat(req: AgentChatRequest) -> AgentResponse:
-    """有状态多轮对话：执行 ReAct 推理，并由 Python 持久化会话/消息/步骤。"""
+async def chat(req: AgentChatRequest, request: Request = None) -> AgentResponse:  # type: ignore[assignment]
+    """有状态多轮对话：执行受限调查工作流，并由 Python 持久化会话/消息/步骤。"""
     try:
-        return await _run_persisted_chat(req)
+        user_id = _effective_user_id(request, req.user_id, "agent.chat", req.request_id)
+        return await _run_persisted_chat(req, user_id)
     except SessionInvalidatedError as exc:
         raise HTTPException(status_code=409, detail="chat_session_invalidated") from exc
 
@@ -541,27 +637,50 @@ _SESSION_ID_PATH = Path(
 
 
 @router.get("/sessions", response_model=list[ChatSession])
-async def list_sessions(user_id: int | None = _USER_ID_Q) -> list[ChatSession]:
-    rows = await get_session_store().list_sessions(user_id)
+async def list_sessions(
+    request: Request = None, user_id: int | None = _USER_ID_Q
+) -> list[ChatSession]:  # type: ignore[assignment]
+    user_id = _effective_user_id(request, user_id, "agent.sessions")
+    try:
+        rows = await get_session_store().list_sessions(user_id)
+    except RuntimeError as exc:
+        if "chat_session_store_not_initialized" in str(exc):
+            raise HTTPException(status_code=503, detail="chat_session_store_unavailable") from exc
+        raise
     return [ChatSession(**r) for r in rows]
 
 
 @router.get("/sessions/{session_id}/messages", response_model=list[StoredChatMessage])
 async def get_session_messages(
-    session_id: str = _SESSION_ID_PATH, user_id: int | None = _USER_ID_Q
+    session_id: str = _SESSION_ID_PATH,
+    user_id: int | None = _USER_ID_Q,
+    request: Request = None,  # type: ignore[assignment]
 ) -> list[StoredChatMessage]:
-    rows = await get_session_store().get_messages(session_id, user_id)
+    user_id = _effective_user_id(request, user_id, "agent.sessions")
+    try:
+        rows = await get_session_store().get_messages(session_id, user_id)
+    except RuntimeError as exc:
+        if "chat_session_store_not_initialized" in str(exc):
+            raise HTTPException(status_code=503, detail="chat_session_store_unavailable") from exc
+        raise
     return [StoredChatMessage(**r) for r in rows]
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_session(
-    session_id: str = _SESSION_ID_PATH, user_id: int | None = _USER_ID_Q
+    session_id: str = _SESSION_ID_PATH,
+    user_id: int | None = _USER_ID_Q,
+    request: Request = None,  # type: ignore[assignment]
 ) -> dict:
+    user_id = _effective_user_id(request, user_id, "agent.sessions")
     try:
         deleted = await get_session_store().delete_session(session_id, user_id)
     except SessionTurnConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        if "chat_session_store_not_initialized" in str(exc):
+            raise HTTPException(status_code=503, detail="chat_session_store_unavailable") from exc
+        raise
     return {"deleted": deleted, "sessionId": session_id}
 
 

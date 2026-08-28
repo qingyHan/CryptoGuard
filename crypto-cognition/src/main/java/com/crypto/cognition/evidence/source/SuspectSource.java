@@ -11,8 +11,6 @@ import java.util.Map;
  * 用于在异常事件发生时刻，提取交易对附近的多交易所价格共识偏离异常（3-sigma）事件。
  * </p>
  *
- * @author Antigravity
- * @since 2.1.0
  */
 public interface SuspectSource {
 

@@ -52,72 +52,70 @@ public class ModelProperties {
     /**
      * Canary流量比例（0~1）
      */
-    private double canaryRatio = 0.1;
+    private double canaryRatio = 0.0;
 
     /**
      * 基线模型名称
      */
-    private String baselineModelName = "stat-v1";
+    private String baselineModelName = "rule-baseline";
 
     /**
      * 基线模型版本，用于信号全链路追踪。
      */
-    private String baselineModelVersion = "stat-v1.technical-v1";
+    private String baselineModelVersion = "rule-baseline-2026-08";
 
     /**
      * 基线模型训练/校准窗口描述。
      */
-    private String baselineTrainingWindow = "bootstrap-no-historical-data";
+    private String baselineTrainingWindow = "deterministic-rule-spec-2026-08";
 
     /**
      * 基线模型产物 URI。
      */
-    private String baselineArtifactUri = "classpath:models/baseline_weights.json";
+    private String baselineArtifactUri = "rules://deterministic-signal-score";
 
     /**
      * 基线模型产物校验指纹。
      */
-    private String baselineArtifactSha256 = "0fb97253360ddab08de92c43cdf4851b6b0f4c768344de1c431843ed4bfbbe76";
+    private String baselineArtifactSha256 = "c6bebea94fb82254ccfc6519877f04d42f3c093f5a638472c23445da24aff4b1";
 
     /**
      * 基线模型训练数据集描述。
      */
-    private String baselineTrainingDataset = "bootstrap://generate-signal-model.py";
+    private String baselineTrainingDataset = "rules://deterministic-signal-score";
 
     /**
      * Canary模型名称
      */
-    private String canaryModelName = "dl-v1";
+    private String canaryModelName = "linear-candidate";
 
-    /**
-     * Canary模型版本，用于 ONNX/离线训练权重追踪。
-     */
-    private String canaryModelVersion = "dl-v1.onnx-v1";
+    /** Canary 模型版本，用于离线训练权重追踪。 */
+    private String canaryModelVersion = "linear-candidate-2026-08";
 
     /**
      * Canary模型训练窗口描述。
      */
-    private String canaryTrainingWindow = "bootstrap-no-historical-data";
+    private String canaryTrainingWindow = "candidate-training-not-scheduled";
 
     /**
      * Canary模型产物 URI。
      */
-    private String canaryArtifactUri = "classpath:models/signal_model.onnx";
+    private String canaryArtifactUri = "worker://training/linear-candidate";
 
     /**
      * Canary模型产物校验指纹。
      */
-    private String canaryArtifactSha256 = "8ca803046ec76d2e011383133941d4cd9c581e62d2bfb328b09656d7bf0b00d3";
+    private String canaryArtifactSha256 = "0000000000000000000000000000000000000000000000000000000000000000";
 
     /**
      * Canary模型训练数据集描述。
      */
-    private String canaryTrainingDataset = "bootstrap://generate-signal-model.py";
+    private String canaryTrainingDataset = "worker://training/linear-candidate";
 
     /**
      * 特征集版本。
      */
-    private String featureVersion = "technical-1m-v1";
+    private String featureVersion = "technical-1m";
 
     /**
      * 特征快照周期。
@@ -142,16 +140,12 @@ public class ModelProperties {
     public static class Training {
         /** 是否允许管理员人工发起受控离线训练。 */
         private boolean enabled = false;
-        /** 固定训练 Python 解释器。 */
-        private String pythonExecutable = "python3";
         /** 受控训练产物根目录，相对仓库根目录。 */
         private String artifactRoot = "var/model-training";
         /** 单次训练的最长执行时间。 */
         private long timeoutMs = 300000;
         /** 分布式训练所有权租约；由 MySQL DB time 判定。 */
         private long leaseDurationMs = 120000;
-        /** 捕获训练输出的最大字节数。 */
-        private int maxOutputBytes = 65536;
         /** 真实标签快照最低样本量。 */
         private int minSamples = 5000;
         /** 单次训练读取的最大样本量。 */

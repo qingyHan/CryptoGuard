@@ -1,6 +1,6 @@
 # Crypto API Service Module (业务网关与推理服务)
 
-`crypto-api-service` 是平台的**核心业务网关与数据消费中心**。基于 Spring Boot 3 开发，对外提供 RESTful 接口供前端看板交互，支持交易回测框架（Backtesting）、策略注册管理；内置高性能 WebSocket (STOMP) 管道，实时向订阅终端推送异常交易告警；同时搭载 **ONNX Runtime**，提供毫秒级在线量化模型推理能力。
+`crypto-api-service` 是平台的**核心业务网关与数据消费中心**。基于 Spring Boot 3 开发，对外提供 RESTful 接口供前端看板交互，支持交易回测框架（Backtesting）、策略注册管理；内置高性能 WebSocket (STOMP) 管道，实时向订阅终端推送异常交易告警；在线信号推理使用经过注册表校验的 JSON 线性模型，训练与候选评估在 Python 侧完成。
 
 ---
 
@@ -10,7 +10,7 @@
 crypto-api-service
 ├── src/main/java/com/crypto/api
     ├── controller/     # 业务看板 REST 控制器及 Websocket 控制器
-    ├── service/        # 核心服务层（ONNX 推理、回测引擎、Redis 调度协调、数据源监控）
+    ├── service/        # 核心服务层（规则评分、Sidecar 模型适配、回测引擎、调度协调）
     │   ├── strategy/   # 多种量化策略算法实现（MACD、RSI、KDJ、布林带）
     │   └── support/    # 调度器协调器（ScheduledJobCoordinator）及回测底层支撑
     ├── config/         # Spring Security 拦截器、CORS、Kafka 容错与 Websocket 授权
@@ -23,11 +23,10 @@ crypto-api-service
 
 ## 🚀 核心架构设计与防范机制
 
-### 1. ONNX 推理并发安全读写锁 (`OnnxInferenceService.java`)
-- **设计挑战**：ONNX Runtime 会话在多线程并发运行推理时，容易与后台的初始化或热更新/销毁（`shutdown`）周期重合，导致严重的并发 TOCTOU（空指针或段错误）。
-- **解决方案**：引入 `ReentrantReadWriteLock` 进行安全隔离。
-  - **读锁（Read Lock）**：允许多个推理线程高效并发执行 `session.run`，无锁竞争损耗。
-  - **写锁（Write Lock）**：在执行模型初始化或热更新/销毁时，独占抢占写锁，彻底隔离推理，规避任何 NPE 与内存悬挂隐患。
+### 1. Python Sidecar 模型推理与工件校验 (`ModelPredictionClient.java`)
+- Python 训练器输出包含特征顺序、预处理版本、线性权重、偏置和模型版本的 JSON 工件；Java 不加载或执行学习工件。
+- `ModelPredictionClient` 只发送已冻结身份的特征快照，并核对请求 ID、快照摘要、特征摘要和工件 SHA-256。
+- Sidecar 或工件不可用时只保留确定性规则基线，不伪造候选信号；工件目录使用内容寻址文件名。
 
 ### 2. Token 主动撤销与强效 JWT 校验 (`JwtRevocationService.java` / `SecurityConfigProperties.java`)
 - **弱密钥 fail-fast**：在启动期利用 `@PostConstruct` 触发 `SecurityConfigProperties` 强验证。一旦检测到密钥缺省、短于 256 位或含有默认 dev 弱口令，强制停止 Spring 容器启动，消灭线上安全隐患。

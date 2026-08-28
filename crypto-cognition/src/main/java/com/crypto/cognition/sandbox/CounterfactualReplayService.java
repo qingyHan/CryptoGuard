@@ -22,8 +22,6 @@ import java.util.List;
  * 输出不是因果估计，也不得用于声称该转账实际导致了价格变化。
  * </p>
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @Slf4j
 @Service

@@ -10,13 +10,7 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-/**
- * 认知层因果叙事返回实体。
- * <p>
- * 整合了大模型生成的结构化结论，包含摘要、关键驱动因素、反面证据和历史类比。
- * 字段映射支持标准 camelCase 与 JSON 序列化的 snake_case。
- * </p>
- */
+/** 认知层因果叙事返回实体，包含证据引用和实际执行路径。 */
 @Data
 @Builder
 @NoArgsConstructor
@@ -40,8 +34,18 @@ public class WhyResponse {
     /** 本次追因相关的证据图节点快照，供前端渲染节点及迷你图表 */
     private List<EvidenceNode> nodes;
 
-    /** 执行本次推理的大语言模型 ID */
+    /** 实际生成结果的模型标识；确定性降级时为固定模板标识。 */
     private String model;
+
+    /** 服务端实际执行路径，不能由模型输入覆盖。 */
+    @JsonProperty("execution_path")
+    @JsonAlias("executionPath")
+    private String executionPath;
+
+    /** 发生确定性降级时的稳定原因码或安全摘要；正常路径为空。 */
+    @JsonProperty("degraded_reason")
+    @JsonAlias("degradedReason")
+    private String degradedReason;
 
     /** 本次请求消耗的 Input Tokens 数 */
     @JsonProperty("tokens_in")
@@ -113,12 +117,17 @@ public class WhyResponse {
         @JsonAlias("caseId")
         private String caseId;
 
-        /** 该历史案例发生后 30 分钟的资产实际收益率 */
+        /** 该历史案例发生后 30 分钟的资产实际收益率；尚未成熟时为空。 */
         @JsonProperty("post_outcome_pct")
         @JsonAlias("postOutcomePct")
-        private double postOutcomePct;
+        private Double postOutcomePct;
 
-        /** 当前事件特征向量与该相似案例的余弦相似度分值，取值范围 [0, 1] */
+        /** outcome 的成熟状态，避免把缺失收益误解为 0。 */
+        @JsonProperty("outcome_status")
+        @JsonAlias("outcomeStatus")
+        private String outcomeStatus;
+
+        /** 当前事件与该历史案例的归一化相似度分值，取值范围 [0, 1]。 */
         private double similarity;
     }
 }

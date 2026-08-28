@@ -17,8 +17,6 @@ import java.util.List;
  * <p>所有计算用 BigDecimal，避免 double 累加误差。买单吃 asks（从卖一向上），
  * 卖单吃 bids（从买一向下）。</p>
  *
- * @author Qingyang Han
- * @since 2.2.0
  */
 public final class OrderBookAnalytics {
 

@@ -53,7 +53,7 @@ public class RiskConfigService {
                 ? (config == null ? DEFAULT_RISK_PCT : config.getRiskPct())
                 : BigDecimal.valueOf(requestedRiskPct));
         String configVersion = config == null || isBlank(config.getConfigVersion())
-                ? "risk-default-v1"
+                ? "risk-default"
                 : config.getConfigVersion();
 
         return new ResolvedRiskContext(

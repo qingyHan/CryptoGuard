@@ -7,6 +7,7 @@ from crypto_cognition_sidecar.config import get_settings
 SIDECAR_ACTIVE = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-ABcdefgh"
 JAVA_ACTIVE = "ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210_-ZYXwvuts"
 SIDECAR_ROTATION = "MnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrSt"
+PRINCIPAL_ACTIVE = "QwErTyUiOpAsDfGhJkLzXcVbNm1234567890_-QwErTyUi"
 
 REQUIRED_PROD_ENV = {
     "ENV": "prod",
@@ -15,6 +16,7 @@ REQUIRED_PROD_ENV = {
     "COGNITION_LLM_PRIMARY_BASE_URL": "https://llm.example.com/v1",
     "COGNITION_LLM_PRIMARY_MODEL": "prod-model",
     "COGNITION_LLM_PRIMARY_KEY": "prod-api-key",
+    "COGNITION_PRINCIPAL_SIGNING_SECRET": PRINCIPAL_ACTIVE,
 }
 
 
@@ -51,6 +53,7 @@ def test_prod_settings_accepts_documented_llm_aliases(monkeypatch):
     monkeypatch.setenv("LLM_PRIMARY_BASE_URL", "https://llm.example.com/v1")
     monkeypatch.setenv("LLM_PRIMARY_MODEL", "prod-model")
     monkeypatch.setenv("LLM_PRIMARY_API_KEY", "prod-api-key")
+    monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -68,6 +71,7 @@ def test_prod_settings_accepts_documented_sidecar_token_alias(monkeypatch):
     monkeypatch.setenv("COGNITION_LLM_PRIMARY_BASE_URL", "https://llm.example.com/v1")
     monkeypatch.setenv("COGNITION_LLM_PRIMARY_MODEL", "prod-model")
     monkeypatch.setenv("COGNITION_LLM_PRIMARY_KEY", "prod-api-key")
+    monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -176,6 +180,7 @@ def test_prod_settings_rejects_equal_directional_internal_tokens(monkeypatch):
         ("COGNITION_LLM_PRIMARY_BASE_URL", "COGNITION_LLM_PRIMARY_BASE_URL"),
         ("COGNITION_LLM_PRIMARY_MODEL", "COGNITION_LLM_PRIMARY_MODEL"),
         ("COGNITION_LLM_PRIMARY_KEY", "COGNITION_LLM_PRIMARY_KEY"),
+        ("COGNITION_PRINCIPAL_SIGNING_SECRET", "COGNITION_PRINCIPAL_SIGNING_SECRET"),
     ],
 )
 def test_prod_settings_rejects_missing_required_runtime_secret(
@@ -215,6 +220,7 @@ def test_prod_settings_rejects_local_placeholder_values_from_documented_aliases(
     monkeypatch.setenv("LLM_PRIMARY_BASE_URL", "https://llm.example.com/v1")
     monkeypatch.setenv("LLM_PRIMARY_MODEL", "local-placeholder")
     monkeypatch.setenv("LLM_PRIMARY_API_KEY", "prod-api-key")
+    monkeypatch.setenv("COGNITION_PRINCIPAL_SIGNING_SECRET", PRINCIPAL_ACTIVE)
     get_settings.cache_clear()
 
     with pytest.raises(RuntimeError, match="LLM_PRIMARY_MODEL"):

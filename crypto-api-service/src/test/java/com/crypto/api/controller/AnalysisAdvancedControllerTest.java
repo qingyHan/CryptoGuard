@@ -517,15 +517,15 @@ class AnalysisAdvancedControllerTest {
                                                 "baseline", "stat-v1", "stat-v1.technical-v1",
                                                 "rule-calibrated-bootstrap"),
                                         new ModelVersionRegistry.ModelRegistryEntry(
-                                                "canary", "dl-v1", "dl-v1.onnx-v1",
-                                                "offline-xgboost-bootstrap")),
+                                                "canary", "dl-v1", "linear-bootstrap-2026-08",
+                                                "bootstrap-no-historical-data")),
                                 List.of()),
                         new ModelGateMonitorService.ModelGovernanceCandidate(
                                 "champion", "stat-v1", "stat-v1.technical-v1",
                                 "rule-calibrated-bootstrap", 0.9d, false),
                         new ModelGateMonitorService.ModelGovernanceCandidate(
-                                "challenger", "dl-v1", "dl-v1.onnx-v1",
-                                "offline-xgboost-bootstrap", 0.1d, true),
+                                "challenger", "dl-v1", "linear-bootstrap-2026-08",
+                                "bootstrap-no-historical-data", 0.1d, true),
                         0.1d,
                         gate,
                         new ModelGateMonitorService.ModelGovernanceDecision(
@@ -590,8 +590,8 @@ class AnalysisAdvancedControllerTest {
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         ModelVersionRegistry.PhysicalModelRegistryEntry entry =
                 new ModelVersionRegistry.PhysicalModelRegistryEntry(
-                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v2",
-                        "2026-04-01..2026-04-30", "models/signal_model.onnx", "sha256-real",
+                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v1",
+                        "2026-04-01..2026-04-30", "models/signal_model.json", "sha256-real",
                         "clickhouse://dataset", "{\"accuracy\":0.61}", "TRAINED", "mlops",
                         null, null, null);
         when(modelGateMonitorService.registerModelArtifact(any())).thenReturn(entry);
@@ -600,21 +600,21 @@ class AnalysisAdvancedControllerTest {
                 "role", "canary",
                 "modelName", "dl-v1",
                 "modelVersion", "dl-v1.real-20260430",
-                "featureVersion", "technical-1m-v2",
+                "featureVersion", "technical-1m-v1",
                 "trainingWindow", "2026-04-01..2026-04-30",
                 "trainingDataset", "clickhouse://dataset",
                 "status", "TRAINED",
                 "registeredBy", "mlops",
                 "artifacts", Map.of(
-                        "onnx", "models/signal_model.onnx",
-                        "onnxSha256", "sha256-real"),
+                        "model", "models/signal_model.json",
+                        "modelSha256", "sha256-real"),
                 "metrics", Map.of("accuracy", 0.61)));
 
         var registrationCaptor = forClass(ModelVersionRegistry.ModelRegistryRegistration.class);
         verify(modelGateMonitorService).registerModelArtifact(registrationCaptor.capture());
         assertEquals(200, response.getCode());
         assertEquals("dl-v1.real-20260430", response.getData().modelVersion());
-        assertEquals("models/signal_model.onnx", registrationCaptor.getValue().artifactUri());
+        assertEquals("models/signal_model.json", registrationCaptor.getValue().artifactUri());
         assertEquals("sha256-real", registrationCaptor.getValue().artifactSha256());
     }
 
@@ -632,8 +632,8 @@ class AnalysisAdvancedControllerTest {
                 dqIncidentMonitorService, modelOutcomeRecommendationService, modelGateMonitorService);
         ModelVersionRegistry.PhysicalModelRegistryEntry target =
                 new ModelVersionRegistry.PhysicalModelRegistryEntry(
-                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v2",
-                        "2026-04-01..2026-04-30", "models/signal_model.onnx", "sha256-real",
+                        "canary", "dl-v1", "dl-v1.real-20260430", "technical-1m-v1",
+                        "2026-04-01..2026-04-30", "models/signal_model.json", "sha256-real",
                         "clickhouse://dataset", "{\"accuracy\":0.61}", "ACTIVE", "mlops-lead",
                         null, null, null);
         when(modelGateMonitorService.promoteModelArtifact(any())).thenReturn(

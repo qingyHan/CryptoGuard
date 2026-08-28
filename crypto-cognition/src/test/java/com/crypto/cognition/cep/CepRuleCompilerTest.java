@@ -17,8 +17,6 @@ import static org.mockito.Mockito.when;
  * CepRuleCompiler 单元测试。
  * 验证自然语言向 Flink CEP 规则 JSON IR 的智能翻译与 24 小时 (1440分钟) 滑动窗口安全阻断门。
  *
- * @author Antigravity
- * @since 2.0.0
  */
 @DisplayName("CepRuleCompiler — CEP 规则编译器")
 class CepRuleCompilerTest {

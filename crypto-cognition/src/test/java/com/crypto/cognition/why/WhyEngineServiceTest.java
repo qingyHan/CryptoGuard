@@ -86,6 +86,8 @@ class WhyEngineServiceTest {
         WhyResponse result = service.analyze(trigger);
 
         assertEquals("test-model", result.getModel());
+        assertEquals("SIDECAR", result.getExecutionPath());
+        assertEquals(null, result.getDegradedReason());
         assertEquals("why-evt-1", result.getCorrelationId());
         assertEquals(1, result.getNodes().size());
         ArgumentCaptor<Object> request = ArgumentCaptor.forClass(Object.class);
@@ -105,6 +107,8 @@ class WhyEngineServiceTest {
         WhyResponse result = service.analyze(trigger);
 
         assertEquals("local_template_fallback", result.getModel());
+        assertEquals("DETERMINISTIC_FALLBACK", result.getExecutionPath());
+        assertEquals("Python engine disabled by configuration", result.getDegradedReason());
         verify(sidecarGateway, never()).post(any(), any(), any());
         verify(outcomeRecorder).record(
                 CognitionSidecarOutcomeRecorder.Capability.WHY_ANALYSIS,
@@ -122,6 +126,8 @@ class WhyEngineServiceTest {
 
         assertNotNull(result);
         assertEquals("local_template_fallback", result.getModel());
+        assertEquals("DETERMINISTIC_FALLBACK", result.getExecutionPath());
+        assertTrue(result.getDegradedReason().contains("Python sidecar failure"));
         assertTrue(result.getSummary().contains("[本地规则摘要]"));
     }
 

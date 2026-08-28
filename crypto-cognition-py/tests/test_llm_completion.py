@@ -1,4 +1,4 @@
-"""统一 LLM 补全入口的安全与开发桩契约。"""
+"""统一 LLM 补全入口的配置边界。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import pytest
 
 import crypto_cognition_sidecar.llm.completion as llm_client
 from crypto_cognition_sidecar.config import get_settings
-from crypto_cognition_sidecar.llm.schemas import LlmPurpose
+from crypto_cognition_sidecar.llm.clients import redact_provider_payload
+from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
 
 
 def _clear_llm_environment(monkeypatch):
@@ -19,14 +20,26 @@ def _clear_llm_environment(monkeypatch):
         "COGNITION_LLM_SECONDARY_KEY",
         "LLM_PRIMARY_API_KEY",
         "OPENAI_API_KEY",
+        "COGNITION_LOCAL_NO_LLM",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(llm_client, "PRIMARY_API_URL", "")
-    monkeypatch.setattr(llm_client, "PRIMARY_MODEL", "")
-    monkeypatch.setattr(llm_client, "PRIMARY_KEY", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_API_URL", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_MODEL", "")
-    monkeypatch.setattr(llm_client, "SECONDARY_KEY", "")
+
+
+def test_provider_payload_redacts_credentials_and_connection_strings():
+    payload = {
+        "messages": [
+            {"role": "user", "content": "token=secret-value postgres://user:pass@db/app"},
+            {"role": "tool", "content": {"apiKey": "abc", "value": 1}},
+        ],
+        "metadata": {"authorization": "Bearer abc"},
+    }
+
+    redacted = redact_provider_payload(payload)
+
+    assert "secret-value" not in str(redacted)
+    assert "postgres://" not in str(redacted)
+    assert redacted["metadata"]["authorization"] == "[REDACTED]"
+    assert redacted["messages"][1]["content"]["apiKey"] == "[REDACTED]"
 
 
 @pytest.mark.asyncio
@@ -44,25 +57,12 @@ async def test_complete_llm_respects_prod_settings_gate(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_complete_llm_marks_local_mock_as_unmetered_fallback(monkeypatch):
+async def test_complete_llm_without_credentials_is_explicitly_unavailable(monkeypatch):
     monkeypatch.setenv("ENV", "dev")
     _clear_llm_environment(monkeypatch)
     get_settings.cache_clear()
 
-    response = await llm_client.complete_llm(None, "hello")
-
-    assert response.model == "local-dev-mock"
-    assert response.fallback_used is True
-    assert response.tokens_in == 0
-    assert response.tokens_out == 0
-    assert response.latency_ms == 0
+    with pytest.raises(LlmUnavailableError, match="llm_not_configured"):
+        await llm_client.complete_llm(None, "hello")
 
     get_settings.cache_clear()
-
-
-def test_monthly_mock_is_selected_by_explicit_purpose():
-    result = llm_client._dev_mock_content(LlmPurpose.REPORT_MONTHLY)
-
-    assert result.startswith("# 月度决策复盘（开发模式）")
-    assert "损失厌恶" not in result
-    assert not result.lstrip().startswith("{")

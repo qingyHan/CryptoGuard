@@ -1,8 +1,9 @@
 """Chat 会话持久化 — asyncpg
 
-Python 接管后，对话状态（会话 / 消息 / ReAct 步骤）由 Python 认知 Sidecar
-**独占拥有**，api-service 仅作网关转发。数据库结构在 FastAPI 开始接收请求前完成迁移，
-与案例库 cog_case_library 同库（crypto_analysis / pgvector）。
+Python 接管后，对话状态（会话 / 消息 / 调查步骤）由 Python 认知 Sidecar
+**独占拥有**，api-service 仅作网关转发。数据库结构通过启动期的幂等兼容迁移保持可用；
+生产环境应在发布前运行独立迁移，启动期只允许无损补列/索引，失败时持久 Agent 拒绝接单。
+该库与案例库 cog_case_library 同库（crypto_analysis / pgvector）。
 """
 
 from __future__ import annotations
@@ -616,6 +617,24 @@ class ChatSessionStore:
                 self._lease_seconds(),
             )
         return status.split()[-1] == "1"
+
+    async def is_turn_owner(self, session_id: str, request_id: str, owner_token: str) -> bool:
+        """使用数据库时间确认 fencing token 仍可写入检查点。"""
+        pool = await self._ensure()
+        async with pool.acquire() as conn:
+            return bool(
+                await conn.fetchval(
+                    f"""
+                    SELECT 1 FROM {_TURN_TABLE}
+                    WHERE session_id = $1 AND request_id = $2
+                      AND owner_token = $3::uuid AND status = 'RUNNING'
+                      AND lease_expires_at > clock_timestamp()
+                    """,
+                    session_id,
+                    request_id,
+                    owner_token,
+                )
+            )
 
     async def complete_turn(
         self,
