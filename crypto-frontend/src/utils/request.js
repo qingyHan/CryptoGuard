@@ -4,28 +4,15 @@ import { devError } from './devLog'
 import { createRefreshBackoff } from './refreshBackoff'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
-// accessToken 不再写入 localStorage，改为模块内存变量持有，
-// 抗 XSS（任意脚本无法通过 localStorage 直接窃取）；refreshToken 临时保留在
-// localStorage 以支持页面刷新后静默续签——后续可由后端改为 httpOnly Cookie。
-const REFRESH_TOKEN_KEY = 'refresh_token'
-
 let accessTokenInMemory = null
 
 export const getAccessToken = () => accessTokenInMemory
-export const getRefreshToken = () => {
-  try {
-    return localStorage.getItem(REFRESH_TOKEN_KEY)
-  } catch {
-    return null
-  }
-}
+// 刷新令牌由后端通过 HttpOnly Cookie 管理，脚本无法读取其内容。
+export const getRefreshToken = () => null
 
 export const ensureAccessToken = async () => {
   if (accessTokenInMemory) {
     return true
-  }
-  if (!getRefreshToken()) {
-    return false
   }
   return attemptRefreshOnce()
 }
@@ -33,6 +20,7 @@ export const ensureAccessToken = async () => {
 const request = axios.create({
   baseURL,
   timeout: 30000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -125,10 +113,6 @@ request.interceptors.response.use(
         clearAuthTokens()
         return Promise.reject(error)
       }
-      if (!getRefreshToken()) {
-        clearAuthTokens()
-        return Promise.reject(error)
-      }
       const ok = await attemptRefreshOnce()
       if (!ok) {
         clearAuthTokens()
@@ -168,21 +152,16 @@ export const setAuthTokens = (accessToken, refreshToken) => {
   if (accessTokenInMemory) {
     refreshBackoff.recordSuccess()
   }
-  if (refreshToken) {
-    try {
-      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
-    } catch {
-      /* noop */
-    }
-  }
+  // refreshToken 参数仅为旧调用方兼容保留，令牌不再写入浏览器存储。
+  void refreshToken
 }
 
 export const clearAuthTokens = () => {
   accessTokenInMemory = null
   refreshBackoff.recordSuccess()
   try {
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
-    // 兼容历史：清理旧版残留的 access_token / token 键
+    // 清理旧版本可能遗留的明文令牌；当前刷新 Cookie 由服务端注销接口清除。
+    localStorage.removeItem('refresh_token')
     localStorage.removeItem('access_token')
     localStorage.removeItem('token')
   } catch {

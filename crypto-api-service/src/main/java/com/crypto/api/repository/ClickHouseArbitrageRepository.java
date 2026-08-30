@@ -36,7 +36,7 @@ class ClickHouseArbitrageRepository {
                 "max(spread_pct) * 100 AS max_spread_pct, " +
                 "avg(duration_ms) AS avg_duration_ms, " +
                 "max(duration_ms) AS max_duration_ms " +
-                "FROM ads_arbitrage_alerts " +
+                "FROM ads_arbitrage_alerts FINAL " +
                 "WHERE detected_at >= toDateTime(?)";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
@@ -56,7 +56,7 @@ class ClickHouseArbitrageRepository {
                 "avg(spread_pct) * 100 AS avg_spread_pct, " +
                 "max(spread_pct) * 100 AS max_spread_pct, " +
                 "max(detected_at) AS latest_detected_at " +
-                "FROM ads_arbitrage_alerts " +
+                "FROM ads_arbitrage_alerts FINAL " +
                 "WHERE detected_at >= toDateTime(?) " +
                 "GROUP BY symbol " +
                 "ORDER BY alert_count DESC, max_spread_pct DESC, symbol ASC " +
@@ -78,7 +78,7 @@ class ClickHouseArbitrageRepository {
                 "avg(spread_pct) * 100 AS avg_spread_pct, " +
                 "max(spread_pct) * 100 AS max_spread_pct, " +
                 "max(detected_at) AS latest_detected_at " +
-                "FROM ads_arbitrage_alerts " +
+                "FROM ads_arbitrage_alerts FINAL " +
                 "WHERE detected_at >= toDateTime(?) " +
                 "GROUP BY low_exchange, high_exchange " +
                 "ORDER BY alert_count DESC, max_spread_pct DESC, route ASC " +
@@ -106,7 +106,7 @@ class ClickHouseArbitrageRepository {
                 "concat(low_exchange, ' -> ', high_exchange) AS route, " +
                 "high_exchange, high_price, low_exchange, low_price, spread, " +
                 "spread_pct * 100 AS spread_pct, duration_ms, exchange_count " +
-                "FROM ads_arbitrage_alerts WHERE detected_at >= toDateTime(?) ");
+                "FROM ads_arbitrage_alerts FINAL WHERE detected_at >= toDateTime(?) ");
         List<Object> params = new ArrayList<>();
         params.add(toClickHouseDateTime(recentCutoff));
 

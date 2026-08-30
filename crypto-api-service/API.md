@@ -59,19 +59,18 @@ HTTP 状态码与 `BizCode.httpStatus` 对齐（如 `20001 → 401`、`30001 →
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/auth/login` | 登录，返回 `accessToken` + `refreshToken` |
+| POST | `/api/auth/login` | 登录，返回 `accessToken`；refresh token 通过 HttpOnly Cookie 写入 |
 | POST | `/api/auth/register` | 注册 |
-| POST | `/api/auth/refresh` | 用 `refreshToken` 续签（**刷新令牌轮换**：旧 refresh 失效） |
-| POST | `/api/auth/logout` | 注销 |
+| POST | `/api/auth/refresh` | 使用 HttpOnly Cookie 续签（兼容接受请求体中的旧 `refreshToken`）；**刷新令牌轮换**：旧 refresh 失效 |
+| POST | `/api/auth/logout` | 注销并清理 refresh Cookie；接口本身允许匿名调用，便于 access token 过期后退出 |
 | GET | `/api/auth/me` | 当前登录用户信息 |
 
-前端令牌模型：`accessToken` 仅存内存（抗 XSS），`refreshToken` 存 `localStorage` 以支持刷新页面后静默续签。
+前端令牌模型：`accessToken` 仅存内存（抗 XSS），`refreshToken` 由服务端通过 `HttpOnly; SameSite=Lax` Cookie 管理，以支持刷新页面后静默续签。前后端若是不同 origin 但仍属于同一站点，前端请求需携带凭据；生产环境必须启用 `Secure`。若确需跨站点 Cookie，必须把 SameSite 改为受控的 `None`、同时启用 `Secure` 和 CSRF 防护。
 连接 WebSocket 前需确保 accessToken 就绪（`ensureAccessToken()`）。
 
 ### 2.1 安全前提与约束（务必遵守）
 
-- **CSRF 关闭的前提**：`SecurityConfig` 关闭了 CSRF 防护。这是无状态 JWT 的标准做法，**成立的前提是令牌不通过 Cookie 自动随请求发送**——当前 `accessToken` 在内存、`refreshToken` 在 `localStorage`，由前端显式置于 `Authorization` 头，浏览器不会自动附带，故无 CSRF 面。
-  > ⚠️ **若未来把任一令牌改为 Cookie 存储（含 httpOnly），必须同步恢复 CSRF 防护**（如 `XSRF-TOKEN` 双提交），否则引入 CSRF 漏洞。
+- **CSRF 约束**：access token 仍只通过 `Authorization` 头发送；refresh Cookie 仅作用于 `/api/auth`，并设置 `SameSite=Lax`，因此不会作为业务 API 的认证凭据自动附带。若放宽 Cookie 的 SameSite 策略、扩大 Path，或改用 Cookie 承载 access token，必须同步引入 CSRF 防护（如双提交令牌）并重新审查注销/刷新接口。
 - **客户端 IP 与可信代理边界**（限流/审计）：服务端经 [`ClientIpResolver`](src/main/java/com/crypto/api/config/ClientIpResolver.java) 解析真实 IP。仅当 TCP 对端落在 `crypto.security.trusted-proxies`（CIDR 列表，默认私网+回环）内时才采信 `X-Forwarded-For`/`X-Real-IP`；直连请求一律以 `remoteAddr` 为准，**伪造 XFF 无法绕过基于 IP 的限流**。
   > 生产部署要点：应用端口不要直接暴露公网；若反向代理在公网固定 IP，把其 CIDR 配进 `crypto.security.trusted-proxies`。
 - **内部接口**：`/api/internal/**` 由 `InternalApiAuthInterceptor` 用 `X-Internal-Token` 常量时间比较鉴权（非 JWT），并依赖网络层（nginx/NetworkPolicy）限制可达性。

@@ -50,6 +50,7 @@ public class SecurityConfig {
                                 "/api/auth/login",
                                 "/api/auth/register",
                                 "/api/auth/refresh",
+                                "/api/auth/logout",
                                 "/ws/**",
                                 "/actuator/health",
                                 "/actuator/health/**",
@@ -89,7 +90,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/user/preferences/**").authenticated()
                         .requestMatchers("/api/strategies/**", "/api/alerts/**", "/api/analysis/**").authenticated()
                         .requestMatchers("/api/backtests/**", "/api/cognition/**").authenticated()
-                        .requestMatchers("/api/auth/logout", "/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me").authenticated()
                         .anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex

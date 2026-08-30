@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 
 import asyncpg
 import httpx
@@ -14,6 +13,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from crypto_cognition_sidecar.config import get_settings
 from crypto_cognition_sidecar.llm.configuration import llm_configured
+from crypto_cognition_sidecar.models.inference import inspect_configured_artifact
 
 logger = logging.getLogger("crypto_cognition_sidecar.api.routes.health")
 router = APIRouter(tags=["health"])
@@ -36,9 +36,7 @@ async def capabilities(request: Request = None) -> dict:  # type: ignore[assignm
     checkpoint_ready = bool(getattr(state, "agent_checkpoint_ready", False)) if state else False
     session_ready = bool(getattr(state, "session_store_ready", False)) if state else False
     has_llm = llm_configured(settings)
-    prediction_configured = bool(
-        os.getenv("COGNITION_MODEL_ARTIFACT_PATH") or os.getenv("COGNITION_MODEL_ARTIFACT_DIR")
-    )
+    prediction_available, prediction_reason, prediction_digest = inspect_configured_artifact()
     java_settings = getattr(settings, "java_api", None)
     case_recall_configured = bool(
         str(getattr(java_settings, "java_api_base_url", "")).strip()
@@ -67,10 +65,15 @@ async def capabilities(request: Request = None) -> dict:  # type: ignore[assignm
             ),
         },
         "prediction": {
-            "status": "CONFIGURED" if prediction_configured else "UNAVAILABLE",
-            "reason": None if prediction_configured else "MODEL_ARTIFACT_NOT_CONFIGURED",
+            "status": "AVAILABLE" if prediction_available else "UNAVAILABLE",
+            "reason": prediction_reason,
+            "artifactDigest": prediction_digest,
         },
-        "knowledge": {"status": "UNAVAILABLE", "reason": "KNOWLEDGE_INDEX_NOT_CONFIGURED"},
+        "knowledge": {
+            "status": "AVAILABLE",
+            "reason": None,
+            "source": "approved-project-knowledge",
+        },
         "caseRecall": {
             "status": "CONFIGURED" if case_recall_configured else "UNAVAILABLE",
             "reason": None if case_recall_configured else "JAVA_API_AUTH_NOT_CONFIGURED",

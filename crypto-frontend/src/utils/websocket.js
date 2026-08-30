@@ -113,7 +113,7 @@ export async function initWebSocket() {
   // accessToken 是内存态：刷新页面后要等 refresh 往返才会被填充。
   // 旧实现用同步 getAccessToken()，在 token 尚未就绪时立刻 resolve(false) 降级到
   // HTTP 轮询——表现为"刷新页面后实时通道总是降级、需要再刷一次才恢复"。这里先
-  // await ensureAccessToken() 完成静默续签（命中内存直接返回，否则用 refresh_token
+  // await ensureAccessToken() 完成静默续签（命中内存直接返回，否则通过 HttpOnly Cookie
   // 续签一次），再判断是否真的缺凭据，从根上消除这个竞态。
   try {
     await ensureAccessToken()

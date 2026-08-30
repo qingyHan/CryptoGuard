@@ -3,6 +3,7 @@ package com.crypto.api.controller;
 import com.crypto.api.config.AuditLogPersistService;
 import com.crypto.api.config.SecurityConfig;
 import com.crypto.api.dto.PageResult;
+import com.crypto.api.dto.auth.AuthTokenResponse;
 import com.crypto.api.security.CustomUserDetailsService;
 import com.crypto.api.security.JwtAuthenticationFilter;
 import com.crypto.api.service.AlertService;
@@ -10,6 +11,7 @@ import com.crypto.api.service.AuthService;
 import com.crypto.common.entity.AlertRecord;
 import com.crypto.common.enums.AlertSeverity;
 import com.crypto.common.enums.AlertType;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -19,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -34,6 +37,7 @@ import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -96,6 +100,56 @@ class LegacyControllerContractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(401))
                 .andExpect(jsonPath("$.message").value("认证失败，请重新登录"))
                 .andExpect(content().string(not(containsString("db-sensitive-auth-detail"))));
+    }
+
+    @Test
+    void authLoginShouldSetHttpOnlyRefreshCookieWithoutReturningTokenInJson() throws Exception {
+        when(authService.login(any())).thenReturn(AuthTokenResponse.builder()
+                .accessToken("access-token")
+                .refreshToken("refresh-token-secret")
+                .tokenType("Bearer")
+                .expiresIn(900)
+                .build());
+        when(authService.getRefreshTokenTtlSeconds()).thenReturn(86_400L);
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"tester\",\"password\":\"password\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").value("access-token"))
+                .andExpect(content().string(not(containsString("refresh-token-secret"))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")));
+    }
+
+    @Test
+    void authRefreshShouldReadHttpOnlyCookieWhenBodyIsAbsent() throws Exception {
+        when(authService.refresh("cookie-refresh-token")).thenReturn(AuthTokenResponse.builder()
+                .accessToken("rotated-access-token")
+                .refreshToken("rotated-refresh-token")
+                .build());
+        when(authService.getRefreshTokenTtlSeconds()).thenReturn(86_400L);
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new Cookie("crypto_refresh_token", "cookie-refresh-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").value("rotated-access-token"))
+                .andExpect(content().string(not(containsString("rotated-refresh-token"))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")));
+    }
+
+    @Test
+    void authLogoutShouldRevokeCookieAndExpireIt() throws Exception {
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(new Cookie("crypto_refresh_token", "cookie-refresh-token")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+
+        verify(authService).logout("cookie-refresh-token");
     }
 
     @Test

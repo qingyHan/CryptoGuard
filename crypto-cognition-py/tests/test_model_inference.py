@@ -13,6 +13,7 @@ from crypto_cognition_sidecar.models.inference import (
     PredictionBatchRequest,
     ShadowComparisonRequest,
     compare_shadow,
+    inspect_configured_artifact,
     predict_batch,
 )
 from crypto_cognition_sidecar.models.training import TrainingJobRequest
@@ -119,6 +120,41 @@ def test_prediction_rejects_bootstrap_artifact_as_not_deployable(tmp_path):
 
     assert result.results[0].status == "MODEL_UNAVAILABLE"
     assert result.results[0].error_code == "model_artifact_not_deployable"
+
+
+def test_artifact_capability_uses_the_same_deployability_checks(tmp_path):
+    path = tmp_path / "signal_model.json"
+    _artifact(path)
+
+    available, reason, digest = inspect_configured_artifact(LinearArtifactStore(path))
+
+    assert available is True
+    assert reason is None
+    assert digest is not None
+
+
+def test_artifact_capability_rejects_bootstrap_artifact(tmp_path):
+    path = tmp_path / "signal_model.json"
+    payload = {
+        "version": "bootstrap",
+        "featurePreprocessingVersion": "signal-feature-preprocess",
+        "featureSpecDigest": FEATURE_SPEC_DIGEST,
+        "featureNames": list(FEATURE_NAMES),
+        "linearWeights": {name: 0.0 for name in FEATURE_NAMES},
+        "bias": 0.0,
+        "modelFamily": "logistic_regression",
+        "positiveLabel": "UP",
+        "negativeLabel": "DOWN",
+        "metadata": {"source": "bootstrap", "promotionEligible": False},
+    }
+    raw = (json.dumps(payload, sort_keys=True) + "\n").encode()
+    path.write_bytes(raw)
+
+    available, reason, digest = inspect_configured_artifact(LinearArtifactStore(path))
+
+    assert available is False
+    assert reason == "model_artifact_not_deployable"
+    assert digest is None
 
 
 def test_prediction_rejects_non_canonical_lookback_window():

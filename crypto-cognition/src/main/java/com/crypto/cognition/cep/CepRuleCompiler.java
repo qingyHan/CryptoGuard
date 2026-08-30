@@ -57,6 +57,7 @@ public class CepRuleCompiler {
      */
     public String compile(String naturalLanguage, String defaultSymbol) {
         log.info("开始编译自然语言 Flink CEP 规则: naturalLanguage='{}', symbol={}", naturalLanguage, defaultSymbol);
+        rejectNaturalLanguageWindowExceeded(naturalLanguage);
 
         String rawJson = null;
         boolean sidecarResult = false;
@@ -122,6 +123,26 @@ public class CepRuleCompiler {
             }
             log.error("解析编译出的 CEP JSON IR 发生异常. rawContent='{}'", rawJson, e);
             throw new RuntimeException("大模型编译 JSON IR 格式错乱，原因为: " + e.getMessage());
+        }
+    }
+
+    /** 在调用外部编译器前先拦截自然语言中的超长窗口，避免无效规则进入下游。 */
+    private void rejectNaturalLanguageWindowExceeded(String naturalLanguage) {
+        if (naturalLanguage == null || naturalLanguage.isBlank()) {
+            return;
+        }
+        Matcher matcher = Pattern.compile("(\\d+)\\s*(分钟|小时|天)").matcher(naturalLanguage);
+        if (!matcher.find()) {
+            return;
+        }
+        int minutes = Integer.parseInt(matcher.group(1));
+        minutes = switch (matcher.group(2)) {
+            case "小时" -> Math.multiplyExact(minutes, 60);
+            case "天" -> Math.multiplyExact(minutes, 1440);
+            default -> minutes;
+        };
+        if (minutes > 1440) {
+            throw new IllegalArgumentException("规则滑动窗口最大不得超过 24 小时，防止 Flink 集群状态爆炸");
         }
     }
 
@@ -271,14 +292,8 @@ public class CepRuleCompiler {
                 throw new IllegalArgumentException("当前规则 dry-run 仅支持一到两个有序步骤");
             }
 
-            // 保底步骤，防止空 steps
             if (stepsNode.isEmpty()) {
-                ObjectNode stepNode = objectMapper.createObjectNode();
-                stepNode.put("patternName", "prev");
-                stepNode.put("conditionType", "PRICE_SPIKE");
-                stepNode.put("operator", "GREATER_THAN");
-                stepNode.put("value", "2.0");
-                stepsNode.add(stepNode);
+                throw new IllegalArgumentException("当前规则超出无 LLM 确定性编译范围，请配置 LLM 或使用受支持条件");
             }
 
             rootNode.set("steps", stepsNode);

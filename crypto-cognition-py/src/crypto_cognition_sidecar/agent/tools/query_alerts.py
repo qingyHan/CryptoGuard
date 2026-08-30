@@ -23,7 +23,15 @@ class QueryAlertsTool(AbstractTool):
                 },
                 "additionalProperties": False,
             },
-            output_schema={"type": "object", "additionalProperties": True},
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "alerts": {"type": "array"},
+                    "count": {"type": "integer", "minimum": 0},
+                },
+                "required": ["alerts", "count"],
+                "additionalProperties": False,
+            },
             cost_tokens_estimate=0,
             latency_p95_ms=80,
         )

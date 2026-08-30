@@ -324,9 +324,9 @@ CREATE TABLE IF NOT EXISTS ads_dq_event_quarantine (
     raw_event_json String CODEC(ZSTD(3)),
     INDEX idx_reason_code reason_code TYPE set(20) GRANULARITY 4,
     INDEX idx_exchange exchange TYPE set(20) GRANULARITY 4
-) ENGINE = MergeTree()
+) ENGINE = ReplacingMergeTree(quarantined_at)
 PARTITION BY toYYYYMMDD(quarantined_at)
-ORDER BY (std_symbol, quarantined_at, reason_code)
+ORDER BY (std_symbol, event_time, reason_code, cityHash64(raw_event_json))
 TTL quarantined_at + INTERVAL 60 DAY;
 
 CREATE TABLE IF NOT EXISTS ads_dq_metrics_1m (
@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS ads_dq_metrics_1m (
     coverage Decimal(8, 6),
     total_events UInt64,
     outliers UInt64
-) ENGINE = MergeTree()
+) ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY ts
 TTL ts + INTERVAL 90 DAY;
@@ -353,7 +353,7 @@ CREATE TABLE IF NOT EXISTS ads_source_health_1m (
     source_binance_active UInt32,
     source_bybit_active UInt32,
     status String
-) ENGINE = MergeTree()
+) ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMMDD(ts)
 ORDER BY ts
 TTL ts + INTERVAL 90 DAY;
@@ -371,9 +371,9 @@ CREATE TABLE IF NOT EXISTS ads_arbitrage_alerts (
     exchange_count UInt8,
     INDEX idx_symbol symbol TYPE set(50) GRANULARITY 4,
     INDEX idx_spread_pct spread_pct TYPE minmax GRANULARITY 4
-) ENGINE = MergeTree()
+) ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMM(detected_at)
-ORDER BY (symbol, detected_at)
+ORDER BY (symbol, detected_at, high_exchange, low_exchange, high_price, low_price, duration_ms)
 TTL detected_at + INTERVAL 180 DAY;
 
 CREATE TABLE IF NOT EXISTS ods_onchain_transfer_raw (

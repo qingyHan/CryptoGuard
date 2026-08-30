@@ -285,43 +285,44 @@ export function useAnalysisWorkbench() {
     const anomalies = data.anomalies || {}
     const current = trend.currentPrice || levelData.currentPrice || currentPrice.value || 0
 
-    trendData.direction = trend.direction || trend.trend || ''
-    trendData.strength = trend.strength || 50
+    trendData.direction = trend.direction ?? trend.trend ?? ''
+    trendData.strength = trend.strength ?? 50
     if (trend.currentPrice && trend.ma20) {
       trendData.priceChange = (trend.currentPrice - trend.ma20) / trend.ma20
     } else {
       trendData.priceChange = trend.priceChange || trend.changePercent || 0
     }
 
-    indicators.rsi = technicals.rsi || technicals.RSI || 50
+    indicators.rsi = technicals.rsi ?? technicals.RSI ?? 50
     const macd = technicals.macd || technicals.MACD || {}
     indicators.macd = {
       ...macd,
       histogram: macd.histogram ?? macd.macd ?? 0
     }
-    indicators.bollinger = technicals.bollinger || technicals.bollingerBands || {}
-    indicators.kdj = technicals.kdj || technicals.KDJ || {}
+    indicators.bollinger = technicals.bollinger ?? technicals.bollingerBands ?? {}
+    indicators.kdj = technicals.kdj ?? technicals.KDJ ?? {}
 
-    levels.support = levelData.supportLevels || (levelData.support ? [levelData.support] : [])
+    levels.support =
+      levelData.supportLevels ?? (levelData.support != null ? [levelData.support] : [])
     levels.resistance =
-      levelData.resistanceLevels || (levelData.resistance ? [levelData.resistance] : [])
+      levelData.resistanceLevels ?? (levelData.resistance != null ? [levelData.resistance] : [])
 
-    sentimentData.sentiment = sentiment.sentiment || 'NEUTRAL'
+    sentimentData.sentiment = sentiment.sentiment ?? 'NEUTRAL'
     sentimentData.score =
-      sentiment.score ||
-      sentiment.sentimentScore ||
-      Math.round(sentiment.rsi || indicators.rsi || 50)
-    sentimentData.signal = sentiment.signal || ''
-    sentimentData.drivers = sentiment.drivers || []
+      sentiment.score ??
+      sentiment.sentimentScore ??
+      Math.round(sentiment.rsi ?? indicators.rsi ?? 50)
+    sentimentData.signal = sentiment.signal ?? ''
+    sentimentData.drivers = sentiment.drivers ?? []
 
-    volatilityData.current = volatility.currentVolatility || volatility.volatility || 0
-    volatilityData.average = volatility.averageVolatility || volatility.average || 0
+    volatilityData.current = volatility.currentVolatility ?? volatility.volatility ?? 0
+    volatilityData.average = volatility.averageVolatility ?? volatility.average ?? 0
 
-    anomalyData.method = anomalies.method || 'EWMA/CUSUM'
-    anomalyData.windowMinutes = anomalies.windowMinutes || 0
-    anomalyData.totalAnomalies = anomalies.totalAnomalies || 0
-    anomalyData.priceAnomalies = anomalies.priceAnomalies || []
-    anomalyData.volumeAnomalies = anomalies.volumeAnomalies || []
+    anomalyData.method = anomalies.method ?? 'EWMA/CUSUM'
+    anomalyData.windowMinutes = anomalies.windowMinutes ?? 0
+    anomalyData.totalAnomalies = anomalies.totalAnomalies ?? 0
+    anomalyData.priceAnomalies = anomalies.priceAnomalies ?? []
+    anomalyData.volumeAnomalies = anomalies.volumeAnomalies ?? []
 
     currentPrice.value = current
     lastUpdateTime.value = data.generatedAt ? new Date(data.generatedAt) : new Date()

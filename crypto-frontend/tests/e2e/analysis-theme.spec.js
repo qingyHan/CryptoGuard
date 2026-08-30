@@ -24,7 +24,6 @@ test('analysis dark theme keeps nested analytical panels on semantic surfaces', 
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem('crypto-guard-theme', 'dark')
     localStorage.setItem(
       'user_profile',
@@ -44,7 +43,6 @@ test('analysis dark theme keeps nested analytical panels on semantic surfaces', 
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, {
         accessToken: 'e2e-access-token',
-        refreshToken: 'e2e-refresh-token',
         user: { userId: 4002, username: 'analysis-e2e', roles: ['ROLE_USER'] }
       })
     }

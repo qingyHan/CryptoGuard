@@ -10,12 +10,20 @@ import com.crypto.api.exception.BusinessException;
 import com.crypto.api.service.AuthService;
 import com.crypto.api.dto.auth.RegisterRequest;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Duration;
 
 /**
  * 认证接口。统一使用无版本路径（接口已彻底移除 v1/v2 版本前缀）。
@@ -24,16 +32,27 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private final AuthService authService;
+    private static final String DEFAULT_REFRESH_COOKIE_NAME = "crypto_refresh_token";
 
-    public AuthController(AuthService authService) {
+    private final AuthService authService;
+    private final String refreshCookieName;
+    private final boolean refreshCookieSecure;
+
+    public AuthController(AuthService authService,
+            @Value("${crypto.auth.refresh-cookie-name:crypto_refresh_token}") String refreshCookieName,
+            @Value("${crypto.auth.refresh-cookie-secure:false}") boolean refreshCookieSecure) {
         this.authService = authService;
+        this.refreshCookieName = refreshCookieName == null || refreshCookieName.isBlank()
+                ? DEFAULT_REFRESH_COOKIE_NAME : refreshCookieName;
+        this.refreshCookieSecure = refreshCookieSecure;
     }
 
     @PostMapping("/login")
-    public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request) {
-        AuthTokenResponse response = authService.login(request);
-        return ApiResponse.success("登录成功", response);
+    public ApiResponse<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request,
+            HttpServletResponse httpResponse) {
+        AuthTokenResponse tokenResponse = authService.login(request);
+        writeRefreshCookie(tokenResponse, httpResponse);
+        return ApiResponse.success("登录成功", tokenResponse);
     }
 
     @PostMapping("/register")
@@ -43,17 +62,27 @@ public class AuthController {
     }
 
     @PostMapping("/refresh")
-    public ApiResponse<AuthTokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
-        if (request == null || request.getRefreshToken() == null || request.getRefreshToken().isBlank()) {
+    public ApiResponse<AuthTokenResponse> refresh(@RequestBody(required = false) RefreshRequest request,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        String refreshToken = request != null && request.getRefreshToken() != null
+                && !request.getRefreshToken().isBlank()
+                ? request.getRefreshToken() : readRefreshCookie(httpRequest);
+        if (refreshToken == null || refreshToken.isBlank()) {
             throw BusinessException.badRequest("refreshToken is required");
         }
-        return ApiResponse.success(authService.refresh(request.getRefreshToken()));
+        AuthTokenResponse response = authService.refresh(refreshToken);
+        writeRefreshCookie(response, httpResponse);
+        return ApiResponse.success(response);
     }
 
     @PostMapping("/logout")
-    public ApiResponse<Void> logout(@RequestBody(required = false) LogoutRequest request) {
-        String refreshToken = request == null ? null : request.getRefreshToken();
+    public ApiResponse<Void> logout(@RequestBody(required = false) LogoutRequest request,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        String refreshToken = request != null && request.getRefreshToken() != null
+                && !request.getRefreshToken().isBlank()
+                ? request.getRefreshToken() : readRefreshCookie(httpRequest);
         authService.logout(refreshToken);
+        clearRefreshCookie(httpResponse);
         return ApiResponse.success("logout success", null);
     }
 
@@ -64,5 +93,42 @@ public class AuthController {
             throw new InsufficientAuthenticationException("Unauthorized");
         }
         return ApiResponse.success(profile);
+    }
+
+    private void writeRefreshCookie(AuthTokenResponse tokenResponse, HttpServletResponse response) {
+        if (tokenResponse == null || tokenResponse.getRefreshToken() == null) {
+            return;
+        }
+        ResponseCookie cookie = ResponseCookie.from(refreshCookieName, tokenResponse.getRefreshToken())
+                .httpOnly(true)
+                .secure(refreshCookieSecure)
+                .sameSite("Lax")
+                .path("/api/auth")
+                .maxAge(Duration.ofSeconds(authService.getRefreshTokenTtlSeconds()))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void clearRefreshCookie(HttpServletResponse response) {
+        ResponseCookie cookie = ResponseCookie.from(refreshCookieName, "")
+                .httpOnly(true)
+                .secure(refreshCookieSecure)
+                .sameSite("Lax")
+                .path("/api/auth")
+                .maxAge(Duration.ZERO)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private String readRefreshCookie(HttpServletRequest request) {
+        if (request == null || request.getCookies() == null) {
+            return null;
+        }
+        for (Cookie cookie : request.getCookies()) {
+            if (refreshCookieName.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
     }
 }

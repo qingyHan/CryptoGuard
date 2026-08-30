@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -160,6 +161,18 @@ class LinearArtifactStore:
         self.path = Path(configured_path).expanduser() if configured_path else None
         self.directory = Path(configured_directory).expanduser() if configured_directory else None
 
+    def candidate_paths(self) -> tuple[Path, ...]:
+        """返回可供能力探针校验的候选工件路径。"""
+        if self.path is not None:
+            return (self.path,)
+        if self.directory is None or not self.directory.is_dir():
+            return ()
+        return tuple(
+            path
+            for path in sorted(self.directory.glob("*.json"))
+            if re.fullmatch(r"[0-9a-fA-F]{64}", path.stem)
+        )
+
     def load(self, expected_digest: str) -> tuple[dict[str, Any], str]:
         path = self.path
         if path is None and self.directory is not None:
@@ -202,6 +215,27 @@ class LinearArtifactStore:
             raise ArtifactError("model_bias_invalid")
         _require_deployable_artifact(artifact)
         return artifact, digest
+
+
+def inspect_configured_artifact(
+    store: LinearArtifactStore | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """校验配置的模型工件，供健康检查复用正式加载路径。"""
+    artifact_store = store or LinearArtifactStore()
+    candidates = artifact_store.candidate_paths()
+    if not candidates:
+        return False, "model_artifact_not_configured", None
+
+    errors: list[str] = []
+    for path in candidates:
+        try:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            _, actual_digest = artifact_store.load(digest)
+            return True, None, actual_digest
+        except (ArtifactError, OSError) as exc:
+            errors.append(str(exc) or type(exc).__name__)
+
+    return False, errors[0] if errors else "model_artifact_unavailable", None
 
 
 def _sigmoid(value: float) -> float:

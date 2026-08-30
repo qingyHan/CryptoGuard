@@ -743,6 +743,12 @@ public class ModelVersionRegistry {
         if (!hasCanary) {
             reasons.add("canary.entry=missing");
         }
+        long activeBaselineCount = entries.stream()
+                .filter(entry -> same(entry.role(), "baseline") && same(entry.status(), "ACTIVE"))
+                .count();
+        if (activeBaselineCount != 1) {
+            reasons.add("baseline.active.required=" + activeBaselineCount);
+        }
         for (PhysicalModelRegistryEntry entry : entries) {
             String role = blankTo(entry.role(), "unknown").toLowerCase(Locale.ROOT);
             if (isBlank(entry.modelName())) reasons.add(role + ".modelName=blank");

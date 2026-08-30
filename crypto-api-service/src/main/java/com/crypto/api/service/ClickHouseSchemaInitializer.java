@@ -48,7 +48,31 @@ public class ClickHouseSchemaInitializer {
                     "ads_model_signal_1m",
                     List.of("std_symbol", "timeframe", "ts", "model_name", "signal", "score",
                             "model_version", "feature_version", "feature_ts", "training_window", "updated_at"),
-                    List.of("std_symbol", "ts", "model_name", "signal", "score"))
+                    List.of("std_symbol", "ts", "model_name", "signal", "score")),
+            new CanonicalTableMigration(
+                    "ads_dq_event_quarantine",
+                    List.of("exchange", "source_symbol", "std_symbol", "event_time", "quarantined_at",
+                            "trade_id", "side", "price", "qty", "quote_qty", "latency_ms", "dq_score",
+                            "reason_code", "reason_detail", "stage", "raw_event_json"),
+                    List.of("exchange", "source_symbol", "std_symbol", "event_time", "quarantined_at",
+                            "trade_id", "side", "price", "qty", "quote_qty", "latency_ms", "dq_score",
+                            "reason_code", "reason_detail", "stage", "raw_event_json")),
+            new CanonicalTableMigration(
+                    "ads_dq_metrics_1m",
+                    List.of("ts", "avg_score", "missing_rate", "outlier_rate", "coverage", "total_events", "outliers"),
+                    List.of("ts", "avg_score", "missing_rate", "outlier_rate", "coverage", "total_events", "outliers")),
+            new CanonicalTableMigration(
+                    "ads_source_health_1m",
+                    List.of("ts", "global_coverage", "healthy_symbols", "degraded_symbols", "active_symbols",
+                            "tracked_symbols", "source_okx_active", "source_binance_active", "source_bybit_active", "status"),
+                    List.of("ts", "global_coverage", "healthy_symbols", "degraded_symbols", "active_symbols",
+                            "tracked_symbols", "source_okx_active", "source_binance_active", "source_bybit_active", "status")),
+            new CanonicalTableMigration(
+                    "ads_arbitrage_alerts",
+                    List.of("symbol", "detected_at", "high_exchange", "high_price", "low_exchange", "low_price",
+                            "spread", "spread_pct", "duration_ms", "exchange_count"),
+                    List.of("symbol", "detected_at", "high_exchange", "high_price", "low_exchange", "low_price",
+                            "spread", "spread_pct", "duration_ms", "exchange_count"))
     );
 
     private final JdbcTemplate clickHouseJdbcTemplate;

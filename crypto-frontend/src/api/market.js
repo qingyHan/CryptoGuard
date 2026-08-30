@@ -36,7 +36,7 @@ const setCache = (key, data) => {
  * 带缓存和重试机制
  */
 export const getMarketData = async (params) => {
-  const cacheKey = `market_data_${JSON.stringify(params || {})}`
+  const cacheKey = `market_data_raw_${JSON.stringify(params || {})}`
   const cached = getCached(cacheKey)
   if (cached) {
     return Promise.resolve(cached)
@@ -64,7 +64,7 @@ export const getMarketData = async (params) => {
  * 获取市场数据列表（融合价格口径）
  */
 export const getMarketList = async (params) => {
-  const cacheKey = `market_data_${JSON.stringify(params || {})}`
+  const cacheKey = `market_data_list_${JSON.stringify(params || {})}`
   const cached = getCached(cacheKey)
   if (cached) {
     return Promise.resolve(cached)
@@ -102,15 +102,19 @@ export const getKlineData = async (symbol, interval, params) => {
 
     // 处理不同的响应格式
     if (data && data.data && Array.isArray(data.data)) {
-      return { data: data.data, count: data.count || data.data.length }
+      return {
+        data: data.data,
+        count: data.count ?? data.data.length,
+        status: data.data.length ? 'OK' : 'EMPTY'
+      }
     } else if (Array.isArray(data)) {
-      return { data, count: data.length }
+      return { data, count: data.length, status: data.length ? 'OK' : 'EMPTY' }
     }
 
-    return { data: [], count: 0 }
+    return { data: [], count: 0, status: 'EMPTY' }
   } catch (error) {
     devWarn(`Failed to get kline data for ${symbol}:`, error)
-    return { data: [], count: 0 }
+    return { data: [], count: 0, status: 'UNAVAILABLE', errorCode: 'market_data_unavailable' }
   }
 }
 

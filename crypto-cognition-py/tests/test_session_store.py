@@ -669,7 +669,7 @@ async def test_init_tables_migrates_legacy_chat_schema_without_dropping_data():
 
 
 @pytest.mark.asyncio
-async def test_init_tables_migrates_legacy_steps_into_message_json_before_drop():
+async def test_init_tables_migrates_legacy_steps_without_dropping_legacy_table():
     conn = FakeConn()
     conn.fetchval_results = [None, None, None, None, None, "cog_chat_step", 0]
 
@@ -679,10 +679,8 @@ async def test_init_tables_migrates_legacy_steps_into_message_json_before_drop()
     assert "WITH migrated AS" in ddl
     assert "jsonb_agg" in ddl
     assert "UPDATE cog_chat_message AS m" in ddl
-    assert "DROP TABLE cog_chat_step" in ddl
-    migration_position = ddl.index("WITH migrated AS")
-    drop_position = ddl.index("DROP TABLE cog_chat_step")
-    assert migration_position < drop_position
+    assert "jsonb_array_elements(existing_steps)" in ddl
+    assert "DROP TABLE cog_chat_step" not in ddl
 
 
 @pytest.mark.asyncio

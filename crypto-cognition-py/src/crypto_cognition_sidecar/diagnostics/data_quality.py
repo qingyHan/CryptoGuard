@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 
+from pydantic import ValidationError
+
 from crypto_cognition_sidecar.api.contracts import DqDiagnoseRequest, DqDiagnoseResponse
 from crypto_cognition_sidecar.llm.completion import complete_llm
 from crypto_cognition_sidecar.llm.errors import LlmUnavailableError
@@ -39,7 +41,13 @@ class DataQualityDiagnoser:
             )
             payload = json.loads(_strip_code_fence(response.content))
             return DqDiagnoseResponse.model_validate(payload)
-        except LlmUnavailableError as exc:
+        except (
+            LlmUnavailableError,
+            json.JSONDecodeError,
+            ValidationError,
+            TypeError,
+            ValueError,
+        ) as exc:
             logger.info("数据质量诊断使用确定性路径: %s", type(exc).__name__)
             return _deterministic_diagnosis(request)
 

@@ -41,6 +41,9 @@ management:
 crypto:
   rate-limit:
     enabled: true
+    fail-closed-on-redis-error: true
+  auth:
+    refresh-cookie-secure: true
 
 # 服务器调优（生产可按机型调整）
 server:

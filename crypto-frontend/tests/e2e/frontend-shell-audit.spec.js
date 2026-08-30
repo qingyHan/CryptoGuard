@@ -35,7 +35,6 @@ const installShellApiMocks = async (page) => {
       if (pathname === '/api/auth/refresh') {
         return ok(route, {
           accessToken: 'shell-audit-access-token',
-          refreshToken: 'shell-audit-refresh-token',
           user: profile
         })
       }

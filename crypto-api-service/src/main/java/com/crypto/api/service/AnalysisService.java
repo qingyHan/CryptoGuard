@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -535,7 +536,9 @@ public class AnalysisService {
         double trendScore = TREND_UP.equals(trendDirection) ? 80.0 : TREND_DOWN.equals(trendDirection) ? 20.0 : 50.0;
         double trendContribution = 0.20 * trendScore;
         // 因子 4：波动率（权重 15%，高波动降低信心）
-        double volNormalized = Math.max(0, Math.min(100, 50.0 - volatility * 10));
+        // calculateVolatility 返回小数收益率（0.01 代表 1%），先转换为百分比点再归一化。
+        double volatilityPercent = volatility * 100.0;
+        double volNormalized = Math.max(0, Math.min(100, 50.0 - volatilityPercent * 10));
         double volContribution = 0.15 * volNormalized;
         // 因子 5：动量（权重 15%）
         double momentumScore = Math.max(0, Math.min(100, 50.0 + momentum * 5));
@@ -556,7 +559,7 @@ public class AnalysisService {
             createDriver("RSI", rsi, rsiContribution, rsi > 50 ? "BULLISH" : "BEARISH"),
             createDriver("MACD", macdHistogram, macdContribution, "BUY".equals(macdSignal) ? "BULLISH" : "SELL".equals(macdSignal) ? "BEARISH" : "NEUTRAL"),
             createDriver("趋势", trendScore, trendContribution, TREND_UP.equals(trendDirection) ? "BULLISH" : TREND_DOWN.equals(trendDirection) ? "BEARISH" : "NEUTRAL"),
-            createDriver("波动率", volatility, volContribution, volatility < 3.0 ? "BULLISH" : "BEARISH"),
+            createDriver("波动率", volatility, volContribution, volatility < 0.015 ? "BULLISH" : "BEARISH"),
             createDriver("动量", momentum, momentumContribution, momentum > 0 ? "BULLISH" : "BEARISH")
         );
 
@@ -743,16 +746,18 @@ public class AnalysisService {
     public Map<String, Object> getCorrelationAnalysis(String symbol1, String symbol2, int hours) {
         String dbSymbol1 = SymbolUtils.normalizeSymbol(symbol1);
         String dbSymbol2 = SymbolUtils.normalizeSymbol(symbol2);
-        List<BigDecimal> prices1 = queryClosePrices(dbSymbol1, hours, 10000);
-        List<BigDecimal> prices2 = queryClosePrices(dbSymbol2, hours, 10000);
+        List<PricePoint> prices1 = queryClosePrices(dbSymbol1, hours, 10000);
+        List<PricePoint> prices2 = queryClosePrices(dbSymbol2, hours, 10000);
 
-        double correlation = calculateCorrelation(prices1, prices2);
+        CorrelationResult correlationResult = calculateCorrelation(prices1, prices2);
 
         Map<String, Object> result = new HashMap<>();
         result.put("symbol1", symbol1);
         result.put("symbol2", symbol2);
-        result.put("correlation", correlation);
-        result.put("interpretation", correlation > 0.7 ? "强相关" : correlation > 0.3 ? "中等相关" : "弱相关");
+        result.put("correlation", correlationResult.value());
+        result.put("sampleCount", correlationResult.sampleCount());
+        result.put("status", correlationResult.status());
+        result.put("interpretation", interpretCorrelation(correlationResult));
 
         return result;
     }
@@ -766,11 +771,11 @@ public class AnalysisService {
         List<String> symbolNames = new ArrayList<>();
 
         // 获取所有币种的价格数据
-        Map<String, List<BigDecimal>> priceDataMap = new HashMap<>();
+        Map<String, List<PricePoint>> priceDataMap = new HashMap<>();
 
         for (String symbol : symbols) {
             String dbSymbol = SymbolUtils.normalizeSymbol(symbol);
-            List<BigDecimal> prices = queryClosePrices(dbSymbol, hours, 10000);
+            List<PricePoint> prices = queryClosePrices(dbSymbol, hours, 10000);
             priceDataMap.put(symbol, prices);
             // 显示名只取 base asset（如 BTC-USDT → BTC；BTCUSDT → BTC）
             // 原代码 symbol.replace("USDT","") 会把 "BTC-USDT" 错截为 "BTC-"。
@@ -785,10 +790,10 @@ public class AnalysisService {
                 if (i == j) {
                     row.add(1.0); // 自己与自己的相关性为1
                 } else {
-                    List<BigDecimal> prices1 = priceDataMap.get(symbols.get(i));
-                    List<BigDecimal> prices2 = priceDataMap.get(symbols.get(j));
-                    double corr = calculateCorrelation(prices1, prices2);
-                    row.add(corr);
+                    List<PricePoint> prices1 = priceDataMap.get(symbols.get(i));
+                    List<PricePoint> prices2 = priceDataMap.get(symbols.get(j));
+                    CorrelationResult correlation = calculateCorrelation(prices1, prices2);
+                    row.add(correlation.value());
                 }
             }
             matrix.add(row);
@@ -890,26 +895,36 @@ public class AnalysisService {
     /**
      * 计算皮尔逊相关系数
      */
-    private double calculateCorrelation(List<BigDecimal> prices1, List<BigDecimal> prices2) {
-        if (prices1 == null || prices2 == null || prices1.isEmpty() || prices2.isEmpty() ||
-                prices1.size() != prices2.size()) {
-            return 0.5; // 默认中等相关
+    private CorrelationResult calculateCorrelation(List<PricePoint> prices1, List<PricePoint> prices2) {
+        if (prices1 == null || prices2 == null || prices1.isEmpty() || prices2.isEmpty()) {
+            return CorrelationResult.insufficient(0);
         }
 
-        int n = Math.min(prices1.size(), prices2.size());
-        if (n < 2) {
-            return 0.5;
+        Map<LocalDateTime, BigDecimal> series1 = prices1.stream()
+                .filter(point -> point.timestamp() != null && point.close() != null)
+                .collect(Collectors.toMap(PricePoint::timestamp, PricePoint::close,
+                        (left, right) -> right, LinkedHashMap::new));
+        Map<LocalDateTime, BigDecimal> series2 = prices2.stream()
+                .filter(point -> point.timestamp() != null && point.close() != null)
+                .collect(Collectors.toMap(PricePoint::timestamp, PricePoint::close,
+                        (left, right) -> right, LinkedHashMap::new));
+        List<LocalDateTime> timestamps = series1.keySet().stream()
+                .filter(series2::containsKey)
+                .sorted()
+                .toList();
+        if (timestamps.size() < 3) {
+            return CorrelationResult.insufficient(Math.max(0, timestamps.size() - 1));
         }
 
-        // 计算价格变化率
+        // 计算时间对齐后的价格变化率
         List<Double> changes1 = new ArrayList<>();
         List<Double> changes2 = new ArrayList<>();
 
-        for (int i = 1; i < n; i++) {
-            BigDecimal prev1 = prices1.get(i - 1);
-            BigDecimal curr1 = prices1.get(i);
-            BigDecimal prev2 = prices2.get(i - 1);
-            BigDecimal curr2 = prices2.get(i);
+        for (int i = 1; i < timestamps.size(); i++) {
+            BigDecimal prev1 = series1.get(timestamps.get(i - 1));
+            BigDecimal curr1 = series1.get(timestamps.get(i));
+            BigDecimal prev2 = series2.get(timestamps.get(i - 1));
+            BigDecimal curr2 = series2.get(timestamps.get(i));
 
             if (prev1.compareTo(BigDecimal.ZERO) > 0 && prev2.compareTo(BigDecimal.ZERO) > 0) {
                 double change1 = curr1.subtract(prev1).divide(prev1, 8, RoundingMode.HALF_UP).doubleValue();
@@ -920,7 +935,7 @@ public class AnalysisService {
         }
 
         if (changes1.size() < 2) {
-            return 0.5;
+            return CorrelationResult.insufficient(changes1.size());
         }
 
         // 计算平均值
@@ -947,12 +962,28 @@ public class AnalysisService {
 
         // 计算相关系数
         if (stdDev1 == 0 || stdDev2 == 0) {
-            return 0.5;
+            return CorrelationResult.insufficient(changes1.size());
         }
 
         double correlation = covariance / (stdDev1 * stdDev2);
         // 限制在-1到1之间
-        return Math.max(-1.0, Math.min(1.0, correlation));
+        return new CorrelationResult(
+                Math.max(-1.0, Math.min(1.0, correlation)), changes1.size(), "OK");
+    }
+
+    private String interpretCorrelation(CorrelationResult result) {
+        if (!"OK".equals(result.status()) || result.value() == null) {
+            return "数据不足";
+        }
+        double correlation = result.value();
+        double strength = Math.abs(correlation);
+        if (strength >= 0.7) {
+            return correlation >= 0 ? "强正相关" : "强负相关";
+        }
+        if (strength >= 0.3) {
+            return correlation >= 0 ? "中等正相关" : "中等负相关";
+        }
+        return "弱相关";
     }
 
     // ========== 辅助计算方法（非指标类——不在TechnicalIndicators中） ==========
@@ -1122,16 +1153,23 @@ public class AnalysisService {
                 limit));
     }
 
-    private List<BigDecimal> queryClosePrices(String dbSymbol, int hours, int limit) {
+    private List<PricePoint> queryClosePrices(String dbSymbol, int hours, int limit) {
         return toTimeAscending(clickHouseRepository.queryCanonicalKlineData(
                 dbSymbol,
                 ANALYSIS_KLINE_INTERVAL,
                 DateTimeUtil.nowUtc().minusHours(Math.max(1, hours)),
                 null,
                 limit)).stream()
-                .map(KlineData::getClose)
-                .filter(Objects::nonNull)
+                .map(kline -> new PricePoint(kline.getOpenTime(), kline.getClose()))
                 .toList();
+    }
+
+    private record PricePoint(LocalDateTime timestamp, BigDecimal close) { }
+
+    private record CorrelationResult(Double value, int sampleCount, String status) {
+        private static CorrelationResult insufficient(int sampleCount) {
+            return new CorrelationResult(null, sampleCount, "INSUFFICIENT_DATA");
+        }
     }
 
     private List<KlineData> toTimeAscending(List<KlineData> latestFirst) {

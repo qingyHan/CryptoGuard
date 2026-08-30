@@ -12,7 +12,6 @@ const ok = (route, data) =>
 const setupAuthenticatedPage = async (page, theme) => {
   await page.addInitScript(
     ({ activeTheme }) => {
-      localStorage.setItem('refresh_token', 'a11y-refresh-token')
       localStorage.setItem('crypto-guard-theme', activeTheme)
       localStorage.setItem(
         'user_profile',
@@ -34,7 +33,6 @@ const setupAuthenticatedPage = async (page, theme) => {
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, {
         accessToken: 'a11y-access-token',
-        refreshToken: 'a11y-refresh-token',
         user: { userId: 4200, username: 'a11y-user', roles: ['ROLE_ADMIN'] }
       })
     }

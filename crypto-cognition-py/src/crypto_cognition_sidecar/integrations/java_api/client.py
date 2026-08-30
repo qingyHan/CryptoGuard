@@ -111,9 +111,22 @@ class JavaApiClient:
 
     def _decode_json(self, path: str, response: httpx.Response) -> Any:
         try:
-            return response.json()
+            payload = response.json()
         except ValueError as exc:
             raise JavaApiError(path, 502, "invalid JSON response") from exc
+        if isinstance(payload, dict) and (
+            payload.get("available") is False or payload.get("error")
+        ):
+            error = payload.get("error")
+            if isinstance(error, dict):
+                code = str(error.get("code") or "internal_data_unavailable")
+            else:
+                code = str(error or "internal_data_unavailable")
+            error_type = str(payload.get("errorType") or "")
+            detail = f"{code}:{error_type}" if error_type else code
+            status = response.status_code if response.status_code >= 400 else 503
+            raise JavaApiError(path, status, detail)
+        return payload
 
     # ─── 数据访问接口 ───────────────────────────────────────────────────
     async def get_kline(

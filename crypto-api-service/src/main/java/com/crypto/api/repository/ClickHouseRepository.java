@@ -27,7 +27,8 @@ import java.util.Map;
  * </ul>
  * <p>
  * <b>数据来源：</b>
- * 从ClickHouse数据库的{@code kline_data}表查询数据，该表由Flink作业定期写入。
+ * 优先从 ClickHouse canonical {@code dws_kline_*} 表读取；迁移期由
+ * {@code ClickHouseKlineRepository} 按显式兼容策略回退到 legacy 表。
  */
 @Repository
 public class ClickHouseRepository {

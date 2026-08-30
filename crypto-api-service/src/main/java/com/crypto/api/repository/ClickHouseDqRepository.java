@@ -27,7 +27,7 @@ class ClickHouseDqRepository {
 
     List<Map<String, Object>> queryDqMetrics(int limit) {
         String sql = "SELECT ts, avg_score, missing_rate, outlier_rate, coverage, total_events, outliers " +
-                "FROM ads_dq_metrics_1m ORDER BY ts DESC LIMIT ?";
+                "FROM ads_dq_metrics_1m FINAL ORDER BY ts DESC LIMIT ?";
         try {
             return clickHouseJdbcTemplate.queryForList(sql, limit);
         } catch (Exception e) {
@@ -47,7 +47,7 @@ class ClickHouseDqRepository {
                 "max(quarantined_at) AS latest_quarantined_at, " +
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "min(dq_score) AS min_rejected_dq_score " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?)";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
@@ -66,7 +66,7 @@ class ClickHouseDqRepository {
         String sql = "SELECT reason_code, count() AS rejected_count, " +
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?) " +
                 "GROUP BY reason_code " +
                 "ORDER BY rejected_count DESC, reason_code ASC " +
@@ -88,7 +88,7 @@ class ClickHouseDqRepository {
                 "max(quarantined_at) AS latest_quarantined_at, " +
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "min(dq_score) AS min_rejected_dq_score " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?)";
         try {
             List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(
@@ -108,7 +108,7 @@ class ClickHouseDqRepository {
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "uniqExact(exchange) AS affected_sources, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?) " +
                 "GROUP BY reason_code " +
                 "ORDER BY rejected_count DESC, reason_code ASC " +
@@ -129,7 +129,7 @@ class ClickHouseDqRepository {
                 "uniqExact(std_symbol) AS affected_symbols, " +
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?) " +
                 "GROUP BY exchange " +
                 "ORDER BY rejected_count DESC, exchange ASC " +
@@ -156,7 +156,7 @@ class ClickHouseDqRepository {
                 "avg(dq_score) AS avg_rejected_dq_score, " +
                 "min(dq_score) AS min_rejected_dq_score, " +
                 "max(quarantined_at) AS latest_quarantined_at " +
-                "FROM ads_dq_event_quarantine " +
+                "FROM ads_dq_event_quarantine FINAL " +
                 "WHERE quarantined_at >= toDateTime(?) " +
                 "AND upper(exchange) = upper(?) " +
                 "GROUP BY std_symbol " +
@@ -176,7 +176,7 @@ class ClickHouseDqRepository {
         int safeLimit = Math.max(1, Math.min(limit, 500));
         StringBuilder sql = new StringBuilder("SELECT exchange, source_symbol, std_symbol, event_time, quarantined_at, " +
                 "trade_id, side, price, qty, quote_qty, latency_ms, dq_score, reason_code, reason_detail, stage " +
-                "FROM ads_dq_event_quarantine WHERE 1=1 ");
+                "FROM ads_dq_event_quarantine FINAL WHERE 1=1 ");
         List<Object> params = new ArrayList<>();
 
         String normalizedSymbol = normalizeNullableSymbol(symbol);

@@ -19,6 +19,7 @@
 | 历史规划审查快照 | [`reviews/planning-implementation-review-2026-07-30.md`](reviews/planning-implementation-review-2026-07-30.md) | 仅追加同轮历史证据；当前状态回写 roadmap/ledger |
 | 工程审查快照 | [`reviews/engineering-review-2026-07-30.md`](reviews/engineering-review-2026-07-30.md) | 同一轮连续复核追加章节；跨日期新建快照，不覆写旧日证据 |
 | 当前工程综合复审 | [`reviews/engineering-review-2026-08-27.md`](reviews/engineering-review-2026-08-27.md) | 当前工作树问题证据、修复结果与仍需真实环境验收的边界 |
+| 本轮最终工程复核 | [`reviews/engineering-review-2026-08-30.md`](reviews/engineering-review-2026-08-30.md) | 2026-08-30 源码、契约与回归结果；运行时边界单独列出 |
 | Windows 受限资源运行审查 | [`reviews/local-constrained-runtime-review-2026-08-21.md`](reviews/local-constrained-runtime-review-2026-08-21.md) | 仅作 2026-08-21 真实运行证据；当前环境必须重新验证 |
 | 历史运行证据 | [`reviews/runtime-verification-2026-06-12.md`](reviews/runtime-verification-2026-06-12.md) | 仅作历史证据；当前环境必须重新验证 |
 

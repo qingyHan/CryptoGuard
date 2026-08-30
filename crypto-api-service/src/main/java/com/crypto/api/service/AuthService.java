@@ -205,6 +205,10 @@ public class AuthService {
                 .build();
     }
 
+    public long getRefreshTokenTtlSeconds() {
+        return jwtTokenProvider.getRefreshTokenTtlSeconds();
+    }
+
     @Transactional
     public void logout(String refreshToken) {
         if (refreshToken != null && !refreshToken.isBlank()) {

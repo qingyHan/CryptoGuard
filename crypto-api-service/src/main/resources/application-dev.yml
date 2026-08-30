@@ -29,3 +29,7 @@ springdoc:
 crypto:
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
+    # 本地未启动 Redis 时允许 GENERAL/受保护端点继续进行单机联调；生产配置保持 fail-closed。
+    fail-closed-on-redis-error: ${RATE_LIMIT_FAIL_CLOSED_ON_REDIS_ERROR:false}
+  auth:
+    refresh-cookie-secure: ${AUTH_REFRESH_COOKIE_SECURE:false}

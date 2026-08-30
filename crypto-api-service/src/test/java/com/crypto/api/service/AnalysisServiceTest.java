@@ -74,6 +74,24 @@ class AnalysisServiceTest {
     }
 
     @Test
+    void getCorrelationAnalysisShouldExposeInsufficientDataInsteadOfFabricatingCorrelation() {
+        AnalysisService service = new AnalysisService(clickHouseRepository, featureModelRepository, alertService);
+        when(clickHouseRepository.queryCanonicalKlineData(
+                eq("BTC-USDT"), eq("1m"), any(LocalDateTime.class), isNull(), eq(10000)))
+                .thenReturn(List.of(kline("BTC-USDT", LocalDateTime.of(2026, 4, 30, 10, 0), BigDecimal.TEN)));
+        when(clickHouseRepository.queryCanonicalKlineData(
+                eq("ETH-USDT"), eq("1m"), any(LocalDateTime.class), isNull(), eq(10000)))
+                .thenReturn(List.of(kline("ETH-USDT", LocalDateTime.of(2026, 4, 30, 10, 0), BigDecimal.TEN)));
+
+        Map<String, Object> result = service.getCorrelationAnalysis("BTC-USDT", "ETH-USDT", 24);
+
+        assertEquals("INSUFFICIENT_DATA", result.get("status"));
+        assertEquals(0, result.get("sampleCount"));
+        assertEquals(null, result.get("correlation"));
+        assertEquals("数据不足", result.get("interpretation"));
+    }
+
+    @Test
     void getTrendAnalysisShouldUseUtcLookbackBoundary() {
         TimeZone original = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));

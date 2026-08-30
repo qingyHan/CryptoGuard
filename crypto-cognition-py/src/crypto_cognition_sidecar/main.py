@@ -29,6 +29,36 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+_STARTUP_RETRY_ATTEMPTS = 5
+_STARTUP_RETRY_BASE_DELAY_SECONDS = 1.0
+
+
+async def _initialize_with_retry(label: str, initializer) -> None:
+    """对启动期外部依赖做有限重试，最终失败交给 readiness 暴露。"""
+    last_error: Exception | None = None
+    for attempt in range(1, _STARTUP_RETRY_ATTEMPTS + 1):
+        try:
+            await initializer()
+            if attempt > 1:
+                logger.info("%s 初始化成功: attempt=%s", label, attempt)
+            return
+        except Exception as exc:
+            last_error = exc
+            if attempt == _STARTUP_RETRY_ATTEMPTS:
+                break
+            delay = min(_STARTUP_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1)), 15.0)
+            logger.warning(
+                "%s 初始化失败，将在 %.1fs 后重试 (%s/%s): %s",
+                label,
+                delay,
+                attempt,
+                _STARTUP_RETRY_ATTEMPTS,
+                type(exc).__name__,
+            )
+            await asyncio.sleep(delay)
+    assert last_error is not None
+    raise last_error
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,7 +84,7 @@ async def lifespan(app: FastAPI):
 
     async def initialize_store() -> None:
         try:
-            await session_store.initialize()
+            await _initialize_with_retry("PostgreSQL 会话存储", session_store.initialize)
             app.state.session_store_ready = True
             try:
                 purged = await session_store.purge_expired_sessions(
@@ -74,7 +104,9 @@ async def lifespan(app: FastAPI):
         if not s.agent.agent_checkpoint_enabled:
             return
         try:
-            await checkpoint_manager.initialize()
+            await _initialize_with_retry(
+                "LangGraph PostgreSQL checkpointer", checkpoint_manager.initialize
+            )
             app.state.agent_checkpoint_ready = True
         except Exception as exc:
             app.state.agent_checkpoint_error = type(exc).__name__

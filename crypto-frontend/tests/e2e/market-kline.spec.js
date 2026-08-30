@@ -18,7 +18,6 @@ const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem(
       'user_profile',
       JSON.stringify({
@@ -122,9 +121,8 @@ const marketRows = [
 
 const authProfile = { userId: 4001, username: 'market-e2e', roles: ['ROLE_USER'] }
 
-const refreshTokenData = {
+const refreshResponseData = {
   accessToken: 'e2e-access-token',
-  refreshToken: 'e2e-refresh-token',
   user: authProfile
 }
 
@@ -158,7 +156,7 @@ const setupMarketMocks = async (page, { realtimeSocket = false } = {}) => {
       return ok(route, authProfile)
     }
     if (path.endsWith('/api/auth/refresh')) {
-      return ok(route, refreshTokenData)
+      return ok(route, refreshResponseData)
     }
     if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 0 })
 

@@ -23,7 +23,6 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
   page.on('pageerror', (error) => pageErrors.push(error.message))
 
   await page.addInitScript(() => {
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem('crypto-guard-theme', 'dark')
     localStorage.setItem(
       'user_profile',
@@ -43,7 +42,6 @@ test('alerts and copilot use semantic dark surfaces without a second dark theme'
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, {
         accessToken: 'e2e-access-token',
-        refreshToken: 'e2e-refresh-token',
         user: { userId: 4003, username: 'alerts-e2e', roles: ['ROLE_USER'] }
       })
     }

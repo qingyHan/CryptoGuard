@@ -382,12 +382,19 @@ public class ModelGateMonitorService {
         String recommendationStatus = gate == null ? "" : stringValue(gate.recommendationStatus());
         switch (recommendationStatus) {
             case "PROMOTE_CANARY" -> {
-                status = "PROMOTE_CHALLENGER";
-                action = "SWITCH_CHAMPION_TO_CHALLENGER";
-                selectedModel = challenger.modelName();
-                effectiveChampionModel = challenger.modelName();
-                challengerEligible = true;
-                automatedDecisionReady = true;
+                if (switchAllowed) {
+                    status = "PROMOTE_CHALLENGER";
+                    action = "SWITCH_CHAMPION_TO_CHALLENGER";
+                    selectedModel = challenger.modelName();
+                    effectiveChampionModel = challenger.modelName();
+                    challengerEligible = true;
+                    automatedDecisionReady = true;
+                } else {
+                    status = "HOLD_CHAMPION";
+                    action = "KEEP_CHAMPION_ACTIVE";
+                    reasons.add("gate-switch-not-allowed");
+                    manualReviewRequired = true;
+                }
             }
             case "KEEP_BASELINE" -> {
                 status = "ROLLBACK_TO_CHAMPION";

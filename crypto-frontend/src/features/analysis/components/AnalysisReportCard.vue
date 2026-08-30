@@ -29,7 +29,7 @@
           <div class="report-value" :class="sentimentClass">
             {{ sentimentText }}
           </div>
-          <div class="report-detail">情绪指数: {{ sentiment.score || '-' }} / 100</div>
+          <div class="report-detail">情绪指数: {{ sentiment.score ?? '-' }} / 100</div>
         </div>
       </el-col>
       <!-- 波动率 -->
@@ -75,7 +75,7 @@ const formatPercent = (val) => {
 
 const formatVolatility = (val) => {
   if (val === null || val === undefined || val === 0) return '0.00%'
-  return Number(val).toFixed(2) + '%'
+  return (Number(val) * 100).toFixed(2) + '%'
 }
 
 const trendClass = computed(() => {

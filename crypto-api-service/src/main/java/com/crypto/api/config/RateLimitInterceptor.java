@@ -45,6 +45,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final int authLimit;
     private final int heavyLimit;
     private final int generalLimit;
+    private final boolean failClosedOnRedisError;
     private final ConcurrentHashMap<String, LocalWindowCounter> localFallbackCounters = new ConcurrentHashMap<>();
 
     /**
@@ -63,7 +64,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     RateLimitInterceptor(ObjectMapper objectMapper, StringRedisTemplate redisTemplate) {
-        this(objectMapper, redisTemplate, ClientIpResolver.withDefaultTrustedProxies(), 10, 20, 120);
+        this(objectMapper, redisTemplate, ClientIpResolver.withDefaultTrustedProxies(), 10, 20, 120, true);
     }
 
     @Autowired
@@ -72,13 +73,15 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             ClientIpResolver clientIpResolver,
             @Value("${crypto.rate-limit.auth-limit:20}") int authLimit,
             @Value("${crypto.rate-limit.heavy-limit:60}") int heavyLimit,
-            @Value("${crypto.rate-limit.general-limit:600}") int generalLimit) {
+            @Value("${crypto.rate-limit.general-limit:600}") int generalLimit,
+            @Value("${crypto.rate-limit.fail-closed-on-redis-error:true}") boolean failClosedOnRedisError) {
         this.objectMapper = objectMapper;
         this.redisTemplate = redisTemplate;
         this.clientIpResolver = clientIpResolver;
         this.authLimit = Math.max(1, authLimit);
         this.heavyLimit = Math.max(1, heavyLimit);
         this.generalLimit = Math.max(1, generalLimit);
+        this.failClosedOnRedisError = failClosedOnRedisError;
     }
 
     @Override
@@ -100,11 +103,22 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         try {
             Long result = redisTemplate.execute(RATE_LIMIT_SCRIPT,
                     List.of(redisKey), String.valueOf(WINDOW_SECONDS));
-            count = result != null ? result : 0L;
+            if (result == null) {
+                throw new IllegalStateException("rate_limit_counter_unavailable");
+            }
+            count = result;
         } catch (Exception e) {
+            // AUTH 与 HEAVY 端点保护凭据和高成本请求。进程内降级无法跨 Pod
+            // 强制执行统一限额，因此共享计数器异常时拒绝请求。
+            if (tier != Tier.GENERAL && failClosedOnRedisError) {
+                log.error("Redis rate-limit unavailable for protected tier: tier={}, reason={}",
+                        tier, e.getClass().getSimpleName());
+                writeRateLimitBackendUnavailable(response, tier);
+                return false;
+            }
             count = incrementLocalFallback(redisKey);
-            log.warn("Redis rate-limit unavailable, using local fallback: key={}, count={}, reason={}",
-                    redisKey, count, e.getMessage());
+            log.warn("Redis rate-limit unavailable, using local fallback for GENERAL tier: key={}, count={}, reason={}",
+                    redisKey, count, e.getClass().getSimpleName());
         }
 
         if (count > limit) {
@@ -139,7 +153,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private static final org.springframework.util.AntPathMatcher PATH_MATCHER =
             new org.springframework.util.AntPathMatcher();
     private static final java.util.List<String> AUTH_PATTERNS = java.util.List.of(
-            "/api/auth/login", "/api/auth/register");
+            "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
     private static final java.util.List<String> HEAVY_PATTERNS = java.util.List.of(
             "/api/backtests/runs", "/api/backtests/runs/**",
             "/api/replay/**", "/api/cognition/chat/stream");
@@ -211,6 +225,17 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 "tier", tier.name()
         );
         objectMapper.writeValue(response.getOutputStream(), body);
+    }
+
+    private void writeRateLimitBackendUnavailable(HttpServletResponse response, Tier tier) throws Exception {
+        response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setHeader("Retry-After", "5");
+        objectMapper.writeValue(response.getOutputStream(), Map.of(
+                "code", HttpStatus.SERVICE_UNAVAILABLE.value(),
+                "message", "限流服务暂不可用，请稍后重试",
+                "tier", tier.name(),
+                "error", "rate_limit_backend_unavailable"));
     }
 
     private record LocalWindowCounter(long windowExpiresAtMs, AtomicLong count) {

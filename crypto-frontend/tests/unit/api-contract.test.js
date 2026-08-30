@@ -105,7 +105,6 @@ describe('API Contract Tests', () => {
     it('login response matches contract', () => {
       const mockResponse = {
         accessToken: 'eyJhbGciOiJIUzI1NiJ9.test',
-        refreshToken: 'refresh-token-123',
         tokenType: 'Bearer',
         expiresIn: 3600,
         user: { username: 'admin', roles: ['ADMIN'] }

@@ -98,6 +98,11 @@ async def test_local_no_llm_flag_overrides_dotenv_configuration(monkeypatch):
 @pytest.mark.asyncio
 async def test_capabilities_reports_each_ai_boundary_without_hiding_llm_absence(monkeypatch):
     monkeypatch.setattr(health, "get_settings", lambda: _settings(llm_configured=False))
+    monkeypatch.setattr(
+        health,
+        "inspect_configured_artifact",
+        lambda: (False, "model_artifact_not_configured", None),
+    )
 
     result = await health.capabilities()
 
@@ -106,4 +111,13 @@ async def test_capabilities_reports_each_ai_boundary_without_hiding_llm_absence(
         "status": "UNAVAILABLE",
         "reason": "LLM_NOT_CONFIGURED",
     }
-    assert result["knowledge"]["reason"] == "KNOWLEDGE_INDEX_NOT_CONFIGURED"
+    assert result["knowledge"] == {
+        "status": "AVAILABLE",
+        "reason": None,
+        "source": "approved-project-knowledge",
+    }
+    assert result["prediction"] == {
+        "status": "UNAVAILABLE",
+        "reason": "model_artifact_not_configured",
+        "artifactDigest": None,
+    }

@@ -3,6 +3,7 @@ package com.crypto.api.cognition.sidecar;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.service.LatencyMonitorService;
@@ -11,6 +12,7 @@ import com.crypto.api.service.SourceHealthEvidenceService;
 import com.crypto.cognition.evidence.model.MarketEvent;
 import com.crypto.cognition.evidence.source.OrderbookSource;
 import com.crypto.common.entity.AlertRecord;
+import com.crypto.common.entity.KlineData;
 import com.crypto.common.utils.DateTimeUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,7 +21,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -43,6 +44,7 @@ import java.util.function.Supplier;
 public class InternalDataController {
 
     private final JdbcTemplate clickHouseJdbcTemplate;
+    private final ClickHouseRepository clickHouseRepository;
     private final JdbcTemplate pgJdbcTemplate;
     private final AlertService alertService;
     private final AlertRecordMapper alertRecordMapper;
@@ -56,6 +58,7 @@ public class InternalDataController {
     // （集中拦截 /api/internal/**，常量时间比较，fail-closed），本类不再逐方法手写校验。
     public InternalDataController(
             @Qualifier("clickHouseJdbcTemplate") JdbcTemplate clickHouseJdbcTemplate,
+            ClickHouseRepository clickHouseRepository,
             @Qualifier("pgJdbcTemplate") JdbcTemplate pgJdbcTemplate,
             AlertService alertService,
             AlertRecordMapper alertRecordMapper,
@@ -65,6 +68,7 @@ public class InternalDataController {
             SourceHealthEvidenceService sourceHealthEvidenceService,
             OrderbookSource orderbookSource) {
         this.clickHouseJdbcTemplate = clickHouseJdbcTemplate;
+        this.clickHouseRepository = clickHouseRepository;
         this.pgJdbcTemplate = pgJdbcTemplate;
         this.alertService = alertService;
         this.alertRecordMapper = alertRecordMapper;
@@ -103,35 +107,39 @@ public class InternalDataController {
             @RequestParam(required = false) String end,
             @RequestParam(defaultValue = "200") int limit) {
         try {
-            StringBuilder sql = new StringBuilder(
-                    "SELECT symbol, `interval`, open_time, close_time, open, high, low, close, " +
-                    "volume, quote_volume, trades FROM kline_data " +
-                    "WHERE symbol = ? AND `interval` = ?");
-            List<Object> params = new ArrayList<>();
-            params.add(symbol);
-            params.add(tf);
-            if (start != null && !start.isBlank()) {
-                sql.append(" AND open_time >= ?");
-                params.add(parseTs(start));
-            }
-            if (end != null && !end.isBlank()) {
-                sql.append(" AND open_time <= ?");
-                params.add(parseTs(end));
-            }
-            sql.append(" ORDER BY open_time DESC LIMIT ?");
-            params.add(Math.max(1, Math.min(limit, 5000)));
-
-            List<Map<String, Object>> rows = clickHouseJdbcTemplate.queryForList(sql.toString(), params.toArray());
+            LocalDateTime startTime = start == null || start.isBlank() ? null : parseTs(start);
+            LocalDateTime endTime = end == null || end.isBlank() ? null : parseTs(end);
+            List<Map<String, Object>> rows = clickHouseRepository.queryCanonicalKlineData(
+                    symbol, tf, startTime, endTime, Math.max(1, Math.min(limit, 5000))).stream()
+                    .map(InternalDataController::toKlineRow)
+                    .toList();
             return Map.of("klines", rows, "count", rows.size());
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/kline failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "klines", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
+    }
+
+    private static Map<String, Object> toKlineRow(KlineData kline) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("symbol", kline.getSymbol());
+        row.put("interval", kline.getInterval());
+        row.put("open_time", kline.getOpenTime());
+        row.put("close_time", kline.getCloseTime());
+        row.put("open", kline.getOpen());
+        row.put("high", kline.getHigh());
+        row.put("low", kline.getLow());
+        row.put("close", kline.getClose());
+        row.put("volume", kline.getVolume());
+        row.put("quote_volume", kline.getQuoteVolume());
+        row.put("trades", kline.getTrades());
+        row.put("insert_time", kline.getInsertTime());
+        return row;
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -155,11 +163,11 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/alerts failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "alerts", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -179,7 +187,7 @@ public class InternalDataController {
             return alert;
         } catch (Exception e) {
             log.warn("internal/alert failed: reason={}", failureReason(e));
-            return ResponseEntity.status(500).body(Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e)));
         }
@@ -198,7 +206,7 @@ public class InternalDataController {
                     "SELECT symbol, low_exchange AS exchange_a, high_exchange AS exchange_b, " +
                     "spread_pct, detected_at AS alert_time, " +
                     "multiIf(spread_pct >= 0.005, 'HIGH', spread_pct >= 0.003, 'MEDIUM', 'LOW') AS severity " +
-                    "FROM ads_arbitrage_alerts WHERE symbol = ?");
+                    "FROM ads_arbitrage_alerts FINAL WHERE symbol = ?");
             List<Object> params = new ArrayList<>();
             params.add(symbol);
             if (start != null && !start.isBlank()) {
@@ -215,11 +223,11 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/arbitrage failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -247,11 +255,11 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/onchain failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -273,14 +281,14 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/model/prediction failed: reason={}", failureReason(e));
-            return ResponseEntity.status(500).body(Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e)));
         }
     }
 
     @GetMapping("/model/outcome/hit-rate")
-    public Map<String, Object> getModelOutcomeHitRate(
+    public Object getModelOutcomeHitRate(
             @RequestParam String symbol,
             @RequestParam(required = false) String signal,
             @RequestParam(defaultValue = "30") int horizonMinutes) {
@@ -324,7 +332,7 @@ public class InternalDataController {
             response.put("historicalHitRate", null);
             response.put("error", "internal_data_unavailable");
             response.put("errorType", failureReason(e));
-            return response;
+            return ResponseEntity.status(503).body(response);
         }
     }
 
@@ -348,7 +356,7 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/feature/snapshot failed: reason={}", failureReason(e));
-            return ResponseEntity.status(500).body(Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e)));
         }
@@ -371,7 +379,7 @@ public class InternalDataController {
             return snapshot;
         } catch (Exception e) {
             log.warn("internal/orderbook failed: reason={}", failureReason(e));
-            return ResponseEntity.status(500).body(Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "error", "internal_data_unavailable",
                     "errorType", failureReason(e)));
         }
@@ -406,11 +414,11 @@ public class InternalDataController {
         } catch (Exception e) {
             rethrowInvalidParameter(e);
             log.warn("internal/suspect failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "events", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -467,11 +475,11 @@ public class InternalDataController {
                     "provenance", "OBSERVED");
         } catch (Exception e) {
             log.warn("internal/cases/recall failed: reason={}", failureReason(e));
-            return Map.of(
+            return ResponseEntity.status(503).body(Map.of(
                     "cases", List.of(),
                     "count", 0,
                     "error", "internal_data_unavailable",
-                    "errorType", failureReason(e));
+                    "errorType", failureReason(e)));
         }
     }
 
@@ -500,10 +508,11 @@ public class InternalDataController {
 
     private static LocalDateTime parseTs(String s) {
         try {
-            if (s.contains("T")) {
-                return LocalDateTime.parse(s.replace("Z", ""), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+            LocalDateTime parsed = DateTimeUtil.parseUtcDateTimeFlexible(s);
+            if (parsed == null) {
+                throw new IllegalArgumentException("时间参数不能为空");
             }
-            return LocalDateTime.parse(s, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            return parsed;
         } catch (Exception e) {
             throw new IllegalArgumentException("时间参数格式错误", e);
         }

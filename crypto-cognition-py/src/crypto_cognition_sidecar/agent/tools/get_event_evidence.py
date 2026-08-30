@@ -30,7 +30,19 @@ class GetEventEvidenceTool(AbstractTool):
                 "required": ["event_id"],
                 "additionalProperties": False,
             },
-            output_schema={"type": "object", "additionalProperties": True},
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "available": {"type": "boolean"},
+                    "event_id": {"type": "string"},
+                    "event": {"type": "object"},
+                    "source": {"type": "string"},
+                    "provenance": {"type": "string"},
+                    "error": {"type": "string"},
+                },
+                "required": ["available"],
+                "additionalProperties": False,
+            },
             cost_tokens_estimate=0,
             latency_p95_ms=800,
         )

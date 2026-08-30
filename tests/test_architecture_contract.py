@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -187,6 +188,51 @@ def test_signal_outcome_schema_exposes_mae_fact_column():
     assert "ADD COLUMN IF NOT EXISTS max_adverse_excursion_bps Decimal(12, 4)" in ddl
     assert '"max_adverse_excursion_bps"' in release_gate
     assert "max_adverse_excursion_bps" in repository
+
+
+def test_packaged_model_identity_is_canonical_and_not_historical():
+    """当前运行身份必须与随包工件一致，历史 stat-v1 只能留在迁移/夹具中。"""
+    manifest = json.loads(read("crypto-api-service/src/main/resources/models/model_registry_manifest.json"))
+    signal_model = json.loads(read("crypto-api-service/src/main/resources/models/signal_model.json"))
+    application = read("crypto-api-service/src/main/resources/application.yml")
+
+    assert manifest["modelName"] == "linear-candidate"
+    assert manifest["modelVersion"] == signal_model["version"]
+    assert "baselineModelName: ${MODEL_BASELINE_NAME:rule-baseline}" in application
+    assert "canaryModelName: ${MODEL_CANARY_NAME:linear-candidate}" in application
+
+    for path in (
+        ROOT / "crypto-api-service" / "src" / "main" / "java",
+        ROOT / "crypto-api-service" / "src" / "main" / "resources",
+    ):
+        offenders = [str(file.relative_to(ROOT)) for file in path.rglob("*") if file.is_file()
+                     and "stat-v1" in file.read_text(encoding="utf-8", errors="ignore")]
+        assert not offenders, "historical stat-v1 identity leaked into runtime sources: " + ", ".join(offenders)
+
+
+def test_alert_and_quality_outputs_are_replay_safe():
+    ddl = read("docker/clickhouse/init/schema-00-layered.sql")
+    for table, engine in (
+        ("ads_dq_event_quarantine", "ReplacingMergeTree(quarantined_at)"),
+        ("ads_dq_metrics_1m", "ReplacingMergeTree()"),
+        ("ads_source_health_1m", "ReplacingMergeTree()"),
+        ("ads_arbitrage_alerts", "ReplacingMergeTree()"),
+    ):
+        table_start = ddl.index(f"CREATE TABLE IF NOT EXISTS {table}")
+        table_end = ddl.index(";", table_start)
+        statement = ddl[table_start:table_end]
+        assert engine in statement
+
+
+def test_clickhouse_schema_initializer_migrates_replay_sensitive_outputs():
+    initializer = read("crypto-api-service/src/main/java/com/crypto/api/service/ClickHouseSchemaInitializer.java")
+    for table in (
+        "ads_dq_event_quarantine",
+        "ads_dq_metrics_1m",
+        "ads_source_health_1m",
+        "ads_arbitrage_alerts",
+    ):
+        assert f'"{table}"' in initializer
 
 
 def test_decision_trace_event_read_model_normalizes_existing_kpi_events():

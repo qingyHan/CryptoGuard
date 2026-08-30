@@ -16,7 +16,6 @@ const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem(
       'user_profile',
       JSON.stringify({
@@ -69,9 +68,8 @@ const stompMockModule = `
   }
 `
 
-const refreshTokenData = {
-  accessToken: 'e2e-access-token',
-  refreshToken: 'e2e-refresh-token'
+const refreshResponseData = {
+  accessToken: 'e2e-access-token'
 }
 
 const currentUserData = {
@@ -130,7 +128,7 @@ const mockLineageApis = async (page) => {
       entropy: 1
     })
   )
-  await page.route('**/api/auth/refresh**', (r) => ok(r, refreshTokenData))
+  await page.route('**/api/auth/refresh**', (r) => ok(r, refreshResponseData))
   await page.route('**/api/auth/me**', (r) => ok(r, currentUserData))
   await page.route('**/api/alerts/unread/count**', (r) => ok(r, { count: 0 }))
   await page.route('**/api/lineage/nodes**', (r) => ok(r, mockNodes))

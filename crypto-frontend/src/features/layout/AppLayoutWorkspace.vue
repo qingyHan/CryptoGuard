@@ -344,8 +344,8 @@ const handleLogout = async () => {
   } catch (e) {
     /* 忽略服务端登出错误 */
   }
-  // logout() 内部已通过 clearAuthTokens 清空内存 access + storage refresh；
-  // 这里仅清理 user_profile / 历史残留 key（access_token / token 已在 clearAuthTokens 内清除）。
+  // logout() 内部已通过 clearAuthTokens 清空内存 access，并请求服务端清除 HttpOnly Cookie；
+  // 这里仅清理 user_profile 与历史版本遗留的本地令牌键。
   localStorage.removeItem('user_profile')
   router.replace('/login')
 }

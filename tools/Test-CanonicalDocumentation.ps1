@@ -7,17 +7,11 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $documentRoot = Join-Path $repoRoot 'document'
 $expectedDirectories = @(
     '00-阅读指南',
-    '01-项目总览',
-    '02-系统架构',
-    '03-数据体系',
-    '04-模块源码',
-    '05-核心链路',
-    '06-AI与模型工程',
-    '07-工程与运维',
-    '08-质量保障',
-    '09-学习路径',
-    '10-面试指南',
-    '11-附录'
+    '01-快速入门',
+    '02-技术深析',
+    '03-实战指南',
+    '04-面试手册',
+    '05-治理与演进'
 )
 
 $errors = [System.Collections.Generic.List[string]]::new()

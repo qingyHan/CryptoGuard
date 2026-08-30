@@ -283,20 +283,43 @@ class ChatSessionStore:
                             ) AS legacy_steps
                         FROM {_LEGACY_STEP_TABLE} AS s
                         GROUP BY s.message_id
+                    ), normalized AS (
+                        SELECT
+                            m.message_id,
+                            CASE
+                                WHEN m.steps IS NULL THEN '[]'::jsonb
+                                WHEN jsonb_typeof(m.steps) = 'array' THEN m.steps
+                                ELSE jsonb_build_array(m.steps)
+                            END AS existing_steps,
+                            migrated.legacy_steps
+                        FROM {_MESSAGE_TABLE} AS m
+                        JOIN migrated ON migrated.message_id = m.message_id
+                    ), merged AS (
+                        SELECT
+                            message_id,
+                            existing_steps || COALESCE(
+                                (
+                                    SELECT jsonb_agg(step ORDER BY (step->>'stepIndex')::integer)
+                                    FROM jsonb_array_elements(legacy_steps) AS step
+                                    WHERE NOT EXISTS (
+                                        SELECT 1
+                                        FROM jsonb_array_elements(existing_steps) AS existing
+                                        WHERE existing->>'stepIndex' = step->>'stepIndex'
+                                    )
+                                ),
+                                '[]'::jsonb
+                            ) AS merged_steps
+                        FROM normalized
                     )
                     UPDATE {_MESSAGE_TABLE} AS m
-                    SET steps = CASE
-                        WHEN m.steps IS NULL THEN migrated.legacy_steps
-                        WHEN jsonb_typeof(m.steps) = 'array'
-                            THEN m.steps || migrated.legacy_steps
-                        ELSE jsonb_build_array(m.steps) || migrated.legacy_steps
-                    END
-                    FROM migrated
-                    WHERE m.message_id = migrated.message_id
+                    SET steps = merged.merged_steps
+                    FROM merged
+                    WHERE m.message_id = merged.message_id
                     """
                 )
-                await conn.execute(f"DROP TABLE {_LEGACY_STEP_TABLE}")
-                logger.warning("legacy cog_chat_step 已无损并入 cog_chat_message.steps")
+                logger.warning(
+                    "legacy cog_chat_step 已无损并入 cog_chat_message.steps，保留旧表供独立迁移清理"
+                )
 
             await conn.execute(
                 f"""

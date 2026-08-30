@@ -407,6 +407,7 @@ def _sse(event_type: str, payload: dict) -> bytes:
 
 _SSE_FRAME_LIMIT = 65_536
 _SSE_CHUNK_TARGET = 48_000
+_SSE_HEARTBEAT_SECONDS = 15.0
 
 
 def _stream_final_payload(response: AgentResponse) -> dict:
@@ -573,7 +574,12 @@ async def stream_chat(req: AgentChatRequest, request: Request = None) -> Streami
         task = asyncio.create_task(run_turn())
         try:
             while True:
-                item = await event_queue.get()
+                try:
+                    item = await asyncio.wait_for(event_queue.get(), timeout=_SSE_HEARTBEAT_SECONDS)
+                except TimeoutError:
+                    # 代理按“无数据时间”计算 read timeout；心跳保持长时间 LLM 调用可达。
+                    yield b": heartbeat\n\n"
+                    continue
                 if item is None:
                     break
                 event_type, envelope = item

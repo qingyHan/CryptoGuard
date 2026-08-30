@@ -50,3 +50,31 @@ async def test_invalid_java_json_is_translated_to_boundary_error():
 
     assert error.value.status == 502
     assert error.value.detail == "invalid JSON response"
+
+
+@pytest.mark.asyncio
+async def test_success_http_status_with_unavailable_envelope_is_boundary_error():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "klines": [],
+                "count": 0,
+                "error": "internal_data_unavailable",
+                "errorType": "CLICKHOUSE_UNAVAILABLE",
+            },
+        )
+
+    client = JavaApiClient()
+    client._client = httpx.AsyncClient(
+        base_url="http://java.test",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(JavaApiError) as error:
+            await client.get_kline("BTC-USDT")
+    finally:
+        await client.close()
+
+    assert error.value.status == 503
+    assert error.value.detail == "internal_data_unavailable:CLICKHOUSE_UNAVAILABLE"

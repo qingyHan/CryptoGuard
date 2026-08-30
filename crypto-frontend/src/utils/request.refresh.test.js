@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const installLocalStorage = () => {
-  const values = new Map([['refresh_token', 'refresh-token']])
+  const values = new Map()
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: {

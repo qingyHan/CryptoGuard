@@ -94,6 +94,15 @@ class CepRuleCompilerTest {
     }
 
     @Test
+    @DisplayName("compile — 无法识别的规则不得伪造固定价格尖峰条件")
+    void compileShouldRejectUnrecognizedRuleWithoutInventingCondition() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> compiler.compile("当链上大额转账发生时通知我", "BTCUSDT"));
+
+        assertTrue(error.getMessage().contains("无 LLM 确定性编译范围"));
+    }
+
+    @Test
     @DisplayName("compile — 控制面与 Flink 运行时共享完整 IR 护栏")
     void compileShouldRejectRuntimeIncompatibleSidecarRule() {
         when(sidecarGateway.isEnabled()).thenReturn(true);

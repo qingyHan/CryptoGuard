@@ -41,7 +41,7 @@ async def test_data_quality_diagnosis_returns_controlled_vocabulary(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_data_quality_diagnosis_rejects_uncontrolled_model_action(monkeypatch):
+async def test_data_quality_diagnosis_falls_back_for_uncontrolled_model_action(monkeypatch):
     class Response:
         content = (
             '{"cause":"restart_everything","confidence":4.2,'
@@ -65,8 +65,11 @@ async def test_data_quality_diagnosis_rejects_uncontrolled_model_action(monkeypa
         avgDqScore=1.0,
     )
 
-    with pytest.raises(ValidationError):
-        await DataQualityDiagnoser().diagnose(request)
+    response = await DataQualityDiagnoser().diagnose(request)
+
+    assert response.cause == "unknown"
+    assert response.suggested_action == "ignore"
+    assert response.confidence == 0.0
 
 
 @pytest.mark.asyncio

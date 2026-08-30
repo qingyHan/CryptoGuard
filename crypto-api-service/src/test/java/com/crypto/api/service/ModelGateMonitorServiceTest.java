@@ -137,6 +137,13 @@ class ModelGateMonitorServiceTest {
         assertEquals("CANARY_BLOCKED", snapshot.gateStatus());
         assertFalse(snapshot.switchAllowed());
         assertTrue(snapshot.reasons().contains("canaryArtifactUnavailable"));
+
+        ModelGateMonitorService.ModelGovernanceSnapshot governance =
+                newService(properties).getCurrentOrEvaluateGovernance("BTC-USDT", 72);
+        assertEquals("HOLD_CHAMPION", governance.decision().status());
+        assertEquals("KEEP_CHAMPION_ACTIVE", governance.decision().action());
+        assertFalse(governance.decision().automatedDecisionReady());
+        assertTrue(governance.decision().manualReviewRequired());
     }
 
     private ModelProperties properties() {

@@ -116,6 +116,24 @@ class ModelVersionRegistryTest {
     }
 
     @Test
+    void physicalRegistrySnapshotShouldFailWithoutExactlyOneActiveBaseline() {
+        ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
+        ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);
+        LocalDateTime now = LocalDateTime.now();
+        when(entryMapper.selectList(any())).thenReturn(List.of(
+                registryEntry("baseline", "stat-v1", "stat-v1.candidate", "REGISTERED", now),
+                registryEntry("canary", "dl-v1", "dl-v1.candidate", "REGISTERED", now)
+        ));
+
+        ModelVersionRegistry registry = new ModelVersionRegistry(new ModelProperties(), entryMapper, auditMapper);
+
+        ModelVersionRegistry.PhysicalRegistrySnapshot snapshot = registry.physicalRegistrySnapshot(10);
+
+        assertEquals("FAIL", snapshot.status());
+        assertTrue(snapshot.reasons().contains("baseline.active.required=0"));
+    }
+
+    @Test
     void evaluateReadinessShouldFailWhenPhysicalRegistryHasDuplicateActiveEntries() {
         ModelRegistryEntryMapper entryMapper = mock(ModelRegistryEntryMapper.class);
         ModelRegistryAuditMapper auditMapper = mock(ModelRegistryAuditMapper.class);

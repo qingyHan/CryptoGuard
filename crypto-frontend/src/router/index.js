@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getUserProfile, fetchMe, restoreDevelopmentDemoSession } from '@/api/auth'
-import { ensureAccessToken, getAccessToken, getRefreshToken } from '@/utils/request'
+import { ensureAccessToken, getAccessToken } from '@/utils/request'
 export { canAccessRouteMeta } from './routeAccess'
 import { canAccessRouteMeta } from './routeAccess'
 
@@ -13,7 +13,7 @@ async function warmProfileIfNeeded() {
     coldStartProfileWarmed = true
     return
   }
-  if (!getAccessToken() && !getRefreshToken()) {
+  if (!getAccessToken()) {
     return
   }
   try {
@@ -215,16 +215,9 @@ const router = createRouter({
 export const authenticationGuard = async (to, from, next) => {
   // Vite 本地演示只持久化一个非敏感标记；页面刷新后在路由检查前恢复内存 token。
   restoreDevelopmentDemoSession()
-  // 不再读 localStorage('access_token')，统一通过内存 accessToken；
-  // 兼容期：若内存 access 不存在但 refresh 存在，仍视为"待续签"放行受保护页，
-  // 由 request 拦截器的 401 处理触发刷新。
-  const access = getAccessToken()
-  const refresh = getRefreshToken()
-  let token = access || refresh
+  let token = getAccessToken()
   if (to.meta?.public) {
-    // 只有已持有 access token 才跳过登录页；仅有 refresh token 时可能正处于
-    // 续签退避期，强制跳转会与受保护页守卫形成 /login ↔ /dashboard 循环。
-    if (to.path === '/login' && access) {
+    if (to.path === '/login' && token) {
       next('/dashboard')
       return
     }
@@ -232,10 +225,7 @@ export const authenticationGuard = async (to, from, next) => {
     return
   }
   if (!token) {
-    next({ path: '/login', query: { redirect: to.fullPath } })
-    return
-  }
-  if (!access && refresh) {
+    // HttpOnly Cookie 对脚本不可见，因此先尝试一次静默续签，再决定是否跳转登录。
     const refreshed = await ensureAccessToken()
     if (!refreshed) {
       next({ path: '/login', query: { redirect: to.fullPath } })

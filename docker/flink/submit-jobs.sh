@@ -57,6 +57,9 @@ FLINK_CHECKPOINT_MAX_CONCURRENT="${FLINK_CHECKPOINT_MAX_CONCURRENT:-1}"
 FLINK_EXPECTED_CORE_JOBS="${FLINK_EXPECTED_CORE_JOBS:-7}"
 FLINK_SUBMITTER_WATCH_MODE="$(printf '%s' "${FLINK_SUBMITTER_WATCH_MODE:-false}" | tr '[:upper:]' '[:lower:]')"
 FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS="${FLINK_SUBMITTER_WATCH_INTERVAL_SECONDS:-60}"
+# 非监视模式启动时，Flink 不可用应在超时后快速失败，不能让容器无限等待。
+# 慢速 CI 或远端集群可显式增大该值。
+FLINK_STARTUP_TIMEOUT_SECONDS="${FLINK_STARTUP_TIMEOUT_SECONDS:-180}"
 
 FLINK_EXPECTED_RUNNING_JOBS="${FLINK_EXPECTED_CORE_JOBS}"
 if [[ "${FLINK_INCLUDE_ARBITRAGE_JOB}" == "true" ]]; then
@@ -70,6 +73,11 @@ if [[ "${FLINK_INCLUDE_CEP_JOB}" == "true" ]]; then
 fi
 
 ACTIVE_STATES_REGEX='RUNNING|RESTARTING|CREATED|INITIALIZING|DEPLOYING|RECONCILING|CANCELLING|FAILING'
+
+if ! [[ "${FLINK_STARTUP_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
+  printf '[Flink Job Submitter] ERROR: FLINK_STARTUP_TIMEOUT_SECONDS must be a positive integer\n' >&2
+  exit 2
+fi
 
 log() {
   printf '[Flink Job Submitter] %s\n' "$1"
@@ -154,7 +162,12 @@ dedupe_active_jobs() {
 
 wait_for_jobmanager() {
   log "Waiting for Flink JobManager REST API..."
-  until curl -sf "${FLINK_API}/overview" >/dev/null 2>&1; do
+  local deadline=$((SECONDS + FLINK_STARTUP_TIMEOUT_SECONDS))
+  while ! curl -sf "${FLINK_API}/overview" >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then
+      log "ERROR: JobManager REST API did not become ready within ${FLINK_STARTUP_TIMEOUT_SECONDS}s (${FLINK_API})"
+      return 1
+    fi
     sleep 5
   done
   log "JobManager REST API is ready."
@@ -162,7 +175,12 @@ wait_for_jobmanager() {
 
 wait_for_taskmanager() {
   log "Waiting for TaskManager registration..."
-  until curl -sf "${FLINK_API}/taskmanagers" 2>/dev/null | grep -q '"id":"'; do
+  local deadline=$((SECONDS + FLINK_STARTUP_TIMEOUT_SECONDS))
+  while ! curl -sf "${FLINK_API}/taskmanagers" 2>/dev/null | grep -q '"id":"'; do
+    if (( SECONDS >= deadline )); then
+      log "ERROR: no registered TaskManager within ${FLINK_STARTUP_TIMEOUT_SECONDS}s (${FLINK_API})"
+      return 1
+    fi
     sleep 5
   done
   log "TaskManager is registered."
@@ -200,7 +218,7 @@ submit_all_jobs_once() {
   # 核心作业（必须启动）
   # ===================================================================
 
-  # 1. K 线聚合 + 技术分析 + 智能预警（超级作业）
+  # 1. K 线聚合、技术分析与智能预警组合流作业
   #    内含 RealTimeAnalyzer + EnhancedAlertEngine，已覆盖价格/量能/趋势检测
   #    输出: ClickHouse ODS/DWS/ADS + Redis + Kafka (kline/alerts)
   submit_job_if_needed "Kline Aggregation Job" \

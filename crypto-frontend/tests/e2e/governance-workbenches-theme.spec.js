@@ -17,7 +17,6 @@ const ok = (route, data) =>
 
 const setupSessionAndMocks = async (page) => {
   await page.addInitScript(() => {
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem('crypto-guard-theme', 'dark')
     localStorage.setItem(
       'user_profile',
@@ -37,7 +36,6 @@ const setupSessionAndMocks = async (page) => {
     if (path.endsWith('/api/auth/refresh')) {
       return ok(route, {
         accessToken: 'e2e-access-token',
-        refreshToken: 'e2e-refresh-token',
         user: { userId: 4005, username: 'governance-e2e', roles: ['ROLE_ADMIN'] }
       })
     }

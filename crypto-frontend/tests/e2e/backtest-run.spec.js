@@ -16,7 +16,6 @@ const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem(
       'user_profile',
       JSON.stringify({
@@ -69,9 +68,8 @@ const stompMockModule = `
   }
 `
 
-const refreshTokenData = {
-  accessToken: 'e2e-access-token',
-  refreshToken: 'e2e-refresh-token'
+const refreshResponseData = {
+  accessToken: 'e2e-access-token'
 }
 
 /** Mock run-ID returned for every POST /api/backtests/runs */
@@ -169,7 +167,7 @@ const setupBacktestMocks = async (page) => {
       return
     }
 
-    if (path.endsWith('/api/auth/refresh')) return ok(route, refreshTokenData)
+    if (path.endsWith('/api/auth/refresh')) return ok(route, refreshResponseData)
     if (path.endsWith('/api/auth/me'))
       return ok(route, { userId: 3001, username: 'backtest-e2e', roles: ['ROLE_USER'] })
     if (path.endsWith('/api/alerts/unread/count')) return ok(route, { count: 2 })

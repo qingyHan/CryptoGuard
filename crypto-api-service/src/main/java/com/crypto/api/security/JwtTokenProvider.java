@@ -140,6 +140,10 @@ public class JwtTokenProvider {
         return properties.getJwt().getExpiration() / 1000L;
     }
 
+    public long getRefreshTokenTtlSeconds() {
+        return properties.getJwt().getRefreshExpiration() / 1000L;
+    }
+
     private SecretKey getSigningKey() {
         return keyFrom(properties.getJwt().getSecret());
     }

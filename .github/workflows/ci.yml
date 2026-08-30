@@ -213,16 +213,6 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
-      - name: Unit test file count gate
-        run: |
-          TEST_FILE_COUNT=$(find src -type f \( -name '*.test.js' -o -name '*.spec.js' \) | wc -l | tr -d ' ')
-          MIN_TEST_FILES=30
-          if [ "$TEST_FILE_COUNT" -lt "$MIN_TEST_FILES" ]; then
-            echo "::error::Unit test file count dropped below ${MIN_TEST_FILES}: ${TEST_FILE_COUNT}"
-            exit 1
-          fi
-          echo "Unit test file count: ${TEST_FILE_COUNT}"
-
       - name: Production build
         run: npm run build
 

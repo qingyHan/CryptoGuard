@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.crypto.api.service.DataFlowMonitorService;
 import com.crypto.api.entity.AlertRecordPO;
 import com.crypto.api.repository.AlertRecordMapper;
+import com.crypto.api.repository.ClickHouseRepository;
 import com.crypto.api.service.AlertService;
 import com.crypto.api.service.LatencyMonitorService;
 import com.crypto.api.service.ReleaseGateService;
@@ -24,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -43,6 +47,9 @@ class InternalDataControllerTest {
 
     @Mock
     private JdbcTemplate clickHouseJdbcTemplate;
+
+    @Mock
+    private ClickHouseRepository clickHouseRepository;
 
     @Mock
     private JdbcTemplate pgJdbcTemplate;
@@ -132,7 +139,7 @@ class InternalDataControllerTest {
                 "hit_count", 1L,
                 "avg_aligned_return_bps", 80.0d)));
 
-        Map<String, Object> response = controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
+        Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
 
         Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
         assertEquals(2L, hitRate.get("sampleCount"));
@@ -155,7 +162,7 @@ class InternalDataControllerTest {
                 "hit_count", 5L,
                 "avg_aligned_return_bps", Double.NaN)));
 
-        Map<?, ?> response = controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
+        Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30);
 
         Map<?, ?> hitRate = (Map<?, ?>) response.get("historicalHitRate");
         assertEquals(1.0d, (Double) hitRate.get("winRate"), 1e-9);
@@ -166,7 +173,7 @@ class InternalDataControllerTest {
     void getModelOutcomeHitRateShouldReturnNullWhenDirectionSignalIsUnknown() {
         InternalDataController controller = newController();
 
-        Map<String, Object> response = controller.getModelOutcomeHitRate("BTC-USDT", "PRICE_SPIKE", 30);
+        Map<?, ?> response = (Map<?, ?>) controller.getModelOutcomeHitRate("BTC-USDT", "PRICE_SPIKE", 30);
 
         assertNull(response.get("historicalHitRate"));
         verifyNoInteractions(clickHouseJdbcTemplate);
@@ -178,8 +185,9 @@ class InternalDataControllerTest {
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("ads_signal_outcome_eval_1m"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getModelOutcomeHitRate("BTC-USDT", "BUY", 30));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
 
         assertNull(response.get("historicalHitRate"));
         assertEquals("internal_data_unavailable", response.get("error"));
@@ -189,12 +197,14 @@ class InternalDataControllerTest {
     @Test
     void getKlineShouldNotLogOrReturnSensitiveFailurePayload() {
         InternalDataController controller = newController();
-        when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
                 .thenThrow(sensitiveFailure("kline_data"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.getKline("BTC-USDT", "1m", null, null, 200));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getKline("BTC-USDT", "1m", null, null, 200));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
 
+        assertEquals(503, entity.getStatusCode().value());
         assertEquals(List.of(), response.get("klines"));
         assertEquals("internal_data_unavailable", response.get("error"));
         assertEquals("RuntimeException", response.get("errorType"));
@@ -206,7 +216,21 @@ class InternalDataControllerTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> controller.getKline("BTC-USDT", "1m", "not-a-timestamp", null, 200));
-        verifyNoInteractions(clickHouseJdbcTemplate);
+        verifyNoInteractions(clickHouseRepository);
+    }
+
+    @Test
+    void getKlineShouldNormalizeOffsetTimestampToUtc() {
+        InternalDataController controller = newController();
+        when(clickHouseRepository.queryCanonicalKlineData(anyString(), anyString(), any(), any(), any()))
+                .thenReturn(List.of());
+
+        controller.getKline("BTC-USDT", "1m", "2026-06-19T08:00:00+08:00", null, 200);
+
+        ArgumentCaptor<LocalDateTime> startCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(clickHouseRepository).queryCanonicalKlineData(
+                eq("BTC-USDT"), eq("1m"), startCaptor.capture(), isNull(), eq(200));
+        assertEquals(LocalDateTime.of(2026, 6, 19, 0, 0), startCaptor.getValue());
     }
 
     @Test
@@ -215,8 +239,10 @@ class InternalDataControllerTest {
         when(alertRecordMapper.selectList(anyAlertQuery()))
                 .thenThrow(sensitiveFailure("alert_record"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.getAlerts("BTC-USDT", null, null, 50));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getAlerts("BTC-USDT", null, null, 50));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
+        assertEquals(503, entity.getStatusCode().value());
 
         assertEquals(List.of(), response.get("alerts"));
         assertEquals(0, response.get("count"));
@@ -230,8 +256,10 @@ class InternalDataControllerTest {
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("ads_arbitrage_alerts"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.getArbitrage("BTC-USDT", null, null));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getArbitrage("BTC-USDT", null, null));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
+        assertEquals(503, entity.getStatusCode().value());
 
         assertEquals(List.of(), response.get("events"));
         assertEquals(0, response.get("count"));
@@ -263,8 +291,10 @@ class InternalDataControllerTest {
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("dwd_onchain_transfer_norm"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.getOnchain("BTC-USDT", "2026-06-19T00:00:00", 300));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getOnchain("BTC-USDT", "2026-06-19T00:00:00", 300));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
+        assertEquals(503, entity.getStatusCode().value());
 
         assertEquals(List.of(), response.get("events"));
         assertEquals(0, response.get("count"));
@@ -281,7 +311,7 @@ class InternalDataControllerTest {
         ResponseEntity<?> response = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.getFeatureSnapshot("BTC-USDT", "2026-06-19T00:00:00"));
 
-        assertEquals(500, response.getStatusCode().value());
+        assertEquals(503, response.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
@@ -296,7 +326,7 @@ class InternalDataControllerTest {
         ResponseEntity<?> response = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.getAlertById("42"));
 
-        assertEquals(500, response.getStatusCode().value());
+        assertEquals(503, response.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
@@ -311,7 +341,7 @@ class InternalDataControllerTest {
         ResponseEntity<?> response = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.getModelPrediction("BTC-USDT", "2026-06-19T00:00:00"));
 
-        assertEquals(500, response.getStatusCode().value());
+        assertEquals(503, response.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
@@ -326,7 +356,7 @@ class InternalDataControllerTest {
         ResponseEntity<?> response = captureControllerLogs(() ->
                 (ResponseEntity<?>) controller.getOrderbookSnapshot("BTC-USDT"));
 
-        assertEquals(500, response.getStatusCode().value());
+        assertEquals(503, response.getStatusCode().value());
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertEquals("internal_data_unavailable", body.get("error"));
         assertEquals("RuntimeException", body.get("errorType"));
@@ -359,8 +389,10 @@ class InternalDataControllerTest {
         when(clickHouseJdbcTemplate.queryForList(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("ads_dq_suspect_events"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.getSuspectEvents("BTC-USDT", null, null));
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.getSuspectEvents("BTC-USDT", null, null));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
+        assertEquals(503, entity.getStatusCode().value());
 
         assertEquals(List.of(), response.get("events"));
         assertEquals(0, response.get("count"));
@@ -374,10 +406,12 @@ class InternalDataControllerTest {
         when(pgJdbcTemplate.queryForMap(anyString(), any(Object[].class)))
                 .thenThrow(sensitiveFailure("cog_case_library"));
 
-        Map<?, ?> response = captureControllerLogs(() ->
-                (Map<?, ?>) controller.recallCases(Map.of(
+        ResponseEntity<?> entity = captureControllerLogs(() ->
+                (ResponseEntity<?>) controller.recallCases(Map.of(
                         "eventId", "evt-1",
                         "k", 5)));
+        Map<?, ?> response = (Map<?, ?>) entity.getBody();
+        assertEquals(503, entity.getStatusCode().value());
 
         assertEquals(List.of(), response.get("cases"));
         assertEquals(0, response.get("count"));
@@ -445,6 +479,7 @@ class InternalDataControllerTest {
     private InternalDataController newController() {
         return new InternalDataController(
                 clickHouseJdbcTemplate,
+                clickHouseRepository,
                 pgJdbcTemplate,
                 alertService,
                 alertRecordMapper,

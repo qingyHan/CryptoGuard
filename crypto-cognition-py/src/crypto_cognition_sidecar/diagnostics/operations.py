@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 
+from pydantic import ValidationError
+
 from crypto_cognition_sidecar.api.contracts import OpsDiagnoseRequest, OpsDiagnoseResponse
 from crypto_cognition_sidecar.diagnostics.data_quality import _strip_code_fence
 from crypto_cognition_sidecar.llm.completion import complete_llm
@@ -38,7 +40,13 @@ class OperationsDiagnoser:
             )
             payload = json.loads(_strip_code_fence(response.content))
             return OpsDiagnoseResponse.model_validate(payload)
-        except LlmUnavailableError as exc:
+        except (
+            LlmUnavailableError,
+            json.JSONDecodeError,
+            ValidationError,
+            TypeError,
+            ValueError,
+        ) as exc:
             logger.info("运维诊断使用确定性路径: %s", type(exc).__name__)
             return _deterministic_diagnosis(request)
 

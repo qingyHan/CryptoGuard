@@ -2,9 +2,8 @@ import { expect, test } from '@playwright/test'
 
 const defaultAvailableSymbols = ['BTC-USDT', 'ETH-USDT', 'BNB-USDT', 'SOL-USDT']
 const defaultQuoteCurrencies = ['USDT', 'USDC', 'BTC', 'ETH']
-const refreshTokenData = {
-  accessToken: 'e2e-access-token',
-  refreshToken: 'e2e-refresh-token'
+const refreshResponseData = {
+  accessToken: 'e2e-access-token'
 }
 
 const bootstrapSession = async (page, roles) => {
@@ -12,7 +11,6 @@ const bootstrapSession = async (page, roles) => {
     ({ profileRoles }) => {
       localStorage.setItem('access_token', 'e2e-access-token')
       localStorage.setItem('token', 'e2e-access-token')
-      localStorage.setItem('refresh_token', 'e2e-refresh-token')
       localStorage.setItem(
         'user_profile',
         JSON.stringify({
@@ -163,7 +161,7 @@ const setupApiMocks = async (page, roles, initialSelected = ['BTC-USDT', 'ETH-US
     }
 
     if (path.endsWith('/api/auth/refresh')) {
-      return ok(route, refreshTokenData)
+      return ok(route, refreshResponseData)
     }
     if (path.endsWith('/api/auth/me')) {
       return ok(route, {

@@ -85,6 +85,21 @@ class RateLimitInterceptorTest {
     }
 
     @Test
+    void shouldClassifyRefreshEndpointAsAuthTier() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/refresh");
+        request.setRemoteAddr("198.51.100.21");
+
+        for (int i = 0; i < 10; i++) {
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        }
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(429, response.getStatus());
+        assertTrue(response.getContentAsString().contains("AUTH"));
+    }
+
+    @Test
     void shouldBlockHeavyEndpointAfterLimit() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/backtests/runs");
         request.setRemoteAddr("10.0.0.1");
@@ -153,7 +168,7 @@ class RateLimitInterceptorTest {
 
     @SuppressWarnings("null")
     @Test
-    void shouldUseLocalFallbackLimitWhenRedisDown() throws Exception {
+    void shouldFailClosedForAuthWhenRedisDown() throws Exception {
         when(redisTemplate.execute(
                 ArgumentMatchers.<RedisScript<Long>>any(),
                 ArgumentMatchers.<List<String>>any(),
@@ -163,12 +178,10 @@ class RateLimitInterceptorTest {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("203.0.113.10");
 
-        for (int i = 0; i < 10; i++) {
-            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
-        }
         MockHttpServletResponse response = new MockHttpServletResponse();
         assertFalse(interceptor.preHandle(request, response, new Object()));
-        assertEquals(429, response.getStatus());
+        assertEquals(503, response.getStatus());
+        assertTrue(response.getContentAsString().contains("rate_limit_backend_unavailable"));
     }
 
     @Test

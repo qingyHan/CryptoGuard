@@ -1,4 +1,4 @@
-import request, { setAuthTokens, clearAuthTokens, getRefreshToken } from '@/utils/request'
+import request, { setAuthTokens, clearAuthTokens } from '@/utils/request'
 
 const USER_PROFILE_KEY = 'user_profile'
 const DEVELOPMENT_DEMO_SESSION_KEY = 'crypto_guard_development_demo_session'
@@ -79,7 +79,7 @@ export const login = async (username, password) => {
 
   if (authData?.accessToken) {
     clearDevelopmentDemoMarker()
-    setAuthTokens(authData.accessToken, authData.refreshToken)
+    setAuthTokens(authData.accessToken)
     setUserProfile(authData.user || null)
     return authData
   }
@@ -125,12 +125,10 @@ export const logout = async () => {
     setUserProfile(null)
     return
   }
-  const refreshToken = getRefreshToken()
   try {
     await request({
       url: '/auth/logout',
-      method: 'post',
-      data: { refreshToken }
+      method: 'post'
     })
   } finally {
     clearAuthTokens()
@@ -142,20 +140,14 @@ export const logout = async () => {
  * 刷新令牌
  */
 export const refreshToken = async () => {
-  const currentRefreshToken = getRefreshToken()
-  if (!currentRefreshToken) {
-    throw new Error('No refresh token available')
-  }
-
   const res = await request({
     url: '/auth/refresh',
-    method: 'post',
-    data: { refreshToken: currentRefreshToken }
+    method: 'post'
   })
 
   const authData = res?.data || res
   if (authData?.accessToken) {
-    setAuthTokens(authData.accessToken, authData.refreshToken)
+    setAuthTokens(authData.accessToken)
     setUserProfile(authData.user || null)
     return authData
   }

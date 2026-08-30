@@ -20,7 +20,6 @@ const bootstrapSession = async (page) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'e2e-access-token')
     localStorage.setItem('token', 'e2e-access-token')
-    localStorage.setItem('refresh_token', 'e2e-refresh-token')
     localStorage.setItem(
       'user_profile',
       JSON.stringify({
@@ -217,9 +216,8 @@ const userSymbolsData = {
   selectedSymbols: ['BTC-USDT', 'ETH-USDT']
 }
 
-const refreshTokenData = {
+const refreshResponseData = {
   accessToken: 'e2e-access-token',
-  refreshToken: 'e2e-refresh-token',
   user: authProfile
 }
 
@@ -227,7 +225,7 @@ const refreshTokenData = {
 
 const mockDashboardApis = async (page) => {
   await page.route('**/api/auth/me**', (r) => ok(r, authProfile))
-  await page.route('**/api/auth/refresh**', (r) => ok(r, refreshTokenData))
+  await page.route('**/api/auth/refresh**', (r) => ok(r, refreshResponseData))
   await page.route('**/api/alerts/unread/count**', (r) => ok(r, unreadAlertCount))
   await page.route('**/api/user/symbols**', (r) => ok(r, userSymbolsData))
   await page.route('**/api/market/list**', (r) => ok(r, marketListData))
